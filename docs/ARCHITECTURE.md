@@ -27,8 +27,9 @@ Native OS Host Shell (SwiftUI 6 / WinUI 3 / GTK4)
               ├── @ferro/ai-capability@1     (Capability Router + Provenance)
               ├── @ferro/design-connector@1  (OAuth PKCE: Claude Design, Figma, Mobbin)
               ├── @ferro/storage@1           (Local, Git/GitHub, 8 cloud backends)
-              ├── @ferro/design-exporter@1   (Ferro UI, React, SwiftUI, DTCG, 3D, PDF)
-              └── @ferro/design-gate@1       (UiAuditVisitor, WCAG AA, Design Eye, Mobbin)
+              ├── @ferro/design-exporter@1   (Ferro UI, React, SwiftUI, DTCG, 3D, PDF, Gen UI Catalog)
+              ├── @ferro/design-gate@1       (UiAuditVisitor, WCAG AA, Design Eye, Mobbin)
+              └── @ferro/gen-ui@1            (In-Studio Consoles, MCP Widgets, Safe Catalog)
                     ▲
                     └── Local IPC (Unix Socket / Named Pipe) <-> CLI & stdio MCP
 ```
@@ -45,6 +46,7 @@ All contracts use zero-vtable traits, concrete named structs/enums, and executab
 | **`@ferro/storage@1`** | `.ferro-ds/` bundle storage, versioning, sync, and DLQ retries | Local Vault, Git/GitHub, iCloud, Google Drive, OneDrive, Dropbox, Box, Nextcloud/WebDAV, S3 | Self-hosted registries, R2/MinIO presets |
 | **`@ferro/design-exporter@1`** | Compiles `.ferro-ds/` & prototypes into target framework bundles | `ferro-ui`, W3C DTCG, Tailwind v4 + CSS, React/TS, SwiftUI, `.glb`/`.usdz` + Three.js, HTML/PDF | Compose Material 3, WinUI ResourceDictionary, Figma Variables JSON |
 | **`@ferro/design-gate@1`** | Quality, contrast, and aesthetic taste evaluators | `UiAuditVisitor`, WCAG 2.1 AA/AAA TCK, Claude Design Eye, Mobbin comparator | Brand policy packs, i18n/RTL overflow check |
+| **`@ferro/gen-ui@1`** | Sandboxed, token-bound Gen UI runtime & schema validator | In-Studio Tweak Consoles, SEP-1865 MCP App widgets, `gen-ui-catalog.json` validator | Custom domain widget packs |
 
 ## 4. Native OS Host Adapter Matrix
 

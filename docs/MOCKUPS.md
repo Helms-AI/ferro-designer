@@ -15,7 +15,7 @@ Six high-fidelity visual concept mockups defining the layout, token density, hie
 
 ## Phase 4 — Clickable Interactive Mockup (`mockups/index.html`)
 
-Once Phase 3 visual concepts are approved:
-- Author a self-contained `mockups/index.html` covering every surface (plus Decks & Brand Artifacts and CLI/MCP Audit settings).
-- Support live hot-swapping across all 6 official `@ferro/theme@1` palettes (`ferro`, `ferro-light`, `obsidian`, `paper`, `helms`, `high-contrast`).
-- Verify zero `UiAuditVisitor` Anti-AI-Slop violations (badge cap, single primary CTA per surface, persistent labels, `< 40` char placeholders, zero overlapping overlays, honest lock states, WCAG 2.1 AA contrast).
+Open [`mockups/index.html`](../mockups/index.html) directly in any modern browser (zero CDN, zero external asset dependencies):
+- **9 interactive surfaces (`1`–`9` shortcuts):** `design-system`, `claude-import`, `prototype-canvas` (with live **Gen UI Type & Contrast Tuner** + **`Auto-Parallel` / `Director`** switch + `Chat Inline (360px)` / `Side Pane` breakpoints), `asset-forge` (interactive draggable 3D cube `<canvas>` + PBR sliders + 2D Nano Banana mode), `decks-brand`, `router-connectors`, `storage`, `gen-ui` (all 3 `@ferro/gen-ui@1` pillars + live MCP App widgets + `gen-ui-catalog.json` inspector), and `cli-mcp`.
+- **Live 6-theme hot-swapper:** `ferro`, `ferro-light`, `obsidian`, `paper`, `helms`, and `high-contrast` (`@ferro/theme@1`).
+- **Query parameters:** `?screen=<slug>&theme=<theme-id>&embed=1`.

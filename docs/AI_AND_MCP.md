@@ -13,7 +13,7 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 - **`ferro-designer help --json`** — Deterministic RFC 8259 (`schema_version: 1`) manifest listing live capabilities, detected harnesses, 1:1 `mcp_tool` names, side-effect enums (`read_only`, `local_write`, `storage_sync`, `network_auth`, `network_read`, `harness_exec`), and active process policy.
 - **`ferro-designer help --llms`** — Compact agent orientation card (`< 2 KB`).
 
-## 2. 1:1 CLI == stdio MCP Tool Matrix (9 Domains)
+## 2. 1:1 CLI == stdio MCP Tool Matrix (10 Domains)
 
 | Domain | Tools (1:1 CLI subcommands == stdio MCP) |
 | :--- | :--- |
@@ -25,6 +25,7 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 | **2D / 3D Asset Forge** | `forge_mockup_2d`, `forge_texture_2d`, `forge_object_3d`, `forge_scene_3d`, `forge_asset_list`, `forge_asset_attach` |
 | **Router & Orchestration** | `router_get`, `router_set_override`, `router_set_mode` (`auto_parallel` / `director`), `orchestrate_prompt`, `orchestrate_approve_stage` |
 | **Quality & Taste Gates** | `gate_audit_static`, `gate_audit_wcag`, `gate_design_eye`, `gate_lookup_patterns` |
+| **Gen UI (`@ferro/gen-ui@1`)** | `gen_ui_spawn_console`, `gen_ui_preview_widget`, `gen_ui_export_catalog`, `gen_ui_audit_widget` |
 | **Export & Artifacts** | `export_bundle`, `export_targets_list`, `deck_generate`, `deck_export` |
 
 ## 3. Quality, Accessibility & Taste Gates (`@ferro/design-gate@1`)

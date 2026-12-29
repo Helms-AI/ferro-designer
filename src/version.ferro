@@ -11,6 +11,7 @@ pub fn design_connector_contract_id() -> str { "@ferro/design-connector@1" }
 pub fn storage_contract_id() -> str { "@ferro/storage@1" }
 pub fn design_exporter_contract_id() -> str { "@ferro/design-exporter@1" }
 pub fn design_gate_contract_id() -> str { "@ferro/design-gate@1" }
+pub fn gen_ui_contract_id() -> str { "@ferro/gen-ui@1" }
 
 pub struct DesignerInfo {
     pub name: str,
@@ -35,16 +36,17 @@ pub fn designer_status_json() -> str {
     let c4: str = storage_contract_id()
     let c5: str = design_exporter_contract_id()
     let c6: str = design_gate_contract_id()
-    "{\"schema_version\":1,\"ok\":true,\"name\":\"${name}\",\"version\":\"${ver}\",\"contracts\":[\"${c1}\",\"${c2}\",\"${c3}\",\"${c4}\",\"${c5}\",\"${c6}\"],\"execution_modes\":[\"auto_parallel\",\"director\"]}\n"
+    let c7: str = gen_ui_contract_id()
+    "{\"schema_version\":1,\"ok\":true,\"name\":\"${name}\",\"version\":\"${ver}\",\"contracts\":[\"${c1}\",\"${c2}\",\"${c3}\",\"${c4}\",\"${c5}\",\"${c6}\",\"${c7}\"],\"execution_modes\":[\"auto_parallel\",\"director\"],\"gen_ui_surfaces\":[\"studio_console\",\"mcp_app_widget\",\"catalog_export\"]}\n"
 }
 
 pub fn designer_help_json() -> str {
     let ver: str = ferro_designer_version()
     let name: str = ferro_designer_name()
-    "{\"schema_version\":1,\"name\":\"${name}\",\"version\":\"${ver}\",\"commands\":[{\"command\":\"status\",\"mcp_tool\":\"designer_status\",\"side_effects\":\"read_only\",\"description\":\"Emit runtime version, contracts, and execution modes\"},{\"command\":\"help\",\"mcp_tool\":\"designer_help\",\"side_effects\":\"read_only\",\"description\":\"Emit machine-readable CLI and MCP catalog\"}],\"policy\":{\"read_only_default\":true,\"allow_storage_sync\":false,\"allow_connector_network\":false,\"allow_local_3d_tools\":false}}\n"
+    "{\"schema_version\":1,\"name\":\"${name}\",\"version\":\"${ver}\",\"capabilities\":{\"gen_ui_supported\":true},\"commands\":[{\"command\":\"status\",\"mcp_tool\":\"designer_status\",\"side_effects\":\"read_only\",\"description\":\"Emit runtime version, 7 contracts, execution modes, and Gen UI surfaces\"},{\"command\":\"help\",\"mcp_tool\":\"designer_help\",\"side_effects\":\"read_only\",\"description\":\"Emit machine-readable CLI and MCP catalog\"},{\"command\":\"gen-ui-export-catalog\",\"mcp_tool\":\"gen_ui_export_catalog\",\"side_effects\":\"local_write\",\"description\":\"Export safe token-bound gen-ui-catalog.json for a design system\"}],\"policy\":{\"read_only_default\":true,\"allow_storage_sync\":false,\"allow_connector_network\":false,\"allow_local_3d_tools\":false}}\n"
 }
 
 pub fn designer_help_llms() -> str {
     let ver: str = ferro_designer_version()
-    "# ferro-designer v${ver}\nLocal-first, zero-Electron AI-native design system studio and 2D/3D Asset Forge.\n\nCommands:\n  ferro-designer-core status --json    Runtime version, 6 @ferro/*@1 contracts, execution modes\n  ferro-designer-core help --json      RFC 8259 command/MCP schema and safety policy\n  ferro-designer-core help --llms      Compact agent orientation card\n  ferro-designer-core --version        Print version\n\nDefault Policy:\n  read_only_default=true, allow_storage_sync=false, allow_connector_network=false, allow_local_3d_tools=false\n"
+    "# ferro-designer v${ver}\nLocal-first, zero-Electron AI-native design system studio, 2D/3D Asset Forge, and Gen UI workbench.\n\nCommands:\n  ferro-designer-core status --json    Version, 7 @ferro/*@1 contracts (incl. @ferro/gen-ui@1), modes\n  ferro-designer-core help --json      RFC 8259 command/MCP schema and safety policy\n  ferro-designer-core help --llms      Compact agent orientation card\n  ferro-designer-core --version        Print version\n\nDefault Policy:\n  read_only_default=true, allow_storage_sync=false, allow_connector_network=false, allow_local_3d_tools=false\n"
 }

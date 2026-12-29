@@ -22,6 +22,7 @@
 | **Orchestration Mode** | User-configurable switch between **Auto-Parallel Mode** and **Director Mode** (gated sequential stages). |
 | **Quality Gates** | Always-on static `UiAuditVisitor` + WCAG 2.1 AA/AAA + auto/on-demand Claude Design Eye + optional Mobbin MCP; strict export/publish gate with logged override. |
 | **App Form Factor** | Pure-Ferro MVU core + native macOS SwiftUI 6 studio (+ WinUI 3 & GTK4 parity hosts) + Universal Plugin (`1:1 CLI == stdio MCP`). |
+| **Generative UI (`@ferro/gen-ui@1`)** | 3-pillar Gen UI: In-Studio Generative Tweak Consoles, SEP-1865 MCP App Agent Widgets, and exportable `gen-ui-catalog.json` with `Chat Inline (360px)` & `Side Pane` Canvas preview modes. |
 
 ## 3. Seven-Phase Delivery Procedure
 

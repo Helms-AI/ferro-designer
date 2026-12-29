@@ -20,6 +20,7 @@ Think **Claude Design for Ferro — and for every frontend**. Zero proprietary c
 - **Transparent Capability Router (`@ferro/ai-capability@1`):** Built on `ferro-harness-detection` and `ferro-acp`, routing specialties automatically (Claude -> UI/Design Eye, Nano Banana -> 2D mockups, GPT-6.3 Astra -> 3D, Mobbin -> patterns, Ollama -> offline fast edits) with a user-configurable **Auto-Parallel** vs. **Director** execution switch.
 - **Always-On Quality & Taste Gates (`@ferro/design-gate@1`):** Deterministic `UiAuditVisitor` (Anti-AI-Slop) + WCAG 2.1 AA/AAA contrast TCK + optional Claude Design Eye critique & Mobbin reference lookup.
 - **Universal Plugin (`ferro-designer@helms-ai`):** `1:1 CLI == stdio MCP` with AI-native discovery (`help --json`, `help --llms`) and fail-closed process policy (`read_only_default: true`).
+- **3-Pillar Generative UI (`@ferro/gen-ui@1`):** In-studio Generative Tweak Consoles, SEP-1865 MCP App agent widgets, and exportable `gen-ui-catalog.json` verified for `Chat Inline (360px)` and `Side Pane` containers.
 
 ## Quickstart (Day-0 Pure-Ferro Core)
 
@@ -44,7 +45,9 @@ target/release/ferro-designer-core help --llms
 - [3rd-Party OAuth Connectors & Claude Design Import](docs/CONNECTORS.md)
 - [Storage Providers & OAuth Specification](docs/STORAGE_PROVIDERS.md)
 - [Universal Plugin, Quality Gates & AI-Native CLI/MCP](docs/AI_AND_MCP.md)
+- [Generative UI Specification (`@ferro/gen-ui@1`)](docs/GEN_UI.md)
 - [Logo, Branding & Theme Guide](docs/BRANDING.md)
+- [Visual Mockups & Interactive Prototype](docs/MOCKUPS.md)
 
 ## Procedure & Status
 
@@ -52,8 +55,8 @@ target/release/ferro-designer-core help --llms
 | :---: | :--- | :---: |
 | **1** | Repo bootstrap, canonical `docs/`, Rulebook, Day-0 pure-Ferro core, CI | **Done (`Helms-AI/ferro-designer`, public)** |
 | **2** | Branding (4 Nano Banana icon concepts, wordmarks, tray glyphs -> lock) | **Locked (Concept A — Bezier)** |
-| **3** | Nano Banana visual UI mockups for core studios & sheets | **In Progress (6 concepts staged)** |
-| **4** | Clickable interactive mockup (`mockups/index.html`, 6 themes, audit pass) | Pending Phase 3 Sign-Off |
+| **3** | Nano Banana visual UI mockups for core studios & sheets | **Done (6 concepts approved)** |
+| **4** | Clickable interactive mockup (`mockups/index.html`, 9 surfaces, 6 themes, Gen UI) | **In Review** |
 | **5** | Pure-Ferro MVU core, 6 contracts/TCKs, `.ferro-ds/` compiler, Router | Pending Phase 4 |
 | **6** | Native macOS SwiftUI 6 Studio (`FerroDesigner.app`) + Universal Plugin | Pending Phase 5 |
 | **7** | Windows/Linux parity hosts, `Helms-AI/marketplace` release & dogfooding | Pending Phase 6 |

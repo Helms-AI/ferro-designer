@@ -53,7 +53,7 @@ pub fn main() -> u8 {
         } else {
             let ver: str = ferro_designer_version()
             let name: str = ferro_designer_name()
-            std.sys.Stdio.write_out("${name} ${ver} (6 contracts, modes: auto_parallel | director)\n")
+            std.sys.Stdio.write_out("${name} ${ver} (7 contracts, modes: auto_parallel | director, gen-ui: enabled)\n")
         }
         return 0u8
     }

@@ -75,6 +75,7 @@ Every Ferro Design System is stored as a human-readable, Git-diffable, portable 
 | **`swiftui`** | `DesignTokens.swift` + SwiftUI color/type/spacing extensions |
 | **`three-3d`** | `.glb` / `.usdz` + Three.js / WebGPU scene module & light rig metadata |
 | **`html-pdf`** | Standalone HTML bundles and print-ready PDF brand books / decks |
+| **`gen-ui-catalog`** | Constrained `gen-ui-catalog.json` schema for safe, token-only AI widgets (`<= 450px` inline & side-pane) |
 
 ## 6. Cross-Repo Product Consumption
 
