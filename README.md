@@ -50,10 +50,10 @@ target/release/ferro-designer-core help --llms
 
 | Phase | Deliverable | Status |
 | :---: | :--- | :---: |
-| **1** | Repo bootstrap, canonical `docs/`, Rulebook, Day-0 pure-Ferro core, CI | **In Progress (Local Verified)** |
-| **2** | Branding (4 Nano Banana icon concepts, wordmarks, tray glyphs -> lock) | **Awaiting Selection** |
-| **3** | Nano Banana visual UI mockups for all 4 studios & key sheets | Pending Phase 2 Lock |
-| **4** | Clickable interactive mockup (`mockups/index.html`, 6 themes, audit pass) | Pending Phase 3 |
+| **1** | Repo bootstrap, canonical `docs/`, Rulebook, Day-0 pure-Ferro core, CI | **Done (`Helms-AI/ferro-designer`, public)** |
+| **2** | Branding (4 Nano Banana icon concepts, wordmarks, tray glyphs -> lock) | **Locked (Concept A — Bezier)** |
+| **3** | Nano Banana visual UI mockups for core studios & sheets | **In Progress (6 concepts staged)** |
+| **4** | Clickable interactive mockup (`mockups/index.html`, 6 themes, audit pass) | Pending Phase 3 Sign-Off |
 | **5** | Pure-Ferro MVU core, 6 contracts/TCKs, `.ferro-ds/` compiler, Router | Pending Phase 4 |
 | **6** | Native macOS SwiftUI 6 Studio (`FerroDesigner.app`) + Universal Plugin | Pending Phase 5 |
 | **7** | Windows/Linux parity hosts, `Helms-AI/marketplace` release & dogfooding | Pending Phase 6 |

@@ -8,11 +8,15 @@
 - **Signature Signal:** Precision recessed **`#dc2626`** crimson optical glow—tying Ferro Designer seamlessly to FerroDisk's diamond core and FerroCapture's shutter tally.
 - **Differentiation:** Communicates **precision vector design, modular design systems, and live 3D forging** so all three icons harmonize naturally in the Dock, Finder, and menu bar.
 
-## 2. Exploratory App Icon Concepts (Phase 2 — Awaiting Selection)
+## 2. Locked App Icon Selection & Concepts
+
+> **Approved Decision (Phase 2 Locked):**
+> - **Primary App Icon:** **Concept A — Bezier** -> promoted to `branding/ferro-designer-icon-1024.png`, `branding/ferro-designer-icon-512.png`, and `branding/AppIcon.icns`.
+> - **Tray Icons:** `branding/tray-idle.svg` (monochrome template) and `branding/tray-active.svg` (with live `#dc2626` Bézier curve & anchor node).
 
 | Concept | File | Motif | Best Strength |
 | :--- | :--- | :--- | :--- |
-| **A — Bezier** | `branding/concepts/icon-concept-a-bezier.png` | Faceted brushed-steel `F` with a machined pen-nib split and glowing `#dc2626` crimson Bézier curve passing through two silver square anchor nodes | Classic graphic/vector design identity immediately readable at `32px–64px` |
+| **A — Bezier (Selected)** | `branding/concepts/icon-concept-a-bezier.png` | Faceted brushed-steel `F` with a machined pen-nib split and glowing `#dc2626` crimson Bézier curve passing through two silver square anchor nodes | Classic graphic/vector design identity immediately readable at `32px–64px` |
 | **B — 3D Prism** | `branding/concepts/icon-concept-b-prism.png` | Isometric interlocking architectural `F` housing an inset glowing `#dc2626` wireframe prism/cube core | Best signals both modular design systems and live 3D Asset Forge |
 | **C — Precision Caliper** | `branding/concepts/icon-concept-c-caliper.png` | Drafting divider/caliper bevels along the `F` stem with recessed crimson alignment laser axis and golden-ratio drafting arc | Sharpest architectural precision and quiet engineering restraint |
 | **D — Vector Frame** | `branding/concepts/icon-concept-d-vector-frame.png` | Symmetrical faceted `F` framed by four machined corner vector-selection anchor squares + crimson diagonal spline & control-point jewel | Tightest Dock sibling harmony with FerroCapture's four corner viewfinder brackets |
