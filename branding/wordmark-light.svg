@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 72" width="420" height="72" fill="none">
+  <!-- Corner vector frame mark -->
+  <g stroke="#0f172a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="12" y="12" width="5" height="5" rx="1"/>
+    <rect x="49" y="12" width="5" height="5" rx="1"/>
+    <rect x="12" y="49" width="5" height="5" rx="1"/>
+    <rect x="49" y="49" width="5" height="5" rx="1"/>
+    <path d="M25 46V20h16"/>
+    <path d="M25 32.5h11.5"/>
+  </g>
+  <circle cx="51.5" cy="14.5" r="3.5" fill="#b91c1c"/>
+  <!-- Syne Bold wordmark -->
+  <text x="74" y="39" font-family="Syne, 'SF Pro Display', system-ui, sans-serif" font-size="28" font-weight="700" letter-spacing="1.8" fill="#0f172a">FERRO<tspan fill="#b91c1c">DESIGNER</tspan></text>
+  <text x="75" y="57" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" font-size="10.5" letter-spacing="1.6" fill="#64748b">DESIGN SYSTEMS  ·  PROTOTYPES  ·  2D/3D FORGE</text>
+</svg>

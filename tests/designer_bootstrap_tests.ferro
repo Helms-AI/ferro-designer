@@ -1,0 +1,49 @@
+// Ferro Designer — Strict TDD Day-0 Bootstrap Suite.
+namespace designer.tests;
+
+test "designer_01_version_and_contract_ids" {
+    assert ferro_designer_version() == "0.1.0"
+    assert ferro_designer_name() == "ferro-designer"
+    assert design_studio_contract_id() == "@ferro/design-studio@1"
+    assert ai_capability_contract_id() == "@ferro/ai-capability@1"
+    assert design_connector_contract_id() == "@ferro/design-connector@1"
+    assert storage_contract_id() == "@ferro/storage@1"
+    assert design_exporter_contract_id() == "@ferro/design-exporter@1"
+    assert design_gate_contract_id() == "@ferro/design-gate@1"
+
+    let info: DesignerInfo = designer_info()
+    assert info.name == "ferro-designer"
+    assert info.version == "0.1.0"
+    assert info.schema_version == 1u32
+}
+
+test "designer_02_status_and_help_json_contracts" {
+    let status: str = designer_status_json()
+    assert status.contains("\"schema_version\":1")
+    assert status.contains("\"ok\":true")
+    assert status.contains("@ferro/design-studio@1")
+    assert status.contains("@ferro/ai-capability@1")
+    assert status.contains("@ferro/design-connector@1")
+    assert status.contains("@ferro/storage@1")
+    assert status.contains("@ferro/design-exporter@1")
+    assert status.contains("@ferro/design-gate@1")
+    assert status.contains("auto_parallel")
+    assert status.contains("director")
+
+    let help: str = designer_help_json()
+    assert help.contains("\"schema_version\":1")
+    assert help.contains("\"mcp_tool\":\"designer_status\"")
+    assert help.contains("\"read_only_default\":true")
+    assert help.contains("\"allow_storage_sync\":false")
+    assert help.contains("\"allow_connector_network\":false")
+    assert help.contains("\"allow_local_3d_tools\":false")
+}
+
+test "designer_03_help_llms_compact_budget" {
+    let llms: str = designer_help_llms()
+    assert llms.len() > 0u64
+    assert llms.len() < 2048u64
+    assert llms.contains("ferro-designer v0.1.0")
+    assert llms.contains("status --json")
+    assert llms.contains("help --json")
+}

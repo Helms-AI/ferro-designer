@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  ci:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify SemVer parity (VERSION == version.ferro == CHANGELOG.md)
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          echo "Checking SemVer $VER"
+          echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          grep -Fq "pub fn ferro_designer_version() -> str { \"$VER\" }" src/version.ferro
+          grep -Fq "## [$VER]" CHANGELOG.md
+
+      - name: Verify 100% Pure Ferro in src/ and tests/
+        run: |
+          set -euo pipefail
+          test -z "$(find src tests -type f ! -name '*.ferro')"
+
+      - name: Verify Rulebook projections
+        run: |
+          set -euo pipefail
+          node .rules/sync.mjs --check
+
+      - name: Install Ferro v0.2.0 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/ferro-v0.2.0-macos-arm64.tar.gz \
+            https://github.com/Helms-AI/ferro/releases/download/v0.2.0/ferro-v0.2.0-macos-arm64.tar.gz
+          echo "5fac3d3c0a88bba51ad91268bd02183be1607415c17e079d470855089118b10f  /tmp/ferro-v0.2.0-macos-arm64.tar.gz" | shasum -a 256 -c -
+          tar -xzf /tmp/ferro-v0.2.0-macos-arm64.tar.gz -C /tmp
+          chmod +x /tmp/ferro
+          /tmp/ferro --version
+
+      - name: Check, Test & Build CLI
+        env:
+          FERRO_BIN: /tmp/ferro
+        run: |
+          set -euo pipefail
+          /tmp/ferro check --json .
+          /tmp/ferro test .
+          mkdir -p target/release
+          /tmp/ferro build src -o target/release/ferro-designer-core
+          target/release/ferro-designer-core --version
+          target/release/ferro-designer-core status --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.ok===true && j.contracts.length===6 && j.execution_modes.length===2)) process.exit(1);"
+          target/release/ferro-designer-core help --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.policy && j.policy.read_only_default===true)) process.exit(1);"

@@ -1,0 +1,67 @@
+// Ferro Designer — Day-0 Pure-Ferro Core CLI (`ferro-designer-core`).
+namespace designer;
+
+priv fn cli_arg(i: u64) -> str { std.sys.Env.raw_arg(i) }
+
+pub fn main() -> u8 {
+    let argc: u64 = std.sys.Env.raw_argc()
+    if argc <= 1u64 {
+        std.sys.Stdio.write_out(designer_help_llms())
+        return 0u8
+    }
+
+    let cmd: str = cli_arg(1u64)
+    let json_mode: bool = false
+    let llms_mode: bool = false
+    let i: u64 = 2u64
+    while i < argc {
+        let a: str = cli_arg(i)
+        if a == "--json" {
+            json_mode = true
+        } else if a == "--llms" {
+            llms_mode = true
+        }
+        i = i + 1u64
+    }
+
+    if cmd == "--version" || cmd == "-V" {
+        let ver: str = ferro_designer_version()
+        let name: str = ferro_designer_name()
+        std.sys.Stdio.write_out("${name} ${ver}\n")
+        return 0u8
+    }
+
+    if cmd == "--help" || cmd == "-h" {
+        std.sys.Stdio.write_out(designer_help_llms())
+        return 0u8
+    }
+
+    if cmd == "help" {
+        if json_mode {
+            std.sys.Stdio.write_out(designer_help_json())
+        } else if llms_mode {
+            std.sys.Stdio.write_out(designer_help_llms())
+        } else {
+            std.sys.Stdio.write_out(designer_help_llms())
+        }
+        return 0u8
+    }
+
+    if cmd == "status" {
+        if json_mode {
+            std.sys.Stdio.write_out(designer_status_json())
+        } else {
+            let ver: str = ferro_designer_version()
+            let name: str = ferro_designer_name()
+            std.sys.Stdio.write_out("${name} ${ver} (6 contracts, modes: auto_parallel | director)\n")
+        }
+        return 0u8
+    }
+
+    if json_mode {
+        std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"unknown command: ${cmd}\"}\n")
+    } else {
+        std.sys.Stdio.write_err("ferro-designer: unknown command '${cmd}'. Run 'help --llms' for usage.\n")
+    }
+    1u8
+}

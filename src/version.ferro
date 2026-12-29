@@ -1,0 +1,50 @@
+// Ferro Designer — Canonical Version, Contract IDs & AI-Native Discovery Models.
+// Exports string constants via functions (Ferro v0.2.0 cross-namespace safety).
+namespace designer;
+
+pub fn ferro_designer_version() -> str { "0.1.0" }
+pub fn ferro_designer_name() -> str { "ferro-designer" }
+
+pub fn design_studio_contract_id() -> str { "@ferro/design-studio@1" }
+pub fn ai_capability_contract_id() -> str { "@ferro/ai-capability@1" }
+pub fn design_connector_contract_id() -> str { "@ferro/design-connector@1" }
+pub fn storage_contract_id() -> str { "@ferro/storage@1" }
+pub fn design_exporter_contract_id() -> str { "@ferro/design-exporter@1" }
+pub fn design_gate_contract_id() -> str { "@ferro/design-gate@1" }
+
+pub struct DesignerInfo {
+    pub name: str,
+    pub version: str,
+    pub schema_version: u32,
+}
+
+pub fn designer_info() -> DesignerInfo {
+    DesignerInfo {
+        name: ferro_designer_name(),
+        version: ferro_designer_version(),
+        schema_version: 1u32,
+    }
+}
+
+pub fn designer_status_json() -> str {
+    let ver: str = ferro_designer_version()
+    let name: str = ferro_designer_name()
+    let c1: str = design_studio_contract_id()
+    let c2: str = ai_capability_contract_id()
+    let c3: str = design_connector_contract_id()
+    let c4: str = storage_contract_id()
+    let c5: str = design_exporter_contract_id()
+    let c6: str = design_gate_contract_id()
+    "{\"schema_version\":1,\"ok\":true,\"name\":\"${name}\",\"version\":\"${ver}\",\"contracts\":[\"${c1}\",\"${c2}\",\"${c3}\",\"${c4}\",\"${c5}\",\"${c6}\"],\"execution_modes\":[\"auto_parallel\",\"director\"]}\n"
+}
+
+pub fn designer_help_json() -> str {
+    let ver: str = ferro_designer_version()
+    let name: str = ferro_designer_name()
+    "{\"schema_version\":1,\"name\":\"${name}\",\"version\":\"${ver}\",\"commands\":[{\"command\":\"status\",\"mcp_tool\":\"designer_status\",\"side_effects\":\"read_only\",\"description\":\"Emit runtime version, contracts, and execution modes\"},{\"command\":\"help\",\"mcp_tool\":\"designer_help\",\"side_effects\":\"read_only\",\"description\":\"Emit machine-readable CLI and MCP catalog\"}],\"policy\":{\"read_only_default\":true,\"allow_storage_sync\":false,\"allow_connector_network\":false,\"allow_local_3d_tools\":false}}\n"
+}
+
+pub fn designer_help_llms() -> str {
+    let ver: str = ferro_designer_version()
+    "# ferro-designer v${ver}\nLocal-first, zero-Electron AI-native design system studio and 2D/3D Asset Forge.\n\nCommands:\n  ferro-designer-core status --json    Runtime version, 6 @ferro/*@1 contracts, execution modes\n  ferro-designer-core help --json      RFC 8259 command/MCP schema and safety policy\n  ferro-designer-core help --llms      Compact agent orientation card\n  ferro-designer-core --version        Print version\n\nDefault Policy:\n  read_only_default=true, allow_storage_sync=false, allow_connector_network=false, allow_local_3d_tools=false\n"
+}

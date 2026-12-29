@@ -1,0 +1,8 @@
+.build/
+target/
+dist/
+.DS_Store
+plugger.lock
+*.o
+*.obj
+.swiftpm/
