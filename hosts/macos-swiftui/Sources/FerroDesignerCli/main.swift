@@ -36,6 +36,24 @@ enum FerroDesignerCLI {
         tool("widget_catalog_export", "Export constrained token-bound adaptive widget catalog", props: [
             "system": ["type": "string", "description": "Design system slug ID"],
             "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
+        ]),
+        tool("repo_design_context", "Return live bound Design System tokens, component contracts, assets, and adherence violations for a repo", props: [
+            "repo_path": ["type": "string", "description": "Local repository checkout path"],
+            "repo": ["type": "string", "description": "GitHub owner/repo full name"],
+            "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
+        ]),
+        tool("audit_repo", "Scan repository against active Design System adherence rules (schema_version: 1)", props: [
+            "repo_path": ["type": "string", "description": "Local repository checkout path"],
+            "system": ["type": "string", "description": "Design system slug ID"],
+            "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
+        ]),
+        tool("component_parity", "Return cross-repo component implementation parity matrix for a project", props: [
+            "project": ["type": "string", "description": "Project slug ID"],
+            "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
+        ]),
+        tool("ds_assets", "List bundled assets with absolute paths and categories for a design system", props: [
+            "system": ["type": "string", "description": "Design system slug ID"],
+            "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
         ])
     ] }
 
@@ -282,7 +300,7 @@ enum FerroDesignerCLI {
                 "error": ["code": -32601, "message": "Method not found: \(method)"]
             ]
         }
-        guard let outData = try? JSONSerialization.data(withJSONObject: response, options: [.sortedKeys]) else {
+        guard let outData = try? JSONSerialization.data(withJSONObject: response, options: [.sortedKeys, .withoutEscapingSlashes]) else {
             return nil
         }
         return String(decoding: outData, as: UTF8.self)
@@ -301,7 +319,150 @@ enum FerroDesignerCLI {
         let target = (arguments["target"] as? String) ?? "ferro-ui"
         let templateName = arguments["template"] as? String
 
+        let auditURL = dataDir.map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("audit.jsonl") }
+        let auditLogger = AuditLogger(fileURL: auditURL)
+        defer {
+            auditLogger.append(category: "mcp", detail: "tools/call \(name)")
+        }
+
         switch name {
+        case "repo_design_context":
+            let persistence = DiskPersistenceStore(rootURL: dataDir.map { URL(fileURLWithPath: $0, isDirectory: true) })
+            let projects = persistence.loadProjects()
+            let systems = persistence.loadDesignSystems()
+            let repoPath = (arguments["repo_path"] as? String) ?? ""
+            let repoName = (arguments["repo"] as? String) ?? ""
+            var matchedProject: GitHubProject? = nil
+            var matchedRepo: LinkedRepo? = nil
+            for p in projects {
+                if let r = p.repos.first(where: {
+                    (!repoName.isEmpty && $0.fullName.lowercased() == repoName.lowercased())
+                    || (!repoPath.isEmpty && $0.localPath == repoPath)
+                }) {
+                    matchedProject = p
+                    matchedRepo = r
+                    break
+                }
+            }
+            let ds = matchedProject.flatMap { p in systems.first(where: { $0.id == p.designSystemId }) }
+                ?? systems.first
+                ?? DesignSystemModel.ferroCoreDefault()
+            let bundleDir = persistence.bundleDirectoryURL(for: ds.id)
+            let assets: [[String: String]] = ds.assets.map { a in
+                [
+                    "id": a.id,
+                    "name": a.name,
+                    "category": a.category,
+                    "relative_path": a.relativePath,
+                    "absolute_path": bundleDir.appendingPathComponent(a.relativePath).path
+                ]
+            }
+            let resolvedPath = !repoPath.isEmpty ? repoPath : (matchedRepo?.localPath ?? "")
+            var violations: [[String: Any]] = []
+            if !resolvedPath.isEmpty {
+                let report = DesignAdherenceScanner.scan(
+                    repoRoot: URL(fileURLWithPath: resolvedPath, isDirectory: true),
+                    repoFullName: matchedRepo?.fullName ?? URL(fileURLWithPath: resolvedPath).lastPathComponent,
+                    syncPath: matchedRepo?.syncPath ?? "",
+                    designSystem: ds
+                )
+                violations = report.violations.map {
+                    ["location": $0.location, "category": $0.category.rawValue, "severity": $0.severity.rawValue, "found_value": $0.foundValue, "message": $0.message]
+                }
+            }
+            let payload: [String: Any] = [
+                "schema_version": 1,
+                "project_id": matchedProject?.id ?? "",
+                "design_system": ["id": ds.id, "name": ds.name, "version": ds.version, "default_theme": ds.defaultTheme],
+                "tokens": ds.tokens.map { ["name": $0.name, "tier": $0.tier.rawValue, "type": $0.dtcgType, "value": $0.value] },
+                "light_token_overrides": ds.lightTokenOverrides,
+                "dark_token_overrides": ds.darkTokenOverrides,
+                "components": ds.components.map { ["name": $0.name, "tier": $0.tierLabel, "role": $0.roleContract] },
+                "assets": assets,
+                "violations": violations
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes]) {
+                return (false, String(decoding: data, as: UTF8.self))
+            }
+            return (true, #"{"schema_version":1,"ok":false,"error":"failed to encode repo_design_context"}"#)
+        case "audit_repo":
+            guard let repoPath = arguments["repo_path"] as? String, !repoPath.isEmpty else {
+                return (true, #"{"schema_version":1,"ok":false,"error":"missing required argument: repo_path"}"#)
+            }
+            let persistence = DiskPersistenceStore(rootURL: dataDir.map { URL(fileURLWithPath: $0, isDirectory: true) })
+            let systems = persistence.loadDesignSystems()
+            let ds = systemID.flatMap { id in systems.first(where: { $0.id == id }) }
+                ?? systems.first
+                ?? DesignSystemModel.ferroCoreDefault()
+            let repoURL = URL(fileURLWithPath: repoPath, isDirectory: true).standardizedFileURL
+            let detected = LiveGitHubService().detectRepoStack(at: repoURL)
+            let syncPath = detected?.syncPath ?? ""
+            let expected = syncPath.isEmpty ? nil : ds.expectedTokenFileContent(platformTarget: detected?.platformTarget ?? "", syncPath: syncPath)
+            let report = DesignAdherenceScanner.scan(
+                repoRoot: repoURL,
+                repoFullName: repoURL.lastPathComponent,
+                syncPath: syncPath,
+                designSystem: ds,
+                expectedSyncedContent: expected
+            )
+            let payload: [String: Any] = [
+                "schema_version": 1,
+                "repo_path": report.localPath,
+                "design_system_id": ds.id,
+                "scanned_files": report.scannedFiles,
+                "violation_count": report.violationCount,
+                "violations": report.violations.map {
+                    ["location": $0.location, "category": $0.category.rawValue, "severity": $0.severity.rawValue, "found_value": $0.foundValue, "message": $0.message]
+                }
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes]) {
+                return (false, String(decoding: data, as: UTF8.self))
+            }
+            return (true, #"{"schema_version":1,"ok":false,"error":"failed to encode audit_repo"}"#)
+        case "component_parity":
+            let persistence = DiskPersistenceStore(rootURL: dataDir.map { URL(fileURLWithPath: $0, isDirectory: true) })
+            let projects = persistence.loadProjects()
+            let systems = persistence.loadDesignSystems()
+            let projectID = arguments["project"] as? String
+            guard let proj = projectID.flatMap({ id in projects.first(where: { $0.id == id }) }) ?? projects.first else {
+                return (false, #"{"schema_version":1,"rows":[]}"#)
+            }
+            let ds = systems.first(where: { $0.id == proj.designSystemId }) ?? systems.first ?? DesignSystemModel.ferroCoreDefault()
+            let rows = ComponentParityService.scanParity(designSystem: ds, repos: proj.repos)
+            let encoded = rows.map { row -> [String: Any] in
+                [
+                    "component_name": row.componentName,
+                    "ferro_ui_control_id": row.ferroUIControlId,
+                    "matches": row.matches.map {
+                        ["repo": $0.repoFullName, "platform": $0.platformLabel, "status": $0.status.rawValue, "file_path": $0.filePath, "symbol": $0.symbolName]
+                    }
+                ]
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: ["schema_version": 1, "project_id": proj.id, "design_system_id": ds.id, "rows": encoded], options: [.sortedKeys, .withoutEscapingSlashes]) {
+                return (false, String(decoding: data, as: UTF8.self))
+            }
+            return (true, #"{"schema_version":1,"ok":false,"error":"failed to encode component_parity"}"#)
+        case "ds_assets":
+            let persistence = DiskPersistenceStore(rootURL: dataDir.map { URL(fileURLWithPath: $0, isDirectory: true) })
+            let systems = persistence.loadDesignSystems()
+            let ds = systemID.flatMap { id in systems.first(where: { $0.id == id }) }
+                ?? systems.first
+                ?? DesignSystemModel.ferroCoreDefault()
+            let bundleDir = persistence.bundleDirectoryURL(for: ds.id)
+            let assets: [[String: String]] = ds.assets.map { a in
+                [
+                    "id": a.id,
+                    "name": a.name,
+                    "category": a.category,
+                    "mime_type": a.mimeType,
+                    "relative_path": a.relativePath,
+                    "absolute_path": bundleDir.appendingPathComponent(a.relativePath).path
+                ]
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: ["schema_version": 1, "design_system_id": ds.id, "assets": assets], options: [.sortedKeys, .withoutEscapingSlashes]) {
+                return (false, String(decoding: data, as: UTF8.self))
+            }
+            return (true, #"{"schema_version":1,"ok":false,"error":"failed to encode ds_assets"}"#)
         case "designer_status":
             let r = bridge.run(args: ["status", "--json"]); return (r.exitCode != 0, r.stdout)
         case "designer_tck":
