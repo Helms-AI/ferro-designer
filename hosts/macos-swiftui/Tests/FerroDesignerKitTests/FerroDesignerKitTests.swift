@@ -54,6 +54,39 @@ private struct FakeGitHubProcessRunner: ProcessRunning {
     }
 }
 
+private final class MockURLOpener: URLOpening, @unchecked Sendable {
+    var openedURLs: [URL] = []
+    var onOpen: (@Sendable (URL) -> Void)?
+    func open(_ url: URL) -> Bool {
+        openedURLs.append(url)
+        onOpen?(url)
+        return true
+    }
+}
+
+private struct MockTokenExchanger: OAuthTokenExchanging {
+    let result: Result<String, ConnectorError>
+    func exchangeCode(tokenURL: URL, clientId: String, code: String, redirectURI: String, codeVerifier: String) async -> Result<String, ConnectorError> {
+        result
+    }
+}
+
+private struct MockClaudeAuthProcessRunner: ProcessRunning {
+    let statusJSON: String
+    let loginExitCode: Int32
+    let loginOutput: String
+    func resolveExecutable(_ name: String) -> String? { name == "claude" ? "/usr/local/bin/claude" : nil }
+    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        if args == ["auth", "status"] {
+            return ProcessResult(exitCode: 0, stdout: statusJSON, stderr: "")
+        }
+        if args.starts(with: ["auth", "login"]) {
+            return ProcessResult(exitCode: loginExitCode, stdout: loginOutput, stderr: "")
+        }
+        return ProcessResult(exitCode: 1, stdout: "", stderr: "unexpected args")
+    }
+}
+
 final class FerroDesignerKitTests: XCTestCase {
     func testAllSixPalettesPassWCAG() {
         for id in ThemePaletteID.allCases {
@@ -450,5 +483,106 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(retry.remaining[0].id, "fail-1")
         XCTAssertEqual(retry.remaining[0].attemptCount, 2)
         XCTAssertTrue(FileManager.default.fileExists(atPath: mirrorDir.appendingPathComponent("sync-ds.ferro-ds/design-system.json").path))
+    }
+
+    func testOAuthLoopbackServerHappyPathAndStateMismatch() async throws {
+        // Happy path
+        let server1 = OAuthLoopbackServer()
+        let port1 = try server1.start()
+        let waitTask1 = Task { await server1.waitForCallback(expectedState: "state-ok", timeoutSeconds: 5) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let cbURL1 = URL(string: "http://127.0.0.1:\(port1)/oauth/callback?code=authcode123&state=state-ok")!
+        let (data1, resp1) = try await URLSession.shared.data(from: cbURL1)
+        XCTAssertEqual((resp1 as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertTrue(String(decoding: data1, as: UTF8.self).contains("Connected to Ferro Designer"))
+        let res1 = await waitTask1.value
+        XCTAssertEqual(res1, .success(OAuthLoopbackCallback(code: "authcode123", state: "state-ok")))
+
+        // State mismatch (CSRF protection)
+        let server2 = OAuthLoopbackServer()
+        let port2 = try server2.start()
+        let waitTask2 = Task { await server2.waitForCallback(expectedState: "expected-state", timeoutSeconds: 5) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let cbURL2 = URL(string: "http://127.0.0.1:\(port2)/oauth/callback?code=authcode123&state=wrong-state")!
+        let (_, resp2) = try await URLSession.shared.data(from: cbURL2)
+        XCTAssertEqual((resp2 as? HTTPURLResponse)?.statusCode, 400)
+        let res2 = await waitTask2.value
+        XCTAssertEqual(res2, .failure(.stateMismatch))
+    }
+
+    func testConnectorAsyncProbeDetectsClaudeAuthStatus() async {
+        let runner = MockClaudeAuthProcessRunner(
+            statusJSON: #"{"loggedIn":true,"email":"alice@example.com","authMethod":"claude.ai"}"#,
+            loginExitCode: 0,
+            loginOutput: ""
+        )
+        let svc = LiveConnectorService(processRunner: runner)
+        let records = await svc.probeConnectorsAsync(secretStore: InMemorySecretStore(), configuredMcpServers: [], configs: [:])
+        let claude = records.first(where: { $0.id == "claude-design" })
+        XCTAssertEqual(claude?.isConnected, true)
+        XCTAssertEqual(claude?.status, "Connected · alice@example.com")
+    }
+
+    func testConnectorBrowserPKCEFlowForFigmaAndClaude() async {
+        let secrets = InMemorySecretStore()
+        let opted = ProcessPolicy(readOnlyDefault: false, allowStorageSync: false, allowConnectorNetwork: true, allowLocal3dTools: false)
+
+        // 1. Figma without clientId -> honest missingClientConfiguration error
+        let figmaSvc = LiveConnectorService(
+            processRunner: EmptyProcessRunner(),
+            tokenExchanger: MockTokenExchanger(result: .success("figd_mock_token_123"))
+        )
+        let missingRes = await figmaSvc.authenticate(connectorId: "figma", config: nil, policy: opted, secretStore: secrets, urlOpener: MockURLOpener())
+        XCTAssertEqual(missingRes, .failure(.missingClientConfiguration("figma")))
+
+        // 2. Figma with clientId -> opens browser PKCE URL, receives loopback callback, exchanges token, saves in Keychain
+        let opener = MockURLOpener()
+        opener.onOpen = { url in
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let q = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            XCTAssertEqual(url.host, "www.figma.com")
+            XCTAssertEqual(q["code_challenge_method"], "S256")
+            XCTAssertFalse((q["code_challenge"] ?? "").isEmpty)
+            XCTAssertFalse((q["state"] ?? "").isEmpty)
+            if let redir = q["redirect_uri"], let state = q["state"],
+               let cbURL = URL(string: "\(redir)?code=figma_code_99&state=\(state)") {
+                Task { _ = try? await URLSession.shared.data(from: cbURL) }
+            }
+        }
+        let figmaRes = await figmaSvc.authenticate(
+            connectorId: "figma",
+            config: ConnectorOAuthConfig(clientId: "test-figma-client"),
+            policy: opted,
+            secretStore: secrets,
+            urlOpener: opener
+        )
+        if case .success(let outcome) = figmaRes {
+            XCTAssertEqual(outcome.connectorId, "figma")
+        } else {
+            XCTFail("Expected Figma browser PKCE success, got \(figmaRes)")
+        }
+        XCTAssertEqual(secrets.load(account: "connector.figma"), "figd_mock_token_123")
+        let probed = figmaSvc.probeConnectors(secretStore: secrets, configuredMcpServers: [])
+        XCTAssertEqual(probed.first(where: { $0.id == "figma" })?.status, "Connected · Keychain")
+
+        // 3. Claude Design via `claude auth login --claudeai`
+        let claudeRunner = MockClaudeAuthProcessRunner(
+            statusJSON: #"{"loggedIn":true,"email":"alice@example.com","authMethod":"claude.ai"}"#,
+            loginExitCode: 0,
+            loginOutput: "Opening https://claude.ai/oauth/authorize?code=true"
+        )
+        let claudeSvc = LiveConnectorService(processRunner: claudeRunner)
+        let claudeRes = await claudeSvc.authenticate(
+            connectorId: "claude-design",
+            config: nil,
+            policy: opted,
+            secretStore: secrets,
+            urlOpener: MockURLOpener()
+        )
+        if case .success(let outcome) = claudeRes {
+            XCTAssertTrue(outcome.summary.contains("alice@example.com"))
+        } else {
+            XCTFail("Expected Claude auth success, got \(claudeRes)")
+        }
     }
 }
