@@ -27,8 +27,11 @@ public final class FerroCoreBridge: @unchecked Sendable {
            fm.isExecutableFile(atPath: bundled.path) {
             return bundled
         }
+        let exeDir = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
         let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
         let candidates: [URL] = [
+            exeDir.appendingPathComponent("ferro-designer-core-macos-arm64"),
+            exeDir.appendingPathComponent("ferro-designer-core"),
             cwd.appendingPathComponent("target/release/ferro-designer-core"),
             cwd.appendingPathComponent(".build/ferro-designer-core"),
             cwd.appendingPathComponent("../target/release/ferro-designer-core"),

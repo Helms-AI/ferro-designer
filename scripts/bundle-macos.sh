@@ -25,7 +25,8 @@ cp "$ROOT/.build/ferro-designer-core" "$CONTENTS/Resources/ferro-designer-core"
 cp "$ROOT/branding/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 
 cp "$PKG/.build/release/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64"
-chmod +x "$ROOT/plugin/runtime/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64" "$CONTENTS/MacOS/FerroDesigner" "$CONTENTS/Resources/ferro-designer-core"
+cp "$ROOT/.build/ferro-designer-core" "$ROOT/plugin/runtime/ferro-designer-core-macos-arm64"
+chmod +x "$ROOT/plugin/runtime/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64" "$ROOT/plugin/runtime/ferro-designer-core-macos-arm64" "$CONTENTS/MacOS/FerroDesigner" "$CONTENTS/Resources/ferro-designer-core"
 
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
