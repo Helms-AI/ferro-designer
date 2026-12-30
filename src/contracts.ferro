@@ -1,0 +1,834 @@
+// Ferro Designer — Process Safety Policy & All 7 Pluggable Zero-Vtable @ferro/*@1 Contracts.
+namespace designer;
+
+// ---- Process Safety Policy ----
+
+pub struct ProcessPolicy {
+    pub read_only_default: bool,
+    pub allow_storage_sync: bool,
+    pub allow_connector_network: bool,
+    pub allow_local_3d_tools: bool,
+}
+
+pub fn ProcessPolicy.safe_default() -> ProcessPolicy {
+    ProcessPolicy {
+        read_only_default: true,
+        allow_storage_sync: false,
+        allow_connector_network: false,
+        allow_local_3d_tools: false,
+    }
+}
+
+@derive(Copy)
+pub enum SideEffectKind {
+    ReadOnly,
+    LocalWrite,
+    StorageSync,
+    NetworkAuth,
+    NetworkRead,
+    NetworkWrite,
+    Local3dTools,
+}
+
+pub fn authorize_side_effect(p: ProcessPolicy, kind: SideEffectKind) -> Result<bool, str> {
+    match kind {
+        .ReadOnly => Result<bool, str>.Ok(true),
+        .LocalWrite => {
+            if p.read_only_default { Result<bool, str>.Err("denied: read_only_default is enabled") }
+            else { Result<bool, str>.Ok(true) }
+        },
+        .StorageSync => {
+            if !p.allow_storage_sync { Result<bool, str>.Err("denied: pass --allow-storage-sync to enable remote sync") }
+            else { Result<bool, str>.Ok(true) }
+        },
+        .NetworkAuth => {
+            if !p.allow_connector_network { Result<bool, str>.Err("denied: pass --allow-connector-network to enable connector OAuth") }
+            else { Result<bool, str>.Ok(true) }
+        },
+        .NetworkRead => {
+            if !p.allow_connector_network { Result<bool, str>.Err("denied: pass --allow-connector-network for network reads") }
+            else { Result<bool, str>.Ok(true) }
+        },
+        .NetworkWrite => {
+            if !p.allow_connector_network { Result<bool, str>.Err("denied: pass --allow-connector-network for network writes") }
+            else { Result<bool, str>.Ok(true) }
+        },
+        .Local3dTools => {
+            if !p.allow_local_3d_tools { Result<bool, str>.Err("denied: pass --allow-local-3d-tools to invoke Blender/CadQuery") }
+            else { Result<bool, str>.Ok(true) }
+        },
+    }
+}
+
+// ---- Contract 1: @ferro/design-studio@1 ----
+
+pub trait DesignStudio {
+    fn studio_id(self) -> str
+    fn display_name(self) -> str
+    fn summary_json(self) -> str
+}
+
+priv fn mk_studio_json(id: str, name: str, role: str) -> str {
+    "{\"studio_id\":\"${id}\",\"display_name\":\"${name}\",\"role\":\"${role}\"}"
+}
+
+@derive(Copy)
+pub struct DesignSystemStudio { pub tag: u8 }
+pub fn DesignSystemStudio.new() -> DesignSystemStudio { DesignSystemStudio { tag: 1u8 } }
+impl DesignStudio for DesignSystemStudio {
+    fn studio_id(self) -> str { "studio-design-system" }
+    fn display_name(self) -> str { "Design System" }
+    fn summary_json(self) -> str { mk_studio_json("studio-design-system", "Design System", "tokens_components_principles") }
+}
+
+@derive(Copy)
+pub struct AppDesignerStudio { pub tag: u8 }
+pub fn AppDesignerStudio.new() -> AppDesignerStudio { AppDesignerStudio { tag: 2u8 } }
+impl DesignStudio for AppDesignerStudio {
+    fn studio_id(self) -> str { "studio-app-designer" }
+    fn display_name(self) -> str { "App Designer" }
+    fn summary_json(self) -> str { mk_studio_json("studio-app-designer", "App Designer", "cross_platform_prototypes") }
+}
+
+@derive(Copy)
+pub struct AssetForgeStudio { pub tag: u8 }
+pub fn AssetForgeStudio.new() -> AssetForgeStudio { AssetForgeStudio { tag: 3u8 } }
+impl DesignStudio for AssetForgeStudio {
+    fn studio_id(self) -> str { "studio-asset-forge" }
+    fn display_name(self) -> str { "Asset Forge" }
+    fn summary_json(self) -> str { mk_studio_json("studio-asset-forge", "Asset Forge", "live_2d_3d_streaming") }
+}
+
+@derive(Copy)
+pub struct DecksBrandStudio { pub tag: u8 }
+pub fn DecksBrandStudio.new() -> DecksBrandStudio { DecksBrandStudio { tag: 4u8 } }
+impl DesignStudio for DecksBrandStudio {
+    fn studio_id(self) -> str { "studio-decks-brand" }
+    fn display_name(self) -> str { "Decks & Brand" }
+    fn summary_json(self) -> str { mk_studio_json("studio-decks-brand", "Decks & Brand", "brand_books_and_slides") }
+}
+
+// ---- Contract 2: @ferro/ai-capability@1 ----
+
+@derive(Copy)
+pub enum ExecutionMode {
+    AutoParallel,
+    Director,
+}
+
+@derive(Copy)
+pub enum ForgeStage {
+    SpatialScaffold,
+    LiveGeometry,
+    PaletteLockedPbr,
+    ParametricBinding,
+}
+
+pub fn forge_stage_name(s: ForgeStage) -> str {
+    match s {
+        .SpatialScaffold => "spatial_scaffold",
+        .LiveGeometry => "live_geometry",
+        .PaletteLockedPbr => "palette_locked_pbr",
+        .ParametricBinding => "parametric_binding",
+    }
+}
+
+pub struct CapabilityRequest {
+    pub specialty: str,
+    pub prompt: str,
+    pub seed: u64,
+}
+
+pub struct CapabilityResult {
+    pub ok: bool,
+    pub provider_id: str,
+    pub model_id: str,
+    pub specialty: str,
+    pub output_summary: str,
+    pub seed: u64,
+}
+
+pub trait AiCapabilityProvider {
+    fn provider_id(self) -> str
+    fn specialty(self) -> str
+    fn execute(self, req: CapabilityRequest) -> CapabilityResult
+}
+
+priv fn mk_cap_res(pid: str, mid: str, spec: str, req: CapabilityRequest, msg: str) -> CapabilityResult {
+    if req.prompt.trim().len() == 0u64 {
+        return CapabilityResult { ok: false, provider_id: pid, model_id: mid, specialty: spec, output_summary: "empty prompt", seed: req.seed }
+    }
+    CapabilityResult { ok: true, provider_id: pid, model_id: mid, specialty: spec, output_summary: msg, seed: req.seed }
+}
+
+@derive(Copy)
+pub struct ClaudeCapabilityProvider { pub tag: u8 }
+pub fn ClaudeCapabilityProvider.new() -> ClaudeCapabilityProvider { ClaudeCapabilityProvider { tag: 1u8 } }
+impl AiCapabilityProvider for ClaudeCapabilityProvider {
+    fn provider_id(self) -> str { "claude" }
+    fn specialty(self) -> str { "ui_design_eye" }
+    fn execute(self, req: CapabilityRequest) -> CapabilityResult {
+        mk_cap_res("claude", "claude-opus", "ui_design_eye", req, "design critique ready")
+    }
+}
+
+@derive(Copy)
+pub struct NanoBananaCapabilityProvider { pub tag: u8 }
+pub fn NanoBananaCapabilityProvider.new() -> NanoBananaCapabilityProvider { NanoBananaCapabilityProvider { tag: 2u8 } }
+impl AiCapabilityProvider for NanoBananaCapabilityProvider {
+    fn provider_id(self) -> str { "nano-banana" }
+    fn specialty(self) -> str { "mockup_2d_image" }
+    fn execute(self, req: CapabilityRequest) -> CapabilityResult {
+        mk_cap_res("nano-banana", "nano-banana-pbr", "mockup_2d_image", req, "palette-locked 2d map ready")
+    }
+}
+
+@derive(Copy)
+pub struct Astra3dCapabilityProvider { pub tag: u8 }
+pub fn Astra3dCapabilityProvider.new() -> Astra3dCapabilityProvider { Astra3dCapabilityProvider { tag: 3u8 } }
+impl AiCapabilityProvider for Astra3dCapabilityProvider {
+    fn provider_id(self) -> str { "astra-6.3" }
+    fn specialty(self) -> str { "model_3d_spatial" }
+    fn execute(self, req: CapabilityRequest) -> CapabilityResult {
+        mk_cap_res("astra-6.3", "gpt-6.3-astra", "model_3d_spatial", req, "spatial scaffold ready")
+    }
+}
+
+@derive(Copy)
+pub struct OllamaCapabilityProvider { pub tag: u8 }
+pub fn OllamaCapabilityProvider.new() -> OllamaCapabilityProvider { OllamaCapabilityProvider { tag: 4u8 } }
+impl AiCapabilityProvider for OllamaCapabilityProvider {
+    fn provider_id(self) -> str { "ollama" }
+    fn specialty(self) -> str { "offline_fast_edit" }
+    fn execute(self, req: CapabilityRequest) -> CapabilityResult {
+        mk_cap_res("ollama", "qwen3.8:27b-mlx", "offline_fast_edit", req, "local offline edit ready")
+    }
+}
+
+@derive(Copy)
+pub struct MobbinCapabilityProvider { pub tag: u8 }
+pub fn MobbinCapabilityProvider.new() -> MobbinCapabilityProvider { MobbinCapabilityProvider { tag: 5u8 } }
+impl AiCapabilityProvider for MobbinCapabilityProvider {
+    fn provider_id(self) -> str { "mobbin" }
+    fn specialty(self) -> str { "pattern_reference" }
+    fn execute(self, req: CapabilityRequest) -> CapabilityResult {
+        mk_cap_res("mobbin", "mobbin-mcp", "pattern_reference", req, "real-app references ready")
+    }
+}
+
+pub struct RouteOverride {
+    pub specialty: str,
+    pub provider_id: str,
+}
+
+pub struct CapabilityRouter {
+    pub overrides: Vec<RouteOverride>,
+}
+
+pub fn CapabilityRouter.default() -> CapabilityRouter {
+    CapabilityRouter { overrides: Vec.new() }
+}
+
+impl CapabilityRouter {
+    fn set_override(mut self, specialty: str, provider_id: str) {
+        let i: u64 = 0u64
+        while i < self.overrides.len() {
+            if self.overrides[i].specialty == specialty {
+                let ov: RouteOverride = self.overrides[i]
+                ov.provider_id = provider_id
+                self.overrides[i] = ov
+                return ()
+            }
+            i = i + 1u64
+        }
+        self.overrides.push(RouteOverride { specialty: specialty, provider_id: provider_id })
+    }
+
+    fn resolve_provider(self, specialty: str) -> str {
+        let i: u64 = 0u64
+        while i < self.overrides.len() {
+            if self.overrides[i].specialty == specialty {
+                return self.overrides[i].provider_id
+            }
+            i = i + 1u64
+        }
+        if specialty == "ui_design_eye" || specialty == "token_architecture" || specialty == "frontend_codegen" { return "claude" }
+        if specialty == "mockup_2d_image" { return "nano-banana" }
+        if specialty == "model_3d_spatial" { return "astra-6.3" }
+        if specialty == "pattern_reference" { return "mobbin" }
+        "ollama"
+    }
+
+    @noinline
+    fn orchestration_plan_json(self, mode: ExecutionMode, prompt: str) -> str {
+        let p_esc: str = json_escape(prompt)
+        match mode {
+            .AutoParallel => {
+                "{\"schema_version\":1,\"mode\":\"auto_parallel\",\"parallel\":true,\"prompt\":\"${p_esc}\",\"lanes\":[\"claude:layout_tokens\",\"nano-banana:textures_2d\",\"astra-6.3:geometry_3d\"],\"aggregator\":\"static_audit_wcag\"}\n"
+            },
+            .Director => {
+                "{\"schema_version\":1,\"mode\":\"director\",\"parallel\":false,\"stages\":4,\"prompt\":\"${p_esc}\",\"pipeline\":[\"brief_and_tokens\",\"concepts_2d\",\"objects_3d\",\"prototype_and_audit\"]}\n"
+            },
+        }
+    }
+}
+
+// Strict alphabetical provider order (Anthropic, Google, Local (Ollama), OpenAI),
+// latest model versions listed first inside each provider.
+// Read-only probe of ~/.config/harness-detection/registry.json never reads tokens/keys/env.
+@noinline
+pub fn router_models_json() -> str {
+    let home: str = std.sys.Env.var("HOME")
+    let reg_present: bool = false
+    if home.len() > 0u64 {
+        let reg_path: str = "${home}/.config/harness-detection/registry.json"
+        if std.sys.Fs.exists(reg_path) {
+            let txt: str = std.sys.Fs.read_str(reg_path)
+            reg_present = txt.len() > 0u64
+        }
+    }
+    let reg_flag: str = if reg_present { "true" } else { "false" }
+    "{\"schema_version\":1,\"harness_registry_detected\":${reg_flag},\"sort\":\"provider_alpha_latest_first\",\"providers\":[{\"provider\":\"Anthropic\",\"harness\":\"Claude Code\",\"models\":[\"claude-opus\",\"claude-fable\",\"claude-sonnet\",\"claude-haiku\"]},{\"provider\":\"Google\",\"harness\":\"Gemini / Nano Banana\",\"models\":[\"gemini-pro-latest\",\"nano-banana-pbr\"]},{\"provider\":\"Local (Ollama)\",\"harness\":\"Ollama\",\"models\":[\"qwen3.8:27b-mlx\",\"qwen3.8-fast:latest\",\"qwen2.5:7b\"]},{\"provider\":\"OpenAI\",\"harness\":\"Codex\",\"models\":[\"gpt-6.3-astra\",\"gpt-6.2-astra\",\"gpt-6.2-sol\",\"gpt-6.1-terra\"]}]}\n"
+}
+
+// ---- Contract 3: @ferro/design-connector@1 ----
+
+@derive(Copy)
+pub enum ConnectorAuthMode {
+    OAuthPkce,
+    LocalMcp,
+    CliFallback,
+}
+
+pub struct ConnectorSystemSummary {
+    pub connector_id: str,
+    pub system_id: str,
+    pub name: str,
+    pub auth_mode: ConnectorAuthMode,
+}
+
+pub trait DesignConnector {
+    fn connector_id(self) -> str
+    fn status_json(self) -> str
+    fn browse_systems(self) -> Vec<ConnectorSystemSummary>
+}
+
+priv fn mk_connector_status(id: str, label: str, secret_store: str) -> str {
+    "{\"connector_id\":\"${id}\",\"label\":\"${label}\",\"auth\":\"pkce_or_mcp\",\"secret_store\":\"${secret_store}\",\"credentials_exposed\":false}"
+}
+
+@derive(Copy)
+pub struct ClaudeDesignConnector { pub tag: u8 }
+pub fn ClaudeDesignConnector.new() -> ClaudeDesignConnector { ClaudeDesignConnector { tag: 1u8 } }
+impl DesignConnector for ClaudeDesignConnector {
+    fn connector_id(self) -> str { "claude-design" }
+    fn status_json(self) -> str { mk_connector_status("claude-design", "Claude Design", "os_keychain") }
+    fn browse_systems(self) -> Vec<ConnectorSystemSummary> {
+        let out: Vec<ConnectorSystemSummary> = Vec.new()
+        out.push(ConnectorSystemSummary { connector_id: "claude-design", system_id: "ds_claude_core", name: "Claude Core System", auth_mode: ConnectorAuthMode.OAuthPkce })
+        out
+    }
+}
+
+@derive(Copy)
+pub struct FigmaConnector { pub tag: u8 }
+pub fn FigmaConnector.new() -> FigmaConnector { FigmaConnector { tag: 2u8 } }
+impl DesignConnector for FigmaConnector {
+    fn connector_id(self) -> str { "figma" }
+    fn status_json(self) -> str { mk_connector_status("figma", "Figma", "os_keychain") }
+    fn browse_systems(self) -> Vec<ConnectorSystemSummary> {
+        let out: Vec<ConnectorSystemSummary> = Vec.new()
+        out.push(ConnectorSystemSummary { connector_id: "figma", system_id: "fig_vars_01", name: "Figma Variables", auth_mode: ConnectorAuthMode.LocalMcp })
+        out
+    }
+}
+
+@derive(Copy)
+pub struct MobbinConnector { pub tag: u8 }
+pub fn MobbinConnector.new() -> MobbinConnector { MobbinConnector { tag: 3u8 } }
+impl DesignConnector for MobbinConnector {
+    fn connector_id(self) -> str { "mobbin" }
+    fn status_json(self) -> str { mk_connector_status("mobbin", "Mobbin", "os_keychain") }
+    fn browse_systems(self) -> Vec<ConnectorSystemSummary> {
+        let out: Vec<ConnectorSystemSummary> = Vec.new()
+        out.push(ConnectorSystemSummary { connector_id: "mobbin", system_id: "mob_flows_01", name: "Saved Flows", auth_mode: ConnectorAuthMode.LocalMcp })
+        out
+    }
+}
+
+// ---- Contract 4: @ferro/storage@1 & GitHub Multi-Repo Projects ----
+
+pub struct StorageProviderDescriptor {
+    pub id: str,
+    pub label: str,
+    pub protocol: str,
+    pub requires_network: bool,
+}
+
+@noinline
+pub fn all_storage_providers() -> Vec<StorageProviderDescriptor> {
+    let out: Vec<StorageProviderDescriptor> = Vec.new()
+    out.push(StorageProviderDescriptor { id: "local-vault", label: "Local Vault", protocol: "filesystem", requires_network: false })
+    out.push(StorageProviderDescriptor { id: "git", label: "Git / GitHub", protocol: "git_https", requires_network: true })
+    out.push(StorageProviderDescriptor { id: "icloud", label: "iCloud Drive", protocol: "native_container", requires_network: true })
+    out.push(StorageProviderDescriptor { id: "google-drive", label: "Google Drive", protocol: "oauth_pkce", requires_network: true })
+    out.push(StorageProviderDescriptor { id: "onedrive", label: "OneDrive", protocol: "oauth_pkce", requires_network: true })
+    out.push(StorageProviderDescriptor { id: "dropbox", label: "Dropbox", protocol: "oauth_pkce", requires_network: true })
+    out.push(StorageProviderDescriptor { id: "box", label: "Box", protocol: "oauth_pkce", requires_network: true })
+    out.push(StorageProviderDescriptor { id: "nextcloud-webdav", label: "Nextcloud / WebDAV", protocol: "webdav_https", requires_network: true })
+    out.push(StorageProviderDescriptor { id: "s3-compatible", label: "S3-Compatible", protocol: "s3_api", requires_network: true })
+    out
+}
+
+pub struct StorageSyncReceipt {
+    pub ok: bool,
+    pub provider_id: str,
+    pub bundle_id: str,
+    pub lock_sha256: str,
+}
+
+pub struct DeadLetterItem {
+    pub op_id: str,
+    pub provider_id: str,
+    pub reason: str,
+}
+
+pub struct DeadLetterQueue {
+    pub items: Vec<DeadLetterItem>,
+}
+
+pub fn DeadLetterQueue.new() -> DeadLetterQueue {
+    DeadLetterQueue { items: Vec.new() }
+}
+
+impl DeadLetterQueue {
+    fn enqueue(mut self, op_id: str, provider_id: str, reason: str) {
+        self.items.push(DeadLetterItem { op_id: op_id, provider_id: provider_id, reason: reason })
+    }
+
+    fn len(self) -> u64 {
+        self.items.len()
+    }
+
+    fn retry_all(mut self) -> u64 {
+        let count: u64 = self.items.len()
+        self.items = Vec.new()
+        count
+    }
+}
+
+pub trait StorageProvider {
+    fn storage_id(self) -> str
+    fn sync_bundle(mut self, bdl: DesignSystemBundle) -> StorageSyncReceipt
+}
+
+pub struct LocalVaultStorage {
+    pub sync_count: u64,
+}
+
+pub fn LocalVaultStorage.new() -> LocalVaultStorage {
+    LocalVaultStorage { sync_count: 0u64 }
+}
+
+impl StorageProvider for LocalVaultStorage {
+    fn storage_id(self) -> str { "local-vault" }
+    fn sync_bundle(mut self, bdl: DesignSystemBundle) -> StorageSyncReceipt {
+        self.sync_count = self.sync_count + 1u64
+        StorageSyncReceipt {
+            ok: true,
+            provider_id: "local-vault",
+            bundle_id: bdl.id,
+            lock_sha256: compute_lock_sha256(bdl),
+        }
+    }
+}
+
+pub struct LinkedRepo {
+    pub full_name: str,
+    pub platform_target: str,
+    pub sync_path: str,
+    pub sync_mode: str,
+}
+
+pub struct ProjectRecord {
+    pub id: str,
+    pub name: str,
+    pub design_system_id: str,
+    pub repos: Vec<LinkedRepo>,
+}
+
+pub struct RepoSyncPlan {
+    pub project_id: str,
+    pub full_name: str,
+    pub platform_target: str,
+    pub sync_path: str,
+    pub sync_mode: str,
+    pub target_version: str,
+}
+
+pub struct GitHubProjectStore {
+    pub projects: Vec<ProjectRecord>,
+}
+
+pub fn GitHubProjectStore.sample() -> GitHubProjectStore {
+    let repos: Vec<LinkedRepo> = Vec.new()
+    repos.push(LinkedRepo { full_name: "Helms-AI/ferro-capture", platform_target: "macos-swiftui", sync_path: "hosts/macos-swiftui/Sources/DesignTokens.swift", sync_mode: "pr" })
+    repos.push(LinkedRepo { full_name: "Helms-AI/ferro-ui", platform_target: "ferro-ui", sync_path: "src/ui/themes.ferro", sync_mode: "pr" })
+    repos.push(LinkedRepo { full_name: "Helms-AI/ferro-desktop", platform_target: "web-react", sync_path: "src/theme/tokens.css", sync_mode: "pr" })
+    let projects: Vec<ProjectRecord> = Vec.new()
+    projects.push(ProjectRecord { id: "ferro-suite", name: "Ferro Suite", design_system_id: "ferro-core", repos: repos })
+    GitHubProjectStore { projects: projects }
+}
+
+impl GitHubProjectStore {
+    @noinline
+    fn plan_project_sync(self, project_id: str, version: str) -> Vec<RepoSyncPlan> {
+        let out: Vec<RepoSyncPlan> = Vec.new()
+        let i: u64 = 0u64
+        while i < self.projects.len() {
+            let prj: ProjectRecord = self.projects[i]
+            if prj.id == project_id {
+                let j: u64 = 0u64
+                while j < prj.repos.len() {
+                    let r: LinkedRepo = prj.repos[j]
+                    out.push(RepoSyncPlan {
+                        project_id: prj.id,
+                        full_name: r.full_name,
+                        platform_target: r.platform_target,
+                        sync_path: r.sync_path,
+                        sync_mode: r.sync_mode,
+                        target_version: version,
+                    })
+                    j = j + 1u64
+                }
+            }
+            i = i + 1u64
+        }
+        out
+    }
+
+    @noinline
+    fn to_json(self) -> str {
+        let out: str = "{\"schema_version\":1,\"projects\":["
+        let i: u64 = 0u64
+        while i < self.projects.len() {
+            if i > 0u64 { out.push(",") }
+            let prj: ProjectRecord = self.projects[i]
+            out.push("{\"id\":\"${prj.id}\",\"name\":\"${prj.name}\",\"design_system_id\":\"${prj.design_system_id}\",\"repos\":[")
+            let j: u64 = 0u64
+            while j < prj.repos.len() {
+                if j > 0u64 { out.push(",") }
+                let r: LinkedRepo = prj.repos[j]
+                out.push("{\"full_name\":\"${r.full_name}\",\"platform_target\":\"${r.platform_target}\",\"sync_mode\":\"${r.sync_mode}\"}")
+                j = j + 1u64
+            }
+            out.push("]}")
+            i = i + 1u64
+        }
+        out.push("]}\n")
+        out
+    }
+}
+
+// ---- Contract 5: @ferro/design-exporter@1 ----
+
+pub struct ExportArtifact {
+    pub target_id: str,
+    pub filename: str,
+    pub content: str,
+    pub sha256_hex: str,
+}
+
+pub trait DesignExporter {
+    fn exporter_id(self) -> str
+    fn export_target(self, bdl: DesignSystemBundle, target_id: str) -> Result<ExportArtifact, str>
+}
+
+@derive(Copy)
+pub struct TargetBundleExporter { pub tag: u8 }
+pub fn TargetBundleExporter.new() -> TargetBundleExporter { TargetBundleExporter { tag: 1u8 } }
+
+priv fn mk_artifact(target_id: str, filename: str, content: str) -> ExportArtifact {
+    ExportArtifact {
+        target_id: target_id,
+        filename: filename,
+        sha256_hex: sha256_hex(content),
+        content: content,
+    }
+}
+
+@noinline
+priv fn export_catalog_payload(bdl: DesignSystemBundle) -> str {
+    let lock: str = compute_lock_sha256(bdl)
+    "{\"schema_version\":1,\"contract\":\"@ferro/gen-ui@1\",\"design_system\":\"${bdl.id}@${bdl.version}\",\"lock_sha256\":\"${lock}\",\"constraints\":{\"inline_max_height_px\":450,\"min_font_px\":12,\"nested_scroll_boxes\":false,\"token_only_styling\":true,\"max_badges_per_row\":2,\"max_primary_ctas\":1},\"widgets\":[\"TokenSwatchPicker\",\"AuditDiffCard\",\"Orbit3DPreview\",\"ConnectorSystemPicker\"]}\n"
+}
+
+impl DesignExporter for TargetBundleExporter {
+    fn exporter_id(self) -> str { "target-bundle-exporter" }
+
+    @noinline
+    fn export_target(self, bdl: DesignSystemBundle, target_id: str) -> Result<ExportArtifact, str> {
+        let p: ThemePalette = resolve_palette(bdl.default_theme)
+        if target_id == "ferro-ui" {
+            return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "themes/${p.id}.ferro", compile_ferro_theme_source(p)))
+        }
+        if target_id == "dtcg-json" {
+            return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "tokens.dtcg.json", compile_dtcg_json(bdl)))
+        }
+        if target_id == "tailwind-v4" {
+            let css: str = "@theme {\n  --color-canvas: ${rgb_to_hex(p.bg_canvas)};\n  --color-surface: ${rgb_to_hex(p.bg_surface)};\n  --color-text-primary: ${rgb_to_hex(p.text_primary)};\n  --color-accent: ${rgb_to_hex(p.accent)};\n}\n"
+            return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "tokens.css", css))
+        }
+        if target_id == "react-ts" {
+            let ts: str = "export interface DesignTokens { readonly canvas: string; readonly surface: string; readonly accent: string; }\nexport const tokens: DesignTokens = { canvas: \"${rgb_to_hex(p.bg_canvas)}\", surface: \"${rgb_to_hex(p.bg_surface)}\", accent: \"${rgb_to_hex(p.accent)}\" };\n"
+            return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "tokens.ts", ts))
+        }
+        if target_id == "swiftui" {
+            let sw: str = "import SwiftUI\npublic enum DesignTokens {\n  public static let canvasHex = \"${rgb_to_hex(p.bg_canvas)}\"\n  public static let accentHex = \"${rgb_to_hex(p.accent)}\"\n}\n"
+            return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "DesignTokens.swift", sw))
+        }
+        if target_id == "three-3d" {
+            let js: str = "export const sceneTokens = { backdrop: \"${rgb_to_hex(p.bg_canvas)}\", seamEmissive: \"${rgb_to_hex(p.accent)}\", pass: \"pbr\" };\n"
+            return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "scene-tokens.mjs", js))
+        }
+        if target_id == "html-pdf" {
+            let html: str = "<!doctype html><html><body style=\"background:${rgb_to_hex(p.bg_canvas)};color:${rgb_to_hex(p.text_primary)}\"><h1>${bdl.name}</h1></body></html>\n"
+            return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "brand-book.html", html))
+        }
+        if target_id == "gen-ui-catalog" {
+            return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "gen-ui-catalog.json", export_catalog_payload(bdl)))
+        }
+        Result<ExportArtifact, str>.Err("unsupported export target: ${target_id}")
+    }
+}
+
+// ---- Contract 6: @ferro/design-gate@1 ----
+
+pub struct GateFinding {
+    pub rule: str,
+    pub severity: str,
+    pub message: str,
+}
+
+pub struct GateReport {
+    pub gate_id: str,
+    pub ok: bool,
+    pub findings: Vec<GateFinding>,
+}
+
+pub struct UiSurfaceDescriptor {
+    pub surface_id: str,
+    pub badges_per_row: u32,
+    pub badges_per_card: u32,
+    pub primary_cta_count: u32,
+    pub has_persistent_labels: bool,
+    pub max_placeholder_len: u32,
+    pub has_strikethrough_checklist: bool,
+    pub visible_labels_csv: str,
+}
+
+pub trait DesignGate {
+    fn gate_id(self) -> str
+    fn evaluate_bundle(self, bdl: DesignSystemBundle) -> GateReport
+}
+
+@derive(Copy)
+pub struct StaticAuditGate { pub tag: u8 }
+pub fn StaticAuditGate.new() -> StaticAuditGate { StaticAuditGate { tag: 1u8 } }
+impl StaticAuditGate {
+    @noinline
+    fn evaluate_surface(self, s: UiSurfaceDescriptor) -> GateReport {
+        let rep: GateReport = GateReport { gate_id: "static-audit", ok: true, findings: Vec.new() }
+        if s.badges_per_row > 2u32 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "A001", severity: "error", message: "row badge cap exceeded (> 2)" })
+        }
+        if s.badges_per_card > 3u32 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "A001", severity: "error", message: "card badge cap exceeded (> 3)" })
+        }
+        if s.primary_cta_count > 1u32 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "A002", severity: "error", message: "at most one solid primary CTA per surface" })
+        }
+        if !s.has_persistent_labels {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "A003", severity: "error", message: "forms require persistent visible labels" })
+        }
+        if s.max_placeholder_len > 40u32 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "A004", severity: "error", message: "placeholder length must be <= 40 chars" })
+        }
+        if s.has_strikethrough_checklist {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "A005", severity: "error", message: "avoid strikethrough on completed checklist items" })
+        }
+        rep
+    }
+}
+impl DesignGate for StaticAuditGate {
+    fn gate_id(self) -> str { "static-audit" }
+    fn evaluate_bundle(self, bdl: DesignSystemBundle) -> GateReport {
+        let rep: GateReport = GateReport { gate_id: "static-audit", ok: true, findings: Vec.new() }
+        if bdl.principles.len() == 0u64 || bdl.components.len() == 0u64 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "DS001", severity: "error", message: "bundle missing principles or components" })
+        }
+        rep
+    }
+}
+
+@derive(Copy)
+pub struct WcagContrastGate { pub tag: u8 }
+pub fn WcagContrastGate.new() -> WcagContrastGate { WcagContrastGate { tag: 2u8 } }
+impl DesignGate for WcagContrastGate {
+    fn gate_id(self) -> str { "wcag-contrast" }
+    @noinline
+    fn evaluate_bundle(self, _bdl: DesignSystemBundle) -> GateReport {
+        let rep: GateReport = GateReport { gate_id: "wcag-contrast", ok: true, findings: Vec.new() }
+        let ids: Vec<str> = official_palette_ids()
+        let i: u64 = 0u64
+        while i < ids.len() {
+            let p: ThemePalette = resolve_palette(ids[i])
+            let req: u64 = if p.id == "high-contrast" { 700u64 } else { 450u64 }
+            if wcag_contrast_x100(p.text_primary, p.bg_canvas) < req {
+                rep.ok = false
+                rep.findings.push(GateFinding { rule: "WCAG-AA", severity: "error", message: "text_primary/bg_canvas below threshold: ${p.id}" })
+            }
+            if wcag_contrast_x100(p.accent_fg, p.accent) < req {
+                rep.ok = false
+                rep.findings.push(GateFinding { rule: "WCAG-AA", severity: "error", message: "accent_fg/accent below threshold: ${p.id}" })
+            }
+            i = i + 1u64
+        }
+        rep
+    }
+}
+
+pub struct PublishGatePolicy { pub tag: u8 }
+pub fn PublishGatePolicy.evaluate_publish(report: GateReport, override_reason: str, mut audit: AuditLog) -> Result<bool, str> {
+    if report.ok {
+        audit.append("publish_gate", "pass:${report.gate_id}")
+        return Result<bool, str>.Ok(true)
+    }
+    let reason: str = override_reason.trim()
+    if reason.len() == 0u64 {
+        return Result<bool, str>.Err("publish blocked by ${report.gate_id}: provide an explicit override reason")
+    }
+    audit.append("publish_override", "${report.gate_id}: ${reason}")
+    Result<bool, str>.Ok(true)
+}
+
+@noinline
+pub fn gate_audit_all_palettes_json() -> str {
+    let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let rep: GateReport = WcagContrastGate.new().evaluate_bundle(bdl)
+    let ids: Vec<str> = official_palette_ids()
+    let out: str = "{\"schema_version\":1,\"all_passed\":"
+    out.push(if rep.ok { "true" } else { "false" })
+    out.push(",\"themes_checked\":")
+    out.push_u64(ids.len())
+    out.push(",\"palettes\":[")
+    let i: u64 = 0u64
+    while i < ids.len() {
+        if i > 0u64 { out.push(",") }
+        let p: ThemePalette = resolve_palette(ids[i])
+        let r_bg: u64 = wcag_contrast_x100(p.text_primary, p.bg_canvas)
+        let r_acc: u64 = wcag_contrast_x100(p.accent_fg, p.accent)
+        out.push("{\"id\":\"${p.id}\",\"text_on_canvas_x100\":")
+        out.push_u64(r_bg)
+        out.push(",\"accent_btn_x100\":")
+        out.push_u64(r_acc)
+        out.push("}")
+        i = i + 1u64
+    }
+    out.push("]}\n")
+    out
+}
+
+// ---- Contract 7: @ferro/gen-ui@1 (Transparent Adaptive Widget Runtime) ----
+
+pub struct AdaptiveWidgetSpec {
+    pub widget_id: str,
+    pub surface_mode: str,
+    pub height_px: u32,
+    pub min_font_px: u32,
+    pub nested_scroll: bool,
+    pub token_only: bool,
+    pub badges_per_row: u32,
+    pub primary_cta_count: u32,
+    pub chrome_label: str,
+}
+
+pub trait AdaptiveWidgetValidator {
+    fn validator_id(self) -> str
+    fn validate_widget(self, spec: AdaptiveWidgetSpec) -> GateReport
+    fn export_catalog_json(self, bdl: DesignSystemBundle) -> str
+}
+
+@derive(Copy)
+pub struct DefaultAdaptiveWidgetValidator { pub tag: u8 }
+pub fn DefaultAdaptiveWidgetValidator.new() -> DefaultAdaptiveWidgetValidator { DefaultAdaptiveWidgetValidator { tag: 1u8 } }
+
+priv fn contains_ascii_ci(hay: str, needle_lower: str) -> bool {
+    let hl: u64 = hay.len()
+    let nl: u64 = needle_lower.len()
+    if nl == 0u64 || nl > hl { return false }
+    let lim: u64 = hl - nl + 1u64
+    let i: u64 = 0u64
+    while i < lim {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < nl {
+            let b: u8 = hay.byte(i + j)
+            let lb: u8 = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+            if lb != needle_lower.byte(j) { ok = false; break }
+            j = j + 1u64
+        }
+        if ok { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+impl AdaptiveWidgetValidator for DefaultAdaptiveWidgetValidator {
+    fn validator_id(self) -> str { "default-adaptive-validator" }
+
+    @noinline
+    fn validate_widget(self, s: AdaptiveWidgetSpec) -> GateReport {
+        let rep: GateReport = GateReport { gate_id: "adaptive-widget", ok: true, findings: Vec.new() }
+        if s.surface_mode == "chat_inline" && s.height_px > 450u32 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "AW001", severity: "error", message: "inline widget height exceeds 450px" })
+        }
+        if s.min_font_px < 12u32 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "AW002", severity: "error", message: "minimum font size must be >= 12px" })
+        }
+        if s.nested_scroll {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "AW003", severity: "error", message: "nested scroll boxes are disallowed" })
+        }
+        if !s.token_only {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "AW004", severity: "error", message: "adaptive widgets must use semantic tokens only" })
+        }
+        if s.badges_per_row > 2u32 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "AW005", severity: "error", message: "at most 2 badges per row" })
+        }
+        if s.primary_cta_count > 1u32 {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "AW006", severity: "error", message: "at most 1 primary CTA per widget" })
+        }
+        if contains_ascii_ci(s.chrome_label, "gen ui") || contains_ascii_ci(s.chrome_label, "@ferro/gen-ui@1") {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "AW007", severity: "error", message: "user-facing chrome must keep adaptive controls transparent" })
+        }
+        rep
+    }
+
+    fn export_catalog_json(self, bdl: DesignSystemBundle) -> str {
+        export_catalog_payload(bdl)
+    }
+}

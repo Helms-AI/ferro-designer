@@ -1,0 +1,228 @@
+// Ferro Designer — FIPS 180-4 SHA-256, JSON Helpers, Secret Redaction, Sealed Envelopes & Audit Log.
+namespace designer;
+
+@noinline
+pub fn digest32_to_hex(d: [u8; 32]) -> str {
+    let lut: str = "0123456789abcdef"
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < 32u64 {
+        let b: u8 = d[i]
+        out.push_byte(lut.byte((b >> 4u8).to_u64()))
+        out.push_byte(lut.byte((b & 15u8).to_u64()))
+        i = i + 1u64
+    }
+    out
+}
+
+@noinline
+pub fn sha256_hex(s: str) -> str {
+    let bs: Bytes = std.bytes.from_str(s)
+    let d: [u8; 32] = std.hash.sha256(bs.view_of())
+    digest32_to_hex(d)
+}
+
+@noinline
+pub fn push_json_esc(mut out: str, s: str) {
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == 34u8 { out.push("\\\"") }
+        else if b == 92u8 { out.push("\\\\") }
+        else if b == 10u8 { out.push("\\n") }
+        else if b == 13u8 { out.push("\\r") }
+        else if b == 9u8 { out.push("\\t") }
+        else { out.push_byte(b) }
+        i = i + 1u64
+    }
+}
+
+pub fn json_escape(s: str) -> str {
+    let out: str = ""
+    push_json_esc(mut out, s)
+    out
+}
+
+@noinline
+pub fn json_extract_str(json: str, field: str) -> str {
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    let n: u64 = json.len()
+    if pos >= n { return "" }
+    let p: u64 = pos + key.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8) { p = p + 1u64 }
+    if p >= n || json.byte(p) != 34u8 { return "" }
+    p = p + 1u64
+    let out: str = ""
+    while p < n && json.byte(p) != 34u8 {
+        if json.byte(p) == 92u8 && p + 1u64 < n {
+            p = p + 1u64
+            let nx: u8 = json.byte(p)
+            if nx == 110u8 { out.push_byte(10u8) }
+            else if nx == 114u8 { out.push_byte(13u8) }
+            else if nx == 116u8 { out.push_byte(9u8) }
+            else { out.push_byte(nx) }
+        } else {
+            out.push_byte(json.byte(p))
+        }
+        p = p + 1u64
+    }
+    out
+}
+
+@noinline
+pub fn json_extract_bool(json: str, field: str, fallback: bool) -> bool {
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    let n: u64 = json.len()
+    if pos >= n { return fallback }
+    let p: u64 = pos + key.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8) { p = p + 1u64 }
+    if p + 4u64 <= n && json.byte(p) == 116u8 && json.byte(p + 1u64) == 114u8 { return true }
+    if p + 5u64 <= n && json.byte(p) == 102u8 && json.byte(p + 1u64) == 97u8 { return false }
+    fallback
+}
+
+priv fn starts_at(s: str, pos: u64, pat: str) -> bool {
+    let pl: u64 = pat.len()
+    if pos + pl > s.len() { return false }
+    let j: u64 = 0u64
+    while j < pl {
+        if s.byte(pos + j) != pat.byte(j) { return false }
+        j = j + 1u64
+    }
+    true
+}
+
+priv fn is_secret_delim(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        || b == 34u8 || b == 39u8 || b == 44u8 || b == 59u8
+        || b == 38u8 || b == 125u8 || b == 93u8 || b == 41u8
+}
+
+@noinline
+pub fn redact_secrets(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        if starts_at(s, i, "Bearer ") {
+            out.push("Bearer [REDACTED]")
+            i = i + 7u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "oauth_token=") {
+            out.push("oauth_token=[REDACTED]")
+            i = i + 12u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "sk-") || starts_at(s, i, "ghp_") || starts_at(s, i, "gho_") {
+            out.push("[REDACTED]")
+            i = i + 3u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else {
+            out.push_byte(s.byte(i))
+            i = i + 1u64
+        }
+    }
+    out
+}
+
+@derive(Copy)
+pub struct CorrelationId {
+    pub value: u64,
+}
+
+pub struct Envelope {
+    pub corr_id: CorrelationId,
+    pub operation: str,
+    pub payload_json: str,
+    pub digest_hex: str,
+    pub ts_ns: u64,
+}
+
+@noinline
+priv fn envelope_canonical(corr: CorrelationId, op: str, payload: str) -> str {
+    let c: str = ""
+    c.push_u64(corr.value)
+    c.push("|")
+    c.push(op)
+    c.push("|")
+    c.push(payload)
+    c
+}
+
+pub fn seal_envelope(corr: CorrelationId, operation: str, payload_json: str) -> Envelope {
+    let dig: str = sha256_hex(envelope_canonical(corr, operation, payload_json))
+    Envelope {
+        corr_id: corr,
+        operation: operation,
+        payload_json: payload_json,
+        digest_hex: dig,
+        ts_ns: std.perf.now_ns(),
+    }
+}
+
+pub fn verify_envelope_digest(env: Envelope) -> bool {
+    let actual: str = sha256_hex(envelope_canonical(env.corr_id, env.operation, env.payload_json))
+    actual == env.digest_hex
+}
+
+pub struct AuditEntry {
+    pub seq: u64,
+    pub category: str,
+    pub detail: str,
+    pub ts_ns: u64,
+}
+
+pub struct AuditLog {
+    pub entries: Vec<AuditEntry>,
+    pub next_seq: u64,
+}
+
+pub fn AuditLog.new() -> AuditLog {
+    AuditLog {
+        entries: Vec.new(),
+        next_seq: 1u64,
+    }
+}
+
+impl AuditLog {
+    fn append(mut self, category: str, detail: str) {
+        let seq: u64 = self.next_seq
+        self.next_seq = self.next_seq + 1u64
+        self.entries.push(AuditEntry {
+            seq: seq,
+            category: redact_secrets(category),
+            detail: redact_secrets(detail),
+            ts_ns: std.perf.now_ns(),
+        })
+    }
+
+    fn len(self) -> u64 {
+        self.entries.len()
+    }
+
+    @noinline
+    fn to_jsonl(self) -> str {
+        let out: str = ""
+        let i: u64 = 0u64
+        while i < self.entries.len() {
+            let e: AuditEntry = self.entries[i]
+            out.push("{\"seq\":")
+            out.push_u64(e.seq)
+            out.push(",\"category\":\"")
+            push_json_esc(mut out, e.category)
+            out.push("\",\"detail\":\"")
+            push_json_esc(mut out, e.detail)
+            out.push("\",\"ts_ns\":")
+            out.push_u64(e.ts_ns)
+            out.push("}\n")
+            i = i + 1u64
+        }
+        out
+    }
+}

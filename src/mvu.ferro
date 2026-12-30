@@ -1,0 +1,203 @@
+// Ferro Designer — Pure-Ferro MVU State, Undo/Redo History Stack & stdio NDJSON Protocol.
+namespace designer;
+
+pub struct DesignerState {
+    pub screen: str,
+    pub theme_id: str,
+    pub active_project_id: str,
+    pub active_system_id: str,
+    pub execution_mode: str,
+    pub ai_drawer_open: bool,
+    pub ai_model_id: str,
+    pub ai_effort: str,
+    pub forge_preset: str,
+    pub forge_pass: str,
+    pub forge_stage: str,
+    pub policy: ProcessPolicy,
+}
+
+pub fn DesignerState.initial() -> DesignerState {
+    DesignerState {
+        screen: "asset-forge",
+        theme_id: "ferro",
+        active_project_id: "ferro-suite",
+        active_system_id: "ferro-core",
+        execution_mode: "auto_parallel",
+        ai_drawer_open: false,
+        ai_model_id: "gpt-6.3-astra",
+        ai_effort: "persistent",
+        forge_preset: "ssd",
+        forge_pass: "pbr",
+        forge_stage: "spatial_scaffold",
+        policy: ProcessPolicy.safe_default(),
+    }
+}
+
+pub struct HistoryStack {
+    pub undo_stack: Vec<DesignerState>,
+    pub redo_stack: Vec<DesignerState>,
+}
+
+pub fn HistoryStack.new() -> HistoryStack {
+    HistoryStack {
+        undo_stack: Vec.new(),
+        redo_stack: Vec.new(),
+    }
+}
+
+pub enum DesignerAction {
+    SwitchScreen { screen: str },
+    SwitchTheme { theme_id: str },
+    SetExecutionMode { mode: str },
+    SetAiModel { model_id: str },
+    ToggleAiDrawer,
+    SetForgePreset { preset: str },
+    SetForgePass { pass: str },
+    SetForgeStage { stage: str },
+    Undo,
+    Redo,
+}
+
+@noinline
+priv fn push_undo(mut hist: HistoryStack, snap: DesignerState) {
+    hist.undo_stack.push(snap)
+    hist.redo_stack = Vec.new()
+}
+
+@noinline
+pub fn state_frame_json(st: DesignerState) -> str {
+    let p: ThemePalette = resolve_palette(st.theme_id)
+    let ratio_x100: u64 = wcag_contrast_x100(p.text_primary, p.bg_canvas)
+    let req: u64 = if p.id == "high-contrast" { 700u64 } else { 450u64 }
+    let wcag_ok: bool = ratio_x100 >= req
+
+    let out: str = "{\"schema_version\":1,\"kind\":\"render_state\",\"screen\":\""
+    push_json_esc(mut out, st.screen)
+    out.push("\",\"theme\":\"")
+    push_json_esc(mut out, p.id)
+    out.push("\",\"project\":\"")
+    push_json_esc(mut out, st.active_project_id)
+    out.push("\",\"design_system\":\"")
+    push_json_esc(mut out, st.active_system_id)
+    out.push("\",\"execution_mode\":\"")
+    push_json_esc(mut out, st.execution_mode)
+    out.push("\",\"ai_drawer_open\":")
+    out.push(if st.ai_drawer_open { "true" } else { "false" })
+    out.push(",\"ai_model_id\":\"")
+    push_json_esc(mut out, st.ai_model_id)
+    out.push("\",\"forge_preset\":\"")
+    push_json_esc(mut out, st.forge_preset)
+    out.push("\",\"forge_pass\":\"")
+    push_json_esc(mut out, st.forge_pass)
+    out.push("\",\"forge_stage\":\"")
+    push_json_esc(mut out, st.forge_stage)
+    out.push("\",\"wcag_ok\":")
+    out.push(if wcag_ok { "true" } else { "false" })
+    out.push(",\"wcag_ratio_x100\":")
+    out.push_u64(ratio_x100)
+    out.push(",\"accent\":\"")
+    out.push(rgb_to_hex(p.accent))
+    out.push("\",\"bg_canvas\":\"")
+    out.push(rgb_to_hex(p.bg_canvas))
+    out.push("\"}\n")
+    out
+}
+
+@noinline
+pub fn reduce(mut st: DesignerState, mut hist: HistoryStack, action: DesignerAction) -> str {
+    match action {
+        .SwitchScreen { screen } => {
+            if screen.len() > 0u64 {
+                push_undo(mut hist, st)
+                st.screen = screen
+            }
+        },
+        .SwitchTheme { theme_id } => {
+            if theme_id.len() > 0u64 {
+                push_undo(mut hist, st)
+                st.theme_id = theme_id
+            }
+        },
+        .SetExecutionMode { mode } => {
+            if mode == "auto_parallel" || mode == "director" {
+                push_undo(mut hist, st)
+                st.execution_mode = mode
+            }
+        },
+        .SetAiModel { model_id } => {
+            if model_id.len() > 0u64 {
+                push_undo(mut hist, st)
+                st.ai_model_id = model_id
+            }
+        },
+        .ToggleAiDrawer => {
+            push_undo(mut hist, st)
+            st.ai_drawer_open = !st.ai_drawer_open
+        },
+        .SetForgePreset { preset } => {
+            if preset.len() > 0u64 {
+                push_undo(mut hist, st)
+                st.forge_preset = preset
+            }
+        },
+        .SetForgePass { pass } => {
+            if pass.len() > 0u64 {
+                push_undo(mut hist, st)
+                st.forge_pass = pass
+            }
+        },
+        .SetForgeStage { stage } => {
+            if stage.len() > 0u64 {
+                push_undo(mut hist, st)
+                st.forge_stage = stage
+            }
+        },
+        .Undo => {
+            let n: u64 = hist.undo_stack.len()
+            if n > 0u64 {
+                hist.redo_stack.push(st)
+                let prev: DesignerState = hist.undo_stack[n - 1u64]
+                hist.undo_stack.pop()
+                st = prev
+            }
+        },
+        .Redo => {
+            let n: u64 = hist.redo_stack.len()
+            if n > 0u64 {
+                hist.undo_stack.push(st)
+                let next: DesignerState = hist.redo_stack[n - 1u64]
+                hist.redo_stack.pop()
+                st = next
+            }
+        },
+    }
+    state_frame_json(st)
+}
+
+@noinline
+pub fn handle_ndjson_line(mut st: DesignerState, mut hist: HistoryStack, line: str) -> bool {
+    let op: str = json_extract_str(line, "op")
+    if op == "close" || op == "quit" { return false }
+    if op == "nav" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.SwitchScreen { screen: json_extract_str(line, "screen") })
+    } else if op == "theme" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.SwitchTheme { theme_id: json_extract_str(line, "theme_id") })
+    } else if op == "set_mode" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.SetExecutionMode { mode: json_extract_str(line, "mode") })
+    } else if op == "set_model" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.SetAiModel { model_id: json_extract_str(line, "model_id") })
+    } else if op == "toggle_ai_drawer" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.ToggleAiDrawer)
+    } else if op == "forge_preset" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.SetForgePreset { preset: json_extract_str(line, "preset") })
+    } else if op == "forge_pass" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.SetForgePass { pass: json_extract_str(line, "pass") })
+    } else if op == "forge_stage" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.SetForgeStage { stage: json_extract_str(line, "stage") })
+    } else if op == "undo" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.Undo)
+    } else if op == "redo" {
+        let _f: str = reduce(mut st, mut hist, DesignerAction.Redo)
+    }
+    true
+}

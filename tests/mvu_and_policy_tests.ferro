@@ -1,0 +1,92 @@
+// Ferro Designer — Phase 5 MVU State, Undo/Redo, NDJSON Protocol & Fail-Closed Policy Tests.
+namespace designer.tests;
+
+test "mvu_01_state_transitions_and_undo_redo_memento" {
+    let st: DesignerState = DesignerState.initial()
+    let hist: HistoryStack = HistoryStack.new()
+    assert st.screen == "asset-forge"
+    assert st.theme_id == "ferro"
+    assert !st.ai_drawer_open
+
+    let f1: str = reduce(mut st, mut hist, DesignerAction.SwitchScreen { screen: "design-system" })
+    assert st.screen == "design-system"
+    assert f1.contains("\"screen\":\"design-system\"")
+
+    let _f2: str = reduce(mut st, mut hist, DesignerAction.SwitchTheme { theme_id: "ferro-light" })
+    assert st.theme_id == "ferro-light"
+
+    let _f3: str = reduce(mut st, mut hist, DesignerAction.SetExecutionMode { mode: "director" })
+    assert st.execution_mode == "director"
+
+    let _f4: str = reduce(mut st, mut hist, DesignerAction.SetAiModel { model_id: "claude-opus" })
+    assert st.ai_model_id == "claude-opus"
+
+    let _f5: str = reduce(mut st, mut hist, DesignerAction.ToggleAiDrawer)
+    assert st.ai_drawer_open
+
+    let _f6: str = reduce(mut st, mut hist, DesignerAction.SetForgeStage { stage: "parametric_binding" })
+    assert st.forge_stage == "parametric_binding"
+
+    let _f7: str = reduce(mut st, mut hist, DesignerAction.SetForgePass { pass: "split" })
+    assert st.forge_pass == "split"
+
+    let _fu1: str = reduce(mut st, mut hist, DesignerAction.Undo)
+    assert st.forge_pass == "pbr"
+
+    let _fr1: str = reduce(mut st, mut hist, DesignerAction.Redo)
+    assert st.forge_pass == "split"
+}
+
+test "mvu_02_stdio_ndjson_protocol_and_envelope_digest" {
+    let st: DesignerState = DesignerState.initial()
+    let hist: HistoryStack = HistoryStack.new()
+
+    assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"nav\",\"screen\":\"projects\"}")
+    assert st.screen == "projects"
+    assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"theme\",\"theme_id\":\"obsidian\"}")
+    assert st.theme_id == "obsidian"
+    assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"set_mode\",\"mode\":\"director\"}")
+    assert st.execution_mode == "director"
+    assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"set_model\",\"model_id\":\"claude-sonnet\"}")
+    assert st.ai_model_id == "claude-sonnet"
+    assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"forge_stage\",\"stage\":\"live_geometry\"}")
+    assert st.forge_stage == "live_geometry"
+    assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"undo\"}")
+    assert st.forge_stage == "spatial_scaffold"
+    assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"redo\"}")
+    assert st.forge_stage == "live_geometry"
+    assert !handle_ndjson_line(mut st, mut hist, "{\"op\":\"quit\"}")
+    assert !handle_ndjson_line(mut st, mut hist, "{\"op\":\"close\"}")
+
+    let cid: CorrelationId = CorrelationId { value: 42u64 }
+    let env: Envelope = seal_envelope(cid, "ds_export", "{\"target\":\"ferro-ui\"}")
+    assert verify_envelope_digest(env)
+
+    let tampered: Envelope = env
+    tampered.payload_json = "{\"target\":\"evil\"}"
+    assert !verify_envelope_digest(tampered)
+}
+
+test "mvu_03_process_policy_fail_closed_defaults" {
+    let p: ProcessPolicy = ProcessPolicy.safe_default()
+    assert p.read_only_default
+    assert !p.allow_storage_sync
+    assert !p.allow_connector_network
+    assert !p.allow_local_3d_tools
+
+    assert match authorize_side_effect(p, SideEffectKind.ReadOnly) { .Ok(v) => v, .Err(_) => false }
+    assert match authorize_side_effect(p, SideEffectKind.StorageSync) { .Err(_) => true, .Ok(_) => false }
+    assert match authorize_side_effect(p, SideEffectKind.NetworkAuth) { .Err(_) => true, .Ok(_) => false }
+    assert match authorize_side_effect(p, SideEffectKind.NetworkWrite) { .Err(_) => true, .Ok(_) => false }
+    assert match authorize_side_effect(p, SideEffectKind.Local3dTools) { .Err(_) => true, .Ok(_) => false }
+
+    let opted: ProcessPolicy = ProcessPolicy {
+        read_only_default: false,
+        allow_storage_sync: true,
+        allow_connector_network: true,
+        allow_local_3d_tools: true,
+    }
+    assert match authorize_side_effect(opted, SideEffectKind.StorageSync) { .Ok(v) => v, .Err(_) => false }
+    assert match authorize_side_effect(opted, SideEffectKind.NetworkAuth) { .Ok(v) => v, .Err(_) => false }
+    assert match authorize_side_effect(opted, SideEffectKind.Local3dTools) { .Ok(v) => v, .Err(_) => false }
+}
