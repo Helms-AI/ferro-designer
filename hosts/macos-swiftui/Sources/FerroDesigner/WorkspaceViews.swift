@@ -12,6 +12,7 @@ struct ProjectsView: View {
     @State private var driftPatchRepo: LinkedRepo? = nil
     @State private var editingRepo: LinkedRepo? = nil
     @State private var repoActionError: String? = nil
+    @State private var selectedRecommendedRepos: Set<String> = []
 
     var body: some View {
         let p = store.activePalette
@@ -177,10 +178,18 @@ struct ProjectsView: View {
                         }
                     }
                 }
+
+                // AI-Assisted Recommended Repositories (Quick-Add)
+                if let project = store.activeProject, !store.availableRepos.isEmpty {
+                    recommendedReposSection(project: project, palette: p)
+                }
             }
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
+        .onChange(of: store.activeProjectID) { _, _ in
+            selectedRecommendedRepos.removeAll()
+        }
         .sheet(item: $diffSheetRepo) { repo in
             RepoDiffPreviewSheet(store: store, repo: repo, onOpenDriftPatch: {
                 driftPatchRepo = repo
@@ -192,6 +201,206 @@ struct ProjectsView: View {
         .sheet(item: $editingRepo) { repo in
             EditLinkedRepoSheet(store: store, repo: repo)
         }
+    }
+
+    private func recommendedReposSection(project: GitHubProject, palette p: ThemePalette) -> some View {
+        let recs = store.activeProjectRecommendations
+        let recIDSet = Set(recs.map(\.id))
+        let activeSelection = recs.filter { selectedRecommendedRepos.contains($0.id) }
+        let highMatches = recs.filter { $0.confidence == .high }
+        let hasDismissed = !store.dismissedRecommendationsForActiveProject.isEmpty
+        let sourceLabel = store.activeProjectRecommendationSourceLabel
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("RECOMMENDED REPOSITORIES")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    if store.isLoadingRepoRecommendations {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                    if !sourceLabel.isEmpty {
+                        Text(sourceLabel)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                }
+                Spacer(minLength: 8)
+                if !activeSelection.isEmpty {
+                    FerroSecondaryButton(title: "Add Selected (\(activeSelection.count))", palette: p, isActive: true) {
+                        store.quickAddRecommendedRepos(activeSelection.map(\.fullName))
+                        selectedRecommendedRepos.subtract(activeSelection.map(\.id))
+                    }
+                } else if highMatches.count >= 2 {
+                    FerroSecondaryButton(title: "Add High Matches (\(highMatches.count))", palette: p) {
+                        store.quickAddRecommendedRepos(highMatches.map(\.fullName))
+                        selectedRecommendedRepos.subtract(highMatches.map(\.id))
+                    }
+                }
+                if hasDismissed {
+                    FerroSecondaryButton(title: "Reset Dismissed", palette: p) {
+                        store.clearDismissedRecommendations()
+                    }
+                }
+                FerroSecondaryButton(
+                    title: store.isLoadingRepoRecommendations ? "Refreshing…" : "Refresh",
+                    palette: p,
+                    isDisabled: store.isLoadingRepoRecommendations
+                ) {
+                    Task { await store.refreshRepoRecommendations(force: true) }
+                }
+            }
+
+            if let note = store.activeProjectRecommendationNote, !note.isEmpty, !recs.isEmpty, !store.isLoadingRepoRecommendations {
+                Text(note)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+            }
+
+            if store.isLoadingRepoRecommendations && recs.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Analyzing \(store.availableRepos.count) repositories for \(project.name)…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    Spacer()
+                }
+                .padding(14)
+                .background(Color(rgb: p.bgSurface))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
+            } else if recs.isEmpty {
+                HStack(spacing: 10) {
+                    Text("No additional repository recommendations for this project.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    Spacer()
+                    if hasDismissed {
+                        FerroSecondaryButton(title: "Reset Dismissed", palette: p) {
+                            store.clearDismissedRecommendations()
+                        }
+                    }
+                }
+                .padding(14)
+                .background(Color(rgb: p.bgSurface))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
+            } else {
+                ForEach(recs) { rec in
+                    recommendedRepoRow(rec, isChecked: recIDSet.contains(rec.id) && selectedRecommendedRepos.contains(rec.id), palette: p)
+                }
+            }
+        }
+    }
+
+    private func recommendedRepoRow(_ rec: RepoRecommendation, isChecked: Bool, palette p: ThemePalette) -> some View {
+        let isCloned = rec.localCheckoutPath.map { !$0.isEmpty } ?? false
+        let tagText = rec.detectedStack?.displayName ?? rec.confidence.label
+        let tagTone: Color = {
+            if rec.detectedStack != nil { return Color(rgb: p.textSecondary) }
+            switch rec.confidence {
+            case .high: return Color(rgb: p.success)
+            case .medium: return Color(rgb: p.textSecondary)
+            case .suggested: return Color(rgb: p.textMuted)
+            }
+        }()
+
+        return HStack(spacing: 12) {
+            Button {
+                if selectedRecommendedRepos.contains(rec.id) {
+                    selectedRecommendedRepos.remove(rec.id)
+                } else {
+                    selectedRecommendedRepos.insert(rec.id)
+                }
+            } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(isChecked ? Color(rgb: p.accent) : Color(rgb: p.bgCanvas))
+                        .frame(width: 15, height: 15)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3)
+                                .stroke(isChecked ? Color(rgb: p.accent) : Color(rgb: p.borderStrong), lineWidth: 1)
+                        )
+                    if isChecked {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color(rgb: p.accentFg))
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Select \(rec.fullName)")
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(rec.fullName)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(rec.reason)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .lineLimit(2)
+                Text(isCloned ? (rec.localCheckoutPath ?? "") : "Not cloned locally")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 8)
+
+            // Strict badge cap: <= 2 tags per row (1 subtle tag here)
+            StatusTag(tagText, tone: tagTone, isStatus: rec.detectedStack == nil, cornerRadius: p.radiusSm)
+
+            FerroSecondaryButton(title: "+ Add", palette: p) {
+                store.quickAddRecommendedRepos([rec.fullName])
+                selectedRecommendedRepos.remove(rec.id)
+            }
+
+            if !isCloned {
+                FerroSecondaryButton(title: "Clone & Add…", palette: p) {
+                    let panel = NSOpenPanel()
+                    panel.prompt = "Clone Into"
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.canCreateDirectories = true
+                    if panel.runModal() == .OK, let parent = panel.url {
+                        Task {
+                            repoActionError = nil
+                            let res = await store.cloneAndLinkRepo(fullName: rec.fullName, cloneParent: parent)
+                            switch res {
+                            case .success:
+                                selectedRecommendedRepos.remove(rec.id)
+                            case .failure(let err):
+                                repoActionError = err.errorDescription
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button {
+                store.dismissRecommendedRepo(rec.fullName)
+                selectedRecommendedRepos.remove(rec.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss recommendation")
+            .accessibilityLabel("Dismiss \(rec.fullName)")
+        }
+        .padding(12)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
     }
 
     private func linkedRepoRow(_ repo: LinkedRepo, palette p: ThemePalette) -> some View {

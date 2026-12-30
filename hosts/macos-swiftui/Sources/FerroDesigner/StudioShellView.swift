@@ -29,8 +29,7 @@ struct StudioShellView: View {
                     } else {
                         ForEach(store.projects) { proj in
                             Button(proj.name) {
-                                store.activeProjectID = proj.id
-                                store.persistSettings()
+                                store.selectProject(id: proj.id)
                                 store.navigate(to: .projects)
                             }
                         }
@@ -759,6 +758,19 @@ private struct ProposalCardView: View {
                     }
                 }
             }
+
+        case .linkRecommendedRepos(let fullNames):
+            HStack(alignment: .top, spacing: 8) {
+                Text("Link repos")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .frame(width: 72, alignment: .leading)
+                Text(fullNames.isEmpty ? "No repositories specified" : fullNames.joined(separator: ", "))
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            }
         }
     }
 
@@ -990,6 +1002,7 @@ private struct LinkGitHubRepoSheet: View {
 
     @State private var tab: Int = 0
     @State private var selectedOwnerFilter: String = "__all__"
+    @State private var filterRecommendedOnly: Bool = false
     @State private var searchQuery: String = ""
     @State private var repoFullName: String = ""
     @State private var showManualEntry: Bool = false
@@ -1026,7 +1039,11 @@ private struct LinkGitHubRepoSheet: View {
 
     private var filteredRepos: [GitHubRepoSummary] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let recommendedIDs = Set(store.activeProjectRecommendations.map(\.id))
         return store.availableRepos.filter { repo in
+            if filterRecommendedOnly && !recommendedIDs.contains(repo.nameWithOwner.lowercased()) {
+                return false
+            }
             if selectedOwnerFilter != "__all__" && repo.owner.lowercased() != selectedOwnerFilter.lowercased() {
                 return false
             }
@@ -1136,10 +1153,20 @@ private struct LinkGitHubRepoSheet: View {
                     label: ownerFilterLabel,
                     palette: p
                 )
-                .frame(width: 210)
+                .frame(width: 190)
                 .onChange(of: selectedOwnerFilter) { _, newOwner in
                     if newOwner != "__all__" && !store.availableRepos.contains(where: { $0.owner.lowercased() == newOwner.lowercased() }) {
                         Task { await store.loadRepos(owner: newOwner) }
+                    }
+                }
+
+                if !store.activeProjectRecommendations.isEmpty {
+                    FerroSecondaryButton(
+                        title: "Recommended (\(store.activeProjectRecommendations.count))",
+                        palette: p,
+                        isActive: filterRecommendedOnly
+                    ) {
+                        filterRecommendedOnly.toggle()
                     }
                 }
 
