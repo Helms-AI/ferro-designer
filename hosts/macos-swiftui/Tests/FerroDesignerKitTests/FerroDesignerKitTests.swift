@@ -389,4 +389,66 @@ final class FerroDesignerKitTests: XCTestCase {
             XCTFail("Expected policyDenied when readOnlyDefault=true")
         }
     }
+
+    func testConnectorServiceProbingPKCEAndLocalImport() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-conn-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let secrets = InMemorySecretStore()
+        let svc = LiveConnectorService()
+        let unauth = svc.probeConnectors(secretStore: secrets, configuredMcpServers: ["mobbin"])
+        XCTAssertEqual(unauth.first(where: { $0.id == "claude-design" })?.isConnected, false)
+        XCTAssertEqual(unauth.first(where: { $0.id == "figma" })?.isConnected, false)
+        XCTAssertEqual(unauth.first(where: { $0.id == "mobbin" })?.status, "Connected · MCP")
+
+        _ = secrets.save(account: "connector.figma", secret: "tok_test")
+        let withKey = svc.probeConnectors(secretStore: secrets, configuredMcpServers: [])
+        XCTAssertEqual(withKey.first(where: { $0.id == "figma" })?.status, "Connected · Keychain")
+        svc.disconnect(connectorId: "figma", secretStore: secrets)
+        XCTAssertFalse(secrets.hasSecret(account: "connector.figma"))
+
+        // PKCE gated by policy
+        if case .failure(.policyDenied) = svc.beginPKCEAuth(connectorId: "figma", policy: ProcessPolicy()) {
+        } else { XCTFail("Expected PKCE policyDenied") }
+        let opted = ProcessPolicy(readOnlyDefault: false, allowStorageSync: false, allowConnectorNetwork: true, allowLocal3dTools: false)
+        if case .success(let ch) = svc.beginPKCEAuth(connectorId: "figma", policy: opted) {
+            XCTAssertEqual(ch.method, "S256")
+        } else { XCTFail("Expected PKCE challenge") }
+
+        // Local DTCG JSON import
+        let dtcgURL = tmp.appendingPathComponent("brand.tokens.json")
+        let dtcg = ##"{"semantic":{"color.accent":{"$type":"color","$value":"#ef4444"}}}"##
+        try Data(dtcg.utf8).write(to: dtcgURL)
+        let imported = try svc.importLocalBundle(from: dtcgURL, mode: .fork)
+        XCTAssertEqual(imported.tokens.first?.value, "#ef4444")
+        XCTAssertEqual(imported.origin?.connector, "local-import")
+    }
+
+    func testStorageSyncServiceLocalCopyAndPartialDLQRetry() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-sync-\(UUID().uuidString)", isDirectory: true)
+        let mirrorDir = tmp.appendingPathComponent("mirror", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("data", isDirectory: true))
+        let svc = LiveStorageSyncService(processRunner: EmptyProcessRunner(), iCloudRootURL: tmp.appendingPathComponent("no-icloud"))
+
+        let ds = DesignSystemModel.blank(id: "sync-ds", name: "Sync DS", paletteID: .ferro)
+        let localRes = await svc.sync(system: ds, providerId: "local-vault", config: nil, persistence: persistence, policy: ProcessPolicy())
+        if case .failure = localRes { XCTFail("Local vault sync should always succeed") }
+
+        let opted = ProcessPolicy(readOnlyDefault: false, allowStorageSync: true, allowConnectorNetwork: false, allowLocal3dTools: false)
+        let dlq = [
+            DeadLetterRecord(id: "ok-1", providerId: "dropbox", designSystemId: "sync-ds", reason: "offline", attemptCount: 1),
+            DeadLetterRecord(id: "fail-1", providerId: "s3-compatible", designSystemId: "sync-ds", reason: "no endpoint", attemptCount: 1)
+        ]
+        let configs: [String: StorageProviderConfig] = [
+            "dropbox": StorageProviderConfig(localFolderPath: mirrorDir.path)
+        ]
+        let retry = await svc.retryDeadLetters(items: dlq, systems: [ds], configs: configs, persistence: persistence, policy: opted)
+        XCTAssertEqual(retry.succeeded, 1)
+        XCTAssertEqual(retry.remaining.count, 1)
+        XCTAssertEqual(retry.remaining[0].id, "fail-1")
+        XCTAssertEqual(retry.remaining[0].attemptCount, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mirrorDir.appendingPathComponent("sync-ds.ferro-ds/design-system.json").path))
+    }
 }

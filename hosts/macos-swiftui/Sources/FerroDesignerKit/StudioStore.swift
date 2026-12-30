@@ -65,6 +65,8 @@ public final class StudioStore {
         StorageProviderRecord(id: "nextcloud-webdav", name: "Nextcloud / WebDAV", protocolLabel: "HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Self-hosted"),
         StorageProviderRecord(id: "s3-compatible", name: "S3-Compatible", protocolLabel: "S3 API", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "R2 · MinIO · AWS")
     ]
+    public var lastConnectorStatus: String = ""
+    public var lastStorageStatus: String = ""
     public var deadLetterQueue: [DeadLetterRecord] = []
     public var auditEvents: [AuditEvent] = []
     public var lastTckSummary: String = "Not run yet"
@@ -92,6 +94,8 @@ public final class StudioStore {
     public let assetGenerator: any AssetGenerating
     public let assistantEngine: any AssistantServing
     public let githubService: any GitHubServing
+    public let connectorService: any ConnectorServing
+    public let storageSyncService: any StorageSyncing
     public let processRunner: any ProcessRunning
     private var forgeTask: Task<Void, Never>?
     private var assistantTask: Task<Void, Never>?
@@ -105,6 +109,8 @@ public final class StudioStore {
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(),
         assistantEngine: any AssistantServing = LiveAssistantEngine(),
         githubService: any GitHubServing = LiveGitHubService(),
+        connectorService: any ConnectorServing = LiveConnectorService(),
+        storageSyncService: any StorageSyncing = LiveStorageSyncService(),
         processRunner: any ProcessRunning = LiveProcessRunner()
     ) {
         self.coreBridge = coreBridge
@@ -115,6 +121,8 @@ public final class StudioStore {
         self.assetGenerator = assetGenerator
         self.assistantEngine = assistantEngine
         self.githubService = githubService
+        self.connectorService = connectorService
+        self.storageSyncService = storageSyncService
         self.processRunner = processRunner
         self.auditEvents = auditLogger.loadRecent(limit: 60)
     }
@@ -198,11 +206,131 @@ public final class StudioStore {
         }
 
         await refreshHarnesses()
+        refreshConnectorsAndStorage()
         await refreshGitHub()
 
         let ev = auditLogger.append(category: "session", detail: "Studio loaded (\(projects.count) projects, \(designSystems.count) systems, \(detectedHarnessIDs.count) harnesses)")
         auditEvents.insert(ev, at: 0)
         hasBootstrapped = true
+    }
+
+    public func refreshConnectorsAndStorage() {
+        self.connectors = connectorService.probeConnectors(
+            secretStore: secretStore,
+            configuredMcpServers: configuredMcpServerNames
+        )
+        self.storageProviders = storageSyncService.probeProviders(
+            configs: storageConfigs,
+            secretStore: secretStore,
+            persistence: persistence
+        )
+    }
+
+    public func setRouteOverride(specialty: String, providerId: String) {
+        routeOverrides[specialty] = providerId
+        persistSettings()
+        let snap = HarnessDiscoverySnapshot(
+            detectedHarnessIDs: detectedHarnessIDs,
+            configuredMcpServerNames: configuredMcpServerNames,
+            providerGroups: providerGroups,
+            ollamaReachable: ollamaReachable
+        )
+        routes = HarnessDetectorClient.computeRoutes(snapshot: snap, overrides: routeOverrides)
+        log("router", "Overrode \(specialty) → \(providerId)")
+    }
+
+    public func connectConnector(id: String) {
+        let res = connectorService.beginPKCEAuth(connectorId: id, policy: policy)
+        switch res {
+        case .success(let challenge):
+            lastConnectorStatus = "PKCE S256 challenge ready for \(id) (\(challenge.challenge.prefix(12))…)"
+            log("connector", lastConnectorStatus)
+        case .failure(let err):
+            lastConnectorStatus = err.errorDescription ?? "Connection denied."
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func disconnectConnector(id: String) {
+        connectorService.disconnect(connectorId: id, secretStore: secretStore)
+        refreshConnectorsAndStorage()
+        lastConnectorStatus = "Disconnected \(id)."
+        log("connector", lastConnectorStatus)
+    }
+
+    public func importLocalDesignBundle(from url: URL, mode: InheritanceMode) {
+        do {
+            let model = try connectorService.importLocalBundle(from: url, mode: mode)
+            designSystems.removeAll { $0.id == model.id }
+            designSystems.append(model)
+            activeDesignSystemID = model.id
+            _ = try persistence.saveDesignSystem(model)
+            persistSettings()
+            lastConnectorStatus = "Imported '\(model.name)' from \(url.lastPathComponent)"
+            log("connector", lastConnectorStatus)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func configureStorageProvider(id: String, config: StorageProviderConfig) {
+        storageConfigs[id] = config
+        persistSettings()
+        refreshConnectorsAndStorage()
+        log("storage", "Updated configuration for \(id)")
+    }
+
+    public func syncStorageProvider(id: String) async {
+        guard let ds = activeDesignSystem else {
+            lastStorageStatus = "No active design system to sync."
+            return
+        }
+        let res = await storageSyncService.sync(
+            system: ds,
+            providerId: id,
+            config: storageConfigs[id],
+            persistence: persistence,
+            policy: policy
+        )
+        switch res {
+        case .success(let msg):
+            lastStorageStatus = msg
+            log("storage", msg)
+        case .failure(let err):
+            let msg = err.errorDescription ?? "Sync failed."
+            lastStorageStatus = msg
+            let record = DeadLetterRecord(
+                id: UUID().uuidString,
+                providerId: id,
+                designSystemId: ds.id,
+                reason: msg,
+                attemptCount: 1,
+                lastError: msg
+            )
+            deadLetterQueue.append(record)
+            try? persistence.saveDeadLetters(deadLetterQueue)
+            log("storage_dlq", "Queued retry for \(id): \(msg)")
+        }
+    }
+
+    public func syncAllStorageProviders() async {
+        for sp in storageProviders where sp.isConnected {
+            await syncStorageProvider(id: sp.id)
+        }
+    }
+
+    public func setPolicyFlag(
+        storageSync: Bool? = nil,
+        connectorNetwork: Bool? = nil,
+        local3dTools: Bool? = nil
+    ) {
+        if let storageSync { policy.allowStorageSync = storageSync }
+        if let connectorNetwork { policy.allowConnectorNetwork = connectorNetwork }
+        if let local3dTools { policy.allowLocal3dTools = local3dTools }
+        policy.readOnlyDefault = !(policy.allowStorageSync || policy.allowConnectorNetwork || policy.allowLocal3dTools)
+        persistSettings()
+        log("policy", "Updated policy (readOnly=\(policy.readOnlyDefault), storage=\(policy.allowStorageSync), connector=\(policy.allowConnectorNetwork), forge3d=\(policy.allowLocal3dTools))")
     }
 
     public func refreshGitHub() async {
@@ -648,12 +776,22 @@ public final class StudioStore {
     }
 
     public func retryDeadLetters() -> Int {
-        // Real per-item retry wired in Phase 5 StorageSyncService; preserve failed items here.
-        let count = deadLetterQueue.count
-        if count > 0 {
-            log("storage", "DLQ retry queued for \(count) item(s) — configure provider endpoint to drain")
-        }
-        return 0
+        deadLetterQueue.count
+    }
+
+    public func retryDeadLettersAsync() async -> Int {
+        let outcome = await storageSyncService.retryDeadLetters(
+            items: deadLetterQueue,
+            systems: designSystems,
+            configs: storageConfigs,
+            persistence: persistence,
+            policy: policy
+        )
+        deadLetterQueue = outcome.remaining
+        try? persistence.saveDeadLetters(deadLetterQueue)
+        lastStorageStatus = "Retried DLQ: \(outcome.succeeded) succeeded, \(outcome.remaining.count) remaining."
+        log("storage", lastStorageStatus)
+        return outcome.succeeded
     }
 
     public func saveActiveDesignSystemToDisk() {
