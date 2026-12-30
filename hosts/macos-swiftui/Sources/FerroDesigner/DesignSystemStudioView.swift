@@ -42,6 +42,7 @@ struct DesignSystemStudioView: View {
     @State private var searchQuery = ""
     @State private var selectedFile: BundleFileEntry? = nil
     @State private var inspectedAsset: DesignAssetEntry? = nil
+    @State private var showMultiRepoBatchSheet = false
     @State private var motionReplayToken = 0
     @State private var easingPlayToken = 0
     @State private var copiedTokenName: String? = nil
@@ -191,6 +192,15 @@ struct DesignSystemStudioView: View {
                                     .foregroundStyle(Color(rgb: stagePalette.textSecondary))
                             }
                             Spacer()
+                            if store.rippleSummary.affectedCount > 0 {
+                                let count = store.rippleSummary.affectedCount
+                                FerroSecondaryButton(
+                                    title: "\(count) linked repo\(count == 1 ? "" : "s") affected",
+                                    palette: p
+                                ) {
+                                    showMultiRepoBatchSheet = true
+                                }
+                            }
                             StatusTag(
                                 tokens.contrastGrade,
                                 tone: tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning),
@@ -228,6 +238,9 @@ struct DesignSystemStudioView: View {
                     bundleURL: bundleURL,
                     palette: p
                 )
+            }
+            .sheet(isPresented: $showMultiRepoBatchSheet) {
+                MultiRepoDiffBatchSheet(store: store)
             }
             .onChange(of: ds.id) { _, _ in
                 lastDispatchLog = "Click any control below to test live dispatch."
@@ -1141,16 +1154,16 @@ struct DesignSystemStudioView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
 
-                                HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(asset.name)
                                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                         .foregroundStyle(Color(rgb: p.textPrimary))
                                         .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer()
+                                        .truncationMode(.tail)
                                     Text(asset.category)
                                         .font(.system(size: 10, design: .monospaced))
                                         .foregroundStyle(Color(rgb: p.textMuted))
+                                        .lineLimit(1)
                                 }
                             }
                             .padding(10)
@@ -1878,6 +1891,225 @@ private struct BundleAssetThumbnail: View {
             Image(systemName: "photo")
                 .font(.system(size: 24))
                 .foregroundStyle(Color(rgb: palette.textMuted))
+        }
+    }
+}
+
+private struct MultiRepoDiffBatchSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedRepoNames: Set<String> = []
+    @State private var focusedRepoName: String? = nil
+    @State private var isSyncing: Bool = false
+    @State private var outcomesByRepo: [String: BatchSyncOutcome] = [:]
+
+    private var affected: [RepoDiffResult] {
+        store.rippleSummary.affectedRepos
+    }
+
+    private var focusedRepo: RepoDiffResult? {
+        if let focusedRepoName, let match = affected.first(where: { $0.fullName == focusedRepoName }) {
+            return match
+        }
+        return affected.first
+    }
+
+    private var canSyncPR: Bool {
+        !store.policy.readOnlyDefault && store.policy.allowStorageSync
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Multi-Repo Sync Batch")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("\(affected.count) affected repo\(affected.count == 1 ? "" : "s") · \(store.rippleSummary.totalChangedLines) changed lines")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            if !canSyncPR {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.shield")
+                        .foregroundStyle(Color(rgb: p.warning))
+                    Text("Read-only policy is active. Enable Storage Sync in Settings → CLI / MCP & Audit to open pull requests.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+
+            if affected.isEmpty {
+                Text("All linked repositories match the active design system.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    // Left repo selector with checkboxes
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button("Select All") {
+                                selectedRepoNames = Set(affected.map(\.fullName))
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.accent))
+                            Text("·")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                            Button("None") {
+                                selectedRepoNames.removeAll()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            Spacer()
+                        }
+
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 6) {
+                                ForEach(affected, id: \.fullName) { repo in
+                                    let isChecked = selectedRepoNames.contains(repo.fullName)
+                                    let isFocused = focusedRepo?.fullName == repo.fullName
+                                    let outcome = outcomesByRepo[repo.fullName]
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Button {
+                                            if isChecked {
+                                                selectedRepoNames.remove(repo.fullName)
+                                            } else {
+                                                selectedRepoNames.insert(repo.fullName)
+                                            }
+                                        } label: {
+                                            Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(Color(rgb: isChecked ? p.accent : p.textMuted))
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            focusedRepoName = repo.fullName
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(repo.fullName)
+                                                    .font(.system(size: 11.5, weight: isFocused ? .semibold : .medium, design: .monospaced))
+                                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                Text(repo.summary)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(Color(rgb: p.textMuted))
+                                                    .lineLimit(1)
+                                                if let outcome {
+                                                    if outcome.succeeded, let num = outcome.prNumber {
+                                                        Text("PR #\(num) opened")
+                                                            .font(.system(size: 10.5, weight: .medium))
+                                                            .foregroundStyle(Color(rgb: p.success))
+                                                    } else if outcome.succeeded {
+                                                        Text("Synced")
+                                                            .font(.system(size: 10.5, weight: .medium))
+                                                            .foregroundStyle(Color(rgb: p.success))
+                                                    } else if let err = outcome.error {
+                                                        Text(err)
+                                                            .font(.system(size: 10.5))
+                                                            .foregroundStyle(Color(rgb: p.danger))
+                                                            .lineLimit(2)
+                                                    }
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(8)
+                                    .background(isFocused ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: p.radiusSm)
+                                            .stroke(isFocused ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: 1)
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 268)
+
+                    // Right diff preview pane
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let focused = focusedRepo {
+                            HStack {
+                                Text(focused.fullName)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Text(focused.summary)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                            }
+                            ScrollView([.vertical, .horizontal]) {
+                                Text(focused.diffPreview.isEmpty ? "No unified diff available." : focused.diffPreview)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                    .textSelection(.enabled)
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(rgb: p.bgCanvas))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(height: 360)
+            }
+
+            HStack(spacing: 10) {
+                Text("\(selectedRepoNames.count) selected")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                Spacer()
+                FerroPrimaryButton(
+                    title: isSyncing ? "Opening PRs…" : "Open Sync PRs",
+                    palette: p,
+                    isDisabled: !canSyncPR || selectedRepoNames.isEmpty,
+                    isLoading: isSyncing
+                ) {
+                    let targets = affected.map(\.fullName).filter { selectedRepoNames.contains($0) }
+                    Task {
+                        isSyncing = true
+                        let results = await store.openBatchSyncPRs(repoFullNames: targets)
+                        for res in results {
+                            outcomesByRepo[res.repoFullName] = res
+                        }
+                        isSyncing = false
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 820)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            selectedRepoNames = Set(affected.map(\.fullName))
+            focusedRepoName = affected.first?.fullName
         }
     }
 }
