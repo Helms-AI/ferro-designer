@@ -48,6 +48,9 @@ public final class StudioStore {
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
+    public var connectorConfigs: [String: ConnectorOAuthConfig] = [:]
+    public var authenticatingConnectorID: String? = nil
+    public var configuringConnectorID: String? = nil
     public var routes: [CapabilityRoute] = []
     public var connectors: [ConnectorRecord] = [
         ConnectorRecord(id: "claude-design", name: "Claude Design", authLabel: "OAuth PKCE / Local Import", status: "Not connected", isConnected: false, resourcesSummary: "Import Claude design systems (fork or linked base)"),
@@ -96,9 +99,11 @@ public final class StudioStore {
     public let githubService: any GitHubServing
     public let connectorService: any ConnectorServing
     public let storageSyncService: any StorageSyncing
+    public let urlOpener: any URLOpening
     public let processRunner: any ProcessRunning
     private var forgeTask: Task<Void, Never>?
     private var assistantTask: Task<Void, Never>?
+    private var connectorAuthTask: Task<Void, Never>?
 
     public init(
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
@@ -111,6 +116,7 @@ public final class StudioStore {
         githubService: any GitHubServing = LiveGitHubService(),
         connectorService: any ConnectorServing = LiveConnectorService(),
         storageSyncService: any StorageSyncing = LiveStorageSyncService(),
+        urlOpener: any URLOpening = WorkspaceURLOpener(),
         processRunner: any ProcessRunning = LiveProcessRunner()
     ) {
         self.coreBridge = coreBridge
@@ -123,6 +129,7 @@ public final class StudioStore {
         self.githubService = githubService
         self.connectorService = connectorService
         self.storageSyncService = storageSyncService
+        self.urlOpener = urlOpener
         self.processRunner = processRunner
         self.auditEvents = auditLogger.loadRecent(limit: 60)
     }
@@ -178,6 +185,7 @@ public final class StudioStore {
         self.policy = settings.policy
         self.routeOverrides = settings.routeOverrides
         self.storageConfigs = settings.storageConfigs
+        self.connectorConfigs = settings.connectorConfigs
         self.activePreviewTarget = settings.activePreviewTarget
 
         self.projects = persistence.loadProjects()
@@ -206,7 +214,7 @@ public final class StudioStore {
         }
 
         await refreshHarnesses()
-        refreshConnectorsAndStorage()
+        await refreshConnectorsAndStorageAsync()
         await refreshGitHub()
 
         let ev = auditLogger.append(category: "session", detail: "Studio loaded (\(projects.count) projects, \(designSystems.count) systems, \(detectedHarnessIDs.count) harnesses)")
@@ -218,6 +226,19 @@ public final class StudioStore {
         self.connectors = connectorService.probeConnectors(
             secretStore: secretStore,
             configuredMcpServers: configuredMcpServerNames
+        )
+        self.storageProviders = storageSyncService.probeProviders(
+            configs: storageConfigs,
+            secretStore: secretStore,
+            persistence: persistence
+        )
+    }
+
+    public func refreshConnectorsAndStorageAsync() async {
+        self.connectors = await connectorService.probeConnectorsAsync(
+            secretStore: secretStore,
+            configuredMcpServers: configuredMcpServerNames,
+            configs: connectorConfigs
         )
         self.storageProviders = storageSyncService.probeProviders(
             configs: storageConfigs,
@@ -239,21 +260,71 @@ public final class StudioStore {
         log("router", "Overrode \(specialty) → \(providerId)")
     }
 
-    public func connectConnector(id: String) {
-        let res = connectorService.beginPKCEAuth(connectorId: id, policy: policy)
-        switch res {
-        case .success(let challenge):
-            lastConnectorStatus = "PKCE S256 challenge ready for \(id) (\(challenge.challenge.prefix(12))…)"
+    public func configureConnector(id: String, config: ConnectorOAuthConfig) {
+        connectorConfigs[id] = config
+        persistSettings()
+        lastConnectorStatus = "Saved OAuth settings for \(id)."
+        log("connector", lastConnectorStatus)
+    }
+
+    public func openConnectorPortal(id: String) {
+        guard let url = connectorService.portalURL(for: id) else { return }
+        _ = urlOpener.open(url)
+        log("connector", "Opened \(url.absoluteString) in browser")
+    }
+
+    public func cancelConnectorAuth() {
+        connectorAuthTask?.cancel()
+        connectorAuthTask = nil
+        if let active = authenticatingConnectorID {
+            authenticatingConnectorID = nil
+            lastConnectorStatus = "Cancelled sign-in for \(active)."
             log("connector", lastConnectorStatus)
-        case .failure(let err):
-            lastConnectorStatus = err.errorDescription ?? "Connection denied."
-            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func connectConnector(id: String) {
+        connectorAuthTask?.cancel()
+        authenticatingConnectorID = id
+        lastConnectorStatus = "Opening browser to sign in to \(id)…"
+        let svc = connectorService
+        let cfg = connectorConfigs[id]
+        let pol = policy
+        let secrets = secretStore
+        let opener = urlOpener
+
+        connectorAuthTask = Task { [weak self] in
+            let res = await svc.authenticate(
+                connectorId: id,
+                config: cfg,
+                policy: pol,
+                secretStore: secrets,
+                urlOpener: opener
+            )
+            if Task.isCancelled { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.authenticatingConnectorID = nil
+                switch res {
+                case .success(let outcome):
+                    self.lastConnectorStatus = outcome.summary
+                    self.log("connector", outcome.summary)
+                    Task { await self.refreshConnectorsAndStorageAsync() }
+                case .failure(.missingClientConfiguration(let cid)):
+                    self.configuringConnectorID = cid
+                    self.lastConnectorStatus = "Configure OAuth Client ID for \(cid) to launch browser PKCE."
+                    self.log("connector", self.lastConnectorStatus)
+                case .failure(let err):
+                    self.lastConnectorStatus = err.errorDescription ?? "Authentication failed."
+                    self.log("connector_error", self.lastConnectorStatus)
+                }
+            }
         }
     }
 
     public func disconnectConnector(id: String) {
         connectorService.disconnect(connectorId: id, secretStore: secretStore)
-        refreshConnectorsAndStorage()
+        Task { await refreshConnectorsAndStorageAsync() }
         lastConnectorStatus = "Disconnected \(id)."
         log("connector", lastConnectorStatus)
     }
@@ -461,6 +532,7 @@ public final class StudioStore {
             policy: policy,
             routeOverrides: routeOverrides,
             storageConfigs: storageConfigs,
+            connectorConfigs: connectorConfigs,
             activePreviewTarget: activePreviewTarget
         )
         try? persistence.saveSettings(settings)

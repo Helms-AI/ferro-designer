@@ -93,6 +93,25 @@ public struct StorageProviderConfig: Codable, Equatable, Sendable {
     }
 }
 
+public struct ConnectorOAuthConfig: Codable, Equatable, Sendable {
+    public var clientId: String?
+    public var authorizeURL: String?
+    public var tokenURL: String?
+    public var scopes: String?
+
+    public init(
+        clientId: String? = nil,
+        authorizeURL: String? = nil,
+        tokenURL: String? = nil,
+        scopes: String? = nil
+    ) {
+        self.clientId = clientId
+        self.authorizeURL = authorizeURL
+        self.tokenURL = tokenURL
+        self.scopes = scopes
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
     public var activeScreen: StudioScreen = .assetForge
@@ -105,6 +124,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var policy: ProcessPolicy = ProcessPolicy()
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
+    public var connectorConfigs: [String: ConnectorOAuthConfig] = [:]
     public var activePreviewTarget: String = "macOS · SwiftUI"
 
     public init(
@@ -119,6 +139,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         policy: ProcessPolicy = ProcessPolicy(),
         routeOverrides: [String: String] = [:],
         storageConfigs: [String: StorageProviderConfig] = [:],
+        connectorConfigs: [String: ConnectorOAuthConfig] = [:],
         activePreviewTarget: String = "macOS · SwiftUI"
     ) {
         self.schemaVersion = schemaVersion
@@ -132,7 +153,25 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.policy = policy
         self.routeOverrides = routeOverrides
         self.storageConfigs = storageConfigs
+        self.connectorConfigs = connectorConfigs
         self.activePreviewTarget = activePreviewTarget
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
+        self.activeScreen = (try? c.decodeIfPresent(StudioScreen.self, forKey: .activeScreen)) ?? .assetForge
+        self.paletteID = (try? c.decodeIfPresent(ThemePaletteID.self, forKey: .paletteID)) ?? .ferro
+        self.activeProjectID = try? c.decodeIfPresent(String.self, forKey: .activeProjectID)
+        self.activeDesignSystemID = try? c.decodeIfPresent(String.self, forKey: .activeDesignSystemID)
+        self.selectedModelID = try? c.decodeIfPresent(String.self, forKey: .selectedModelID)
+        self.aiEffort = try? c.decodeIfPresent(String.self, forKey: .aiEffort)
+        self.executionMode = (try? c.decodeIfPresent(ExecutionMode.self, forKey: .executionMode)) ?? .autoParallel
+        self.policy = (try? c.decodeIfPresent(ProcessPolicy.self, forKey: .policy)) ?? ProcessPolicy()
+        self.routeOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .routeOverrides)) ?? [:]
+        self.storageConfigs = (try? c.decodeIfPresent([String: StorageProviderConfig].self, forKey: .storageConfigs)) ?? [:]
+        self.connectorConfigs = (try? c.decodeIfPresent([String: ConnectorOAuthConfig].self, forKey: .connectorConfigs)) ?? [:]
+        self.activePreviewTarget = (try? c.decodeIfPresent(String.self, forKey: .activePreviewTarget)) ?? "macOS · SwiftUI"
     }
 }
 
