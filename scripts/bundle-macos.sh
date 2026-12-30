@@ -1,0 +1,68 @@
+#!/bin/sh
+set -eu
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+FERRO_COMPILER="${FERRO_BIN:-/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro}"
+PKG="$ROOT/hosts/macos-swiftui"
+APP="$ROOT/dist/FerroDesigner.app"
+CONTENTS="$APP/Contents"
+VER="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+
+echo "==> [1/4] Compiling pure-Ferro MVU core (ferro-designer-core)..."
+mkdir -p "$ROOT/.build" "$ROOT/target/release" "$ROOT/dist" "$ROOT/plugin/runtime"
+"$FERRO_COMPILER" build --target macos-arm64 "$ROOT/src" -o "$ROOT/.build/ferro-designer-core"
+cp "$ROOT/.build/ferro-designer-core" "$ROOT/target/release/ferro-designer-core"
+
+echo "==> [2/4] Building native SwiftUI 6 app + AI-native CLI/MCP (release)..."
+swift build -c release --package-path "$PKG"
+
+echo "==> [3/4] Assembling dist/FerroDesigner.app (v${VER})..."
+rm -rf "$APP"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
+
+cp "$PKG/.build/release/FerroDesigner" "$CONTENTS/MacOS/FerroDesigner"
+cp "$ROOT/.build/ferro-designer-core" "$CONTENTS/Resources/ferro-designer-core"
+cp "$ROOT/branding/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+
+cp "$PKG/.build/release/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64"
+chmod +x "$ROOT/plugin/runtime/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64" "$CONTENTS/MacOS/FerroDesigner" "$CONTENTS/Resources/ferro-designer-core"
+
+cat > "$CONTENTS/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Ferro Designer</string>
+	<key>CFBundleExecutable</key>
+	<string>FerroDesigner</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>ai.helms.ferrodesigner</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Ferro Designer</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>${VER}</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>
+PLIST
+
+echo "==> [4/4] Ad-hoc signing and smoke-testing..."
+codesign --force --deep --sign - "$APP"
+"$ROOT/plugin/runtime/ferro-designer" --version
+echo "Built $APP successfully."
