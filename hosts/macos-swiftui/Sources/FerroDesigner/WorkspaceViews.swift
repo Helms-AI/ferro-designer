@@ -13,10 +13,10 @@ struct ProjectsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(store.activeProject.name)
+                        Text(store.activeProject?.name ?? "No Project")
                             .font(.system(size: 22, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("Bound design system: \(store.activeDesignSystem.name) v\(store.activeDesignSystem.version) · GitHub @\(store.githubUser)")
+                        Text("Bound design system: \(store.activeDesignSystem.map { "\($0.name) v\($0.version)" } ?? "None") · GitHub \(store.githubUser.isEmpty ? "signed out" : "@\(store.githubUser)")")
                             .font(.system(size: 12.5))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -69,7 +69,7 @@ struct ProjectsView: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .tracking(0.8)
                         .foregroundStyle(Color(rgb: p.textMuted))
-                    if store.activeProject.repos.isEmpty {
+                    if (store.activeProject?.repos ?? []).isEmpty {
                         Text("No repositories linked yet. Click Link GitHub Repo… to attach a repo and choose its clone folder.")
                             .font(.system(size: 13))
                             .foregroundStyle(Color(rgb: p.textSecondary))
@@ -78,7 +78,7 @@ struct ProjectsView: View {
                             .background(Color(rgb: p.bgSurface))
                             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                     } else {
-                        ForEach(store.activeProject.repos) { repo in
+                        ForEach(store.activeProject?.repos ?? []) { repo in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(repo.fullName)
@@ -114,7 +114,7 @@ struct DesignSystemView: View {
 
     var body: some View {
         let p = store.activePalette
-        let ds = store.activeDesignSystem
+        let ds = store.activeDesignSystem ?? DesignSystemModel.blank(id: "empty", name: "No System", paletteID: store.paletteID)
 
         HStack(spacing: 0) {
             // Left section rail
@@ -349,7 +349,11 @@ struct AppDesignerView: View {
             ZStack {
                 Color(rgb: p.bgCanvas)
                 LivePreviewWebView(
-                    html: previewHTML(palette: p, system: store.activeDesignSystem, target: store.activePreviewTarget)
+                    html: previewHTML(
+                        palette: p,
+                        system: store.activeDesignSystem ?? DesignSystemModel.blank(id: "empty", name: "No System", paletteID: store.paletteID),
+                        target: store.activePreviewTarget
+                    )
                 )
                 .frame(maxWidth: store.activePreviewTarget == "Chat Inline 360px" ? 360 : (store.activePreviewTarget == "iOS / Android" ? 390 : .infinity))
                 .frame(maxHeight: store.activePreviewTarget == "Chat Inline 360px" ? 450 : .infinity)

@@ -147,31 +147,6 @@ public struct ForgeAsset: Identifiable, Codable, Equatable, Sendable {
         self.scene3d = scene3d
         self.svgOrHtml = svgOrHtml
     }
-
-    public static func starterShowcase(palette: ThemePalette) -> ForgeAsset {
-        let accent = palette.accent.hexString
-        let body = palette.isDark ? "#232a38" : "#cbd5e1"
-        let trim = palette.isDark ? "#333d52" : "#94a3b8"
-        return ForgeAsset(
-            id: "starter-showcase",
-            prompt: "Brushed titanium drive enclosure with glowing accent seam",
-            title: "Titanium Drive Enclosure",
-            summary: "Starter studio object ready to iterate on or replace from chat.",
-            providerLabel: "Studio Default",
-            kind: .scene3d,
-            scene3d: ForgeSceneSpec(
-                cameraPosition: [4.0, 2.6, 4.6],
-                autoRotate: true,
-                parts: [
-                    ForgeScenePart(name: "lower_chassis", shape: .box, width: 2.8, height: 0.24, length: 1.9, position: [0, -0.22, 0], colorHex: body, metalness: 0.82, roughness: 0.26, chamfer: 0.08),
-                    ForgeScenePart(name: "accent_seam", shape: .box, width: 2.84, height: 0.07, length: 1.94, position: [0, 0, 0], colorHex: accent, metalness: 0.2, roughness: 0.22, emissiveHex: accent, emissiveIntensity: 1.35, chamfer: 0.03),
-                    ForgeScenePart(name: "upper_shell", shape: .box, width: 2.76, height: 0.28, length: 1.86, position: [0, 0.22, 0], colorHex: body, metalness: 0.86, roughness: 0.22, chamfer: 0.09),
-                    ForgeScenePart(name: "port_collar", shape: .box, width: 0.52, height: 0.14, length: 0.08, position: [0, 0.22, 0.94], colorHex: trim, metalness: 0.9, roughness: 0.18, chamfer: 0.02),
-                    ForgeScenePart(name: "status_led", shape: .sphere, radius: 0.045, position: [1.05, 0.23, 0.94], colorHex: accent, metalness: 0.1, roughness: 0.2, emissiveHex: accent, emissiveIntensity: 1.8)
-                ]
-            )
-        )
-    }
 }
 
 public struct ForgeAssetPayload: Codable, Sendable {
@@ -180,6 +155,93 @@ public struct ForgeAssetPayload: Codable, Sendable {
     public var summary: String?
     public var scene3d: ForgeSceneSpec?
     public var svg: String?
+}
+
+public enum ForgeGenerationError: Error, LocalizedError, Equatable, Sendable {
+    case noHarnessInstalled
+    case harnessFailed(String)
+    case invalidPayload(String)
+    case cancelled
+    case timeout
+
+    public var errorDescription: String? {
+        switch self {
+        case .noHarnessInstalled:
+            return "No compatible AI harness found (install claude, codex, or run Ollama locally)."
+        case .harnessFailed(let msg):
+            return "Harness generation failed: \(msg)"
+        case .invalidPayload(let msg):
+            return "Harness returned an invalid asset payload: \(msg)"
+        case .cancelled:
+            return "Asset generation was cancelled."
+        case .timeout:
+            return "Asset generation timed out."
+        }
+    }
+}
+
+// MARK: - Strict SVG Sanitizer
+
+public enum SVGSanitizer {
+    private static let blockedElements = ["script", "iframe", "object", "embed", "foreignObject"]
+
+    public static func sanitize(_ raw: String) -> String {
+        var output = raw
+        // Strip paired and self-closing dangerous elements (case-insensitive).
+        for tag in blockedElements {
+            if let paired = try? NSRegularExpression(
+                pattern: "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)\\s*>",
+                options: [.caseInsensitive]
+            ) {
+                output = paired.stringByReplacingMatches(
+                    in: output,
+                    range: NSRange(output.startIndex..<output.endIndex, in: output),
+                    withTemplate: ""
+                )
+            }
+            if let selfClosing = try? NSRegularExpression(
+                pattern: "<\(tag)\\b[^>]*/?>",
+                options: [.caseInsensitive]
+            ) {
+                output = selfClosing.stringByReplacingMatches(
+                    in: output,
+                    range: NSRange(output.startIndex..<output.endIndex, in: output),
+                    withTemplate: ""
+                )
+            }
+        }
+        // Strip inline event handler attributes (on*=...).
+        if let onHandler = try? NSRegularExpression(
+            pattern: "\\s+on[a-z0-9_-]*\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)",
+            options: [.caseInsensitive]
+        ) {
+            output = onHandler.stringByReplacingMatches(
+                in: output,
+                range: NSRange(output.startIndex..<output.endIndex, in: output),
+                withTemplate: ""
+            )
+        }
+        // Strip javascript: URLs and external http(s):// href/xlink:href attributes.
+        if let badHref = try? NSRegularExpression(
+            pattern: "\\s+(?:xlink:)?href\\s*=\\s*(?:\"(?:javascript:|https?://)[^\"]*\"|'(?:javascript:|https?://)[^']*')",
+            options: [.caseInsensitive]
+        ) {
+            output = badHref.stringByReplacingMatches(
+                in: output,
+                range: NSRange(output.startIndex..<output.endIndex, in: output),
+                withTemplate: ""
+            )
+        }
+        // Neutralize any remaining javascript: references inside style/attributes.
+        if let jsProto = try? NSRegularExpression(pattern: "javascript\\s*:", options: [.caseInsensitive]) {
+            output = jsProto.stringByReplacingMatches(
+                in: output,
+                range: NSRange(output.startIndex..<output.endIndex, in: output),
+                withTemplate: "blocked:"
+            )
+        }
+        return output
+    }
 }
 
 // MARK: - Asset Generator Contract & Live Installed-Harness Runner
@@ -191,11 +253,31 @@ public protocol AssetGenerating: Sendable {
         providerLabel: String,
         palette: ThemePalette,
         currentAsset: ForgeAsset?
-    ) async -> ForgeAsset
+    ) async -> Result<ForgeAsset, ForgeGenerationError>
 }
 
 public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
-    public init() {}
+    public let processRunner: any ProcessRunning
+    public let ollamaBaseURL: URL
+    public let timeoutSeconds: TimeInterval
+
+    public init(
+        processRunner: any ProcessRunning = LiveProcessRunner(),
+        ollamaBaseURL: URL? = nil,
+        timeoutSeconds: TimeInterval = 50
+    ) {
+        self.processRunner = processRunner
+        if let ollamaBaseURL {
+            self.ollamaBaseURL = ollamaBaseURL
+        } else if let envHost = ProcessInfo.processInfo.environment["OLLAMA_HOST"], !envHost.isEmpty {
+            let normalized = envHost.hasPrefix("http://") || envHost.hasPrefix("https://")
+                ? envHost : "http://\(envHost)"
+            self.ollamaBaseURL = URL(string: normalized) ?? URL(string: "http://127.0.0.1:11434")!
+        } else {
+            self.ollamaBaseURL = URL(string: "http://127.0.0.1:11434")!
+        }
+        self.timeoutSeconds = timeoutSeconds
+    }
 
     public func generate(
         prompt: String,
@@ -203,17 +285,21 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
         providerLabel: String,
         palette: ThemePalette,
         currentAsset: ForgeAsset?
-    ) async -> ForgeAsset {
+    ) async -> Result<ForgeAsset, ForgeGenerationError> {
+        if Task.isCancelled { return .failure(.cancelled) }
         let instruction = Self.buildInstruction(prompt: prompt, palette: palette, currentAsset: currentAsset)
-        let raw = await Task.detached(priority: .userInitiated) {
-            Self.invokeInstalledHarness(modelID: modelID, instruction: instruction)
-        }.value
+        let rawResult = await invokeSelectedHarness(modelID: modelID, instruction: instruction)
+        if Task.isCancelled { return .failure(.cancelled) }
 
-        if let raw,
-           let parsed = Self.decodePayload(from: raw, prompt: prompt, providerLabel: providerLabel) {
-            return parsed
+        switch rawResult {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let raw):
+            guard let parsed = Self.decodePayload(from: raw, prompt: prompt, providerLabel: providerLabel) else {
+                return .failure(.invalidPayload("Expected JSON object with non-empty scene3d.parts or valid <svg>."))
+            }
+            return .success(parsed)
         }
-        return Self.synthesizeFallbackAsset(prompt: prompt, providerLabel: "\(providerLabel) · Local Synth", palette: palette)
     }
 
     public static func buildInstruction(prompt: String, palette: ThemePalette, currentAsset: ForgeAsset?) -> String {
@@ -251,7 +337,9 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
         let kindStr = (payload.kind ?? "").lowercased()
 
         if kindStr == "visual2d" || (payload.svg?.contains("<svg") == true && (payload.scene3d?.parts.isEmpty ?? true)) {
-            guard let svg = payload.svg, svg.contains("<svg") else { return nil }
+            guard let svg = payload.svg, svg.lowercased().contains("<svg") else { return nil }
+            let cleanSVG = SVGSanitizer.sanitize(svg)
+            guard cleanSVG.lowercased().contains("<svg") else { return nil }
             return ForgeAsset(
                 prompt: prompt,
                 title: title,
@@ -259,7 +347,7 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
                 providerLabel: providerLabel,
                 kind: .visual2d,
                 scene3d: nil,
-                svgOrHtml: svg
+                svgOrHtml: cleanSVG
             )
         }
 
@@ -294,177 +382,107 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
         return String(cleaned[first...last])
     }
 
-    public static func synthesizeFallbackAsset(prompt: String, providerLabel: String, palette: ThemePalette) -> ForgeAsset {
-        let lower = prompt.lowercased()
-        let accent = palette.accent.hexString
-        let metal = palette.isDark ? "#283040" : "#cbd5e1"
-        let darkTrim = palette.isDark ? "#171c26" : "#64748b"
-        let title = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shortTitle = title.isEmpty ? "Generated Object" : String(title.prefix(36))
+    // MARK: - Installed Harness Invocation (stdin-piped, zero CLI prompt injection)
 
-        let wants2D = ["logo", "icon", "svg", "poster", "banner", "ui ", "mockup", "screen", "card", "dashboard", "landing"].contains { lower.contains($0) }
-        if wants2D {
-            let svg = """
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600">
-              <defs>
-                <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="\(palette.bgCanvas.hexString)"/>
-                  <stop offset="100%" stop-color="\(palette.bgElevated.hexString)"/>
-                </linearGradient>
-                <linearGradient id="acc" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="\(accent)"/>
-                  <stop offset="100%" stop-color="#f97316"/>
-                </linearGradient>
-              </defs>
-              <rect width="960" height="600" fill="url(#bg)"/>
-              <rect x="140" y="96" width="680" height="408" rx="22" fill="\(palette.bgSurface.hexString)" stroke="\(palette.borderSubtle.hexString)" stroke-width="2"/>
-              <circle cx="480" cy="272" r="96" fill="none" stroke="url(#acc)" stroke-width="8"/>
-              <path d="M432 320 C442 230, 502 220, 528 220" fill="none" stroke="\(palette.textPrimary.hexString)" stroke-width="8" stroke-linecap="round"/>
-              <circle cx="528" cy="220" r="10" fill="\(accent)"/>
-              <text x="480" y="422" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="26" font-weight="700" fill="\(palette.textPrimary.hexString)">\(escapeXML(shortTitle))</text>
-              <text x="480" y="454" text-anchor="middle" font-family="ui-monospace,monospace" font-size="13" fill="\(palette.textSecondary.hexString)">\(escapeXML(providerLabel))</text>
-            </svg>
-            """
-            return ForgeAsset(prompt: prompt, title: shortTitle, summary: "2D vector visual rendered in the live viewer.", providerLabel: providerLabel, kind: .visual2d, svgOrHtml: svg)
-        }
-
-        if lower.contains("lamp") || lower.contains("light") || lower.contains("desk") {
-            return ForgeAsset(
-                prompt: prompt, title: shortTitle,
-                summary: "Architectural 3D lamp with weighted base, articulated arm, and warm emissive diffuser.",
-                providerLabel: providerLabel, kind: .scene3d,
-                scene3d: ForgeSceneSpec(cameraPosition: [4.0, 2.8, 4.6], autoRotate: true, parts: [
-                    ForgeScenePart(name: "base", shape: .cylinder, height: 0.16, radius: 0.85, position: [0, -1.1, 0], colorHex: metal, metalness: 0.88, roughness: 0.24),
-                    ForgeScenePart(name: "lower_arm", shape: .cylinder, height: 1.5, radius: 0.06, position: [-0.25, -0.35, 0], rotationDeg: [0, 0, -16], colorHex: metal, metalness: 0.9, roughness: 0.2),
-                    ForgeScenePart(name: "upper_arm", shape: .cylinder, height: 1.2, radius: 0.055, position: [0.15, 0.72, 0], rotationDeg: [0, 0, 32], colorHex: metal, metalness: 0.9, roughness: 0.2),
-                    ForgeScenePart(name: "joint", shape: .sphere, radius: 0.11, position: [-0.46, 0.35, 0], colorHex: accent, metalness: 0.4, roughness: 0.3, emissiveHex: accent, emissiveIntensity: 0.5),
-                    ForgeScenePart(name: "shade", shape: .cone, height: 0.55, radius: 0.48, position: [0.62, 1.05, 0], rotationDeg: [0, 0, 12], colorHex: darkTrim, metalness: 0.7, roughness: 0.35),
-                    ForgeScenePart(name: "bulb", shape: .sphere, radius: 0.18, position: [0.58, 0.84, 0], colorHex: "#fef3c7", metalness: 0.0, roughness: 0.1, emissiveHex: "#fbbf24", emissiveIntensity: 1.8)
-                ])
-            )
-        }
-
-        if lower.contains("chair") || lower.contains("seat") || lower.contains("sofa") {
-            return ForgeAsset(
-                prompt: prompt, title: shortTitle,
-                summary: "Sculpted modern lounge chair with angled steel legs and cushioned shell.",
-                providerLabel: providerLabel, kind: .scene3d,
-                scene3d: ForgeSceneSpec(cameraPosition: [4.0, 2.4, 4.4], autoRotate: true, parts: [
-                    ForgeScenePart(name: "seat", shape: .box, width: 1.6, height: 0.22, length: 1.5, position: [0, -0.1, 0], colorHex: metal, metalness: 0.2, roughness: 0.78, chamfer: 0.1),
-                    ForgeScenePart(name: "back", shape: .box, width: 1.6, height: 1.35, length: 0.2, position: [0, 0.62, -0.68], rotationDeg: [-14, 0, 0], colorHex: metal, metalness: 0.2, roughness: 0.78, chamfer: 0.1),
-                    ForgeScenePart(name: "accent_cushion", shape: .box, width: 1.25, height: 0.16, length: 0.9, position: [0, 0.08, 0.12], colorHex: accent, metalness: 0.1, roughness: 0.85, chamfer: 0.07),
-                    ForgeScenePart(name: "leg_fl", shape: .cylinder, height: 1.0, radius: 0.06, position: [-0.62, -0.65, 0.55], rotationDeg: [10, 0, 8], colorHex: darkTrim, metalness: 0.85, roughness: 0.25),
-                    ForgeScenePart(name: "leg_fr", shape: .cylinder, height: 1.0, radius: 0.06, position: [0.62, -0.65, 0.55], rotationDeg: [10, 0, -8], colorHex: darkTrim, metalness: 0.85, roughness: 0.25),
-                    ForgeScenePart(name: "leg_bl", shape: .cylinder, height: 1.0, radius: 0.06, position: [-0.62, -0.65, -0.52], rotationDeg: [-12, 0, 8], colorHex: darkTrim, metalness: 0.85, roughness: 0.25),
-                    ForgeScenePart(name: "leg_br", shape: .cylinder, height: 1.0, radius: 0.06, position: [0.62, -0.65, -0.52], rotationDeg: [-12, 0, -8], colorHex: darkTrim, metalness: 0.85, roughness: 0.25)
-                ])
-            )
-        }
-
-        if lower.contains("rocket") || lower.contains("ship") || lower.contains("drone") || lower.contains("plane") {
-            return ForgeAsset(
-                prompt: prompt, title: shortTitle,
-                summary: "Sleek aerospace craft with sculpted fuselage, orbital fins, and glowing thruster ring.",
-                providerLabel: providerLabel, kind: .scene3d,
-                scene3d: ForgeSceneSpec(cameraPosition: [4.2, 2.2, 4.6], autoRotate: true, parts: [
-                    ForgeScenePart(name: "fuselage", shape: .capsule, height: 2.6, radius: 0.44, position: [0, 0.1, 0], colorHex: metal, metalness: 0.88, roughness: 0.2),
-                    ForgeScenePart(name: "nose", shape: .cone, height: 0.9, radius: 0.44, position: [0, 1.5, 0], colorHex: accent, metalness: 0.5, roughness: 0.28),
-                    ForgeScenePart(name: "collar", shape: .torus, radius: 0.48, position: [0, 0.95, 0], colorHex: accent, metalness: 0.3, roughness: 0.2, emissiveHex: accent, emissiveIntensity: 1.2),
-                    ForgeScenePart(name: "fin_l", shape: .box, width: 0.1, height: 0.85, length: 0.8, position: [-0.58, -0.82, 0], rotationDeg: [0, 0, -18], colorHex: darkTrim, metalness: 0.82, roughness: 0.26, chamfer: 0.03),
-                    ForgeScenePart(name: "fin_r", shape: .box, width: 0.1, height: 0.85, length: 0.8, position: [0.58, -0.82, 0], rotationDeg: [0, 0, 18], colorHex: darkTrim, metalness: 0.82, roughness: 0.26, chamfer: 0.03),
-                    ForgeScenePart(name: "thruster", shape: .cylinder, height: 0.35, radius: 0.28, position: [0, -1.25, 0], colorHex: accent, metalness: 0.1, roughness: 0.15, emissiveHex: "#f97316", emissiveIntensity: 2.0)
-                ])
-            )
-        }
-
-        // Default multi-part geometric sculpture harmonized to active theme
-        return ForgeAsset(
-            prompt: prompt, title: shortTitle,
-            summary: "Composed 3D object built from your prompt in the active design palette.",
-            providerLabel: providerLabel, kind: .scene3d,
-            scene3d: ForgeSceneSpec(cameraPosition: [4.2, 2.8, 4.8], autoRotate: true, parts: [
-                ForgeScenePart(name: "plinth", shape: .cylinder, height: 0.22, radius: 1.35, position: [0, -1.0, 0], colorHex: darkTrim, metalness: 0.85, roughness: 0.28),
-                ForgeScenePart(name: "core_shell", shape: .box, width: 1.5, height: 1.5, length: 1.5, position: [0, 0.0, 0], rotationDeg: [12, 22, 0], colorHex: metal, metalness: 0.86, roughness: 0.22, chamfer: 0.16),
-                ForgeScenePart(name: "orbit_ring", shape: .torus, radius: 1.25, position: [0, 0.05, 0], rotationDeg: [68, 18, 0], colorHex: accent, metalness: 0.35, roughness: 0.22, emissiveHex: accent, emissiveIntensity: 1.4),
-                ForgeScenePart(name: "crown", shape: .sphere, radius: 0.32, position: [0, 1.08, 0], colorHex: accent, metalness: 0.5, roughness: 0.18, emissiveHex: accent, emissiveIntensity: 1.1)
-            ])
-        )
-    }
-
-    // MARK: - Local Installed-Harness Execution
-
-    private static func invokeInstalledHarness(modelID: String, instruction: String) -> String? {
+    private func invokeSelectedHarness(modelID: String, instruction: String) async -> Result<String, ForgeGenerationError> {
         let lower = modelID.lowercased()
-        if lower.hasPrefix("claude") {
-            return runClaude(modelID: modelID, instruction: instruction)
-                ?? runCodex(modelID: "gpt-6.3-astra", instruction: instruction)
-                ?? runOllama(modelID: "qwen3.8-fast:latest", instruction: instruction)
+        let isOllamaModel = lower.contains(":") || lower.hasPrefix("qwen") || lower.hasPrefix("llama") || lower.hasPrefix("mistral")
+        let isCodexModel = lower.hasPrefix("gpt") || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4")
+        let isClaudeModel = lower.hasPrefix("claude") || lower == "opus" || lower == "sonnet" || lower == "haiku" || lower == "fable"
+
+        if isOllamaModel {
+            return await runOllama(modelID: modelID, instruction: instruction)
         }
-        if lower.hasPrefix("gpt") {
-            return runCodex(modelID: modelID, instruction: instruction)
-                ?? runClaude(modelID: "claude-sonnet", instruction: instruction)
-                ?? runOllama(modelID: "qwen3.8-fast:latest", instruction: instruction)
+        if isCodexModel {
+            if processRunner.resolveExecutable("codex") != nil {
+                return await runCodex(modelID: modelID, instruction: instruction)
+            }
         }
-        if lower.contains(":") || lower.hasPrefix("qwen") {
-            return runOllama(modelID: modelID, instruction: instruction)
-                ?? runClaude(modelID: "claude-sonnet", instruction: instruction)
+        if isClaudeModel || modelID.isEmpty {
+            if processRunner.resolveExecutable("claude") != nil {
+                return await runClaude(modelID: modelID, instruction: instruction)
+            }
         }
-        return runClaude(modelID: "claude-opus", instruction: instruction)
-            ?? runCodex(modelID: "gpt-6.3-astra", instruction: instruction)
-            ?? runOllama(modelID: "qwen3.8-fast:latest", instruction: instruction)
+        // Fallback strictly across actually installed real harnesses; never synthesize fake assets.
+        if processRunner.resolveExecutable("claude") != nil {
+            return await runClaude(modelID: modelID, instruction: instruction)
+        }
+        if processRunner.resolveExecutable("codex") != nil {
+            return await runCodex(modelID: modelID.isEmpty ? "gpt-6.3-astra" : modelID, instruction: instruction)
+        }
+        return .failure(.noHarnessInstalled)
     }
 
-    private static func findExecutable(_ candidates: [String]) -> String? {
-        let fm = FileManager.default
-        return candidates.first { fm.isExecutableFile(atPath: $0) }
-    }
-
-    private static func runClaude(modelID: String, instruction: String) -> String? {
-        guard let bin = findExecutable([
-            "\(NSHomeDirectory())/.local/bin/claude",
-            "/opt/homebrew/bin/claude",
-            "/usr/local/bin/claude"
-        ]) else { return nil }
-
+    private func runClaude(modelID: String, instruction: String) async -> Result<String, ForgeGenerationError> {
+        guard let bin = processRunner.resolveExecutable("claude") else {
+            return .failure(.noHarnessInstalled)
+        }
         let alias: String
-        if modelID.contains("opus") { alias = "opus" }
-        else if modelID.contains("haiku") { alias = "haiku" }
-        else if modelID.contains("fable") { alias = "fable" }
+        let lower = modelID.lowercased()
+        if lower.contains("opus") { alias = "opus" }
+        else if lower.contains("haiku") { alias = "haiku" }
+        else if lower.contains("fable") { alias = "fable" }
         else { alias = "sonnet" }
 
-        return runProcessWithTimeout(
+        let result = await processRunner.run(
             executable: bin,
-            args: ["-p", "--no-session-persistence", "--tools", "", "--model", alias, instruction],
-            timeoutSeconds: 45
+            args: ["-p", "--no-session-persistence", "--tools", "", "--model", alias],
+            stdinData: Data(instruction.utf8),
+            cwd: nil,
+            timeoutSeconds: timeoutSeconds
         )
+        if result.timedOut { return .failure(.timeout) }
+        guard result.exitCode == 0 else {
+            let err = SecretRedactor.redact(result.stderr.isEmpty ? "claude exited with code \(result.exitCode)" : result.stderr)
+            return .failure(.harnessFailed(err.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !out.isEmpty else {
+            return .failure(.invalidPayload("claude returned empty output."))
+        }
+        return .success(out)
     }
 
-    private static func runCodex(modelID: String, instruction: String) -> String? {
-        guard let bin = findExecutable([
-            "/opt/homebrew/bin/codex",
-            "/usr/local/bin/codex"
-        ]) else { return nil }
-
+    private func runCodex(modelID: String, instruction: String) async -> Result<String, ForgeGenerationError> {
+        guard let bin = processRunner.resolveExecutable("codex") else {
+            return .failure(.noHarnessInstalled)
+        }
         let outFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("ferro-designer-forge-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: outFile) }
 
-        _ = runProcessWithTimeout(
-            executable: bin,
-            args: ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-m", modelID, "-o", outFile.path, instruction],
-            timeoutSeconds: 45
-        )
-        guard let data = try? Data(contentsOf: outFile),
-              let txt = String(data: data, encoding: .utf8),
-              !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
+        var args = ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only"]
+        if !modelID.isEmpty {
+            args.append(contentsOf: ["-m", modelID])
         }
-        return txt
+        args.append(contentsOf: ["-o", outFile.path, "-"])
+
+        let result = await processRunner.run(
+            executable: bin,
+            args: args,
+            stdinData: Data(instruction.utf8),
+            cwd: nil,
+            timeoutSeconds: timeoutSeconds
+        )
+        if result.timedOut { return .failure(.timeout) }
+        if let data = try? Data(contentsOf: outFile) {
+            let txt = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !txt.isEmpty { return .success(txt) }
+        }
+        guard result.exitCode == 0 else {
+            let err = SecretRedactor.redact(result.stderr.isEmpty ? "codex exited with code \(result.exitCode)" : result.stderr)
+            return .failure(.harnessFailed(err.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let stdout = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stdout.isEmpty else {
+            return .failure(.invalidPayload("codex returned empty output."))
+        }
+        return .success(stdout)
     }
 
-    private static func runOllama(modelID: String, instruction: String) -> String? {
-        guard let url = URL(string: "http://127.0.0.1:11434/api/chat") else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: 45)
+    private func runOllama(modelID: String, instruction: String) async -> Result<String, ForgeGenerationError> {
+        let chatURL = ollamaBaseURL.appendingPathComponent("api/chat")
+        var req = URLRequest(url: chatURL, timeoutInterval: timeoutSeconds)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: Any] = [
@@ -472,57 +490,27 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
             "stream": false,
             "messages": [["role": "user", "content": instruction]]
         ]
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else {
+            return .failure(.harnessFailed("Failed to encode Ollama request."))
+        }
         req.httpBody = data
 
-        final class ResponseBox: @unchecked Sendable { var data: Data? }
-        let box = ResponseBox()
-        let sem = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: req) { respData, _, _ in
-            box.data = respData
-            sem.signal()
-        }.resume()
-        _ = sem.wait(timeout: .now() + 45)
-
-        guard let respData = box.data,
-              let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
-              let message = json["message"] as? [String: Any],
-              let content = message["content"] as? String else {
-            return nil
-        }
-        return content
-    }
-
-    private static func runProcessWithTimeout(executable: String, args: [String], timeoutSeconds: TimeInterval) -> String? {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executable)
-        proc.arguments = args
-        let outPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = Pipe()
-        proc.standardInput = Pipe()
-
-        let sem = DispatchSemaphore(value: 0)
-        proc.terminationHandler = { _ in sem.signal() }
         do {
-            try proc.run()
+            let (respData, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                return .failure(.harnessFailed("Ollama HTTP \(http.statusCode)"))
+            }
+            guard let json = try JSONSerialization.jsonObject(with: respData) as? [String: Any],
+                  let message = json["message"] as? [String: Any],
+                  let content = message["content"] as? String,
+                  !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .failure(.invalidPayload("Ollama returned empty message content."))
+            }
+            return .success(content)
+        } catch is CancellationError {
+            return .failure(.cancelled)
         } catch {
-            return nil
+            return .failure(.harnessFailed(SecretRedactor.redact(error.localizedDescription)))
         }
-        if sem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
-            proc.terminate()
-            return nil
-        }
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-        guard proc.terminationStatus == 0, !data.isEmpty else { return nil }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    private static func escapeXML(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

@@ -30,6 +30,9 @@ struct FerroDesignerApp: App {
             StudioShellView(store: store)
                 .frame(minWidth: 1080, minHeight: 700)
                 .preferredColorScheme(store.activePalette.isDark ? .dark : .light)
+                .task {
+                    await store.bootstrap()
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1360, height: 860)
@@ -42,6 +45,11 @@ struct FerroDesignerApp: App {
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!store.canRedo)
             }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save Design System") { store.saveActiveDesignSystemToDisk() }
+                    .keyboardShortcut("s", modifiers: [.command])
+                    .disabled(store.activeDesignSystem == nil)
+            }
             CommandMenu("Studio") {
                 Button("Projects") { store.navigate(to: .projects) }
                     .keyboardShortcut("1", modifiers: [.command])
@@ -52,6 +60,10 @@ struct FerroDesignerApp: App {
                 Button("Asset Forge") { store.navigate(to: .assetForge) }
                     .keyboardShortcut("4", modifiers: [.command])
                 Divider()
+                Button("Refresh Harnesses") {
+                    Task { await store.refreshHarnesses() }
+                }
+                .keyboardShortcut("r", modifiers: [.command])
                 Button("Toggle Assistant Drawer") {
                     withAnimation(.easeOut(duration: 0.2)) {
                         store.aiDrawerOpen.toggle()

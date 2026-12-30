@@ -1,62 +1,221 @@
 import SwiftUI
 import SceneKit
 import WebKit
+import AppKit
+import UniformTypeIdentifiers
 import FerroDesignerKit
 
 struct AssetForgeView: View {
     @Bindable var store: StudioStore
+    @State private var showHistory = false
 
     var body: some View {
         let p = store.activePalette
-        let asset = store.currentForgeAsset
 
         ZStack {
-            if asset.kind == .visual2d, let svgOrHtml = asset.svgOrHtml {
-                LiveAssetWebView(html: Self.wrapVisualHTML(svgOrHtml, palette: p))
-            } else if let spec = asset.scene3d {
-                DynamicSceneKitViewport(assetID: asset.id, spec: spec, palette: p)
+            // Pure full-bleed interactive viewer
+            if let asset = store.currentForgeAsset {
+                if asset.kind == .visual2d, let svg = asset.svgOrHtml {
+                    LiveAssetWebView(html: Self.wrapVisualHTML(svg, palette: p))
+                } else if let spec = asset.scene3d {
+                    DynamicSceneKitViewport(assetID: asset.id, spec: spec, palette: p)
+                } else {
+                    Color(rgb: p.bgCanvas)
+                }
             } else {
-                Color(rgb: p.bgCanvas)
+                emptyCanvas(palette: p)
             }
 
+            // Minimal top-right History & Export when assets exist
+            if !store.forgeHistory.isEmpty || store.currentForgeAsset != nil {
+                VStack {
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 8) {
+                            if !store.forgeHistory.isEmpty {
+                                Button {
+                                    showHistory.toggle()
+                                } label: {
+                                    Text("History (\(store.forgeHistory.count))")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(rgb: p.bgSurface).opacity(0.88))
+                                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                                }
+                                .buttonStyle(.plain)
+                                .popover(isPresented: $showHistory) {
+                                    historyPopover(palette: p)
+                                }
+                            }
+                            if let asset = store.currentForgeAsset {
+                                Button {
+                                    exportAsset(asset)
+                                } label: {
+                                    Text("Export")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(rgb: p.bgSurface).opacity(0.88))
+                                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(14)
+                    }
+                    Spacer()
+                }
+            }
+
+            // Subtle progress + cancel pill while generating
             if store.isForging {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
                     Text("Generating with \(store.selectedModelDisplay)…")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textPrimary))
+                    Button("Cancel") {
+                        store.cancelForge()
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.accent))
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(Color(rgb: p.bgSurface).opacity(0.9))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color(rgb: p.borderSubtle), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .background(Color(rgb: p.bgSurface).opacity(0.92))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+
+            // Dismissible error banner with Retry
+            if let errorMessage = store.forgeError, !store.isForging {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Color(rgb: p.warning))
+                            .font(.system(size: 12))
+                        Text(errorMessage)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                            .lineLimit(2)
+                        if !store.activeForgePrompt.isEmpty {
+                            FerroSecondaryButton(title: "Retry", palette: p) {
+                                store.generateForgeAsset(prompt: store.activeForgePrompt)
+                            }
+                        }
+                        Button {
+                            store.forgeError = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color(rgb: p.bgSurface).opacity(0.95))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderStrong), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                    .padding(18)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(rgb: p.bgCanvas))
     }
 
-    private static func wrapVisualHTML(_ content: String, palette: ThemePalette) -> String {
-        if content.lowercased().contains("<html") {
-            return content
+    private func emptyCanvas(palette p: ThemePalette) -> some View {
+        VStack(spacing: 12) {
+            BezierBrandMark(palette: p)
+                .scaleEffect(1.4)
+                .padding(.bottom, 4)
+            Text("Ready to generate")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+            Text("Describe a 3D object or 2D visual in the assistant below.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color(rgb: p.textSecondary))
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func historyPopover(palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Generated Assets")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .padding(.bottom, 2)
+            ForEach(store.forgeHistory.prefix(12)) { item in
+                Button {
+                    store.selectForgeHistoryItem(item)
+                    showHistory = false
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                .lineLimit(1)
+                            Text(item.providerLabel)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                        }
+                        Spacer()
+                        Text(item.kind == .scene3d ? "3D" : "2D")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .background(store.currentForgeAsset?.id == item.id ? Color(rgb: p.bgElevated) : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .frame(width: 260)
+        .background(Color(rgb: p.bgSurface))
+    }
+
+    private func exportAsset(_ asset: ForgeAsset) {
+        let panel = NSSavePanel()
+        if asset.kind == .visual2d {
+            panel.allowedContentTypes = [.svg, .json]
+            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).svg"
+        } else {
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).json"
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            try? store.exportCurrentForgeAsset(to: url)
+        }
+    }
+
+    private static func wrapVisualHTML(_ content: String, palette: ThemePalette) -> String {
+        let sanitized = SVGSanitizer.sanitize(content)
         return """
         <!doctype html>
         <html>
         <head>
         <meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
         <style>
         *{box-sizing:border-box;margin:0;padding:0}
         html,body{width:100%;height:100%;background:\(palette.bgCanvas.hexString);display:flex;align-items:center;justify-content:center;overflow:hidden}
         svg{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
         </style>
         </head>
-        <body>\(content)</body>
+        <body>\(sanitized)</body>
         </html>
         """
     }
@@ -65,15 +224,24 @@ struct AssetForgeView: View {
 private struct LiveAssetWebView: NSViewRepresentable {
     let html: String
 
+    final class Coordinator {
+        var lastHTML: String = ""
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = false
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.setValue(false, forKey: "drawsBackground")
         return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
+        guard context.coordinator.lastHTML != html else { return }
+        context.coordinator.lastHTML = html
         web.loadHTMLString(html, baseURL: nil)
     }
 }
