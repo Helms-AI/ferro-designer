@@ -117,4 +117,7 @@ class FerroCoreBridge:
         except OSError:
             pass
         self._proc.wait(timeout=5)
+        for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+            if stream:
+                stream.close()
         self._proc = None
