@@ -43,6 +43,7 @@ target/release/ferro-designer-core help --llms
 - [Technical Architecture](docs/ARCHITECTURE.md)
 - [Design System Bundle & Exporter Spec](docs/DESIGN_SYSTEM_SPEC.md)
 - [Capability Router & Execution Modes](docs/CAPABILITY_ROUTER.md)
+- [Live-Streaming Asset Forge](docs/ASSET_FORGE.md)
 - [3rd-Party OAuth Connectors & Claude Design Import](docs/CONNECTORS.md)
 - [Storage Providers & OAuth Specification](docs/STORAGE_PROVIDERS.md)
 - [Universal Plugin, Quality Gates & AI-Native CLI/MCP](docs/AI_AND_MCP.md)

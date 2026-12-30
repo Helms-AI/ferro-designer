@@ -22,8 +22,9 @@ Open [`mockups/index.html`](../mockups/index.html) directly in any modern browse
   2. `link-repo` — Link existing GitHub repo (detects local clone vs. prompts where to clone) or create new repo inside an allowed org.
   3. `new-system` — Pick an existing `.ferro-ds/` from Storage, import from Claude Design (`Fork` / `Linked Base`), Figma/Mobbin, or start blank.
   4. `design-system` — **Claude-modeled 5-section Design System** (`Principles & Brand`, 3-tier `Primitive -> Semantic -> Component` Tokens, `Typography & Scales`, `Components & Variants` with interactive states, `Sync & Export`).
-  5. `app-designer` — 2-column studio showing the active **Project's Design System** (toggleable to cross-platform App Preview) paired with the always-available **AI Harnesses Workbench** (`Auto-Route`, `Claude`, `Nano Banana`, `Astra 6.3`, `Ollama`, `Auto-Parallel` / `Director`, live proposals & composer).
-  6. `asset-forge` — Interactive draggable 3D forged-titanium cube `<canvas>` + PBR sliders + 2D Nano Banana mode.
+  5. `app-designer` — Full-width studio displaying the active **Project's Design System** (toggleable to cross-platform App Preview across macOS, Windows, Linux, Web, and iOS/Android) with zero right-hand AI clutter.
+  6. `asset-forge` — **4-Stage Progressive Live-Streaming 3D Viewer** (`Simulate Live Forge`, `PBR | Wireframe | Clay | Normals | Split 2D/3D`, draggable orbit, `Iso | Front | Top | Turntable`, live pass filmstrip `v1`–`v4`, `Profile Height`, `Chamfer`, `Seam Glow`, and `Explode Layers` parametric sliders).
+- **Persistent Global Bottom AI Bar (Every Page):** Workshop-style docked composer + expandable conversation drawer (`Ask anything…`, upward-opening `harness-detection` model picker alphabetized by provider with latest versions first, Effort pill, `Auto-Parallel` / `Director` mode pill, `82% ctx`, and live `Preview` / `Apply` proposal cards).
   7. `decks-brand` — Live-token brand deck.
   8. `router-connectors` — Real brand icons for all 5 AI harnesses & 4 OAuth connectors (`GitHub`, `Claude Design`, `Figma`, `Mobbin`).
   9. `storage` — Clean 9-provider `@ferro/storage@1` grid with real brand SVG icons (`Sync All` + `Configure`, zero Token Diff / CLI pull clutter).

@@ -10,7 +10,7 @@
     --text-primary:#f1f5f9; --text-secondary:#a1adbf; --text-muted:#7c879b; --accent:#dc2626; --accent-fg:#ffffff;
     --accent-soft:rgba(220,38,38,0.14); --success:#34d399; --warning:#fbbf24; --danger:#f87171;
     --radius:4px; --outer-bg:#07080c; --backdrop:rgba(4,6,10,0.72); --shadow:0 24px 60px rgba(0,0,0,0.52);
-    --menu-shadow:0 16px 36px rgba(0,0,0,0.62);
+    --menu-shadow:0 16px 36px rgba(0,0,0,0.68);
   }
   [data-theme="ferro-light"] {
     --canvas:#f8fafc; --surface:#ffffff; --elevated:#f1f5f9; --border-subtle:#e2e8f0; --border-strong:#94a3b8;
@@ -24,7 +24,7 @@
     --text-primary:#e6edf3; --text-secondary:#9fb0c8; --text-muted:#7c8ea8; --accent:#38bdf8; --accent-fg:#08121f;
     --accent-soft:rgba(56,189,248,0.15); --success:#34d399; --warning:#fbbf24; --danger:#f87171;
     --radius:4px; --outer-bg:#06090f; --backdrop:rgba(5,8,15,0.72); --shadow:0 24px 60px rgba(0,0,0,0.55);
-    --menu-shadow:0 16px 36px rgba(0,0,0,0.65);
+    --menu-shadow:0 16px 36px rgba(0,0,0,0.68);
   }
   [data-theme="paper"] {
     --canvas:#f8fafc; --surface:#ffffff; --elevated:#f1f5f9; --border-subtle:#e2e8f0; --border-strong:#94a3b8;
@@ -55,13 +55,12 @@
   }
   .mono { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
   .brand-word { font-family: "Syne", "SF Pro Display", system-ui, sans-serif; font-weight: 700; letter-spacing: 0.08em; font-size: 13px; }
-  button, input, select, textarea { font: inherit; color: inherit; }
+  button, input, select { font: inherit; color: inherit; }
   button { cursor: pointer; }
 
-  /* Outer prototype switcher bar */
   .proto-bar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
-    padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--border-subtle);
+    padding: 7px 14px; background: var(--surface); border-bottom: 1px solid var(--border-subtle);
   }
   body.embed .proto-bar { display: none; }
   .proto-pills { display: flex; align-items: center; gap: 4px; overflow-x: auto; max-width: 100%; padding-bottom: 2px; }
@@ -69,30 +68,27 @@
     display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; font-size: 12px; white-space: nowrap;
     border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); color: var(--text-secondary);
   }
-  .proto-pill:hover { border-color: var(--border-strong); color: var(--text-primary); }
   .proto-pill.active { background: var(--elevated); border-color: var(--accent); color: var(--text-primary); font-weight: 600; }
   .proto-key { font-size: 12px; color: var(--text-muted); font-family: "IBM Plex Mono", ui-monospace, monospace; }
   .theme-select { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
   .theme-select select { padding: 4px 8px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); color: var(--text-primary); font-size: 12px; }
 
-  /* Shell — overflow: visible so top-bar dropdowns cleanly overlay content! */
-  .stage-wrap { padding: 14px; display: flex; justify-content: center; }
+  .stage-wrap { padding: 12px; display: flex; justify-content: center; }
   body.embed .stage-wrap { padding: 0; }
   .app-shell {
-    width: 100%; max-width: 1440px; min-height: 740px; background: var(--canvas);
+    width: 100%; max-width: 1440px; min-height: 760px; background: var(--canvas);
     border: 1px solid var(--border-subtle); border-radius: 10px;
     overflow: visible; box-shadow: var(--shadow); display: flex; flex-direction: column; position: relative;
   }
   body.embed .app-shell { border-radius: 0; border: 0; min-height: 100vh; }
 
-  /* Top window bar with proper overlay stacking */
+  /* Top bar */
   .win-topbar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
-    min-height: 48px; padding: 0 14px; background: var(--surface);
+    min-height: 46px; padding: 0 14px; background: var(--surface);
     border-bottom: 1px solid var(--border-subtle); border-radius: 9px 9px 0 0;
     position: relative; z-index: 50; overflow: visible; flex-shrink: 0;
   }
-  body.embed .win-topbar { border-radius: 0; }
   .win-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
   .traffic { display: flex; gap: 7px; flex-shrink: 0; }
   .traffic span { width: 11px; height: 11px; border-radius: 50%; display: block; }
@@ -101,11 +97,10 @@
   .brand-word .acc { color: var(--accent); }
   .win-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
-  /* Clean top nav & true overlaying hover/click dropdowns */
   .nav-tabs { display: flex; align-items: center; gap: 2px; overflow: visible; }
   .nav-drop { position: relative; display: flex; align-items: stretch; }
   .nav-tab {
-    display: inline-flex; align-items: center; gap: 5px; height: 48px;
+    display: inline-flex; align-items: center; gap: 5px; height: 46px;
     background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 0 11px;
     font-size: 12.5px; font-weight: 500; color: var(--text-secondary); white-space: nowrap;
   }
@@ -133,22 +128,99 @@
   .drop-item:hover { background: var(--surface); }
   .drop-item.active { background: var(--accent-soft); font-weight: 600; }
   .drop-sep { height: 1px; background: var(--border-subtle); margin: 4px 2px; }
-  .drop-action { color: var(--text-primary); font-weight: 600; }
-  .drop-action .plus { color: var(--accent); font-weight: 700; margin-right: 4px; }
+  .drop-action { font-weight: 600; } .drop-action .plus { color: var(--accent); font-weight: 700; margin-right: 4px; }
 
   .gh-chip {
     display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; font-size: 12px;
     border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); color: var(--text-primary);
   }
-  .gh-chip:hover { border-color: var(--border-strong); }
 
-  /* Body wrapper handles bottom rounded clipping cleanly */
-  .shell-body {
-    flex: 1; display: flex; min-height: 0; position: relative;
-    border-radius: 0 0 9px 9px; overflow: hidden;
+  /* Main content middle area */
+  .shell-body { flex: 1; display: flex; min-height: 460px; position: relative; overflow: hidden; }
+
+  /* Persistent Global Workshop-Style Bottom AI Assistant Dock */
+  .ai-dock-wrap {
+    flex-shrink: 0; background: var(--surface); border-top: 1px solid var(--border-subtle);
+    border-radius: 0 0 9px 9px; position: relative; z-index: 45;
   }
-  body.embed .shell-body { border-radius: 0; }
+  .ai-drawer {
+    border-bottom: 1px solid var(--border-subtle); background: var(--canvas);
+    display: none; flex-direction: column; max-height: 280px;
+  }
+  .ai-drawer.open { display: flex; }
+  .ai-drawer-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 14px; background: var(--surface); border-bottom: 1px solid var(--border-subtle); font-size: 12px;
+  }
+  .ai-messages {
+    flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .msg-user {
+    align-self: flex-end; max-width: 72%; background: var(--elevated);
+    border: 1px solid var(--border-subtle); border-radius: 6px; padding: 8px 12px; font-size: 13px;
+  }
+  .msg-assistant { display: flex; flex-direction: column; gap: 5px; max-width: 88%; }
+  .msg-meta {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted);
+  }
+  .msg-meta-right { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
+  .msg-proposal {
+    margin-top: 4px; padding: 9px 12px; border-radius: 6px; background: var(--surface);
+    border: 1px solid var(--border-strong); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
 
+  .ai-composer-box { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; position: relative; }
+  .ai-composer-inner {
+    background: var(--canvas); border: 1px solid var(--border-strong); border-radius: 8px;
+    padding: 9px 12px 8px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .ai-composer-inner:focus-within { border-color: var(--accent); }
+  .ai-input {
+    width: 100%; background: transparent; border: 0; outline: none; font-size: 13.5px; color: var(--text-primary);
+  }
+  .ai-controls-row {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .ai-controls-left, .ai-controls-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ai-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; font-size: 12px;
+    border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--elevated);
+    color: var(--text-primary); white-space: nowrap;
+  }
+  .ai-pill:hover { border-color: var(--border-strong); }
+  .ai-send {
+    width: 28px; height: 28px; border-radius: 6px; border: 0;
+    background: var(--accent); color: var(--accent-fg); display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 14px;
+  }
+  .ai-icon-btn {
+    width: 28px; height: 28px; border-radius: 6px; border: 1px solid var(--border-subtle);
+    background: transparent; color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center;
+  }
+  .ai-icon-btn:hover { background: var(--elevated); color: var(--text-primary); }
+
+  /* Upward-opening Harness & Model Picker */
+  .picker-anchor { position: relative; }
+  .up-menu {
+    position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 304px; max-height: 360px; overflow-y: auto;
+    background: var(--elevated); border: 1px solid var(--border-strong); border-radius: 8px;
+    box-shadow: var(--menu-shadow); padding: 6px; z-index: 95; display: none; flex-direction: column; gap: 2px;
+  }
+  .up-menu.open { display: flex; }
+  .up-menu.compact { min-width: 190px; }
+  .provider-head {
+    display: flex; align-items: center; gap: 7px; padding: 7px 8px 3px;
+    font-size: 11px; font-weight: 700; color: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase;
+  }
+  .model-opt {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; text-align: left; padding: 6px 10px; border: 0; border-radius: var(--radius);
+    background: transparent; color: var(--text-primary); font-size: 12.5px;
+  }
+  .model-opt:hover { background: var(--surface); }
+  .model-opt.active { background: var(--accent-soft); font-weight: 600; }
+
+  /* Reusable controls */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px;
     font-size: 12px; font-weight: 500; border-radius: var(--radius); border: 1px solid var(--border-subtle);
@@ -157,124 +229,95 @@
   .btn:hover:not(:disabled) { border-color: var(--border-strong); }
   .btn:disabled { opacity: 0.48; cursor: not-allowed; }
   .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
-  .btn-primary:hover:not(:disabled) { filter: brightness(1.08); border-color: var(--accent); }
   .btn-ghost { background: transparent; border-color: transparent; color: var(--text-secondary); }
-  .btn-ghost:hover:not(:disabled) { background: var(--elevated); color: var(--text-primary); border-color: var(--border-subtle); }
-
   .status-line { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-secondary); }
   .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-  .dot.ok { background: var(--success); } .dot.warn { background: var(--warning); } .dot.err { background: var(--danger); } .dot.acc { background: var(--accent); }
+  .dot.ok { background: var(--success); } .dot.warn { background: var(--warning); } .dot.acc { background: var(--accent); }
   .tag { display: inline-block; padding: 1px 7px; font-size: 12px; border-radius: 2px; background: var(--elevated); color: var(--text-secondary); border: 1px solid var(--border-subtle); }
   .tag.pass { color: var(--success); }
-
-  .icon-tile {
-    width: 34px; height: 34px; border-radius: 6px; background: var(--elevated); border: 1px solid var(--border-subtle);
-    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-  }
+  .icon-tile { width: 34px; height: 34px; border-radius: 6px; background: var(--elevated); border: 1px solid var(--border-subtle); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .icon-sm { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .icon-sm svg { width: 16px; height: 16px; display: block; }
   .icon-tile svg { width: 20px; height: 20px; display: block; }
-
   .segmented { display: inline-flex; background: var(--canvas); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 2px; gap: 2px; overflow-x: auto; max-width: 100%; }
   .segmented button { border: 0; background: transparent; color: var(--text-secondary); font-size: 12px; padding: 4px 10px; border-radius: 2px; white-space: nowrap; }
   .segmented button.active { background: var(--elevated); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border-strong); }
-
   .field { display: flex; flex-direction: column; gap: 4px; }
   .field label { font-size: 12px; font-weight: 500; color: var(--text-secondary); display: flex; justify-content: space-between; }
   .input, select.input { width: 100%; padding: 6px 9px; font-size: 12.5px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); color: var(--text-primary); outline: none; }
-  .input:focus { border-color: var(--accent); }
   input[type="range"] { width: 100%; accent-color: var(--accent); }
 
   .view-body { flex: 1; display: flex; min-height: 0; min-width: 0; width: 100%; }
-  .sidebar {
-    width: 240px; flex-shrink: 0; background: var(--surface);
-    border-right: 1px solid var(--border-subtle); padding: 12px;
-    display: flex; flex-direction: column; gap: 8px;
-  }
-  .inspector {
-    width: 340px; flex-shrink: 0; background: var(--surface);
-    border-left: 1px solid var(--border-subtle); padding: 14px;
-    display: flex; flex-direction: column; gap: 12px;
-  }
+  .sidebar { width: 236px; flex-shrink: 0; background: var(--surface); border-right: 1px solid var(--border-subtle); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .inspector { width: 296px; flex-shrink: 0; background: var(--surface); border-left: 1px solid var(--border-subtle); padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
   .main-pane { flex: 1; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase; }
   .card { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 14px; }
-  .card-elev { background: var(--elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 12px; }
+  .card-elev { background: var(--elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 11px; }
   .list-item { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 9px 10px; border-radius: var(--radius); border: 1px solid transparent; background: transparent; color: var(--text-primary); }
-  .list-item:hover { background: var(--elevated); }
   .list-item.active { background: var(--elevated); border-color: var(--border-strong); box-shadow: inset 2px 0 0 var(--accent); }
   .sub-text { font-size: 12px; color: var(--text-muted); }
-
   .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-
-  .ramp-row { display: grid; grid-template-columns: 96px repeat(9, minmax(0, 1fr)); gap: 4px; align-items: center; }
-  .swatch-btn { height: 28px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.25); padding: 0; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .ramp-row { display: grid; grid-template-columns: 92px repeat(9, minmax(0, 1fr)); gap: 4px; align-items: center; }
+  .swatch-btn { height: 28px; border-radius: 3px; border: 1px solid rgba(128,128,128,0.25); padding: 0; }
   .swatch-btn.selected { outline: 2px solid var(--text-primary); outline-offset: 1px; }
-
   .canvas-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .sub-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--border-subtle); }
-  .canvas-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 18px; background: var(--canvas); overflow: auto; }
-  .preview-frame { width: 100%; max-width: 760px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--surface); overflow: hidden; transition: max-width 200ms ease; }
+  .preview-frame { width: 100%; max-width: 780px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--surface); overflow: hidden; }
   .preview-frame.plat-mobile { max-width: 380px; border-radius: 22px; border-width: 2px; border-color: var(--border-strong); }
-  .preview-frame.plat-linux { border-radius: 10px; }
-
-  /* Principle line-by-line guardrail rows */
   .principle-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; border-radius: var(--radius); background: var(--canvas); border: 1px solid var(--border-subtle); }
   .principle-num { font-family: "IBM Plex Mono", monospace; font-size: 12px; color: var(--accent); font-weight: 700; flex-shrink: 0; }
 
-  /* Harness chip selector in App Designer */
-  .harness-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .h-chip {
-    display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; font-size: 12px;
-    border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); color: var(--text-secondary);
-  }
-  .h-chip:hover { border-color: var(--border-strong); color: var(--text-primary); }
-  .h-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text-primary); font-weight: 600; }
-
-  .composer-dock { padding: 10px 14px; background: var(--surface); border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
-  .director-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-  .dir-step { padding: 6px 8px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .dir-step.current { border-color: var(--accent); background: var(--accent-soft); }
-
-  /* Modals cleanly overlay content */
   .modal-backdrop { position: absolute; inset: 0; background: var(--backdrop); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60; }
   .modal-sheet { width: 100%; max-width: 720px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; }
   .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); }
-  .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; max-height: 68vh; overflow: auto; }
+  .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; max-height: 62vh; overflow: auto; }
   .modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border-subtle); background: var(--elevated); }
-
   .sys-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); width: 100%; text-align: left; }
-  .sys-row:hover { border-color: var(--border-strong); }
   .sys-row.active { border-color: var(--accent); background: var(--elevated); }
   .swatch-strip { display: flex; gap: 3px; } .swatch-strip span { width: 12px; height: 12px; border-radius: 2px; display: block; }
-
   .clone-box { padding: 12px; border-radius: var(--radius); border: 1px solid var(--accent); background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
 
-  .viewport-3d { flex: 1; min-height: 360px; background: radial-gradient(circle at 50% 38%, var(--elevated), var(--canvas) 74%); border: 1px solid var(--border-subtle); border-radius: var(--radius); position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  /* Advanced Live-Streaming Asset Forge Viewport */
+  .viewport-3d {
+    flex: 1; min-height: 330px; background: radial-gradient(circle at 50% 38%, var(--elevated), var(--canvas) 74%);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius); position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
   .viewport-3d canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  .viewport-3d canvas:active { cursor: grabbing; }
+  .hud-pill {
+    position: absolute; left: 12px; top: 10px; display: inline-flex; align-items: center; gap: 7px;
+    padding: 4px 10px; border-radius: var(--radius); background: rgba(11,13,18,0.72);
+    border: 1px solid var(--border-strong); color: #f1f5f9; font-size: 12px; pointer-events: none;
+  }
   .telemetry { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: var(--text-secondary); pointer-events: none; }
   .orbit-hint { position: absolute; right: 12px; top: 10px; font-size: 12px; color: var(--text-muted); pointer-events: none; }
+  .pass-card {
+    padding: 7px 10px; border-radius: var(--radius); border: 1px solid var(--border-subtle);
+    background: var(--elevated); text-align: left; display: flex; flex-direction: column; gap: 2px;
+  }
+  .pass-card.active { border-color: var(--accent); background: var(--accent-soft); }
 
-  .code-box { background: var(--canvas); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 10px 12px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; color: var(--text-secondary); white-space: pre-wrap; word-break: break-word; margin: 0; }
+  .code-box { background: var(--canvas); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 10px 12px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; color: var(--text-secondary); white-space: pre-wrap; margin: 0; }
   table.clean-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   table.clean-table th, table.clean-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border-subtle); vertical-align: middle; }
   table.clean-table th { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 
-  .toast { position: fixed; right: 20px; bottom: 20px; padding: 9px 14px; border-radius: var(--radius); background: var(--elevated); border: 1px solid var(--border-strong); color: var(--text-primary); font-size: 12.5px; box-shadow: var(--shadow); z-index: 120; display: none; }
+  .toast { position: fixed; right: 20px; bottom: 92px; padding: 9px 14px; border-radius: var(--radius); background: var(--elevated); border: 1px solid var(--border-strong); color: var(--text-primary); font-size: 12.5px; box-shadow: var(--shadow); z-index: 120; display: none; }
   .toast.show { display: block; }
 
-  /* Responsive stacking — prevents narrow sidebar + empty void bug! */
   @media (max-width: 960px) {
     .view-body { flex-direction: column; }
     .sidebar, .inspector { width: 100%; border-right: 0; border-left: 0; border-bottom: 1px solid var(--border-subtle); }
-    .grid-3, .grid-4, .director-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 640px) {
     .stage-wrap { padding: 0; }
     .app-shell { border-radius: 0; border: 0; }
-    .grid-2, .grid-3, .grid-4, .director-steps { grid-template-columns: 1fr; }
+    .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
     .nav-tab { height: 38px; padding: 0 8px; }
   }
 </style>
@@ -283,9 +326,8 @@
 
 <div class="proto-bar" aria-label="Prototype Switcher">
   <div class="proto-pills" id="protoPills"></div>
-  <label class="theme-select">
-    <span>Theme</span>
-    <select id="themePicker" aria-label="Select @ferro/theme@1 palette">
+  <label class="theme-select"><span>Theme</span>
+    <select id="themePicker">
       <option value="ferro">Ferro (Dark)</option>
       <option value="ferro-light">Ferro Light</option>
       <option value="obsidian">Obsidian</option>
@@ -316,7 +358,11 @@
       </div>
       <div class="win-right" id="winRight"></div>
     </header>
+
     <div class="shell-body" id="viewMount"></div>
+
+    <!-- Global Persistent Workshop-Style Bottom AI Assistant Dock -->
+    <section class="ai-dock-wrap" aria-label="AI Assistant" id="aiDock"></section>
   </div>
 </div>
 
@@ -327,22 +373,59 @@
   "use strict";
 
   const ICONS = {
-    github: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>`,
-    local: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/><circle cx="7.5" cy="17" r="1" fill="currentColor" stroke="none"/></svg>`,
-    icloud: `<svg viewBox="0 0 24 24" fill="#38bdf8" aria-hidden="true"><path d="M6.8 18.5h11.1a4.1 4.1 0 0 0 .5-8.17A5.6 5.6 0 0 0 7.7 8.4a4.6 4.6 0 0 0-.9 10.1Z"/></svg>`,
-    gdrive: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 3.5h7l6 10.4h-7L8.5 3.5Z" fill="#fbbc05"/><path d="M8.5 3.5 2.5 13.9l3.5 6.1 6-10.4-3.5-6.1Z" fill="#34a853"/><path d="M6 20h12l3.5-6.1h-12L6 20Z" fill="#4285f4"/></svg>`,
-    onedrive: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.2 8.2a5.2 5.2 0 0 1 9.6 1.8 3.6 3.6 0 0 1-.8 7.1H8.2a4.3 4.3 0 0 1 2-8.9Z" fill="#0078d4"/><path d="M6.4 17.1h12.2a3.3 3.3 0 0 0-2.9-4.8 4.4 4.4 0 0 0-8.4.4 3.1 3.1 0 0 0-.9 4.4Z" fill="#28a8ea"/></svg>`,
-    dropbox: `<svg viewBox="0 0 24 24" fill="#0061ff" aria-hidden="true"><path d="M7.2 3 2 6.4l5.2 3.4 4.8-3.4L7.2 3Zm9.6 0L12 6.4l4.8 3.4L22 6.4 16.8 3ZM2 13.2l5.2 3.4 4.8-3.4-4.8-3.4L2 13.2Zm14.8-3.4L12 13.2l4.8 3.4 5.2-3.4-5.2-3.4ZM7.2 17.7 12 21l4.8-3.3-4.8-3.2-4.8 3.2Z"/></svg>`,
-    box: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3" fill="#0061d5"/><text x="12" y="15.2" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.2" font-weight="800" fill="#ffffff">box</text></svg>`,
-    nextcloud: `<svg viewBox="0 0 24 24" fill="none" stroke="#0082c9" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="5.2" cy="12" r="2.7"/><circle cx="18.8" cy="12" r="2.7"/></svg>`,
-    s3: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20 6.8v10.4L12 21.5 4 17.2V6.8L12 2.5Z" fill="#e25a1c"/><path d="M12 2.5 20 6.8 12 11 4 6.8 12 2.5Z" fill="#f97316"/><path d="M12 11v10.5l8-4.3V6.8L12 11Z" fill="#c2410c"/></svg>`,
-    claude: `<svg viewBox="0 0 24 24" fill="none" stroke="#d97757" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M12 2.8v18.4M2.8 12h18.4M5.5 5.5l13 13M18.5 5.5l-13 13M8.5 3.4l7 17.2M20.6 8.5 3.4 15.5"/></svg>`,
-    figma: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 2.5H12v6.3H8.5a3.15 3.15 0 1 1 0-6.3Z" fill="#f24e1e"/><path d="M12 2.5h3.5a3.15 3.15 0 1 1 0 6.3H12V2.5Z" fill="#ff7262"/><path d="M8.5 8.8H12v6.3H8.5a3.15 3.15 0 1 1 0-6.3Z" fill="#a259ff"/><circle cx="15.2" cy="11.95" r="3.15" fill="#1abcfe"/><path d="M8.5 15.1H12v3.15a3.15 3.15 0 1 1-3.5-3.15Z" fill="#0acf83"/></svg>`,
-    mobbin: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 18.5V6.8h3.4l2.9 6.6 2.9-6.6h3.2l2.9 6.6 1.7-3.9V18.5h-2.8v-4.2l-1.9 4.2h-2.5l-1.8-4.1-1.8 4.1H6.7v-5.7H5.8v5.7H3Z"/></svg>`,
-    nanobanana: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2c.6 5.2 4.6 9.2 9.8 9.8-5.2.6-9.2 4.6-9.8 9.8-.6-5.2-4.6-9.2-9.8-9.8 5.2-.6 9.2-4.6 9.8-9.8Z" fill="#facc15"/><circle cx="17.8" cy="6.2" r="2.1" fill="#60a5fa"/></svg>`,
-    astra: `<svg viewBox="0 0 24 24" fill="none" stroke="#10a37f" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><polygon points="12,2.5 20.2,7.2 20.2,16.8 12,21.5 3.8,16.8 3.8,7.2"/><path d="M12 2.5v9.5l8.2 4.8M12 12 3.8 16.8"/></svg>`,
-    ollama: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 19.5V12c0-1.6.9-2.8 1.4-4.2L8.4 4.2c-.1-.8.7-1.4 1.4-.9L11.2 4.5h1.6l1.4-1.2c.7-.5 1.5.1 1.4.9l-.5 3.6c.5 1.4 1.4 2.6 1.4 4.2v7.5"/><circle cx="10.2" cy="12" r="0.8" fill="currentColor" stroke="none"/><circle cx="13.8" cy="12" r="0.8" fill="currentColor" stroke="none"/></svg>`
+    github:`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>`,
+    local:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/><circle cx="7.5" cy="17" r="1" fill="currentColor" stroke="none"/></svg>`,
+    icloud:`<svg viewBox="0 0 24 24" fill="#38bdf8"><path d="M6.8 18.5h11.1a4.1 4.1 0 0 0 .5-8.17A5.6 5.6 0 0 0 7.7 8.4a4.6 4.6 0 0 0-.9 10.1Z"/></svg>`,
+    gdrive:`<svg viewBox="0 0 24 24"><path d="M8.5 3.5h7l6 10.4h-7L8.5 3.5Z" fill="#fbbc05"/><path d="M8.5 3.5 2.5 13.9l3.5 6.1 6-10.4-3.5-6.1Z" fill="#34a853"/><path d="M6 20h12l3.5-6.1h-12L6 20Z" fill="#4285f4"/></svg>`,
+    onedrive:`<svg viewBox="0 0 24 24"><path d="M10.2 8.2a5.2 5.2 0 0 1 9.6 1.8 3.6 3.6 0 0 1-.8 7.1H8.2a4.3 4.3 0 0 1 2-8.9Z" fill="#0078d4"/><path d="M6.4 17.1h12.2a3.3 3.3 0 0 0-2.9-4.8 4.4 4.4 0 0 0-8.4.4 3.1 3.1 0 0 0-.9 4.4Z" fill="#28a8ea"/></svg>`,
+    dropbox:`<svg viewBox="0 0 24 24" fill="#0061ff"><path d="M7.2 3 2 6.4l5.2 3.4 4.8-3.4L7.2 3Zm9.6 0L12 6.4l4.8 3.4L22 6.4 16.8 3ZM2 13.2l5.2 3.4 4.8-3.4-4.8-3.4L2 13.2Zm14.8-3.4L12 13.2l4.8 3.4 5.2-3.4-5.2-3.4ZM7.2 17.7 12 21l4.8-3.3-4.8-3.2-4.8 3.2Z"/></svg>`,
+    box:`<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3" fill="#0061d5"/><text x="12" y="15.2" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.2" font-weight="800" fill="#ffffff">box</text></svg>`,
+    nextcloud:`<svg viewBox="0 0 24 24" fill="none" stroke="#0082c9" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><circle cx="5.2" cy="12" r="2.7"/><circle cx="18.8" cy="12" r="2.7"/></svg>`,
+    s3:`<svg viewBox="0 0 24 24"><path d="M12 2.5 20 6.8v10.4L12 21.5 4 17.2V6.8L12 2.5Z" fill="#e25a1c"/><path d="M12 2.5 20 6.8 12 11 4 6.8 12 2.5Z" fill="#f97316"/><path d="M12 11v10.5l8-4.3V6.8L12 11Z" fill="#c2410c"/></svg>`,
+    claude:`<svg viewBox="0 0 24 24" fill="none" stroke="#d97757" stroke-width="2.1" stroke-linecap="round"><path d="M12 2.8v18.4M2.8 12h18.4M5.5 5.5l13 13M18.5 5.5l-13 13M8.5 3.4l7 17.2M20.6 8.5 3.4 15.5"/></svg>`,
+    figma:`<svg viewBox="0 0 24 24"><path d="M8.5 2.5H12v6.3H8.5a3.15 3.15 0 1 1 0-6.3Z" fill="#f24e1e"/><path d="M12 2.5h3.5a3.15 3.15 0 1 1 0 6.3H12V2.5Z" fill="#ff7262"/><path d="M8.5 8.8H12v6.3H8.5a3.15 3.15 0 1 1 0-6.3Z" fill="#a259ff"/><circle cx="15.2" cy="11.95" r="3.15" fill="#1abcfe"/><path d="M8.5 15.1H12v3.15a3.15 3.15 0 1 1-3.5-3.15Z" fill="#0acf83"/></svg>`,
+    mobbin:`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 18.5V6.8h3.4l2.9 6.6 2.9-6.6h3.2l2.9 6.6 1.7-3.9V18.5h-2.8v-4.2l-1.9 4.2h-2.5l-1.8-4.1-1.8 4.1H6.7v-5.7H5.8v5.7H3Z"/></svg>`,
+    nanobanana:`<svg viewBox="0 0 24 24"><path d="M12 2.2c.6 5.2 4.6 9.2 9.8 9.8-5.2.6-9.2 4.6-9.8 9.8-.6-5.2-4.6-9.2-9.8-9.8 5.2-.6 9.2-4.6 9.8-9.8Z" fill="#facc15"/><circle cx="17.8" cy="6.2" r="2.1" fill="#60a5fa"/></svg>`,
+    astra:`<svg viewBox="0 0 24 24" fill="none" stroke="#10a37f" stroke-width="1.9" stroke-linejoin="round"><polygon points="12,2.5 20.2,7.2 20.2,16.8 12,21.5 3.8,16.8 3.8,7.2"/><path d="M12 2.5v9.5l8.2 4.8M12 12 3.8 16.8"/></svg>`,
+    ollama:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M7.5 19.5V12c0-1.6.9-2.8 1.4-4.2L8.4 4.2c-.1-.8.7-1.4 1.4-.9L11.2 4.5h1.6l1.4-1.2c.7-.5 1.5.1 1.4.9l-.5 3.6c.5 1.4 1.4 2.6 1.4 4.2v7.5"/><circle cx="10.2" cy="12" r="0.8" fill="currentColor" stroke="none"/><circle cx="13.8" cy="12" r="0.8" fill="currentColor" stroke="none"/></svg>`
   };
+
+  /* Detected from ~/.config/harness-detection/ — alphabetized by provider, latest versions first */
+  const MODEL_GROUPS = [
+    {
+      provider: "Anthropic", harness: "Claude Code", icon: "claude", auth: "Current CLI login",
+      models: [
+        { id: "claude-opus", label: "Claude Opus", tag: "Latest" },
+        { id: "claude-fable", label: "Claude Fable", tag: "" },
+        { id: "claude-sonnet", label: "Claude Sonnet", tag: "" },
+        { id: "claude-haiku", label: "Claude Haiku", tag: "Fast" }
+      ]
+    },
+    {
+      provider: "Google", harness: "Antigravity / Nano Banana", icon: "nanobanana", auth: "Connected",
+      models: [
+        { id: "nano-banana-pro", label: "Nano Banana Pro", tag: "Latest 2D" },
+        { id: "gemini-3-pro", label: "Gemini 3.0 Pro", tag: "" }
+      ]
+    },
+    {
+      provider: "Local (Ollama)", harness: "Ollama", icon: "ollama", auth: "Local offline",
+      models: [
+        { id: "qwen3.8:27b-mlx", label: "qwen3.8:27b-mlx", tag: "Latest" },
+        { id: "qwen3.8-fast:latest", label: "qwen3.8-fast:latest", tag: "Fast" },
+        { id: "qwen2.5:7b", label: "qwen2.5:7b", tag: "" }
+      ]
+    },
+    {
+      provider: "OpenAI", harness: "Codex", icon: "astra", auth: "Current CLI login",
+      models: [
+        { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", tag: "Latest" },
+        { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", tag: "" },
+        { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", tag: "" },
+        { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", tag: "" }
+      ]
+    }
+  ];
 
   const SCREENS = [
     { id: "projects", key: "1", label: "Projects" },
@@ -363,15 +446,14 @@
   ];
 
   const GITHUB_REPOS_CATALOG = [
-    { full: "Helms-AI/ferro-designer", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-designer", status: "In Sync" },
-    { full: "Helms-AI/ferro-capture", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-capture", status: "3 token diffs" },
-    { full: "Helms-AI/ferro-ui", org: "Helms-AI", target: "Ferro UI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-ui", status: "2 token diffs" },
-    { full: "Helms-AI/ferro-desktop", org: "Helms-AI", target: "Windows · WinUI 3", cloned: true, localPath: "~/GitHub/helms-ai/ferro-desktop", status: "PR #14 Open" },
-    { full: "Helms-AI/workshop", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/workshop", status: "In Sync" },
-    { full: "Helms-AI/website", org: "Helms-AI", target: "Web · React", cloned: false, localPath: "", status: "Not cloned" },
-    { full: "Helms-AI/marketing-site", org: "Helms-AI", target: "Web · React", cloned: false, localPath: "", status: "Not cloned" },
-    { full: "ryanhelms/mobile-kit", org: "ryanhelms", target: "iOS / Android", cloned: false, localPath: "", status: "Not cloned" },
-    { full: "ryanhelms/MangoDisk", org: "ryanhelms", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/ryanhelms/MangoDisk", status: "In Sync" }
+    { full: "Helms-AI/ferro-designer", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-designer" },
+    { full: "Helms-AI/ferro-capture", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-capture" },
+    { full: "Helms-AI/ferro-ui", org: "Helms-AI", target: "Ferro UI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-ui" },
+    { full: "Helms-AI/ferro-desktop", org: "Helms-AI", target: "Windows · WinUI 3", cloned: true, localPath: "~/GitHub/helms-ai/ferro-desktop" },
+    { full: "Helms-AI/workshop", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/workshop" },
+    { full: "Helms-AI/website", org: "Helms-AI", target: "Web · React", cloned: false, localPath: "" },
+    { full: "ryanhelms/mobile-kit", org: "ryanhelms", target: "iOS / Android", cloned: false, localPath: "" },
+    { full: "ryanhelms/MangoDisk", org: "ryanhelms", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/ryanhelms/MangoDisk" }
   ];
 
   const INITIAL_PROJECTS = [
@@ -386,15 +468,11 @@
     },
     {
       id: "workshop", name: "Workshop Platform", dsId: "workshop-obs", dsName: "Workshop Obsidian v2.1", dsStorage: "github", dsStorageLabel: "Git / GitHub",
-      repos: [
-        { full: "Helms-AI/workshop", org: "Helms-AI", target: "macOS · SwiftUI", localPath: "~/GitHub/helms-ai/workshop", status: "In Sync" }
-      ]
+      repos: [{ full: "Helms-AI/workshop", org: "Helms-AI", target: "macOS · SwiftUI", localPath: "~/GitHub/helms-ai/workshop", status: "In Sync" }]
     },
     {
       id: "acme-apps", name: "Acme Web & Mobile", dsId: "acme-linked", dsName: "Acme Product · Linked", dsStorage: "claude", dsStorageLabel: "Claude Design",
-      repos: [
-        { full: "ryanhelms/MangoDisk", org: "ryanhelms", target: "macOS · SwiftUI", localPath: "~/GitHub/ryanhelms/MangoDisk", status: "In Sync" }
-      ]
+      repos: [{ full: "ryanhelms/MangoDisk", org: "ryanhelms", target: "macOS · SwiftUI", localPath: "~/GitHub/ryanhelms/MangoDisk", status: "In Sync" }]
     }
   ];
 
@@ -418,11 +496,11 @@
   ];
 
   const RAMPS = [
-    { name: "Crimson", token: "color.accent", semantic: "--color-accent", component: "--button-primary-bg", colors: ["#fef2f2","#fee2e2","#fecaca","#fca5a5","#f87171","#ef4444","#dc2626","#b91c1c","#7f1d1d"] },
-    { name: "Slate", token: "color.text", semantic: "--text-secondary", component: "--input-placeholder", colors: ["#f8fafc","#f1f5f9","#e2e8f0","#cbd5e1","#a1adbf","#7c879b","#475569","#1e293b","#0f172a"] },
-    { name: "Surface", token: "color.surface", semantic: "--surface", component: "--card-bg", colors: ["#e2e8f0","#94a3b8","#64748b","#475569","#3e4860","#272e3f","#1c212e","#131720","#0b0d12"] },
-    { name: "Emerald", token: "color.success", semantic: "--status-success", component: "--badge-pass-fg", colors: ["#ecfdf5","#d1fae5","#a7f3d0","#6ee7b7","#34d399","#10b981","#059669","#047857","#065f46"] },
-    { name: "Amber", token: "color.warning", semantic: "--status-warning", component: "--banner-warn-fg", colors: ["#fffbeb","#fef3c7","#fde68a","#fcd34d","#fbbf24","#f59e0b","#d97706","#b45309","#92400e"] }
+    { name: "Crimson", semantic: "--color-accent", component: "--button-primary-bg", colors: ["#fef2f2","#fee2e2","#fecaca","#fca5a5","#f87171","#ef4444","#dc2626","#b91c1c","#7f1d1d"] },
+    { name: "Slate", semantic: "--text-secondary", component: "--input-placeholder", colors: ["#f8fafc","#f1f5f9","#e2e8f0","#cbd5e1","#a1adbf","#7c879b","#475569","#1e293b","#0f172a"] },
+    { name: "Surface", semantic: "--surface", component: "--card-bg", colors: ["#e2e8f0","#94a3b8","#64748b","#475569","#3e4860","#272e3f","#1c212e","#131720","#0b0d12"] },
+    { name: "Emerald", semantic: "--status-success", component: "--badge-pass-fg", colors: ["#ecfdf5","#d1fae5","#a7f3d0","#6ee7b7","#34d399","#10b981","#059669","#047857","#065f46"] },
+    { name: "Amber", semantic: "--status-warning", component: "--banner-warn-fg", colors: ["#fffbeb","#fef3c7","#fde68a","#fcd34d","#fbbf24","#f59e0b","#d97706","#b45309","#92400e"] }
   ];
 
   const CLAUDE_IMPORT_LIST = [
@@ -432,69 +510,68 @@
   ];
 
   const ROUTER_ROWS = [
-    { icon: "claude", spec: "UI & Design Eye", options: ["Claude (ACP)", "Codex", "Ollama · qwen2.5vl"], selected: "Claude (ACP)" },
-    { icon: "nanobanana", spec: "2D Mockups", options: ["Nano Banana", "Local Diffusion", "SVG Poster"], selected: "Nano Banana" },
+    { icon: "claude", spec: "UI & Design Eye", options: ["Claude Opus", "Codex · GPT-6.3 Astra", "Ollama · qwen3.8:27b-mlx"], selected: "Claude Opus" },
+    { icon: "nanobanana", spec: "2D Mockups", options: ["Nano Banana Pro", "Gemini 3.0 Pro", "SVG Poster"], selected: "Nano Banana Pro" },
     { icon: "astra", spec: "3D & Spatial", options: ["GPT-6.3 Astra + Blender", "Astra · Three.js", "Static Fallback"], selected: "GPT-6.3 Astra + Blender" },
     { icon: "mobbin", spec: "Pattern Lookup", options: ["Mobbin MCP", "Built-in Exemplars"], selected: "Mobbin MCP" },
-    { icon: "ollama", spec: "Offline Fast Edits", options: ["Ollama · qwen3.8", "Deterministic Rules"], selected: "Ollama · qwen3.8" }
+    { icon: "ollama", spec: "Offline Fast Edits", options: ["qwen3.8:27b-mlx", "qwen3.8-fast:latest", "qwen2.5:7b"], selected: "qwen3.8:27b-mlx" }
   ];
 
   const state = {
-    screen: "projects",
+    screen: "asset-forge",
     prevScreen: "projects",
     theme: "ferro",
     openMenu: null,
     projects: JSON.parse(JSON.stringify(INITIAL_PROJECTS)),
     activeProjectId: "ferro-suite",
     orgFilter: "all",
-    /* Link Repo / Clone modal */
-    linkTab: "existing",
-    linkOrgFilter: "all",
-    linkSearch: "",
-    selectedCatalogRepo: "Helms-AI/website",
-    clonePath: "~/GitHub/helms-ai/website",
-    createOrg: "Helms-AI",
-    createName: "",
-    createVis: "private",
-    createTarget: "Web · React",
-    createClonePath: "~/GitHub/helms-ai/new-app",
-    /* New System modal */
-    importTab: "storage",
-    importSearch: "",
-    importSystem: "acme",
-    importMode: "linked_base",
-    importFallback: false,
-    selectedStorageDs: "ferro-core",
-    /* Claude-modeled Design System */
-    dsSection: "principles",
-    selectedRamp: 0,
-    selectedShade: 6,
-    compState: "default",
-    /* App Designer (Design System + AI Harnesses) */
-    adView: "system",
-    adPlatform: "macos",
-    activeHarness: "auto",
-    execMode: "auto_parallel",
-    directorStage: 1,
-    contrastApplied: false,
-    contrastPreview: false,
-    tunerRatio: 1.25,
-    tunerPad: 18,
-    tunerRadius: 4,
-    aiPrompt: "",
-    aiFeed: [
-      { harness: "claude", title: "Tighten body copy contrast", detail: "4.2:1 -> 7.1:1 across dark surfaces (WCAG AAA)", applied: false, id: "p-contrast" }
+    linkTab: "existing", linkOrgFilter: "all", linkSearch: "", selectedCatalogRepo: "Helms-AI/website", clonePath: "~/GitHub/helms-ai/website",
+    createOrg: "Helms-AI", createName: "", createVis: "private", createTarget: "Web · React", createClonePath: "~/GitHub/helms-ai/new-app",
+    importTab: "storage", importSearch: "", importSystem: "acme", importMode: "linked_base", importFallback: false, selectedStorageDs: "ferro-core",
+    dsSection: "principles", selectedRamp: 0, selectedShade: 6, compState: "default",
+    adView: "system", adPlatform: "macos", tunerRatio: 1.25, contrastApplied: false, contrastPreview: false,
+    /* Global Workshop-style Bottom AI Assistant */
+    aiOpen: false,
+    aiInput: "",
+    aiModelId: "gpt-6.3-astra",
+    aiEffort: "Persistent",
+    aiMode: "Auto-Parallel",
+    aiPickerOpen: null,
+    aiThinking: false,
+    aiMessages: [
+      { role: "user", text: "Hello?" },
+      {
+        role: "assistant", icon: "astra", meta: "Codex · GPT-6.3 Astra · Current CLI login", tokens: "381.9k in · 28 out",
+        text: "Hey Ryan, I'm ready. Switch any screen, tweak your Design System, or describe a 3D object in Asset Forge and it streams live into the viewport.",
+        proposal: { id: "p-contrast", title: "Tighten body copy contrast", detail: "4.2:1 -> 7.1:1 across dark surfaces", applied: false }
+      }
     ],
-    /* Forge / Decks / Router / CLI */
-    forgeMode: "3d",
-    forgeMetal: 92, forgeRough: 24, forgeRim: 78, forgeWire: false, cubeYaw: 0.62, cubePitch: 0.42,
+    /* Progressive Live-Streaming Asset Forge */
+    forgePreset: "ssd",
+    forgeStage: 4,
+    forging: false,
+    forgePass: "pbr",
+    splitPos: 52,
+    turntable: false,
+    forgeHeight: 68,
+    forgeChamfer: 28,
+    forgeGlow: 82,
+    forgeExplode: 0,
+    forgeMetal: 92,
+    forgeRough: 24,
+    forgeLight: "dark",
+    cubeYaw: 0.62,
+    cubePitch: 0.42,
     deckSlide: 0,
     routerDirty: false,
     routerValues: ROUTER_ROWS.map((r) => r.selected),
     cliTab: "llms"
   };
 
+  let turntableRaf = null;
+  let forgeTimers = [];
   let toastTimer = null;
+
   function showToast(msg) {
     const el = document.getElementById("toast");
     el.textContent = msg; el.classList.add("show");
@@ -515,11 +592,80 @@
     return /^#[0-9a-fA-F]{6}$/.test(x) ? x : "#131720";
   }
   function activeProject() { return state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0]; }
+  function findModel(id) {
+    if (id === "auto") return { label: "Auto-Route", icon: "claude", auth: "Best installed harness", harness: "Auto" };
+    for (const g of MODEL_GROUPS) {
+      const m = g.models.find((x) => x.id === id);
+      if (m) return { ...m, icon: g.icon, auth: g.auth, harness: g.harness, provider: g.provider };
+    }
+    return { label: "GPT-6.3 Astra", icon: "astra", auth: "Current CLI login", harness: "Codex", provider: "OpenAI" };
+  }
   function openModal(id) {
     if (state.screen !== "link-repo" && state.screen !== "new-system") state.prevScreen = state.screen;
     state.screen = id; state.openMenu = null; render();
   }
-  function setScreen(id) { state.screen = id; state.openMenu = null; render(); }
+  function setScreen(id) {
+    if (id !== "asset-forge") stopTurntable();
+    state.screen = id; state.openMenu = null; state.aiPickerOpen = null; render();
+  }
+
+  function stopTurntable() {
+    if (turntableRaf) { cancelAnimationFrame(turntableRaf); turntableRaf = null; }
+  }
+  function startTurntableIfNeeded() {
+    stopTurntable();
+    if (state.screen === "asset-forge" && state.turntable) {
+      const step = () => {
+        if (!state.turntable || state.screen !== "asset-forge") { stopTurntable(); return; }
+        state.cubeYaw += 0.012;
+        drawForgeCanvas();
+        turntableRaf = requestAnimationFrame(step);
+      };
+      turntableRaf = requestAnimationFrame(step);
+    }
+  }
+
+  function triggerLiveForge(presetOrPrompt) {
+    forgeTimers.forEach((t) => clearTimeout(t));
+    forgeTimers = [];
+    if (presetOrPrompt && ["ssd","synth","prism"].includes(presetOrPrompt)) state.forgePreset = presetOrPrompt;
+    state.forging = true;
+    state.forgeStage = 1;
+    state.forgePass = "wireframe";
+    render();
+    forgeTimers.push(setTimeout(() => { state.forgeStage = 2; state.forgePass = "clay"; render(); }, 950));
+    forgeTimers.push(setTimeout(() => { state.forgeStage = 3; state.forgePass = "pbr"; render(); }, 1950));
+    forgeTimers.push(setTimeout(() => { state.forgeStage = 4; state.forging = false; state.forgePass = "pbr"; showToast("Live forge complete — 4/4 passes ready"); render(); }, 2950));
+  }
+
+  function sendAiPrompt(rawText) {
+    const txt = (rawText || state.aiInput || "").trim();
+    if (!txt) return;
+    const mod = findModel(state.aiModelId);
+    state.aiOpen = true;
+    state.aiInput = "";
+    state.aiPickerOpen = null;
+    state.aiMessages.push({ role: "user", text: txt });
+    state.aiThinking = true;
+    renderAiDock();
+
+    const isForge = state.screen === "asset-forge" || /3d|cube|object|mesh|ssd|synth|prism|material/i.test(txt);
+    if (isForge && state.screen === "asset-forge") triggerLiveForge();
+
+    setTimeout(() => {
+      state.aiThinking = false;
+      state.aiMessages.push({
+        role: "assistant",
+        icon: mod.icon,
+        meta: `${mod.harness} · ${mod.label} · ${mod.auth}`,
+        tokens: "184.2k in · 42 out",
+        text: isForge
+          ? `Streaming live 4-stage forge for "${txt}" directly into the Asset Forge viewport. Drag to orbit or scrub Explode Layers while textures finalize.`
+          : `Updated proposal for ${activeProject().name} (${activeProject().dsName}) using ${state.aiMode}. Review and apply directly below.`
+      });
+      renderAiDock();
+    }, 650);
+  }
 
   function renderTopBar() {
     const pills = document.getElementById("protoPills");
@@ -528,77 +674,57 @@
     ).join("");
     pills.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => setScreen(b.dataset.go)));
 
-    const nav = document.getElementById("appNavTabs");
-    const isProjActive = state.screen === "projects" || state.screen === "link-repo";
-    const isDsActive = state.screen === "design-system" || state.screen === "new-system";
-    nav.innerHTML = `
-      <div class="nav-drop ${state.openMenu === "projects" ? "open" : ""}" data-drop="projects">
-        <button type="button" class="nav-tab ${isProjActive ? "active" : ""}" data-go="projects">Projects <span class="caret">▾</span></button>
+    const isP = state.screen === "projects" || state.screen === "link-repo";
+    const isD = state.screen === "design-system" || state.screen === "new-system";
+    const isS = ["router-connectors", "storage", "cli-mcp"].includes(state.screen);
+
+    document.getElementById("appNavTabs").innerHTML = `
+      <div class="nav-drop ${state.openMenu === "projects" ? "open" : ""}">
+        <button type="button" class="nav-tab ${isP ? "active" : ""}" data-go="projects">Projects <span class="caret">▾</span></button>
         <div class="drop-menu" role="menu">
           <div class="drop-label">Switch Project</div>
-          ${state.projects.map((p) => `
-            <button type="button" class="drop-item ${p.id === state.activeProjectId ? "active" : ""}" data-pickproj="${p.id}">
-              <span>${p.name}</span><span class="sub-text mono">${p.repos.length}</span>
-            </button>`).join("")}
+          ${state.projects.map((p) => `<button type="button" class="drop-item ${p.id === state.activeProjectId ? "active" : ""}" data-pickproj="${p.id}"><span>${p.name}</span><span class="sub-text mono">${p.repos.length}</span></button>`).join("")}
           <div class="drop-sep"></div>
           <button type="button" class="drop-item drop-action" id="menuNewProject"><span><span class="plus">+</span>New Project</span></button>
-          <button type="button" class="drop-item drop-action" id="menuLinkRepo">
-            <span style="display:inline-flex;align-items:center;gap:6px;"><span class="icon-sm">${ICONS.github}</span>Link GitHub Repo…</span>
-          </button>
+          <button type="button" class="drop-item drop-action" id="menuLinkRepo"><span style="display:inline-flex;align-items:center;gap:6px;"><span class="icon-sm">${ICONS.github}</span>Link GitHub Repo…</span></button>
         </div>
       </div>
-
-      <div class="nav-drop ${state.openMenu === "ds" ? "open" : ""}" data-drop="ds">
-        <button type="button" class="nav-tab ${isDsActive ? "active" : ""}" data-go="design-system">Design System <span class="caret">▾</span></button>
+      <div class="nav-drop ${state.openMenu === "ds" ? "open" : ""}">
+        <button type="button" class="nav-tab ${isD ? "active" : ""}" data-go="design-system">Design System <span class="caret">▾</span></button>
         <div class="drop-menu" role="menu">
           <div class="drop-label">Design Systems</div>
-          ${DESIGN_SYSTEMS.map((d) => `
-            <button type="button" class="drop-item ${activeProject().dsId === d.id ? "active" : ""}" data-pickds="${d.id}">
-              <span style="display:inline-flex;align-items:center;gap:7px;"><span class="icon-sm">${ICONS[d.icon]}</span>${d.name}</span>
-            </button>`).join("")}
+          ${DESIGN_SYSTEMS.map((d) => `<button type="button" class="drop-item ${activeProject().dsId === d.id ? "active" : ""}" data-pickds="${d.id}"><span style="display:inline-flex;align-items:center;gap:7px;"><span class="icon-sm">${ICONS[d.icon]}</span>${d.name}</span></button>`).join("")}
           <div class="drop-sep"></div>
           <button type="button" class="drop-item drop-action" id="menuNewSystem"><span><span class="plus">+</span>New Design System</span></button>
-          <button type="button" class="drop-item" id="menuImportClaude">
-            <span style="display:inline-flex;align-items:center;gap:7px;"><span class="icon-sm">${ICONS.claude}</span>Import from Claude Design…</span>
-          </button>
+          <button type="button" class="drop-item" id="menuImportClaude"><span style="display:inline-flex;align-items:center;gap:7px;"><span class="icon-sm">${ICONS.claude}</span>Import from Claude Design…</span></button>
         </div>
       </div>
-
       <button type="button" class="nav-tab ${state.screen === "app-designer" ? "active" : ""}" data-go="app-designer">App Designer</button>
       <button type="button" class="nav-tab ${state.screen === "asset-forge" ? "active" : ""}" data-go="asset-forge">Asset Forge</button>
-      <button type="button" class="nav-tab ${state.screen === "decks-brand" ? "active" : ""}" data-go="decks-brand">Decks</button>
-    `;
+      <button type="button" class="nav-tab ${state.screen === "decks-brand" ? "active" : ""}" data-go="decks-brand">Decks</button>`;
 
-    const right = document.getElementById("winRight");
-    const isSettingsActive = ["router-connectors", "storage", "cli-mcp"].includes(state.screen);
-    right.innerHTML = `
-      <div class="nav-drop align-right ${state.openMenu === "settings" ? "open" : ""}" data-drop="settings">
-        <button type="button" class="nav-tab ${isSettingsActive ? "active" : ""}" style="height:36px;border-bottom:0;" data-togglemenu="settings">Settings <span class="caret">▾</span></button>
-        <div class="drop-menu" role="menu">
+    document.getElementById("winRight").innerHTML = `
+      <div class="nav-drop align-right ${state.openMenu === "settings" ? "open" : ""}">
+        <button type="button" class="nav-tab ${isS ? "active" : ""}" style="height:36px;border-bottom:0;" data-togglemenu="settings">Settings <span class="caret">▾</span></button>
+        <div class="drop-menu">
           <button type="button" class="drop-item ${state.screen === "router-connectors" ? "active" : ""}" data-go="router-connectors">Router &amp; Connectors</button>
           <button type="button" class="drop-item ${state.screen === "storage" ? "active" : ""}" data-go="storage">Storage Providers</button>
           <button type="button" class="drop-item ${state.screen === "cli-mcp" ? "active" : ""}" data-go="cli-mcp">CLI &amp; MCP</button>
         </div>
       </div>
-      <button class="gh-chip" id="ghTopBtn" type="button" title="Link GitHub Repository">
-        <span class="icon-sm">${ICONS.github}</span><span class="mono">@ryanhelms</span>
-      </button>
-    `;
+      <button class="gh-chip" id="ghTopBtn" type="button"><span class="icon-sm">${ICONS.github}</span><span class="mono">@ryanhelms</span></button>`;
 
-    /* Bind topbar actions */
     document.querySelectorAll("#winTopbar [data-go]").forEach((el) => el.addEventListener("click", () => setScreen(el.dataset.go)));
-    document.querySelectorAll("#winTopbar [data-pickproj]").forEach((el) => el.addEventListener("click", () => {
-      state.activeProjectId = el.dataset.pickproj; state.orgFilter = "all"; state.openMenu = null; setScreen("projects");
-    }));
+    document.querySelectorAll("#winTopbar [data-pickproj]").forEach((el) => el.addEventListener("click", () => { state.activeProjectId = el.dataset.pickproj; state.orgFilter = "all"; setScreen("projects"); }));
     document.querySelectorAll("#winTopbar [data-pickds]").forEach((el) => el.addEventListener("click", () => {
       const ds = DESIGN_SYSTEMS.find((x) => x.id === el.dataset.pickds);
       if (ds) { activeProject().dsId = ds.id; activeProject().dsName = ds.name; activeProject().dsStorage = ds.icon; activeProject().dsStorageLabel = ds.loc.split(" · ")[0]; }
-      state.openMenu = null; showToast(`Active system: ${ds.name}`); setScreen("design-system");
+      setScreen("design-system");
     }));
     document.getElementById("menuNewProject")?.addEventListener("click", () => {
-      const idx = state.projects.length + 1, id = `project-${idx}`;
-      state.projects.push({ id, name: `New Project ${idx}`, dsId: "ferro-core", dsName: "Ferro Core v1.2", dsStorage: "github", dsStorageLabel: "Git / GitHub", repos: [] });
-      state.activeProjectId = id; state.openMenu = null; showToast(`Created New Project ${idx}`); setScreen("projects");
+      const i = state.projects.length + 1, id = `project-${i}`;
+      state.projects.push({ id, name: `New Project ${i}`, dsId: "ferro-core", dsName: "Ferro Core v1.2", dsStorage: "github", dsStorageLabel: "Git / GitHub", repos: [] });
+      state.activeProjectId = id; showToast(`Created New Project ${i}`); setScreen("projects");
     });
     document.getElementById("menuLinkRepo")?.addEventListener("click", () => openModal("link-repo"));
     document.getElementById("menuNewSystem")?.addEventListener("click", () => { state.importTab = "storage"; openModal("new-system"); });
@@ -609,6 +735,119 @@
     }));
   }
 
+  function renderAiDock() {
+    const dock = document.getElementById("aiDock");
+    const mod = findModel(state.aiModelId);
+
+    const modelMenuHtml = `
+      <div class="up-menu ${state.aiPickerOpen === "model" ? "open" : ""}" role="menu" aria-label="Detected Harnesses and Models">
+        <button type="button" class="model-opt ${state.aiModelId === "auto" ? "active" : ""}" data-selmodel="auto">
+          <span>Auto-Route</span><span class="sub-text">Best per task</span>
+        </button>
+        <div class="drop-sep"></div>
+        ${MODEL_GROUPS.map((g) => `
+          <div class="provider-head"><span class="icon-sm">${ICONS[g.icon]}</span><span>${g.provider} · ${g.harness}</span></div>
+          ${g.models.map((m) => `
+            <button type="button" class="model-opt ${state.aiModelId === m.id ? "active" : ""}" data-selmodel="${m.id}">
+              <span>${m.label}</span>
+              ${m.tag ? `<span class="sub-text mono">${m.tag}</span>` : ""}
+            </button>`).join("")}
+        `).join("")}
+      </div>`;
+
+    dock.innerHTML = `
+      <div class="ai-drawer ${state.aiOpen ? "open" : ""}">
+        <div class="ai-drawer-head">
+          <div class="status-line"><strong>${activeProject().name}</strong><span class="sub-text">· Design Assistant</span></div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="btn btn-ghost" style="padding:3px 8px;" id="aiClearBtn">Clear</button>
+            <button type="button" class="btn btn-ghost" style="padding:3px 8px;" id="aiCollapseBtn">Collapse ⌄</button>
+          </div>
+        </div>
+        <div class="ai-messages" id="aiMessages">
+          ${state.aiMessages.map((msg) => msg.role === "user"
+            ? `<div class="msg-user">${msg.text}</div>`
+            : `<div class="msg-assistant">
+                <div>${msg.text}</div>
+                <div class="msg-meta">
+                  <span class="icon-sm">${ICONS[msg.icon] || ICONS.claude}</span>
+                  <span>${msg.meta}</span>
+                  <span class="msg-meta-right mono"><span>${msg.tokens}</span><span>Copy</span></span>
+                </div>
+                ${msg.proposal ? `
+                  <div class="msg-proposal">
+                    <div><strong>${msg.proposal.title}</strong><div class="sub-text mono">${msg.proposal.detail}</div></div>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="btn" id="dockPreviewFix">${state.contrastPreview ? "Stop" : "Preview"}</button>
+                      <button type="button" class="btn" id="dockApplyFix" ${state.contrastApplied ? "disabled" : ""}>${state.contrastApplied ? "Applied" : "Apply"}</button>
+                    </div>
+                  </div>` : ""}
+              </div>`).join("")}
+          ${state.aiThinking ? `<div class="status-line"><span class="dot acc"></span><span class="icon-sm">${ICONS[mod.icon]}</span><span>Thinking with ${mod.label}…</span></div>` : ""}
+        </div>
+      </div>
+
+      <div class="ai-composer-box">
+        <div class="ai-composer-inner">
+          <input class="ai-input" id="globalAiInput" type="text" placeholder="Ask anything…" value="${state.aiInput}" aria-label="Ask AI Assistant" />
+          <div class="ai-controls-row">
+            <div class="ai-controls-left">
+              <button type="button" class="ai-icon-btn" id="aiAttachBtn" title="Attach screen, token, or repo">+</button>
+
+              <div class="picker-anchor">
+                <button type="button" class="ai-pill" id="aiModelBtn" aria-expanded="${state.aiPickerOpen === "model"}">
+                  <span class="icon-sm">${ICONS[mod.icon]}</span>
+                  <span>${mod.label}</span>
+                  <span class="caret">▾</span>
+                </button>
+                ${modelMenuHtml}
+              </div>
+
+              <div class="picker-anchor">
+                <button type="button" class="ai-pill" id="aiEffortBtn">${state.aiEffort} <span class="caret">▾</span></button>
+                <div class="up-menu compact ${state.aiPickerOpen === "effort" ? "open" : ""}">
+                  ${["Persistent","High","Medium","Fast"].map((ef) => `<button type="button" class="model-opt ${state.aiEffort === ef ? "active" : ""}" data-seleffort="${ef}">${ef}</button>`).join("")}
+                </div>
+              </div>
+
+              <div class="picker-anchor">
+                <button type="button" class="ai-pill" id="aiModeBtn">Mode: ${state.aiMode} <span class="caret">▾</span></button>
+                <div class="up-menu compact ${state.aiPickerOpen === "mode" ? "open" : ""}">
+                  ${["Auto-Parallel","Director"].map((md) => `<button type="button" class="model-opt ${state.aiMode === md ? "active" : ""}" data-selmode="${md}">${md}</button>`).join("")}
+                </div>
+              </div>
+            </div>
+
+            <div class="ai-controls-right">
+              <span class="sub-text mono">82% ctx</span>
+              <button type="button" class="ai-icon-btn" id="aiToggleDrawerBtn" title="Toggle assistant thread">${state.aiOpen ? "⌄" : "⌃"}</button>
+              <button type="button" class="ai-send" id="aiSendBtn" title="Send">↑</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    const inp = document.getElementById("globalAiInput");
+    inp.addEventListener("input", (e) => { state.aiInput = e.target.value; });
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") sendAiPrompt(e.target.value); });
+    document.getElementById("aiSendBtn").addEventListener("click", () => sendAiPrompt(inp.value));
+    document.getElementById("aiToggleDrawerBtn").addEventListener("click", () => { state.aiOpen = !state.aiOpen; renderAiDock(); });
+    document.getElementById("aiCollapseBtn")?.addEventListener("click", () => { state.aiOpen = false; renderAiDock(); });
+    document.getElementById("aiClearBtn")?.addEventListener("click", () => { state.aiMessages = []; renderAiDock(); });
+    document.getElementById("aiAttachBtn").addEventListener("click", () => showToast("Attach screenshot, token, repo, or 3D asset"));
+
+    document.getElementById("aiModelBtn").addEventListener("click", (e) => { e.stopPropagation(); state.aiPickerOpen = state.aiPickerOpen === "model" ? null : "model"; renderAiDock(); });
+    document.getElementById("aiEffortBtn").addEventListener("click", (e) => { e.stopPropagation(); state.aiPickerOpen = state.aiPickerOpen === "effort" ? null : "effort"; renderAiDock(); });
+    document.getElementById("aiModeBtn").addEventListener("click", (e) => { e.stopPropagation(); state.aiPickerOpen = state.aiPickerOpen === "mode" ? null : "mode"; renderAiDock(); });
+
+    dock.querySelectorAll("[data-selmodel]").forEach((b) => b.addEventListener("click", () => { state.aiModelId = b.dataset.selmodel; state.aiPickerOpen = null; renderAiDock(); }));
+    dock.querySelectorAll("[data-seleffort]").forEach((b) => b.addEventListener("click", () => { state.aiEffort = b.dataset.seleffort; state.aiPickerOpen = null; renderAiDock(); }));
+    dock.querySelectorAll("[data-selmode]").forEach((b) => b.addEventListener("click", () => { state.aiMode = b.dataset.selmode; state.aiPickerOpen = null; renderAiDock(); }));
+
+    document.getElementById("dockPreviewFix")?.addEventListener("click", () => { state.contrastPreview = !state.contrastPreview; render(); });
+    document.getElementById("dockApplyFix")?.addEventListener("click", () => { state.contrastApplied = true; state.contrastPreview = false; showToast("Applied contrast fix (7.1:1 Pass)"); render(); });
+  }
+
   function renderProjects(asBg) {
     const proj = activeProject();
     const visibleRepos = proj.repos.filter((r) => state.orgFilter === "all" || r.org === state.orgFilter);
@@ -617,11 +856,7 @@
       <div class="view-body" ${asBg ? 'style="filter:blur(2px);opacity:0.4;pointer-events:none;"' : ""}>
         <aside class="sidebar">
           <div class="section-head"><span>Projects</span><span>${state.projects.length}</span></div>
-          ${state.projects.map((p) => `
-            <button type="button" class="list-item ${p.id === state.activeProjectId ? "active" : ""}" data-proj="${p.id}">
-              <strong>${p.name}</strong>
-              <span class="sub-text">${p.dsName} · ${p.repos.length} repos</span>
-            </button>`).join("")}
+          ${state.projects.map((p) => `<button type="button" class="list-item ${p.id === state.activeProjectId ? "active" : ""}" data-proj="${p.id}"><strong>${p.name}</strong><span class="sub-text">${p.dsName} · ${p.repos.length} repos</span></button>`).join("")}
         </aside>
         <main class="main-pane">
           <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
@@ -637,34 +872,18 @@
               <button type="button" class="btn" data-go="app-designer">Open App Designer</button>
             </div>
           </div>
-
           <div class="card" style="display:flex;flex-direction:column;gap:12px;">
             <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span class="icon-sm">${ICONS.github}</span>
-                <strong>Linked Repositories</strong>
-                <span class="sub-text">· ${outOfSyncCount > 0 ? `${outOfSyncCount} need sync` : "Synced or PR open"}</span>
-              </div>
+              <div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS.github}</span><strong>Linked Repositories</strong><span class="sub-text">· ${outOfSyncCount > 0 ? `${outOfSyncCount} need sync` : "Synced or PR open"}</span></div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div class="segmented">
-                  ${ORGS.map((o) => `<button type="button" class="${state.orgFilter === o.id ? "active" : ""}" data-org="${o.id}">${o.name}</button>`).join("")}
-                </div>
+                <div class="segmented">${ORGS.map((o) => `<button type="button" class="${state.orgFilter === o.id ? "active" : ""}" data-org="${o.id}">${o.name}</button>`).join("")}</div>
                 <button type="button" class="btn" id="openLinkRepoBtn">+ Link GitHub Repo</button>
                 <button type="button" class="btn btn-primary" id="syncReposBtn" ${outOfSyncCount === 0 ? "disabled" : ""}>Sync Design to Repos</button>
               </div>
             </div>
-
             <table class="clean-table">
               <thead><tr><th>Repository</th><th>Local Path</th><th>Target</th><th>Status</th></tr></thead>
-              <tbody>
-                ${visibleRepos.map((r) => `
-                  <tr>
-                    <td><div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS.github}</span><span class="mono">${r.full}</span></div></td>
-                    <td class="mono sub-text">${r.localPath || "Cloned on link"}</td>
-                    <td><span class="tag">${r.target}</span></td>
-                    <td><span class="status-line"><span class="dot ${r.status === "In Sync" ? "ok" : r.status.includes("PR") ? "acc" : "warn"}"></span>${r.status}</span></td>
-                  </tr>`).join("") || `<tr><td colspan="4" class="sub-text">No linked repositories for this filter. Use <strong>+ Link GitHub Repo</strong> anytime.</td></tr>`}
-              </tbody>
+              <tbody>${visibleRepos.map((r) => `<tr><td><div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS.github}</span><span class="mono">${r.full}</span></div></td><td class="mono sub-text">${r.localPath}</td><td><span class="tag">${r.target}</span></td><td><span class="status-line"><span class="dot ${r.status === "In Sync" ? "ok" : r.status.includes("PR") ? "acc" : "warn"}"></span>${r.status}</span></td></tr>`).join("")}</tbody>
             </table>
           </div>
         </main>
@@ -674,588 +893,278 @@
   function renderLinkRepoModal() {
     const proj = activeProject();
     const q = state.linkSearch.trim().toLowerCase();
-    const repos = GITHUB_REPOS_CATALOG.filter((r) =>
-      (state.linkOrgFilter === "all" || r.org === state.linkOrgFilter) &&
-      (!q || r.full.toLowerCase().includes(q)) &&
-      !proj.repos.some((pr) => pr.full === r.full)
-    );
+    const repos = GITHUB_REPOS_CATALOG.filter((r) => (state.linkOrgFilter === "all" || r.org === state.linkOrgFilter) && (!q || r.full.toLowerCase().includes(q)) && !proj.repos.some((pr) => pr.full === r.full));
     const sel = GITHUB_REPOS_CATALOG.find((r) => r.full === state.selectedCatalogRepo) || repos[0];
     const needsClone = sel && !sel.cloned;
-
     const body = state.linkTab === "existing" ? `
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;">
-        <div class="segmented">
-          ${ORGS.map((o) => `<button type="button" class="${state.linkOrgFilter === o.id ? "active" : ""}" data-lorg="${o.id}">${o.name}</button>`).join("")}
-        </div>
-        <input class="input" id="linkSearch" style="max-width:240px;" placeholder="Filter org repos…" value="${state.linkSearch}" />
-      </div>
-      <div style="display:flex;flex-direction:column;gap:6px;">
-        ${repos.map((r) => `
-          <button type="button" class="sys-row ${sel && sel.full === r.full ? "active" : ""}" data-lrepo="${r.full}">
-            <div style="display:flex;align-items:center;gap:10px;">
-              <span class="icon-sm">${ICONS.github}</span>
-              <div>
-                <div class="mono" style="font-weight:600;">${r.full}</div>
-                <div class="sub-text">${r.cloned ? `Cloned · ${r.localPath}` : "Not cloned locally"}</div>
-              </div>
-            </div>
-            <span class="status-line"><span class="dot ${r.cloned ? "ok" : "warn"}"></span>${r.cloned ? "Local" : "Clone needed"}</span>
-          </button>`).join("") || `<div class="sub-text">All matching repos are already linked.</div>`}
-      </div>
-      ${sel && needsClone ? `
-        <div class="clone-box">
-          <strong>Where should we clone <span class="mono">${sel.full}</span>?</strong>
-          <div class="sub-text">This repository is not cloned on your machine yet. Choose a folder to clone before linking it to ${proj.name}.</div>
-          <div style="display:flex;gap:8px;">
-            <input class="input mono" id="clonePathInput" value="${state.clonePath}" aria-label="Local clone path" />
-            <button type="button" class="btn" id="browseCloneBtn">Browse…</button>
-          </div>
-        </div>` : sel ? `
-        <div class="card-elev status-line"><span class="dot ok"></span><span>Ready to link from <span class="mono">${sel.localPath}</span></span></div>` : ""}
+      <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;"><div class="segmented">${ORGS.map((o) => `<button type="button" class="${state.linkOrgFilter === o.id ? "active" : ""}" data-lorg="${o.id}">${o.name}</button>`).join("")}</div><input class="input" id="linkSearch" style="max-width:220px;" placeholder="Filter org repos…" value="${state.linkSearch}" /></div>
+      <div style="display:flex;flex-direction:column;gap:6px;">${repos.map((r) => `<button type="button" class="sys-row ${sel && sel.full === r.full ? "active" : ""}" data-lrepo="${r.full}"><div style="display:flex;align-items:center;gap:10px;"><span class="icon-sm">${ICONS.github}</span><div><div class="mono" style="font-weight:600;">${r.full}</div><div class="sub-text">${r.cloned ? `Cloned · ${r.localPath}` : "Not cloned locally"}</div></div></div><span class="status-line"><span class="dot ${r.cloned ? "ok" : "warn"}"></span>${r.cloned ? "Local" : "Clone needed"}</span></button>`).join("")}</div>
+      ${sel && needsClone ? `<div class="clone-box"><strong>Where should we clone <span class="mono">${sel.full}</span>?</strong><div class="sub-text">Choose a local folder before linking to ${proj.name}.</div><div style="display:flex;gap:8px;"><input class="input mono" id="clonePathInput" value="${state.clonePath}" /><button type="button" class="btn" id="browseCloneBtn">Browse…</button></div></div>` : ""}
     ` : `
-      <div class="field">
-        <label for="crOrg">Organization / Account (creation allowed)</label>
-        <select id="crOrg" class="input">
-          ${ORGS.filter((o) => o.canCreate).map((o) => `<option value="${o.id}" ${state.createOrg === o.id ? "selected" : ""}>${o.name} (${o.role})</option>`).join("")}
-        </select>
-      </div>
-      <div class="grid-2">
-        <div class="field"><label for="crName">Repository Name</label><input id="crName" class="input mono" placeholder="e.g. ferro-studio-web" value="${state.createName}" /></div>
-        <div class="field"><label for="crTarget">Platform Target</label><select id="crTarget" class="input">${["macOS · SwiftUI","Windows · WinUI 3","Linux · GTK4","Web · React","iOS / Android","Ferro UI"].map((t) => `<option ${state.createTarget === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-      </div>
-      <div class="field">
-        <label>Visibility</label>
-        <div class="segmented" style="width:100%;">
-          <button type="button" style="flex:1;" class="${state.createVis === "private" ? "active" : ""}" data-crvis="private">Private</button>
-          <button type="button" style="flex:1;" class="${state.createVis === "public" ? "active" : ""}" data-crvis="public">Public</button>
-        </div>
-      </div>
-      <div class="field">
-        <label for="crClone">Clone Destination</label>
-        <div style="display:flex;gap:8px;">
-          <input id="crClone" class="input mono" value="${state.createClonePath}" />
-          <button type="button" class="btn" id="browseCreateBtn">Browse…</button>
-        </div>
-      </div>`;
-
-    const primaryLabel = state.linkTab === "create"
-      ? "Create, Clone & Link"
-      : (needsClone ? "Clone & Link to Project" : "Link to Project");
-
-    return renderProjects(true) + `
-      <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Link GitHub Repository">
-          <div class="modal-head">
-            <div style="display:flex;align-items:center;gap:8px;font-weight:700;"><span class="icon-sm">${ICONS.github}</span>Link GitHub Repo to ${proj.name}</div>
-            <button type="button" class="btn btn-ghost" id="closeModalBtn">Close</button>
-          </div>
-          <div class="modal-body">
-            <div class="segmented" style="width:100%;">
-              <button type="button" style="flex:1;" class="${state.linkTab === "existing" ? "active" : ""}" data-ltab="existing">Existing Repo</button>
-              <button type="button" style="flex:1;" class="${state.linkTab === "create" ? "active" : ""}" data-ltab="create">Create New Repo</button>
-            </div>
-            ${body}
-          </div>
-          <div class="modal-foot">
-            <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
-            <button type="button" class="btn btn-primary" id="confirmLinkRepoBtn" ${state.linkTab === "existing" && !sel ? "disabled" : ""}>${primaryLabel}</button>
-          </div>
-        </div>
-      </div>`;
+      <div class="field"><label>Organization (creation allowed)</label><select id="crOrg" class="input">${ORGS.filter((o) => o.canCreate).map((o) => `<option value="${o.id}" ${state.createOrg === o.id ? "selected" : ""}>${o.name} (${o.role})</option>`).join("")}</select></div>
+      <div class="grid-2"><div class="field"><label>Repository Name</label><input id="crName" class="input mono" placeholder="e.g. ferro-studio-web" value="${state.createName}" /></div><div class="field"><label>Target</label><select id="crTarget" class="input">${["macOS · SwiftUI","Windows · WinUI 3","Linux · GTK4","Web · React","iOS / Android","Ferro UI"].map((t) => `<option ${state.createTarget === t ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>
+      <div class="field"><label>Clone Destination</label><input id="crClone" class="input mono" value="${state.createClonePath}" /></div>`;
+    return renderProjects(true) + `<div class="modal-backdrop"><div class="modal-sheet"><div class="modal-head"><div style="display:flex;align-items:center;gap:8px;font-weight:700;"><span class="icon-sm">${ICONS.github}</span>Link GitHub Repo to ${proj.name}</div><button type="button" class="btn btn-ghost" id="closeModalBtn">Close</button></div><div class="modal-body"><div class="segmented" style="width:100%;"><button type="button" style="flex:1;" class="${state.linkTab === "existing" ? "active" : ""}" data-ltab="existing">Existing Repo</button><button type="button" style="flex:1;" class="${state.linkTab === "create" ? "active" : ""}" data-ltab="create">Create New Repo</button></div>${body}</div><div class="modal-foot"><button type="button" class="btn" id="cancelModalBtn">Cancel</button><button type="button" class="btn btn-primary" id="confirmLinkRepoBtn" ${state.linkTab === "existing" && !sel ? "disabled" : ""}>${state.linkTab === "create" ? "Create, Clone & Link" : needsClone ? "Clone & Link to Project" : "Link to Project"}</button></div></div></div>`;
   }
 
-  function renderClaudeDesignContent(compact) {
-    const ramp = RAMPS[state.selectedRamp];
-    const activeHex = ramp.colors[state.selectedShade];
-    const crBg = contrastRatio(activeHex, getThemeHex("--canvas"));
-    const crFg = contrastRatio(activeHex, getThemeHex("--text-primary"));
-
-    if (state.dsSection === "principles") {
-      return `
-        <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-          <div class="section-head"><span>Design Principles &amp; Guardrails</span><span class="sub-text">Claude Design System model</span></div>
-          ${[
-            "Forged-iron calm over decorative chrome — keep containers crisp, borders 1px, and surfaces quiet.",
-            "Reserve primary accent fill strictly for at most one primary action per surface.",
-            "Never wrap passive metadata, counts, or IDs in button-like bordered pills.",
-            "Preserve technical identifier casing and show truthful lock states for protected settings."
-          ].map((rule, i) => `<div class="principle-row"><span class="principle-num">0${i + 1}</span><span>${rule}</span></div>`).join("")}
-        </div>
-        <div class="grid-2">
-          <div class="card">
-            <div class="section-head" style="margin-bottom:6px;"><span>Voice &amp; Tone</span></div>
-            <p style="margin:0;color:var(--text-secondary);">Direct, technical, human-first. Short active labels and concise placeholders (&lt; 40 chars). Zero marketing filler.</p>
-          </div>
-          <div class="card">
-            <div class="section-head" style="margin-bottom:6px;"><span>Creative Direction</span></div>
-            <div class="swatch-strip" style="margin-bottom:6px;">
-              <span style="background:#0b0d12;width:28px;height:18px;border:1px solid var(--border-strong);"></span>
-              <span style="background:#131720;width:28px;height:18px;border:1px solid var(--border-strong);"></span>
-              <span style="background:#dc2626;width:28px;height:18px;"></span>
-              <span style="background:#f1f5f9;width:28px;height:18px;"></span>
-            </div>
-            <span class="sub-text">Brushed steel · High-legibility contrast · Zero Electron</span>
-          </div>
-        </div>`;
-    }
-    if (state.dsSection === "tokens") {
-      return `
-        <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-          <div class="section-head"><span>1. Primitive Tokens (OKLCH / HEX)</span><span class="sub-text">Click a swatch to inspect mapping</span></div>
-          ${RAMPS.map((r, ri) => `
-            <div class="ramp-row">
-              <div><strong style="font-size:12px;">${r.name}</strong></div>
-              ${r.colors.map((hex, si) => `<button type="button" class="swatch-btn ${ri === state.selectedRamp && si === state.selectedShade ? "selected" : ""}" style="background:${hex}" data-ramp="${ri}" data-shade="${si}"></button>`).join("")}
-            </div>`).join("")}
-        </div>
-        <div class="grid-3">
-          <div class="card"><div class="section-head"><span>Primitive</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${activeHex}</div><div class="sub-text mono">vs bg ${crBg}:1 · vs fg ${crFg}:1</div></div>
-          <div class="card"><div class="section-head"><span>2. Semantic Alias</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${ramp.semantic}</div><div class="sub-text">Purpose-driven role</div></div>
-          <div class="card"><div class="section-head"><span>3. Component Token</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${ramp.component}</div><div class="sub-text">Bound inside components</div></div>
-        </div>`;
-    }
-    if (state.dsSection === "typography") {
-      return `
-        <div class="card" style="display:flex;flex-direction:column;gap:12px;">
-          <div class="section-head"><span>Font Families</span></div>
-          <div class="grid-3">
-            <div class="card-elev"><div class="brand-word" style="font-size:16px;">Syne Bold</div><div class="sub-text">Display &amp; brand headings</div></div>
-            <div class="card-elev"><div style="font-size:16px;font-weight:600;">SF Pro / System</div><div class="sub-text">Cross-platform UI sans</div></div>
-            <div class="card-elev"><div class="mono" style="font-size:15px;">IBM Plex Mono</div><div class="sub-text">Tokens, code &amp; metrics</div></div>
-          </div>
-          <div class="section-head" style="margin-top:4px;"><span>Semantic Type Scale</span></div>
-          <table class="clean-table">
-            <thead><tr><th>Role</th><th>Sample</th><th>Spec</th></tr></thead>
-            <tbody>
-              <tr><td>Display</td><td style="font-size:${Math.round(22 * state.tunerRatio)}px;font-weight:700;">Forged Steel</td><td class="mono sub-text">${Math.round(22 * state.tunerRatio)}px / 700 / 1.15</td></tr>
-              <tr><td>Heading 1</td><td style="font-size:19px;font-weight:600;">Design System</td><td class="mono sub-text">19px / 600 / 1.25</td></tr>
-              <tr><td>Body</td><td style="font-size:13.5px;">Clear, crisp cross-platform UI text.</td><td class="mono sub-text">13.5px / 400 / 1.45</td></tr>
-              <tr><td>Caption</td><td class="sub-text">Supporting metadata line</td><td class="mono sub-text">12px / 400 / 1.35</td></tr>
-              <tr><td>Code</td><td class="mono">--color-accent: #dc2626</td><td class="mono sub-text">12.5px / 500 / 1.4</td></tr>
-            </tbody>
-          </table>
-        </div>`;
-    }
+  function renderClaudeDesignContent() {
+    const ramp = RAMPS[state.selectedRamp], hex = ramp.colors[state.selectedShade];
+    const crBg = contrastRatio(hex, getThemeHex("--canvas")), crFg = contrastRatio(hex, getThemeHex("--text-primary"));
+    if (state.dsSection === "principles") return `<div class="card" style="display:flex;flex-direction:column;gap:10px;"><div class="section-head"><span>Design Principles &amp; Guardrails</span><span class="sub-text">Claude Design System model</span></div>${["Forged-iron calm over decorative chrome — crisp 1px borders and quiet surfaces.","Reserve primary accent fill strictly for at most one primary action per surface.","Never wrap passive metadata, counts, or IDs in button-like bordered pills.","Preserve technical casing and show truthful lock states for protected settings."].map((r, i) => `<div class="principle-row"><span class="principle-num">0${i + 1}</span><span>${r}</span></div>`).join("")}</div>`;
+    if (state.dsSection === "tokens") return `<div class="card" style="display:flex;flex-direction:column;gap:10px;"><div class="section-head"><span>1. Primitive Tokens (OKLCH / HEX)</span></div>${RAMPS.map((r, ri) => `<div class="ramp-row"><strong style="font-size:12px;">${r.name}</strong>${r.colors.map((hx, si) => `<button type="button" class="swatch-btn ${ri === state.selectedRamp && si === state.selectedShade ? "selected" : ""}" style="background:${hx}" data-ramp="${ri}" data-shade="${si}"></button>`).join("")}</div>`).join("")}</div><div class="grid-3"><div class="card"><div class="section-head"><span>Primitive</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${hex}</div><div class="sub-text mono">vs bg ${crBg}:1 · vs fg ${crFg}:1</div></div><div class="card"><div class="section-head"><span>2. Semantic Alias</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${ramp.semantic}</div></div><div class="card"><div class="section-head"><span>3. Component Token</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${ramp.component}</div></div></div>`;
+    if (state.dsSection === "typography") return `<div class="card"><div class="section-head" style="margin-bottom:8px;"><span>Font Families &amp; Semantic Type Scale</span></div><table class="clean-table"><thead><tr><th>Role</th><th>Sample</th><th>Spec</th></tr></thead><tbody><tr><td>Display</td><td style="font-size:${Math.round(22 * state.tunerRatio)}px;font-weight:700;">Forged Steel</td><td class="mono sub-text">${Math.round(22 * state.tunerRatio)}px / 700 / 1.15</td></tr><tr><td>Heading 1</td><td style="font-size:19px;font-weight:600;">Design System</td><td class="mono sub-text">19px / 600 / 1.25</td></tr><tr><td>Body</td><td>Clear cross-platform UI text.</td><td class="mono sub-text">13.5px / 400 / 1.45</td></tr><tr><td>Code</td><td class="mono">--color-accent: #dc2626</td><td class="mono sub-text">12.5px / 500</td></tr></tbody></table></div>`;
     if (state.dsSection === "components") {
-      const disabledAttr = state.compState === "disabled" ? "disabled" : "";
-      const focusRing = state.compState === "focus" ? "outline:2px solid var(--accent);outline-offset:2px;" : "";
-      const errBorder = state.compState === "error" ? "border-color:var(--danger);" : "";
-      return `
-        <div class="card" style="display:flex;flex-direction:column;gap:12px;">
-          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
-            <span class="section-head">Components &amp; Variants</span>
-            <div class="segmented">
-              ${["default","hover","focus","disabled","error"].map((st) => `<button type="button" class="${state.compState === st ? "active" : ""}" data-cstate="${st}">${st[0].toUpperCase() + st.slice(1)}</button>`).join("")}
-            </div>
-          </div>
-          <div class="grid-${compact ? "2" : "2"}">
-            <div class="card-elev">
-              <div class="section-head" style="margin-bottom:8px;"><span>Button</span><span class="mono sub-text">${state.compState}</span></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary" ${disabledAttr} style="${focusRing}">Primary Action</button>
-                <button type="button" class="btn" ${disabledAttr} style="${errBorder}">Secondary</button>
-              </div>
-            </div>
-            <div class="card-elev">
-              <div class="section-head" style="margin-bottom:8px;"><span>Input</span><span class="mono sub-text">${state.compState}</span></div>
-              <input class="input" placeholder="Token name…" ${disabledAttr} style="${focusRing}${errBorder}" />
-              ${state.compState === "error" ? `<div style="font-size:12px;color:var(--danger);margin-top:4px;">Contrast ratio below 4.5:1 AA minimum.</div>` : ""}
-            </div>
-            <div class="card-elev">
-              <div class="section-head" style="margin-bottom:8px;"><span>Status Line</span><span class="tag pass">AA Pass</span></div>
-              <div class="status-line"><span class="dot ok"></span><span>Synced · lock.sha256 verified</span></div>
-            </div>
-            <div class="card-elev">
-              <div class="section-head" style="margin-bottom:6px;"><span>MetricCard</span><span class="tag pass">WCAG AAA</span></div>
-              <div class="mono" style="font-size:20px;font-weight:700;">14.2 ms</div>
-              <div class="sub-text">Native frame budget</div>
-            </div>
-          </div>
-        </div>`;
+      const dis = state.compState === "disabled" ? "disabled" : "", ring = state.compState === "focus" ? "outline:2px solid var(--accent);outline-offset:2px;" : "", err = state.compState === "error" ? "border-color:var(--danger);" : "";
+      return `<div class="card" style="display:flex;flex-direction:column;gap:12px;"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;"><span class="section-head">Components &amp; Variants</span><div class="segmented">${["default","hover","focus","disabled","error"].map((s) => `<button type="button" class="${state.compState === s ? "active" : ""}" data-cstate="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}</div></div><div class="grid-2"><div class="card-elev"><div class="section-head" style="margin-bottom:8px;"><span>Button</span></div><button type="button" class="btn btn-primary" ${dis} style="${ring}">Primary Action</button></div><div class="card-elev"><div class="section-head" style="margin-bottom:8px;"><span>Input</span></div><input class="input" placeholder="Token name…" ${dis} style="${ring}${err}" /></div></div></div>`;
     }
-    /* sync */
-    return `
-      <div class="card" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="section-head"><span>Sync Targets &amp; Origin</span></div>
-        <div class="card-elev status-line"><span class="icon-sm">${ICONS[activeProject().dsStorage] || ICONS.github}</span><span>${activeProject().dsName} · ${activeProject().dsStorageLabel}</span></div>
-        <div class="grid-3">
-          ${["Ferro UI","macOS · SwiftUI","Windows · WinUI 3","Linux · GTK4","Web · React / Tailwind","iOS / Android"].map((t) => `
-            <label class="card-elev status-line"><input type="checkbox" checked /><span>${t}</span></label>`).join("")}
-        </div>
-        <div class="sub-text">${activeProject().repos.length} GitHub repositories in <strong>${activeProject().name}</strong> consume this system.</div>
-      </div>`;
+    return `<div class="card"><div class="section-head"><span>Sync Targets</span></div><div class="grid-3" style="margin-top:8px;">${["Ferro UI","SwiftUI","WinUI 3","GTK4","React","iOS / Android"].map((t) => `<label class="card-elev status-line"><input type="checkbox" checked />${t}</label>`).join("")}</div></div>`;
   }
 
   function renderDesignSystem(asBg) {
-    const sections = [
-      ["principles", "Principles & Brand", "Guardrails, voice, direction"],
-      ["tokens", "Tokens (3-Tier)", "Primitive -> Semantic -> Component"],
-      ["typography", "Typography & Scales", "Fonts, roles & line heights"],
-      ["components", "Components & Variants", "States & accessible patterns"],
-      ["sync", "Sync & Export", "Targets & linked repos"]
-    ];
-    return `
-      <div class="view-body" ${asBg ? 'style="filter:blur(2px);opacity:0.4;pointer-events:none;"' : ""}>
-        <aside class="sidebar">
-          <div class="section-head"><span>${activeProject().dsName}</span></div>
-          ${sections.map(([id, title, sub]) => `
-            <button type="button" class="list-item ${state.dsSection === id ? "active" : ""}" data-dssec="${id}">
-              <strong>${title}</strong>
-              <span class="sub-text">${sub}</span>
-            </button>`).join("")}
-          <button type="button" class="btn" style="margin-top:auto;" data-go="app-designer">Open in App Designer</button>
-        </aside>
-        <main class="main-pane">
-          ${renderClaudeDesignContent(false)}
-          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:auto;">
-            <span class="status-line"><span class="dot ok"></span><span class="mono">UiAuditVisitor: 0 violations · WCAG AA Pass</span></span>
-            <button type="button" class="btn btn-primary" id="publishBtn">Publish v1.3</button>
-          </div>
-        </main>
-      </div>`;
+    const sections = [["principles","Principles & Brand","Guardrails, voice"],["tokens","Tokens (3-Tier)","Primitive -> Semantic -> Component"],["typography","Typography & Scales","Fonts & roles"],["components","Components & Variants","States & patterns"],["sync","Sync & Export","Targets & repos"]];
+    return `<div class="view-body" ${asBg ? 'style="filter:blur(2px);opacity:0.4;pointer-events:none;"' : ""}><aside class="sidebar"><div class="section-head"><span>${activeProject().dsName}</span></div>${sections.map(([id, t, s]) => `<button type="button" class="list-item ${state.dsSection === id ? "active" : ""}" data-dssec="${id}"><strong>${t}</strong><span class="sub-text">${s}</span></button>`).join("")}</aside><main class="main-pane">${renderClaudeDesignContent()}<div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:8px;border-top:1px solid var(--border-subtle);"><span class="status-line"><span class="dot ok"></span><span class="mono">UiAuditVisitor: 0 violations</span></span><button type="button" class="btn btn-primary" id="publishBtn">Publish v1.3</button></div></main></div>`;
   }
 
   function renderNewSystemModal() {
-    const q = state.importSearch.trim().toLowerCase();
-    const list = CLAUDE_IMPORT_LIST.filter((x) => !q || x.name.toLowerCase().includes(q));
-    let body = "";
-    if (state.importTab === "storage") {
-      body = `<div style="display:flex;flex-direction:column;gap:6px;">
-        ${DESIGN_SYSTEMS.map((s) => `
-          <button type="button" class="sys-row ${state.selectedStorageDs === s.id ? "active" : ""}" data-sds="${s.id}">
-            <div style="display:flex;align-items:center;gap:10px;"><div class="icon-tile">${ICONS[s.icon]}</div><div><strong>${s.name}</strong><div class="sub-text mono">${s.loc}</div></div></div>
-            <span class="status-line"><span class="dot ok"></span>Ready</span>
-          </button>`).join("")}
-      </div>`;
-    } else if (state.importTab === "claude") {
-      body = `
-        <div class="card-elev" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-          <div class="status-line"><span class="icon-sm">${ICONS.claude}</span><span>${state.importFallback ? "Local Claude CLI (/design-sync)" : "Claude Account · OAuth PKCE"}</span></div>
-          <button type="button" class="btn" id="toggleFallbackBtn">${state.importFallback ? "Use OAuth" : "CLI Fallback"}</button>
-        </div>
-        <input class="input" id="importSearch" placeholder="Search Claude Design systems…" value="${state.importSearch}" />
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          ${list.map((sys) => `
-            <button type="button" class="sys-row ${state.importSystem === sys.id ? "active" : ""}" data-isys="${sys.id}">
-              <div><strong>${sys.name}</strong><div class="sub-text mono">${sys.meta}</div></div>
-              <div class="swatch-strip">${sys.swatches.map((c) => `<span style="background:${c}"></span>`).join("")}</div>
-            </button>`).join("")}
-        </div>
-        <div class="segmented" style="width:100%;">
-          <button type="button" style="flex:1;" class="${state.importMode === "fork" ? "active" : ""}" data-imode="fork">Fork (Independent)</button>
-          <button type="button" style="flex:1;" class="${state.importMode === "linked_base" ? "active" : ""}" data-imode="linked_base">Linked Base</button>
-        </div>`;
-    } else if (state.importTab === "figma") {
-      body = `<div class="grid-2">
-        <div class="card-elev"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><span class="icon-sm">${ICONS.figma}</span><strong>Figma</strong></div><div class="sub-text">Import Variables, Styles &amp; frames.</div></div>
-        <div class="card-elev"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><span class="icon-sm">${ICONS.mobbin}</span><strong>Mobbin</strong></div><div class="sub-text">Seed collections &amp; layout moodboards.</div></div>
-      </div>`;
-    } else {
-      body = `<div class="field"><label for="blankDsName">New Design System Name</label><input id="blankDsName" class="input" value="Untitled Ferro System" /></div>
-              <div class="sub-text">Initialized with Claude-modeled Principles, 3-tier Tokens, Typography Scales, and WCAG AA component variants.</div>`;
-    }
-    return renderDesignSystem(true) + `
-      <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="New Design System">
-          <div class="modal-head"><strong>Create or Select Design System</strong><button type="button" class="btn btn-ghost" id="closeModalBtn">Close</button></div>
-          <div class="modal-body">
-            <div class="segmented" style="width:100%;">
-              ${[["storage","From Storage"],["claude","Claude Design"],["figma","Figma / Mobbin"],["blank","Blank Ferro"]].map(([id, l]) =>
-                `<button type="button" style="flex:1;" class="${state.importTab === id ? "active" : ""}" data-itab="${id}">${l}</button>`).join("")}
-            </div>
-            ${body}
-          </div>
-          <div class="modal-foot">
-            <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
-            <button type="button" class="btn btn-primary" id="useSystemBtn">Use Design System</button>
-          </div>
-        </div>
-      </div>`;
+    const q = state.importSearch.trim().toLowerCase(), list = CLAUDE_IMPORT_LIST.filter((x) => !q || x.name.toLowerCase().includes(q));
+    const body = state.importTab === "storage"
+      ? `<div style="display:flex;flex-direction:column;gap:6px;">${DESIGN_SYSTEMS.map((s) => `<button type="button" class="sys-row ${state.selectedStorageDs === s.id ? "active" : ""}" data-sds="${s.id}"><div style="display:flex;align-items:center;gap:10px;"><div class="icon-tile">${ICONS[s.icon]}</div><div><strong>${s.name}</strong><div class="sub-text mono">${s.loc}</div></div></div><span class="status-line"><span class="dot ok"></span>Ready</span></button>`).join("")}</div>`
+      : state.importTab === "claude"
+      ? `<div class="card-elev" style="display:flex;align-items:center;justify-content:space-between;"><div class="status-line"><span class="icon-sm">${ICONS.claude}</span><span>${state.importFallback ? "Local Claude CLI (/design-sync)" : "Claude Account · OAuth PKCE"}</span></div><button type="button" class="btn" id="toggleFallbackBtn">${state.importFallback ? "Use OAuth" : "CLI Fallback"}</button></div><input class="input" id="importSearch" placeholder="Search Claude Design systems…" value="${state.importSearch}" /><div style="display:flex;flex-direction:column;gap:6px;">${list.map((sys) => `<button type="button" class="sys-row ${state.importSystem === sys.id ? "active" : ""}" data-isys="${sys.id}"><div><strong>${sys.name}</strong><div class="sub-text mono">${sys.meta}</div></div><div class="swatch-strip">${sys.swatches.map((c) => `<span style="background:${c}"></span>`).join("")}</div></button>`).join("")}</div><div class="segmented" style="width:100%;"><button type="button" style="flex:1;" class="${state.importMode === "fork" ? "active" : ""}" data-imode="fork">Fork</button><button type="button" style="flex:1;" class="${state.importMode === "linked_base" ? "active" : ""}" data-imode="linked_base">Linked Base</button></div>`
+      : `<div class="field"><label>New Design System Name</label><input class="input" value="Untitled Ferro System" /></div>`;
+    return renderDesignSystem(true) + `<div class="modal-backdrop"><div class="modal-sheet"><div class="modal-head"><strong>Create or Select Design System</strong><button type="button" class="btn btn-ghost" id="closeModalBtn">Close</button></div><div class="modal-body"><div class="segmented" style="width:100%;">${[["storage","From Storage"],["claude","Claude Design"],["figma","Figma / Mobbin"],["blank","Blank Ferro"]].map(([id, l]) => `<button type="button" style="flex:1;" class="${state.importTab === id ? "active" : ""}" data-itab="${id}">${l}</button>`).join("")}</div>${body}</div><div class="modal-foot"><button type="button" class="btn" id="cancelModalBtn">Cancel</button><button type="button" class="btn btn-primary" id="useSystemBtn">Use Design System</button></div></div></div>`;
   }
 
-  /* App Designer: Active Project's Design System + Direct AI Harnesses Workbench */
+  /* Full-width App Designer — NO right-hand AI Harnesses sidebar! */
   function renderAppDesigner() {
-    const proj = activeProject();
-    const improved = state.contrastApplied || state.contrastPreview;
-    const hSize = Math.round(22 * state.tunerRatio);
-    const platChrome = {
-      macos: `<div style="display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span style="width:9px;height:9px;border-radius:50%;background:#ff5f57;"></span><span style="width:9px;height:9px;border-radius:50%;background:#febc2e;"></span><span style="width:9px;height:9px;border-radius:50%;background:#28c840;"></span><span class="mono sub-text" style="margin-left:8px;">macOS · SwiftUI</span></div>`,
-      win: `<div style="display:flex;justify-content:space-between;padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span class="mono sub-text">Windows · WinUI 3</span><span class="mono sub-text">—  □  ×</span></div>`,
-      linux: `<div style="display:flex;justify-content:space-between;padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span class="mono sub-text">Linux · GTK4</span><span class="mono sub-text">○</span></div>`,
-      web: `<div style="padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span class="mono sub-text">https://app.helms.ai/${proj.id}</span></div>`,
-      mobile: `<div style="display:flex;justify-content:space-between;padding:8px 16px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span class="mono">9:41</span><span style="width:48px;height:11px;border-radius:8px;background:var(--canvas);"></span><span class="mono">100%</span></div>`
-    }[state.adPlatform];
-
-    const leftBody = state.adView === "system" ? `
-      <div class="main-pane">
-        <div class="segmented" style="width:fit-content;">
-          ${[["principles","Principles"],["tokens","Tokens"],["typography","Typography"],["components","Components"]].map(([id, lbl]) =>
-            `<button type="button" class="${state.dsSection === id ? "active" : ""}" data-dssec="${id}">${lbl}</button>`).join("")}
-        </div>
-        ${renderClaudeDesignContent(true)}
-      </div>` : `
-      <div class="main-pane" style="align-items:center;justify-content:center;">
-        <div class="segmented" style="margin-bottom:12px;">
-          ${[["macos","macOS · SwiftUI"],["win","Windows · WinUI 3"],["linux","Linux · GTK4"],["web","Web · React"],["mobile","iOS / Android"]].map(([id, lbl]) =>
-            `<button type="button" class="${state.adPlatform === id ? "active" : ""}" data-plat="${id}">${lbl}</button>`).join("")}
-        </div>
-        <div class="preview-frame ${state.adPlatform === "mobile" ? "plat-mobile" : state.adPlatform === "linux" ? "plat-linux" : ""}" style="border-radius:${state.tunerRadius + 2}px;">
-          ${platChrome}
-          <div style="padding:${state.tunerPad}px;display:grid;grid-template-columns:${state.adPlatform === "mobile" ? "1fr" : "1.2fr 0.8fr"};gap:14px;align-items:center;">
-            <div>
-              <h2 style="margin:0 0 8px 0;font-size:${hSize}px;line-height:1.15;">${proj.name}</h2>
-              <p style="margin:0 0 12px 0;color:${improved ? "var(--text-primary)" : "var(--text-muted)"};">Live preview bound directly to ${proj.dsName} tokens and component rules.</p>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn" style="border-radius:${state.tunerRadius}px;border-color:var(--accent);background:var(--accent-soft);">Primary Action</button>
-                <button type="button" class="btn btn-ghost" style="border-radius:${state.tunerRadius}px;border-color:var(--border-subtle);">Secondary</button>
-              </div>
-            </div>
-            <div style="background:linear-gradient(145deg,var(--elevated),var(--canvas));border:1px solid var(--border-subtle);border-radius:${state.tunerRadius}px;padding:16px;text-align:center;">
-              <svg viewBox="0 0 160 110" width="100%" style="max-width:170px;display:block;margin:0 auto;">
-                <polygon points="80,14 134,40 80,66 26,40" fill="#272e3f" stroke="#7c879b"/>
-                <polygon points="26,40 80,66 80,98 26,72" fill="#131720" stroke="#3e4860"/>
-                <polygon points="134,40 80,66 80,98 134,72" fill="#1c212e" stroke="#3e4860"/>
-                <line x1="26" y1="48" x2="80" y2="74" stroke="var(--accent)" stroke-width="2"/>
-                <line x1="80" y1="74" x2="134" y2="48" stroke="var(--accent)" stroke-width="2"/>
-              </svg>
-              <div class="sub-text mono">Astra 6.3 · 18.4k tris</div>
-            </div>
-          </div>
-        </div>
-      </div>`;
-
-    const stages = ["1. Tokens", "2. 2D Concept", "3. 3D Assets", "4. Verify"];
+    const proj = activeProject(), improved = state.contrastApplied || state.contrastPreview, hSize = Math.round(24 * state.tunerRatio);
     return `
       <div class="view-body">
         <div class="canvas-col">
           <div class="sub-toolbar">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <span class="icon-sm">${ICONS[proj.dsStorage] || ICONS.github}</span>
               <strong>${proj.name}</strong>
               <span class="sub-text">· ${proj.dsName}</span>
             </div>
-            <div class="segmented">
-              <button type="button" class="${state.adView === "system" ? "active" : ""}" data-adview="system">Design System</button>
-              <button type="button" class="${state.adView === "preview" ? "active" : ""}" data-adview="preview">App Preview</button>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="segmented">
+                <button type="button" class="${state.adView === "system" ? "active" : ""}" data-adview="system">Design System</button>
+                <button type="button" class="${state.adView === "preview" ? "active" : ""}" data-adview="preview">App Preview</button>
+              </div>
+              <span class="status-line mono"><span class="dot ${improved ? "ok" : "warn"}"></span>${improved ? "7.1:1 Pass" : "4.2:1 Warn"}</span>
             </div>
           </div>
-          ${leftBody}
+          ${state.adView === "system" ? `
+            <main class="main-pane">
+              <div class="segmented" style="width:fit-content;">
+                ${[["principles","Principles"],["tokens","Tokens"],["typography","Typography"],["components","Components"]].map(([id, l]) =>
+                  `<button type="button" class="${state.dsSection === id ? "active" : ""}" data-dssec="${id}">${l}</button>`).join("")}
+              </div>
+              ${renderClaudeDesignContent()}
+            </main>` : `
+            <main class="main-pane" style="align-items:center;justify-content:center;">
+              <div class="segmented" style="margin-bottom:8px;">
+                ${[["macos","macOS · SwiftUI"],["win","Windows · WinUI 3"],["linux","Linux · GTK4"],["web","Web · React"],["mobile","iOS / Android"]].map(([id, l]) =>
+                  `<button type="button" class="${state.adPlatform === id ? "active" : ""}" data-plat="${id}">${l}</button>`).join("")}
+              </div>
+              <div class="preview-frame ${state.adPlatform === "mobile" ? "plat-mobile" : ""}" style="padding:26px;">
+                <h2 style="margin:0 0 8px 0;font-size:${hSize}px;">${proj.name}</h2>
+                <p style="margin:0 0 14px 0;color:${improved ? "var(--text-primary)" : "var(--text-muted)"};">Live preview synced directly to ${proj.dsName}. Use the bottom assistant bar to refine any token, component, or layout.</p>
+                <button type="button" class="btn btn-primary">Primary Action</button>
+              </div>
+            </main>`}
         </div>
-
-        <aside class="inspector">
-          <div class="section-head"><span>AI Harnesses</span><span class="mono" style="text-transform:none;">4 Ready</span></div>
-          <div class="harness-chips">
-            <button type="button" class="h-chip ${state.activeHarness === "auto" ? "active" : ""}" data-hpick="auto">Auto-Route</button>
-            <button type="button" class="h-chip ${state.activeHarness === "claude" ? "active" : ""}" data-hpick="claude"><span class="icon-sm">${ICONS.claude}</span>Claude</button>
-            <button type="button" class="h-chip ${state.activeHarness === "nanobanana" ? "active" : ""}" data-hpick="nanobanana"><span class="icon-sm">${ICONS.nanobanana}</span>Nano Banana</button>
-            <button type="button" class="h-chip ${state.activeHarness === "astra" ? "active" : ""}" data-hpick="astra"><span class="icon-sm">${ICONS.astra}</span>Astra 6.3</button>
-            <button type="button" class="h-chip ${state.activeHarness === "ollama" ? "active" : ""}" data-hpick="ollama"><span class="icon-sm">${ICONS.ollama}</span>Ollama</button>
-          </div>
-
-          <div class="segmented" style="width:100%;">
-            <button type="button" style="flex:1;" class="${state.execMode === "auto_parallel" ? "active" : ""}" data-emode="auto_parallel">Auto-Parallel</button>
-            <button type="button" style="flex:1;" class="${state.execMode === "director" ? "active" : ""}" data-emode="director">Director</button>
-          </div>
-
-          ${state.execMode === "director" ? `
-            <div class="card-elev" style="display:flex;flex-direction:column;gap:6px;">
-              ${stages.map((st, idx) => `
-                <div class="dir-step ${idx + 1 === state.directorStage ? "current" : ""}">
-                  <span>${st}</span>
-                  ${idx + 1 === state.directorStage ? `<button type="button" class="btn" style="padding:2px 6px;" id="approveStageBtn">Approve</button>` : ""}
-                </div>`).join("")}
-            </div>` : ""}
-
-          <div style="display:flex;flex-direction:column;gap:8px;overflow:auto;">
-            ${state.aiFeed.map((item) => `
-              <div class="card-elev" style="display:flex;flex-direction:column;gap:6px;">
-                <div style="display:flex;align-items:center;gap:6px;"><span class="icon-sm">${ICONS[item.harness] || ICONS.claude}</span><strong style="font-size:12.5px;">${item.title}</strong></div>
-                <div class="sub-text mono">${item.detail}</div>
-                <div style="display:flex;gap:6px;">
-                  ${item.id === "p-contrast" ? `<button type="button" class="btn" id="previewFixBtn">${state.contrastPreview ? "Stop" : "Preview"}</button>` : ""}
-                  <button type="button" class="btn" data-applyprop="${item.id}" ${item.applied ? "disabled" : ""}>${item.applied ? "Applied" : "Apply"}</button>
-                </div>
-              </div>`).join("")}
-          </div>
-
-          <div class="card-elev" style="display:flex;flex-direction:column;gap:8px;margin-top:auto;">
-            <div class="field"><label for="tRatio">Type Scale <span class="mono">${state.tunerRatio.toFixed(2)}×</span></label><input id="tRatio" type="range" min="1.12" max="1.45" step="0.01" value="${state.tunerRatio}" /></div>
-            <div class="field"><label for="aiPromptInput">Ask harness to update ${proj.dsName}</label><input id="aiPromptInput" class="input" placeholder="e.g. Refine dark surface hierarchy…" value="${state.aiPrompt}" /></div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn" style="padding:3px 7px;" data-quick="Audit WCAG AA across all modes">Audit Contrast</button>
-              <button type="button" class="btn" style="padding:3px 7px;" data-quick="Generate 2D brand hero mockup">2D Hero</button>
-            </div>
-            <button type="button" class="btn btn-primary" id="updateSystemBtn">Update System</button>
-          </div>
-        </aside>
       </div>`;
   }
 
+  /* Advanced 4-Stage Progressive Live-Streaming Asset Forge */
   function renderForge() {
+    const passes = [
+      { id: "v1", stage: 1, label: "v1 · Wireframe", sub: "Astra 6.3 · < 1s", pass: "wireframe" },
+      { id: "v2", stage: 2, label: "v2 · Geometry", sub: "Solid chamfer", pass: "clay" },
+      { id: "v3", stage: 3, label: "v3 · PBR Maps", sub: "Nano Banana", pass: "pbr" },
+      { id: "v4", stage: 4, label: "v4 · Final Rig", sub: "Token-bound", pass: "pbr" }
+    ];
+    const stageLabels = ["", "Forging 1/4 · Spatial Scaffold…", "Forging 2/4 · Live Geometry…", "Forging 3/4 · Nano Banana PBR Maps…", "Ready · 18.4k tris · Token-Bound"];
     return `
       <div class="view-body">
         <div class="canvas-col">
           <div class="sub-toolbar">
-            <div class="segmented">
-              <button type="button" class="${state.forgeMode === "2d" ? "active" : ""}" data-fmode="2d"><span class="icon-sm" style="vertical-align:-3px;margin-right:4px;">${ICONS.nanobanana}</span>2D Mockups · Nano Banana</button>
-              <button type="button" class="${state.forgeMode === "3d" ? "active" : ""}" data-fmode="3d"><span class="icon-sm" style="vertical-align:-3px;margin-right:4px;">${ICONS.astra}</span>3D Objects · Astra 6.3</button>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="segmented" aria-label="Object presets">
+                ${[["ssd","Titanium SSD"],["synth","Acoustic Synth"],["prism","Prism Emblem"]].map(([id, lbl]) =>
+                  `<button type="button" class="${state.forgePreset === id ? "active" : ""}" data-fpreset="${id}">${lbl}</button>`).join("")}
+              </div>
+              <button type="button" class="btn" id="simForgeBtn">${state.forging ? "Forging…" : "Simulate Live Forge"}</button>
             </div>
-            <label class="status-line"><input type="checkbox" id="wireToggle" ${state.forgeWire ? "checked" : ""} /> Wireframe</label>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="segmented" aria-label="Render pass">
+                ${[["pbr","PBR"],["wireframe","Wireframe"],["clay","Clay"],["normals","Normals"],["split","Split 2D/3D"]].map(([id, lbl]) =>
+                  `<button type="button" class="${state.forgePass === id ? "active" : ""}" data-fpass="${id}">${lbl}</button>`).join("")}
+              </div>
+              <div class="segmented" aria-label="Camera preset">
+                <button type="button" data-cam="iso">Iso</button>
+                <button type="button" data-cam="front">Front</button>
+                <button type="button" data-cam="top">Top</button>
+                <button type="button" class="${state.turntable ? "active" : ""}" id="turntableBtn">Turntable</button>
+              </div>
+            </div>
           </div>
-          <main class="main-pane" style="gap:12px;">
-            ${state.forgeMode === "3d"
-              ? `<div class="viewport-3d"><canvas id="forgeCanvas" width="900" height="440"></canvas><div class="orbit-hint mono">Drag to orbit</div><div class="telemetry mono">18.4k tris · .glb / .usdz · Blender Connected</div></div>`
-              : `<div class="viewport-3d"><div class="sub-text mono">Nano Banana · Seed 48291 · Palette locked to ${activeProject().dsName}</div></div>`}
+
+          <main class="main-pane" style="gap:10px;">
+            <div class="viewport-3d">
+              <canvas id="forgeCanvas" width="960" height="420"></canvas>
+              <div class="hud-pill mono">
+                <span class="dot ${state.forging ? "acc" : "ok"}"></span>
+                <span>${stageLabels[state.forgeStage]}</span>
+              </div>
+              <div class="orbit-hint mono">Drag to orbit${state.forgePass === "split" ? " · 2D Nano Banana | 3D Astra" : ""}</div>
+              <div class="telemetry mono">.glb / .usdz / Three.js · Seam bound to --accent</div>
+            </div>
+
+            ${state.forgePass === "split" ? `
+              <div class="field"><label for="splitSlider">2D / 3D Wipe Position <span class="mono">${state.splitPos}%</span></label><input id="splitSlider" type="range" min="10" max="90" value="${state.splitPos}" /></div>` : ""}
+
+            <div class="grid-4">
+              ${passes.map((p) => `
+                <button type="button" class="pass-card ${state.forgeStage === p.stage ? "active" : ""}" data-fstage="${p.stage}" data-fstagepass="${p.pass}">
+                  <strong style="font-size:12px;">${p.label}</strong>
+                  <span class="sub-text mono">${p.sub}</span>
+                </button>`).join("")}
+            </div>
           </main>
         </div>
+
         <aside class="inspector">
-          <div class="section-head"><span>PBR Material &amp; Export</span></div>
-          <div class="field"><label>Metalness <span class="mono">${(state.forgeMetal / 100).toFixed(2)}</span></label><input id="fMetal" type="range" min="10" max="100" value="${state.forgeMetal}" /></div>
-          <div class="field"><label>Roughness <span class="mono">${(state.forgeRough / 100).toFixed(2)}</span></label><input id="fRough" type="range" min="5" max="95" value="${state.forgeRough}" /></div>
-          <div class="field"><label>Rim Light <span class="mono">${(state.forgeRim / 100).toFixed(2)}</span></label><input id="fRim" type="range" min="0" max="100" value="${state.forgeRim}" /></div>
-          <button type="button" class="btn btn-primary" style="margin-top:auto;" id="insertCanvasBtn">Attach to Design System</button>
+          <div class="section-head"><span>Object Parameters</span><span class="mono" style="text-transform:none;">Live</span></div>
+          <div class="field"><label for="fHeight">Profile Height <span class="mono">${(state.forgeHeight / 100).toFixed(2)}×</span></label><input id="fHeight" type="range" min="40" max="140" value="${state.forgeHeight}" /></div>
+          <div class="field"><label for="fChamfer">Chamfer / Bevel <span class="mono">${state.forgeChamfer}%</span></label><input id="fChamfer" type="range" min="0" max="100" value="${state.forgeChamfer}" /></div>
+          <div class="field"><label for="fGlow">Seam Glow <span class="mono">${state.forgeGlow}%</span></label><input id="fGlow" type="range" min="0" max="100" value="${state.forgeGlow}" /></div>
+          <div class="field"><label for="fExplode">Explode Layers <span class="mono">${state.forgeExplode}%</span></label><input id="fExplode" type="range" min="0" max="100" value="${state.forgeExplode}" /></div>
+
+          <div class="section-head" style="margin-top:4px;"><span>Material &amp; Lighting</span></div>
+          <div class="field"><label for="fMetal">Metalness <span class="mono">${(state.forgeMetal / 100).toFixed(2)}</span></label><input id="fMetal" type="range" min="10" max="100" value="${state.forgeMetal}" /></div>
+          <div class="field"><label for="fRough">Roughness <span class="mono">${(state.forgeRough / 100).toFixed(2)}</span></label><input id="fRough" type="range" min="5" max="95" value="${state.forgeRough}" /></div>
+          <div class="segmented" style="width:100%;">
+            ${[["studio","Studio"],["dark","Dark"],["warm","Warm"]].map(([id, lbl]) => `<button type="button" style="flex:1;" class="${state.forgeLight === id ? "active" : ""}" data-flight="${id}">${lbl}</button>`).join("")}
+          </div>
+          <button type="button" class="btn btn-primary" style="margin-top:auto;" id="saveAssetBtn">Save to Design System</button>
         </aside>
       </div>`;
   }
 
   function renderDecks() {
-    const slides = [
-      { t: "01 · Brand Cover", h: `${activeProject().dsName}`, b: "Modeled after Claude Design Systems: Principles, 3-tier Tokens, Typography Scales, and Component Variants." },
-      { t: "02 · Multi-Repo Sync", h: "One System, Many Repositories", b: "Push synchronized PRs across every linked GitHub org repository — cloning locally when needed." }
-    ];
-    const s = slides[state.deckSlide % slides.length];
-    return `
-      <div class="view-body">
-        <aside class="sidebar">
-          <div class="section-head"><span>Slides</span><span>${slides.length}</span></div>
-          ${slides.map((sl, i) => `<button type="button" class="list-item ${state.deckSlide === i ? "active" : ""}" data-slide="${i}">${sl.t}</button>`).join("")}
-        </aside>
-        <main class="main-pane" style="align-items:center;justify-content:center;">
-          <div class="card" style="width:100%;max-width:860px;aspect-ratio:16/9;padding:38px;display:flex;flex-direction:column;justify-content:space-between;border-color:var(--border-strong);">
-            <div class="section-head"><span>${s.t}</span></div>
-            <div><h1 style="margin:0 0 10px 0;">${s.h}</h1><p style="margin:0;color:var(--text-secondary);font-size:15px;">${s.b}</p></div>
-            <div style="text-align:right;"><button type="button" class="btn btn-primary" id="exportDeckBtn">Export HTML / PDF</button></div>
-          </div>
-        </main>
-      </div>`;
+    return `<div class="view-body"><main class="main-pane" style="align-items:center;justify-content:center;"><div class="card" style="width:100%;max-width:860px;aspect-ratio:16/9;padding:38px;display:flex;flex-direction:column;justify-content:space-between;"><div class="section-head"><span>01 · Brand Cover</span></div><div><h1>${activeProject().dsName}</h1><p style="color:var(--text-secondary);">Modeled after Claude Design Systems — synchronized across desktop, web, and mobile repos.</p></div><div style="text-align:right;"><button type="button" class="btn btn-primary" id="exportDeckBtn">Export HTML / PDF</button></div></div></main></div>`;
   }
 
   function renderRouter() {
-    const connectors = [
-      { icon: "github", name: "GitHub", desc: "@ryanhelms · 2 orgs · Create & clone enabled" },
-      { icon: "claude", name: "Claude Design", desc: "OAuth PKCE · Base System Picker" },
-      { icon: "figma", name: "Figma", desc: "Variables & Styles · MCP Pass-Through" },
-      { icon: "mobbin", name: "Mobbin", desc: "Local MCP Reuse · Flows & Screens" }
-    ];
-    return `
-      <main class="main-pane">
-        <div class="grid-2" style="align-items:start;">
-          <div class="card" style="display:flex;flex-direction:column;gap:12px;">
-            <div class="section-head"><span>Capability Router</span><span class="mono" style="text-transform:none;">5 harnesses detected</span></div>
-            <table class="clean-table">
-              <thead><tr><th>Specialty</th><th>Provider</th><th>Status</th></tr></thead>
-              <tbody>
-                ${ROUTER_ROWS.map((r, i) => `
-                  <tr>
-                    <td>${r.spec}</td>
-                    <td><div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS[r.icon]}</span><select class="input" data-ridx="${i}">${r.options.map((o) => `<option ${state.routerValues[i] === o ? "selected" : ""}>${o}</option>`).join("")}</select></div></td>
-                    <td><span class="status-line"><span class="dot ok"></span>Ready</span></td>
-                  </tr>`).join("")}
-              </tbody>
-            </table>
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span class="sub-text">${state.routerDirty ? "Unsaved changes." : "No unsaved changes."}</span>
-              <button type="button" class="btn btn-primary" id="saveRouterBtn" ${state.routerDirty ? "" : "disabled"}>Save Routing</button>
-            </div>
-          </div>
-          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="section-head"><span>OAuth Connectors</span><span class="mono" style="text-transform:none;">@ferro/design-connector@1</span></div>
-            ${connectors.map((c) => `
-              <div class="card-elev" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                <div style="display:flex;align-items:center;gap:10px;"><div class="icon-tile">${ICONS[c.icon]}</div><div><strong>${c.name}</strong><div class="sub-text">${c.desc}</div></div></div>
-                <button type="button" class="btn" data-toast="Manage ${c.name}">Manage</button>
-              </div>`).join("")}
-            <div class="card-elev" style="border-color:var(--border-strong);"><strong>Token Storage: macOS Keychain · Protected</strong><div class="sub-text">Never exposed to prompts, logs, or CLI/MCP output.</div></div>
-          </div>
-        </div>
-      </main>`;
+    return `<main class="main-pane"><div class="grid-2" style="align-items:start;">
+      <div class="card" style="display:flex;flex-direction:column;gap:12px;"><div class="section-head"><span>Capability Router</span></div><table class="clean-table"><thead><tr><th>Specialty</th><th>Provider</th><th>Status</th></tr></thead><tbody>${ROUTER_ROWS.map((r, i) => `<tr><td>${r.spec}</td><td><div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS[r.icon]}</span><select class="input" data-ridx="${i}">${r.options.map((o) => `<option ${state.routerValues[i] === o ? "selected" : ""}>${o}</option>`).join("")}</select></div></td><td><span class="status-line"><span class="dot ok"></span>Ready</span></td></tr>`).join("")}</tbody></table><button type="button" class="btn btn-primary" id="saveRouterBtn" ${state.routerDirty ? "" : "disabled"}>Save Routing</button></div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;"><div class="section-head"><span>OAuth Connectors</span></div>${[{i:"github",n:"GitHub",d:"@ryanhelms · 2 orgs"},{i:"claude",n:"Claude Design",d:"OAuth PKCE · Base System Picker"},{i:"figma",n:"Figma",d:"Variables & Styles"},{i:"mobbin",n:"Mobbin",d:"Local MCP Reuse"}].map((c) => `<div class="card-elev" style="display:flex;justify-content:space-between;align-items:center;"><div style="display:flex;align-items:center;gap:10px;"><div class="icon-tile">${ICONS[c.i]}</div><div><strong>${c.n}</strong><div class="sub-text">${c.d}</div></div></div><button type="button" class="btn" data-toast="Manage ${c.n}">Manage</button></div>`).join("")}<div class="card-elev"><strong>Token Storage: macOS Keychain · Protected</strong></div></div>
+    </div></main>`;
   }
 
-  /* Clean Storage Providers page — zero Token Diff / pull box clutter! */
   function renderStorage() {
-    return `
-      <main class="main-pane">
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
-          <div class="status-line mono"><span class="dot ok"></span><span>9 storage providers enabled · lock.sha256 verified · 0 conflicts · 0 DLQ</span></div>
-          <button type="button" class="btn btn-primary" id="syncAllBtn">Sync All</button>
-        </div>
-        <div class="grid-3">
-          ${STORAGE_PROVIDERS.map((p) => `
-            <div class="card" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
-              <div style="display:flex;align-items:flex-start;gap:12px;min-width:0;">
-                <div class="icon-tile">${ICONS[p.icon]}</div>
-                <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
-                  <strong style="font-size:13.5px;">${p.name}</strong>
-                  <div class="status-line"><span class="dot ${p.state === "Connected" ? "ok" : "acc"}"></span><span>${p.state}${p.systems > 0 ? ` · ${p.systems} systems` : ""}</span></div>
-                  <div class="sub-text">${p.note}</div>
-                </div>
-              </div>
-              <button type="button" class="btn" data-toast="Configure ${p.name}">Configure</button>
-            </div>`).join("")}
-        </div>
-      </main>`;
+    return `<main class="main-pane"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;"><span class="status-line mono"><span class="dot ok"></span>9 storage providers enabled · lock.sha256 verified · 0 conflicts · 0 DLQ</span><button type="button" class="btn btn-primary" id="syncAllBtn">Sync All</button></div><div class="grid-3">${STORAGE_PROVIDERS.map((p) => `<div class="card" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;"><div style="display:flex;align-items:flex-start;gap:12px;"><div class="icon-tile">${ICONS[p.icon]}</div><div style="display:flex;flex-direction:column;gap:4px;"><strong>${p.name}</strong><div class="status-line"><span class="dot ${p.state === "Connected" ? "ok" : "acc"}"></span><span>${p.state}${p.systems > 0 ? ` · ${p.systems} systems` : ""}</span></div><div class="sub-text">${p.note}</div></div></div><button type="button" class="btn" data-toast="Configure ${p.name}">Configure</button></div>`).join("")}</div></main>`;
   }
 
   function renderCliMcp() {
-    const llms = "# ferro-designer v0.1.0\nCross-platform design system studio & multi-repo GitHub sync.\nCommands:\n  status --json              Version, targets & capabilities\n  github-repo-clone-and-link Clone an uncloned repo and attach to Project\n  project-sync-design        Open design-sync PRs across linked repos";
-    const jsn = JSON.stringify({
-      schema_version: 1, name: "ferro-designer", github_projects: true,
-      cross_platform_targets: ["macos-swiftui","windows-winui3","linux-gtk4","web-react","ios-android","ferro-ui"],
-      policy: { read_only_default: true, allow_storage_sync: false, allow_connector_network: false, allow_local_3d_tools: false }
-    }, null, 2);
-    return `
-      <main class="main-pane">
-        <div class="grid-2">
-          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="section-head"><span>Universal Plugin</span><span class="mono">ferro-designer@helms-ai</span></div>
-            <div class="segmented" style="width:fit-content;">
-              <button type="button" class="${state.cliTab === "llms" ? "active" : ""}" data-clitab="llms">help --llms</button>
-              <button type="button" class="${state.cliTab === "json" ? "active" : ""}" data-clitab="json">help --json</button>
-            </div>
-            <pre class="code-box">${state.cliTab === "llms" ? llms : jsn}</pre>
-          </div>
-          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="section-head"><span>Process Safety Gates</span></div>
-            <div class="card-elev" style="display:flex;justify-content:space-between;"><strong>Read-Only Default</strong><span class="mono sub-text">On · Protected</span></div>
-            <table class="clean-table mono">
-              <thead><tr><th>Tool</th><th>Caller</th><th>Status</th></tr></thead>
-              <tbody>
-                <tr><td>github_orgs_list</td><td>studio</td><td>ok (2 orgs)</td></tr>
-                <tr><td>github_repo_clone_and_link</td><td>studio</td><td>ok</td></tr>
-                <tr><td>project_sync_design</td><td>studio</td><td>ok (PRs opened)</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </main>`;
+    return `<main class="main-pane"><div class="card"><div class="section-head"><span>Universal Plugin · ferro-designer@helms-ai</span></div><pre class="code-box" style="margin-top:10px;">ferro-designer status --json\nferro-designer github-repo-clone-and-link\nferro-designer project-sync-design</pre></div></main>`;
   }
 
-  function drawCube() {
+  /* 3D Box Renderer supporting Live Stage Progression, Explode Layers, Passes, and Split 2D/3D Compare */
+  function drawBoxLayer(ctx, w, h, yOffset, sx, sy, sz, pass, glow, acc, metal, rough, light) {
+    const pts = [
+      [-sx,-sy+yOffset,-sz],[sx,-sy+yOffset,-sz],[sx,sy+yOffset,-sz],[-sx,sy+yOffset,-sz],
+      [-sx,-sy+yOffset, sz],[sx,-sy+yOffset, sz],[sx,sy+yOffset, sz],[-sx,sy+yOffset, sz]
+    ];
+    const cY = Math.cos(state.cubeYaw), sY = Math.sin(state.cubeYaw);
+    const cP = Math.cos(state.cubePitch), sP = Math.sin(state.cubePitch);
+    const proj = pts.map(([x, y, z]) => {
+      const x1 = x * cY - z * sY, z1 = x * sY + z * cY;
+      const y2 = y * cP - z1 * sP, z2 = y * sP + z1 * cP + 4.4;
+      const s = 380 / z2;
+      return [w / 2 + x1 * s, h * 0.48 + y2 * s, z2];
+    });
+    const faces = [
+      { idx: [0,1,2,3], sh: 38, norm: "#38bdf8" },
+      { idx: [4,5,6,7], sh: 64, norm: "#818cf8" },
+      { idx: [0,1,5,4], sh: 96, norm: "#34d399" },
+      { idx: [2,3,7,6], sh: 26, norm: "#fbbf24" },
+      { idx: [0,3,7,4], sh: 50, norm: "#f472b6" },
+      { idx: [1,2,6,5], sh: 76, norm: "#60a5fa" }
+    ].map((f) => ({ ...f, d: f.idx.reduce((a, k) => a + proj[k][2], 0) / 4 })).sort((a, b) => b.d - a.d);
+
+    const mb = Math.round((metal / 100) * 34 - (rough / 100) * 16);
+    const lightTint = light === "warm" ? "251,191,36" : light === "studio" ? "226,232,240" : "180,192,214";
+    faces.forEach((f) => {
+      ctx.beginPath();
+      f.idx.forEach((k, i) => (i === 0 ? ctx.moveTo(proj[k][0], proj[k][1]) : ctx.lineTo(proj[k][0], proj[k][1])));
+      ctx.closePath();
+      if (pass === "wireframe") {
+        ctx.strokeStyle = acc; ctx.lineWidth = 1.3; ctx.stroke();
+      } else if (pass === "clay") {
+        const c = Math.max(55, Math.min(200, f.sh + 58));
+        ctx.fillStyle = `rgb(${c},${c},${c + 4})`; ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.18)"; ctx.lineWidth = 1; ctx.stroke();
+      } else if (pass === "normals") {
+        ctx.fillStyle = f.norm; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.strokeStyle = "rgba(0,0,0,0.25)"; ctx.lineWidth = 1; ctx.stroke();
+      } else {
+        const g = Math.max(20, Math.min(185, f.sh + mb));
+        const gr = ctx.createLinearGradient(proj[f.idx[0]][0], proj[f.idx[0]][1], proj[f.idx[2]][0], proj[f.idx[2]][1]);
+        gr.addColorStop(0, `rgb(${g + 26},${g + 30},${g + 40})`);
+        gr.addColorStop(1, `rgb(${g - 14},${g - 12},${g - 8})`);
+        ctx.fillStyle = gr; ctx.fill();
+        ctx.strokeStyle = `rgba(${lightTint},0.35)`; ctx.lineWidth = 1.1; ctx.stroke();
+      }
+    });
+    if (glow > 0 && pass !== "wireframe" && pass !== "normals") {
+      ctx.beginPath();
+      ctx.moveTo(proj[4][0], proj[4][1]); ctx.lineTo(proj[5][0], proj[5][1]); ctx.lineTo(proj[1][0], proj[1][1]);
+      ctx.strokeStyle = acc; ctx.globalAlpha = glow / 100; ctx.lineWidth = 2.4; ctx.stroke(); ctx.globalAlpha = 1;
+    }
+  }
+
+  function renderScene(ctx, w, h, passMode) {
+    const acc = getThemeHex("--accent");
+    // Studio floor grid
+    ctx.strokeStyle = "rgba(124,135,155,0.14)";
+    ctx.lineWidth = 1;
+    for (let i = -8; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(w / 2 + i * 34, h * 0.66); ctx.lineTo(w / 2 + i * 92, h + 20); ctx.stroke(); }
+
+    const sx = state.forgePreset === "synth" ? 1.35 : state.forgePreset === "prism" ? 0.85 : 1.08;
+    const sz = state.forgePreset === "synth" ? 0.82 : state.forgePreset === "prism" ? 0.85 : 1.08;
+    const hBase = (state.forgeHeight / 100) * 0.65;
+    const exp = (state.forgeExplode / 100) * 0.72;
+    const showGlow = state.forgeStage >= 4 ? state.forgeGlow : 0;
+
+    drawBoxLayer(ctx, w, h,  exp + hBase * 0.45, sx, hBase * 0.45, sz, passMode, 0, acc, state.forgeMetal, state.forgeRough, state.forgeLight);
+    if (state.forgeStage >= 2) {
+      drawBoxLayer(ctx, w, h, 0, sx * 0.94, hBase * 0.08, sz * 0.94, passMode === "wireframe" ? "wireframe" : "pbr", showGlow, acc, 95, 18, state.forgeLight);
+    }
+    drawBoxLayer(ctx, w, h, -exp - hBase * 0.42, sx * (1 - state.forgeChamfer * 0.0012), hBase * 0.36, sz * (1 - state.forgeChamfer * 0.0012), passMode, showGlow, acc, state.forgeMetal, state.forgeRough, state.forgeLight);
+  }
+
+  function drawForgeCanvas() {
     const cv = document.getElementById("forgeCanvas"); if (!cv) return;
-    const ctx = cv.getContext("2d"), w = cv.width, h = cv.height; ctx.clearRect(0, 0, w, h);
-    const rim = state.forgeRim / 100, wire = state.forgeWire, accent = getThemeHex("--accent");
-    ctx.strokeStyle = "rgba(124,135,155,0.16)";
-    for (let i = -8; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(w / 2 + i * 32, h * 0.62); ctx.lineTo(w / 2 + i * 86, h + 20); ctx.stroke(); }
-    const pts = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
-    const cY = Math.cos(state.cubeYaw), sY = Math.sin(state.cubeYaw), cP = Math.cos(state.cubePitch), sP = Math.sin(state.cubePitch);
-    const proj = pts.map(([x,y,z]) => { const x1=x*cY-z*sY, z1=x*sY+z*cY, y2=y*cP-z1*sP, z2=y*sP+z1*cP+4.2, s=380/z2; return [w/2+x1*s, h*0.46+y2*s, z2]; });
-    [{idx:[0,1,2,3],sh:36},{idx:[4,5,6,7],sh:62},{idx:[0,1,5,4],sh:88},{idx:[2,3,7,6],sh:26},{idx:[0,3,7,4],sh:48},{idx:[1,2,6,5],sh:74}]
-      .map((f) => ({ ...f, d: f.idx.reduce((a,k) => a + proj[k][2], 0) / 4 })).sort((a,b) => b.d - a.d)
-      .forEach((f) => {
-        ctx.beginPath(); f.idx.forEach((k,i) => i === 0 ? ctx.moveTo(proj[k][0], proj[k][1]) : ctx.lineTo(proj[k][0], proj[k][1])); ctx.closePath();
-        if (!wire) { const g = Math.max(20, Math.min(180, f.sh + Math.round((state.forgeMetal / 100) * 28))); ctx.fillStyle = `rgb(${g},${g+6},${g+14})`; ctx.fill(); }
-        ctx.strokeStyle = wire ? accent : `rgba(220,38,38,${0.3 + rim * 0.5})`; ctx.lineWidth = 1.4; ctx.stroke();
-      });
+    const ctx = cv.getContext("2d"), w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+
+    if (state.forgePass === "split") {
+      const xSplit = Math.round((state.splitPos / 100) * w);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, xSplit, h); ctx.clip();
+      renderScene(ctx, w, h, "clay");
+      ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.rect(xSplit, 0, w - xSplit, h); ctx.clip();
+      renderScene(ctx, w, h, "pbr");
+      ctx.restore();
+      ctx.beginPath(); ctx.moveTo(xSplit, 0); ctx.lineTo(xSplit, h);
+      ctx.strokeStyle = getThemeHex("--accent"); ctx.lineWidth = 2; ctx.stroke();
+    } else {
+      renderScene(ctx, w, h, state.forgePass);
+    }
   }
 
   function bindEvents() {
@@ -1271,109 +1180,95 @@
     m.querySelectorAll("[data-lorg]").forEach((el) => el.addEventListener("click", () => { state.linkOrgFilter = el.dataset.lorg; render(); }));
     m.querySelectorAll("[data-lrepo]").forEach((el) => el.addEventListener("click", () => {
       state.selectedCatalogRepo = el.dataset.lrepo;
-      const [org, name] = el.dataset.lrepo.split("/");
-      state.clonePath = `~/GitHub/${org.toLowerCase()}/${name}`;
-      render();
+      const [o, n] = el.dataset.lrepo.split("/"); state.clonePath = `~/GitHub/${o.toLowerCase()}/${n}`; render();
     }));
-    m.querySelectorAll("[data-crvis]").forEach((el) => el.addEventListener("click", () => { state.createVis = el.dataset.crvis; render(); }));
     m.querySelectorAll("[data-itab]").forEach((el) => el.addEventListener("click", () => { state.importTab = el.dataset.itab; render(); }));
     m.querySelectorAll("[data-sds]").forEach((el) => el.addEventListener("click", () => { state.selectedStorageDs = el.dataset.sds; render(); }));
     m.querySelectorAll("[data-isys]").forEach((el) => el.addEventListener("click", () => { state.importSystem = el.dataset.isys; render(); }));
     m.querySelectorAll("[data-imode]").forEach((el) => el.addEventListener("click", () => { state.importMode = el.dataset.imode; render(); }));
     m.querySelectorAll("[data-adview]").forEach((el) => el.addEventListener("click", () => { state.adView = el.dataset.adview; render(); }));
     m.querySelectorAll("[data-plat]").forEach((el) => el.addEventListener("click", () => { state.adPlatform = el.dataset.plat; render(); }));
-    m.querySelectorAll("[data-hpick]").forEach((el) => el.addEventListener("click", () => { state.activeHarness = el.dataset.hpick; render(); }));
-    m.querySelectorAll("[data-emode]").forEach((el) => el.addEventListener("click", () => { state.execMode = el.dataset.emode; render(); }));
-    m.querySelectorAll("[data-quick]").forEach((el) => el.addEventListener("click", () => { state.aiPrompt = el.dataset.quick; document.getElementById("aiPromptInput").value = el.dataset.quick; }));
-    m.querySelectorAll("[data-applyprop]").forEach((el) => el.addEventListener("click", () => {
-      const it = state.aiFeed.find((x) => x.id === el.dataset.applyprop);
-      if (it) { it.applied = true; if (it.id === "p-contrast") { state.contrastApplied = true; state.contrastPreview = false; } showToast(`Applied: ${it.title}`); render(); }
-    }));
-    m.querySelectorAll("[data-fmode]").forEach((el) => el.addEventListener("click", () => { state.forgeMode = el.dataset.fmode; render(); }));
-    m.querySelectorAll("[data-slide]").forEach((el) => el.addEventListener("click", () => { state.deckSlide = Number(el.dataset.slide); render(); }));
-    m.querySelectorAll("[data-clitab]").forEach((el) => el.addEventListener("click", () => { state.cliTab = el.dataset.clitab; render(); }));
     m.querySelectorAll("[data-ridx]").forEach((el) => el.addEventListener("change", () => { state.routerValues[Number(el.dataset.ridx)] = el.value; state.routerDirty = true; render(); }));
+
+    /* Asset Forge events */
+    m.querySelectorAll("[data-fpreset]").forEach((el) => el.addEventListener("click", () => triggerLiveForge(el.dataset.fpreset)));
+    m.querySelectorAll("[data-fpass]").forEach((el) => el.addEventListener("click", () => { state.forgePass = el.dataset.fpass; render(); }));
+    m.querySelectorAll("[data-fstage]").forEach((el) => el.addEventListener("click", () => { state.forgeStage = Number(el.dataset.fstage); state.forgePass = el.dataset.fstagepass; render(); }));
+    m.querySelectorAll("[data-flight]").forEach((el) => el.addEventListener("click", () => { state.forgeLight = el.dataset.flight; render(); }));
+    m.querySelectorAll("[data-cam]").forEach((el) => el.addEventListener("click", () => {
+      state.turntable = false; stopTurntable();
+      if (el.dataset.cam === "iso") { state.cubeYaw = 0.62; state.cubePitch = 0.42; }
+      else if (el.dataset.cam === "front") { state.cubeYaw = 0; state.cubePitch = 0.08; }
+      else { state.cubeYaw = 0; state.cubePitch = 1.15; }
+      drawForgeCanvas();
+    }));
+    document.getElementById("turntableBtn")?.addEventListener("click", () => { state.turntable = !state.turntable; startTurntableIfNeeded(); render(); });
+    document.getElementById("simForgeBtn")?.addEventListener("click", () => triggerLiveForge());
+    document.getElementById("splitSlider")?.addEventListener("input", (e) => { state.splitPos = Number(e.target.value); drawForgeCanvas(); });
+    document.getElementById("fHeight")?.addEventListener("input", (e) => { state.forgeHeight = Number(e.target.value); drawForgeCanvas(); });
+    document.getElementById("fChamfer")?.addEventListener("input", (e) => { state.forgeChamfer = Number(e.target.value); drawForgeCanvas(); });
+    document.getElementById("fGlow")?.addEventListener("input", (e) => { state.forgeGlow = Number(e.target.value); drawForgeCanvas(); });
+    document.getElementById("fExplode")?.addEventListener("input", (e) => { state.forgeExplode = Number(e.target.value); drawForgeCanvas(); });
+    document.getElementById("fMetal")?.addEventListener("input", (e) => { state.forgeMetal = Number(e.target.value); drawForgeCanvas(); });
+    document.getElementById("fRough")?.addEventListener("input", (e) => { state.forgeRough = Number(e.target.value); drawForgeCanvas(); });
+    document.getElementById("saveAssetBtn")?.addEventListener("click", () => showToast(`Saved ${state.forgePreset}.glb + .usdz to ${activeProject().dsName}`));
 
     document.getElementById("openLinkRepoBtn")?.addEventListener("click", () => openModal("link-repo"));
     document.getElementById("closeModalBtn")?.addEventListener("click", () => setScreen(state.prevScreen || "projects"));
     document.getElementById("cancelModalBtn")?.addEventListener("click", () => setScreen(state.prevScreen || "projects"));
-    document.getElementById("linkSearch")?.addEventListener("input", (e) => { state.linkSearch = e.target.value; render(); });
     document.getElementById("clonePathInput")?.addEventListener("input", (e) => { state.clonePath = e.target.value; });
-    document.getElementById("browseCloneBtn")?.addEventListener("click", () => showToast("Native macOS folder picker opens here"));
-    document.getElementById("browseCreateBtn")?.addEventListener("click", () => showToast("Native macOS folder picker opens here"));
-    document.getElementById("crOrg")?.addEventListener("change", (e) => { state.createOrg = e.target.value; });
-    document.getElementById("crName")?.addEventListener("input", (e) => { state.createName = e.target.value; state.createClonePath = `~/GitHub/${state.createOrg.toLowerCase()}/${e.target.value || "new-app"}`; });
-    document.getElementById("crTarget")?.addEventListener("change", (e) => { state.createTarget = e.target.value; });
-    document.getElementById("crClone")?.addEventListener("input", (e) => { state.createClonePath = e.target.value; });
-
     document.getElementById("confirmLinkRepoBtn")?.addEventListener("click", () => {
-      const proj = activeProject();
+      const p = activeProject();
       if (state.linkTab === "existing") {
-        const repo = GITHUB_REPOS_CATALOG.find((r) => r.full === state.selectedCatalogRepo);
-        if (!repo) return;
-        const finalPath = repo.cloned ? repo.localPath : (state.clonePath || `~/GitHub/${repo.full.toLowerCase()}`);
-        if (!repo.cloned) { repo.cloned = true; repo.localPath = finalPath; repo.status = "In Sync"; showToast(`Cloned ${repo.full} -> ${finalPath} and linked`); }
-        else { showToast(`Linked ${repo.full} to ${proj.name}`); }
-        proj.repos.push({ full: repo.full, org: repo.org, target: repo.target, localPath: finalPath, status: "In Sync" });
+        const r = GITHUB_REPOS_CATALOG.find((x) => x.full === state.selectedCatalogRepo);
+        if (!r) return;
+        const path = r.cloned ? r.localPath : state.clonePath; r.cloned = true; r.localPath = path;
+        p.repos.push({ full: r.full, org: r.org, target: r.target, localPath: path, status: "In Sync" });
+        showToast(`Cloned & linked ${r.full}`);
       } else {
-        const slug = (state.createName.trim() || "new-ferro-app").toLowerCase().replace(/[^a-z0-9._-]/g, "-");
+        const slug = (state.createName.trim() || "new-app").toLowerCase().replace(/[^a-z0-9._-]/g, "-");
         const full = `${state.createOrg}/${slug}`;
-        const dest = state.createClonePath || `~/GitHub/${state.createOrg.toLowerCase()}/${slug}`;
-        GITHUB_REPOS_CATALOG.push({ full, org: state.createOrg, target: state.createTarget, cloned: true, localPath: dest, status: "In Sync" });
-        proj.repos.push({ full, org: state.createOrg, target: state.createTarget, localPath: dest, status: "In Sync" });
-        state.createName = "";
-        showToast(`Created ${state.createVis} ${full}, cloned to ${dest}`);
+        GITHUB_REPOS_CATALOG.push({ full, org: state.createOrg, target: state.createTarget, cloned: true, localPath: state.createClonePath });
+        p.repos.push({ full, org: state.createOrg, target: state.createTarget, localPath: state.createClonePath, status: "In Sync" });
+        showToast(`Created & linked ${full}`);
       }
       setScreen("projects");
     });
-
     document.getElementById("syncReposBtn")?.addEventListener("click", () => {
       let c = 0; activeProject().repos.forEach((r) => { if (r.status.includes("diff")) { r.status = `PR #${15 + c} Open`; c++; } });
-      showToast(`Opened ${c} design-sync PR${c === 1 ? "" : "s"}`); render();
+      showToast(`Opened ${c} design-sync PRs`); render();
     });
-    document.getElementById("publishBtn")?.addEventListener("click", () => showToast(`Published ${activeProject().dsName} update`));
+    document.getElementById("publishBtn")?.addEventListener("click", () => showToast(`Published ${activeProject().dsName}`));
     document.getElementById("toggleFallbackBtn")?.addEventListener("click", () => { state.importFallback = !state.importFallback; render(); });
-    document.getElementById("importSearch")?.addEventListener("input", (e) => { state.importSearch = e.target.value; render(); });
     document.getElementById("useSystemBtn")?.addEventListener("click", () => {
       const p = activeProject();
       if (state.importTab === "storage") {
-        const found = DESIGN_SYSTEMS.find((x) => x.id === state.selectedStorageDs);
-        if (found) { p.dsId = found.id; p.dsName = found.name; p.dsStorage = found.icon; p.dsStorageLabel = found.loc.split(" · ")[0]; }
+        const d = DESIGN_SYSTEMS.find((x) => x.id === state.selectedStorageDs);
+        if (d) { p.dsId = d.id; p.dsName = d.name; p.dsStorage = d.icon; p.dsStorageLabel = d.loc.split(" · ")[0]; }
       } else if (state.importTab === "claude") {
         const cs = CLAUDE_IMPORT_LIST.find((x) => x.id === state.importSystem);
         p.dsId = `claude-${cs.id}`; p.dsName = `${cs.name} · ${state.importMode === "linked_base" ? "Linked" : "Fork"}`;
         p.dsStorage = "claude"; p.dsStorageLabel = "Claude Design";
-      } else { p.dsId = "new-ferro"; p.dsName = "Untitled Ferro System"; p.dsStorage = "local"; p.dsStorageLabel = "Local Vault"; }
-      showToast(`Loaded ${p.dsName}`); setScreen("app-designer");
+      }
+      setScreen("app-designer");
     });
-
-    document.getElementById("previewFixBtn")?.addEventListener("click", () => { state.contrastPreview = !state.contrastPreview; render(); });
-    document.getElementById("approveStageBtn")?.addEventListener("click", () => { state.directorStage = state.directorStage >= 4 ? 1 : state.directorStage + 1; render(); });
-    document.getElementById("tRatio")?.addEventListener("input", (e) => { state.tunerRatio = Number(e.target.value); render(); });
-    document.getElementById("aiPromptInput")?.addEventListener("input", (e) => { state.aiPrompt = e.target.value; });
-    document.getElementById("updateSystemBtn")?.addEventListener("click", () => {
-      const txt = state.aiPrompt.trim() || "Refined semantic token hierarchy";
-      const h = state.activeHarness === "auto" ? "claude" : state.activeHarness;
-      state.aiFeed.unshift({ id: `p-${Date.now()}`, harness: h, title: txt, detail: `Proposed by ${h === "auto" ? "Claude" : h} · review before apply`, applied: false });
-      state.aiPrompt = ""; showToast(`Proposed update via ${h === "auto" ? "Auto-Route" : h}`); render();
-    });
-
-    document.getElementById("wireToggle")?.addEventListener("change", (e) => { state.forgeWire = e.target.checked; drawCube(); });
-    document.getElementById("fMetal")?.addEventListener("input", (e) => { state.forgeMetal = Number(e.target.value); drawCube(); });
-    document.getElementById("fRough")?.addEventListener("input", (e) => { state.forgeRough = Number(e.target.value); drawCube(); });
-    document.getElementById("fRim")?.addEventListener("input", (e) => { state.forgeRim = Number(e.target.value); drawCube(); });
-    document.getElementById("insertCanvasBtn")?.addEventListener("click", () => { showToast("Attached 3D asset to Design System"); setScreen("app-designer"); });
     document.getElementById("exportDeckBtn")?.addEventListener("click", () => showToast("Exported brand-deck.html + .pdf"));
-    document.getElementById("saveRouterBtn")?.addEventListener("click", () => { state.routerDirty = false; showToast("Saved Capability Router defaults"); render(); });
-    document.getElementById("syncAllBtn")?.addEventListener("click", () => showToast("Synced 9 storage providers (lock.sha256 OK)"));
+    document.getElementById("saveRouterBtn")?.addEventListener("click", () => { state.routerDirty = false; showToast("Saved routing"); render(); });
+    document.getElementById("syncAllBtn")?.addEventListener("click", () => showToast("Synced 9 storage providers"));
 
     const cv = document.getElementById("forgeCanvas");
     if (cv) {
-      let drag = false, lx = 0, ly = 0;
-      cv.addEventListener("pointerdown", (e) => { drag = true; lx = e.clientX; ly = e.clientY; cv.setPointerCapture(e.pointerId); });
-      cv.addEventListener("pointermove", (e) => { if (!drag) return; state.cubeYaw += (e.clientX - lx) * 0.01; state.cubePitch = Math.max(-1.1, Math.min(1.1, state.cubePitch + (e.clientY - ly) * 0.01)); lx = e.clientX; ly = e.clientY; drawCube(); });
-      cv.addEventListener("pointerup", () => { drag = false; });
-      drawCube();
+      let d = false, lx = 0, ly = 0;
+      cv.addEventListener("pointerdown", (e) => { d = true; lx = e.clientX; ly = e.clientY; cv.setPointerCapture(e.pointerId); });
+      cv.addEventListener("pointermove", (e) => {
+        if (!d) return;
+        state.cubeYaw += (e.clientX - lx) * 0.01;
+        state.cubePitch = Math.max(-1.15, Math.min(1.15, state.cubePitch + (e.clientY - ly) * 0.01));
+        lx = e.clientX; ly = e.clientY; drawForgeCanvas();
+      });
+      cv.addEventListener("pointerup", () => { d = false; });
+      drawForgeCanvas();
+      startTurntableIfNeeded();
     }
   }
 
@@ -1391,12 +1286,14 @@
       "storage": renderStorage,
       "cli-mcp": renderCliMcp
     };
-    document.getElementById("viewMount").innerHTML = (map[state.screen] || map.projects)();
+    document.getElementById("viewMount").innerHTML = (map[state.screen] || map["asset-forge"])();
     bindEvents();
+    renderAiDock();
   }
 
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".nav-drop") && state.openMenu) { state.openMenu = null; renderTopBar(); }
+    if (!e.target.closest(".picker-anchor") && state.aiPickerOpen) { state.aiPickerOpen = null; renderAiDock(); }
   });
   document.getElementById("themePicker").addEventListener("change", (e) => {
     state.theme = e.target.value; document.documentElement.setAttribute("data-theme", state.theme); render();
