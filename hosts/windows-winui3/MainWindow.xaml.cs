@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -13,23 +14,18 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        PopulateAlphabetizedModels();
+        _ = LoadLiveHarnessesAsync();
         _ = _bridge.StartStdioAsync();
     }
 
-    private void PopulateAlphabetizedModels()
+    private async System.Threading.Tasks.Task LoadLiveHarnessesAsync()
     {
-        var items = new List<string>
-        {
-            "Anthropic · Claude Opus (Latest)",
-            "Anthropic · Claude Sonnet",
-            "Google · Gemini Pro (Latest)",
-            "Google · Nano Banana 2D/PBR",
-            "Local (Ollama) · qwen3.8:27b-mlx (Latest)",
-            "OpenAI · GPT-6.3 Astra (Latest)",
-            "OpenAI · GPT-6.2 Astra"
-        };
+        var discovered = await FerroCoreBridge.DiscoverLiveModelsAsync();
+        var items = discovered.Count > 0
+            ? discovered.Select(m => m.Label).ToList()
+            : new List<string> { "No harness detected" };
         ModelPicker.ItemsSource = items;
+        ModelPicker.SelectedIndex = 0;
     }
 
     private async void OnNavClick(object sender, RoutedEventArgs e)

@@ -1,13 +1,15 @@
-"""Linux storage providers (8 backends; macOS iCloud excluded), PKCE S256, secret redaction & DLQ."""
+"""Linux storage providers (8 backends; macOS iCloud excluded), PKCE S256, secret redaction & persisted DLQ."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import json
+import pathlib
 import re
 import secrets
-from dataclasses import dataclass
-from typing import List, Tuple
+from dataclasses import asdict, dataclass
+from typing import Callable, List, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -18,11 +20,12 @@ class StorageBackend:
     requires_network: bool
 
 
-@dataclass(frozen=True)
+@dataclass
 class DeadLetterItem:
     op_id: str
     provider_id: str
     reason: str
+    attempt_count: int = 1
 
 
 def linux_storage_providers() -> List[StorageBackend]:
@@ -48,24 +51,81 @@ def create_pkce_pair() -> Tuple[str, str]:
 
 
 def redact_secrets(text: str) -> str:
-    """Strip bearer tokens, API keys, and OAuth tokens before logging."""
-    out = re.sub(r"Bearer\s+[^\s\"',;&}\])]+", "Bearer [REDACTED]", text)
-    out = re.sub(r"oauth_token=[^\s\"',;&}\])]+", "oauth_token=[REDACTED]", out)
-    out = re.sub(r"(?:sk-|ghp_|gho_)[A-Za-z0-9_\-]+", "[REDACTED]", out)
+    """Strip bearer/basic tokens, URL credentials, API keys, and OAuth secrets before logging."""
+    out = re.sub(r"https?://[^/\s:@]+:[^/\s@]+@", "https://[REDACTED]@", text, flags=re.IGNORECASE)
+    out = re.sub(r"(?i)\bBearer\s+[^\s\"',;&}\])]+", "Bearer [REDACTED]", out)
+    out = re.sub(r"(?i)\bBasic\s+[A-Za-z0-9+/=]{6,}", "Basic [REDACTED]", out)
+    out = re.sub(
+        r"(?i)\b(oauth_token|access_token|refresh_token|api_key|client_secret)=[^\s\"',;&}\])]+",
+        r"\1=[REDACTED]",
+        out,
+    )
+    out = re.sub(
+        r"\b(?:sk-[A-Za-z0-9_\-]+|ghp_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|ghu_[A-Za-z0-9_]+|ghs_[A-Za-z0-9_]+|ghr_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|figd_[A-Za-z0-9_\-]+|AKIA[0-9A-Z]{16})\b",
+        "[REDACTED]",
+        out,
+    )
     return out
 
 
 class DeadLetterQueue:
-    def __init__(self) -> None:
+    """Persisted dead-letter queue that only drops items whose retry handler succeeds."""
+
+    def __init__(self, path: Optional[pathlib.Path] = None) -> None:
+        self._path = path
         self._items: List[DeadLetterItem] = []
+        if self._path and self._path.is_file():
+            self._load()
+
+    def _load(self) -> None:
+        assert self._path is not None
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                self._items = [
+                    DeadLetterItem(
+                        op_id=str(e["op_id"]),
+                        provider_id=str(e["provider_id"]),
+                        reason=redact_secrets(str(e.get("reason", ""))),
+                        attempt_count=int(e.get("attempt_count", 1)),
+                    )
+                    for e in raw
+                    if isinstance(e, dict) and "op_id" in e and "provider_id" in e
+                ]
+        except (OSError, ValueError):
+            self._items = []
+
+    def _save(self) -> None:
+        if not self._path:
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(json.dumps([asdict(i) for i in self._items], indent=2), encoding="utf-8")
 
     def enqueue(self, op_id: str, provider_id: str, reason: str) -> None:
-        self._items.append(DeadLetterItem(op_id, provider_id, redact_secrets(reason)))
+        self._items.append(DeadLetterItem(op_id, provider_id, redact_secrets(reason), attempt_count=1))
+        self._save()
+
+    def items(self) -> List[DeadLetterItem]:
+        return list(self._items)
 
     def __len__(self) -> int:
         return len(self._items)
 
-    def retry_all(self) -> int:
-        count = len(self._items)
-        self._items.clear()
-        return count
+    def retry_all(self, handler: Optional[Callable[[DeadLetterItem], bool]] = None) -> int:
+        if handler is None:
+            # Fail-closed: never silently drop queued failures without a real delivery handler.
+            for item in self._items:
+                item.attempt_count += 1
+            self._save()
+            return 0
+        succeeded = 0
+        remaining: List[DeadLetterItem] = []
+        for item in self._items:
+            if handler(item):
+                succeeded += 1
+            else:
+                item.attempt_count += 1
+                remaining.append(item)
+        self._items = remaining
+        self._save()
+        return succeeded
