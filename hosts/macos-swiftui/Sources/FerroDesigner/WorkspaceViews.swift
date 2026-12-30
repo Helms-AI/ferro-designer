@@ -9,6 +9,7 @@ import FerroDesignerKit
 struct ProjectsView: View {
     @Bindable var store: StudioStore
     @State private var diffSheetRepo: LinkedRepo? = nil
+    @State private var driftPatchRepo: LinkedRepo? = nil
     @State private var editingRepo: LinkedRepo? = nil
     @State private var repoActionError: String? = nil
 
@@ -123,6 +124,17 @@ struct ProjectsView: View {
                             .foregroundStyle(Color(rgb: p.textMuted))
                         Spacer()
                         if let proj = store.activeProject, !proj.repos.isEmpty {
+                            let hasCloned = proj.repos.contains(where: { !($0.localPath ?? "").isEmpty })
+                            if hasCloned && store.activeDesignSystem != nil {
+                                Button(store.isScanningAdherence ? "Scanning…" : "Scan Adherence") {
+                                    _ = store.scanAllProjectReposAdherence()
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(rgb: p.accent))
+                                .disabled(store.isScanningAdherence)
+                                .padding(.trailing, 8)
+                            }
                             Text("\(proj.repos.count) linked")
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(Color(rgb: p.textMuted))
@@ -170,7 +182,12 @@ struct ProjectsView: View {
         }
         .background(Color(rgb: p.bgCanvas))
         .sheet(item: $diffSheetRepo) { repo in
-            RepoDiffPreviewSheet(store: store, repo: repo)
+            RepoDiffPreviewSheet(store: store, repo: repo, onOpenDriftPatch: {
+                driftPatchRepo = repo
+            })
+        }
+        .sheet(item: $driftPatchRepo) { repo in
+            RepoDriftPatchSheet(store: store, repo: repo)
         }
         .sheet(item: $editingRepo) { repo in
             EditLinkedRepoSheet(store: store, repo: repo)
@@ -212,6 +229,12 @@ struct ProjectsView: View {
                         Text("· \(branch)")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                    if isCloned, let report = store.adherenceReportsByRepo[repo.fullName] {
+                        Text("· \(adherenceSummaryText(report))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(adherenceSummaryColor(report, palette: p))
+                            .lineLimit(1)
                     }
                 }
             }
@@ -260,6 +283,10 @@ struct ProjectsView: View {
                     Button("Open on GitHub") { _ = store.urlOpener.open(url) }
                 }
                 if let local = repo.localPath, !local.isEmpty {
+                    Button("Scan Adherence") {
+                        _ = store.scanRepoAdherence(fullName: repo.fullName)
+                    }
+                    .disabled(store.activeDesignSystem == nil)
                     Button("Reveal in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: local)])
                     }
@@ -318,6 +345,27 @@ struct ProjectsView: View {
         .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
     }
 
+    private func adherenceSummaryText(_ report: RepoAdherenceReport) -> String {
+        let count = report.violationCount
+        let noun = count == 1 ? "violation" : "violations"
+        if report.delta < 0 {
+            return "\(count) \(noun) (↓ \(-report.delta))"
+        }
+        if report.delta > 0 {
+            return "\(count) \(noun) (↑ \(report.delta))"
+        }
+        if report.baselineCount > 0 && count > 0 {
+            return "\(count) \(noun) (baseline \(report.baselineCount))"
+        }
+        return "\(count) \(noun)"
+    }
+
+    private func adherenceSummaryColor(_ report: RepoAdherenceReport, palette p: ThemePalette) -> Color {
+        if report.violationCount == 0 { return Color(rgb: p.success) }
+        if report.delta > 0 { return Color(rgb: p.warning) }
+        return Color(rgb: p.textMuted)
+    }
+
     private var subtitleText: String {
         let count = store.activeProject?.repos.count ?? 0
         let repoPart = store.activeProject == nil ? "Multi-repo design synchronization" : "\(count) linked repositor\(count == 1 ? "y" : "ies")"
@@ -329,26 +377,187 @@ struct ProjectsView: View {
 private struct RepoDiffPreviewSheet: View {
     @Bindable var store: StudioStore
     let repo: LinkedRepo
+    var onOpenDriftPatch: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @State private var activeTab: Int = 0
 
     var body: some View {
         let p = store.activePalette
         let diff = store.previewDiff(for: repo.fullName)
+        let report = store.adherenceReportsByRepo[repo.fullName]
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Token Diff — \(repo.fullName)")
+                    Text(activeTab == 0 ? "Token Diff — \(repo.fullName)" : "Adherence — \(repo.fullName)")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text("\(repo.syncPath) · \(diff?.summary ?? "Unavailable")")
+                    Text(activeTab == 0
+                         ? "\(repo.syncPath) · \(diff?.summary ?? "Unavailable")"
+                         : (report.map { "\($0.scannedFiles) files scanned · \($0.violationCount) violation\($0.violationCount == 1 ? "" : "s")" } ?? "Not scanned yet"))
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }
                 Spacer()
                 FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
             }
+
+            Picker("View", selection: $activeTab) {
+                Text("Token Diff").tag(0)
+                Text(report.map { "Adherence Violations (\($0.violationCount))" } ?? "Adherence Violations").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 340)
+
+            if activeTab == 0 {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(diff?.hasChanges == true ? (diff?.diffPreview ?? "") : "Repository file matches the active design system export.")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .textSelection(.enabled)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .frame(minHeight: 280, maxHeight: 420)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                HStack {
+                    Spacer()
+                    if diff?.hasChanges == true {
+                        FerroPrimaryButton(title: "Open Sync PR", palette: p) {
+                            Task {
+                                await store.syncRepo(repo.fullName)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let report {
+                            if report.violations.isEmpty {
+                                Text("No hardcoded colors, off-scale spacing/radii, contrast issues, or token drift found across \(report.scannedFiles) files.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                                    .padding(14)
+                            } else {
+                                ForEach(report.violations) { v in
+                                    AdherenceViolationRow(violation: v, palette: p)
+                                }
+                            }
+                        } else {
+                            Text("Click Scan Now to audit this repository against the active design system.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .padding(14)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 280, maxHeight: 420)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
+                HStack(spacing: 8) {
+                    FerroSecondaryButton(title: store.isScanningAdherence ? "Scanning…" : (report == nil ? "Scan Now" : "Rescan"), palette: p, isDisabled: store.activeDesignSystem == nil || store.isScanningAdherence) {
+                        _ = store.scanRepoAdherence(fullName: repo.fullName)
+                    }
+                    Spacer()
+                    if let report, report.violationCount > 0, let onOpenDriftPatch {
+                        FerroPrimaryButton(title: "Patch Drift", palette: p) {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                onOpenDriftPatch()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 700)
+        .background(Color(rgb: p.bgSurface))
+    }
+}
+
+private struct RepoDriftPatchSheet: View {
+    @Bindable var store: StudioStore
+    let repo: LinkedRepo
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedFile: String? = nil
+    @State private var copied: Bool = false
+
+    private func filteredDiff(fullDiff: String, file: String?) -> String {
+        guard let file else { return fullDiff }
+        let lines = fullDiff.components(separatedBy: "\n")
+        var sections: [String] = []
+        var capturing = false
+        var current: [String] = []
+        for line in lines {
+            if line.hasPrefix("--- a/") || line.hasPrefix("--- /dev/null") {
+                if capturing && !current.isEmpty {
+                    sections.append(current.joined(separator: "\n"))
+                }
+                current = [line]
+                capturing = line.contains(file)
+            } else if capturing {
+                current.append(line)
+            }
+        }
+        if capturing && !current.isEmpty {
+            sections.append(current.joined(separator: "\n"))
+        }
+        return sections.isEmpty ? fullDiff : sections.joined(separator: "\n\n")
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let patch = store.previewDriftPatch(for: repo.fullName)
+        let canSyncPR = !store.policy.readOnlyDefault && store.policy.allowStorageSync
+        let activeDiffText = patch.map { filteredDiff(fullDiff: $0.diffPreview, file: selectedFile) } ?? ""
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Patch Drift — \(repo.fullName)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    if let patch {
+                        Text("\(patch.patchedFiles.count) file\(patch.patchedFiles.count == 1 ? "" : "s") · \(patch.violationCount) violation\(patch.violationCount == 1 ? "" : "s") targeted")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    }
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            if let patch, !patch.patchedFiles.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if patch.patchedFiles.count > 1 {
+                            fileTabButton(label: "All files", isSelected: selectedFile == nil, palette: p) {
+                                selectedFile = nil
+                                copied = false
+                            }
+                        }
+                        ForEach(patch.patchedFiles, id: \.self) { file in
+                            let isSelected = selectedFile == file || (patch.patchedFiles.count == 1 && selectedFile == nil)
+                            fileTabButton(label: file, isSelected: isSelected, isMonospace: true, palette: p) {
+                                selectedFile = file
+                                copied = false
+                            }
+                        }
+                    }
+                }
+            }
+
             ScrollView([.vertical, .horizontal]) {
-                Text(diff?.hasChanges == true ? (diff?.diffPreview ?? "") : "Repository file matches the active design system export.")
+                Text(activeDiffText.isEmpty ? "No targeted drift replacements available for this repository." : activeDiffText)
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(Color(rgb: p.textPrimary))
                     .textSelection(.enabled)
@@ -359,21 +568,138 @@ private struct RepoDiffPreviewSheet: View {
             .background(Color(rgb: p.bgCanvas))
             .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-            HStack {
+
+            HStack(spacing: 10) {
+                if !canSyncPR {
+                    Text("Read-only policy active — enable Storage Sync to open a PR.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
                 Spacer()
-                if diff?.hasChanges == true {
-                    FerroPrimaryButton(title: "Open Sync PR", palette: p) {
-                        Task {
-                            await store.syncRepo(repo.fullName)
-                            dismiss()
-                        }
+                FerroSecondaryButton(title: copied ? "Copied" : "Copy Diff", palette: p, isDisabled: activeDiffText.isEmpty) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(activeDiffText, forType: .string)
+                    copied = true
+                }
+                FerroPrimaryButton(
+                    title: "Open Sync PR",
+                    palette: p,
+                    isDisabled: !canSyncPR || (patch?.diffPreview.isEmpty ?? true)
+                ) {
+                    Task {
+                        await store.syncRepo(repo.fullName)
+                        dismiss()
                     }
                 }
             }
         }
         .padding(20)
-        .frame(width: 660)
+        .frame(width: 700)
         .background(Color(rgb: p.bgSurface))
+    }
+
+    private func fileTabButton(label: String, isSelected: Bool, isMonospace: Bool = false, palette p: ThemePalette, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: isMonospace ? .monospaced : .default))
+                .foregroundStyle(Color(rgb: isSelected ? p.textPrimary : p.textSecondary))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isSelected ? Color(rgb: p.accent).opacity(0.14) : Color(rgb: p.bgCanvas))
+                .overlay(
+                    RoundedRectangle(cornerRadius: p.radiusSm)
+                        .stroke(isSelected ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct AdherenceViolationRow: View {
+    let violation: AdherenceViolation
+    let palette: ThemePalette
+    var isCompact: Bool = false
+
+    private var severityTone: Color {
+        switch violation.severity {
+        case .error: return Color(rgb: palette.danger)
+        case .warning: return Color(rgb: palette.warning)
+        case .info: return Color(rgb: palette.textSecondary)
+        }
+    }
+
+    private var categoryLabel: String {
+        switch violation.category {
+        case .hardcodedColor: return "Hardcoded color"
+        case .offScaleSpacing: return "Off-scale spacing"
+        case .offScaleRadius: return "Off-scale radius"
+        case .contrastFailure: return "Contrast failure"
+        case .tokenFileDrift: return "Token file drift"
+        }
+    }
+
+    var body: some View {
+        let p = palette
+        VStack(alignment: .leading, spacing: 4) {
+            if isCompact {
+                HStack(spacing: 8) {
+                    StatusTag(violation.severity.rawValue.capitalized, tone: severityTone, cornerRadius: p.radiusSm)
+                    Text(categoryLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                Text(violation.location)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            } else {
+                HStack(spacing: 8) {
+                    StatusTag(violation.severity.rawValue.capitalized, tone: severityTone, cornerRadius: p.radiusSm)
+                    Text(categoryLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .lineLimit(1)
+                    Spacer()
+                    Text(violation.location)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+            }
+            Text(violation.message)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .fixedSize(horizontal: false, vertical: true)
+            if !violation.foundValue.isEmpty || !(violation.suggestedToken ?? "").isEmpty {
+                HStack(spacing: 6) {
+                    if !violation.foundValue.isEmpty {
+                        Text(violation.foundValue)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.warning))
+                    }
+                    if let token = violation.suggestedToken, !token.isEmpty {
+                        Text("→ \(token)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.success))
+                        if let val = violation.suggestedValue, !val.isEmpty {
+                            Text("(\(val))")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
     }
 }
 
@@ -489,10 +815,34 @@ struct DesignSystemView: View {
 struct AppDesignerView: View {
     @Bindable var store: StudioStore
     @State private var lastAction = "Interact with any control to verify live dispatch."
+    @State private var selectedSource: String = "__sandbox__"
+    @State private var inspectorOpen: Bool = true
+    @State private var driftPatchRepo: LinkedRepo? = nil
+
     private let targets = [
         "macOS · SwiftUI", "Windows · WinUI 3", "Linux · GTK4",
         "Web · React", "iOS / Android", "Ferro UI", "Chat Inline 360px"
     ]
+
+    private var clonedRepos: [LinkedRepo] {
+        (store.activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
+    }
+
+    private var selectedRepo: LinkedRepo? {
+        guard selectedSource != "__sandbox__" else { return nil }
+        return clonedRepos.first(where: { $0.fullName == selectedSource })
+    }
+
+    private var sourceOptions: [String] {
+        ["__sandbox__"] + clonedRepos.map(\.fullName)
+    }
+
+    private var isRepoRunning: Bool {
+        switch store.liveRepoState {
+        case .starting, .running: return true
+        default: return false
+        }
+    }
 
     var body: some View {
         let p = store.activePalette
@@ -512,34 +862,76 @@ struct AppDesignerView: View {
 
         VStack(spacing: 0) {
             // Single clean toolbar (Anti-AI Slop: <= 2 horizontal bars)
-            HStack(spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(targets, id: \.self) { target in
-                            FerroSecondaryButton(
-                                title: target,
-                                palette: p,
-                                isActive: store.activePreviewTarget == target
-                            ) {
-                                store.activePreviewTarget = target
-                                store.persistSettings()
+            HStack(spacing: 10) {
+                StudioMenuPicker(
+                    selection: $selectedSource,
+                    options: sourceOptions,
+                    label: { id in id == "__sandbox__" ? "Design System Sandbox" : id },
+                    palette: p
+                )
+                .frame(width: 230)
+                .onChange(of: selectedSource) { _, newValue in
+                    handleSourceChange(newValue)
+                }
+
+                if let repo = selectedRepo {
+                    let statusInfo = liveStateBadge(store.liveRepoState, palette: p)
+                    if isRepoRunning {
+                        FerroSecondaryButton(title: "Stop", palette: p) {
+                            store.stopLiveRepoPreview()
+                        }
+                    } else {
+                        FerroSecondaryButton(title: "Run", palette: p) {
+                            store.startLiveRepoPreview(fullName: repo.fullName)
+                        }
+                    }
+                    FerroSecondaryButton(
+                        title: store.isScanningAdherence ? "Scanning…" : "Rescan",
+                        palette: p,
+                        isDisabled: store.activeDesignSystem == nil || store.isScanningAdherence
+                    ) {
+                        _ = store.scanRepoAdherence(fullName: repo.fullName)
+                    }
+                    Spacer(minLength: 8)
+                    StatusTag(statusInfo.label, tone: statusInfo.tone, cornerRadius: p.radiusSm)
+                    FerroSecondaryButton(
+                        title: inspectorOpen ? "Hide Drift" : "Drift Inspector",
+                        palette: p,
+                        isActive: inspectorOpen
+                    ) {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            inspectorOpen.toggle()
+                        }
+                    }
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(targets, id: \.self) { target in
+                                FerroSecondaryButton(
+                                    title: target,
+                                    palette: p,
+                                    isActive: store.activePreviewTarget == target
+                                ) {
+                                    store.activePreviewTarget = target
+                                    store.persistSettings()
+                                }
                             }
                         }
                     }
+                    Spacer(minLength: 8)
+                    Picker("Theme", selection: $store.designSystemPreviewLightMode) {
+                        Text("Dark").tag(false)
+                        Text("Light").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 112)
+                    StatusTag(
+                        String(format: "%.1f:1 %@", contrastRatio, grade),
+                        tone: contrastRatio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.warning),
+                        cornerRadius: p.radiusSm
+                    )
                 }
-                Spacer(minLength: 8)
-                Picker("Theme", selection: $store.designSystemPreviewLightMode) {
-                    Text("Dark").tag(false)
-                    Text("Light").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 112)
-                StatusTag(
-                    String(format: "%.1f:1 %@", contrastRatio, grade),
-                    tone: contrastRatio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.warning),
-                    cornerRadius: p.radiusSm
-                )
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -548,7 +940,21 @@ struct AppDesignerView: View {
                 Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
             }
 
-            if let ds, let tokens {
+            if let repo = selectedRepo {
+                GeometryReader { geo in
+                    let showInspector = inspectorOpen && geo.size.width >= 820
+                    HStack(spacing: 0) {
+                        liveRepoStage(repo: repo, palette: p)
+                            .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+                        if showInspector {
+                            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(width: 1)
+                            driftInspectorPane(repo: repo, palette: p)
+                                .frame(width: 320)
+                                .frame(maxHeight: .infinity)
+                        }
+                    }
+                }
+            } else if let ds, let tokens {
                 ScrollView {
                     VStack(spacing: 0) {
                         liveAppFrame(ds: ds, tokens: tokens, target: store.activePreviewTarget)
@@ -569,6 +975,209 @@ struct AppDesignerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(rgb: p.bgCanvas))
+            }
+        }
+        .onAppear {
+            if let existing = store.selectedPreviewRepoFullName,
+               clonedRepos.contains(where: { $0.fullName == existing }) {
+                selectedSource = existing
+            }
+        }
+        .sheet(item: $driftPatchRepo) { repo in
+            RepoDriftPatchSheet(store: store, repo: repo)
+        }
+    }
+
+    private func handleSourceChange(_ newValue: String) {
+        if newValue == "__sandbox__" {
+            store.stopLiveRepoPreview()
+            store.selectedPreviewRepoFullName = nil
+            store.activeDetectedRunCommand = nil
+            return
+        }
+        store.stopLiveRepoPreview()
+        store.selectedPreviewRepoFullName = newValue
+        if let repo = clonedRepos.first(where: { $0.fullName == newValue }),
+           let localPath = repo.localPath {
+            let repoURL = URL(fileURLWithPath: localPath, isDirectory: true)
+            store.activeDetectedRunCommand = LiveRepoCommandDetector.detect(repoURL: repoURL, platformTarget: repo.platformTarget)
+            if store.activeDesignSystem != nil {
+                _ = store.scanRepoAdherence(fullName: repo.fullName)
+            }
+        }
+    }
+
+    private func liveStateBadge(_ state: LiveRepoSessionState, palette p: ThemePalette) -> (label: String, tone: Color) {
+        switch state {
+        case .idle, .stopped:
+            return ("Stopped", Color(rgb: p.textMuted))
+        case .starting:
+            return ("Starting", Color(rgb: p.warning))
+        case .running(let url, _, _):
+            return url != nil ? ("Running", Color(rgb: p.success)) : ("Active", Color(rgb: p.textSecondary))
+        case .failed:
+            return ("Failed", Color(rgb: p.danger))
+        }
+    }
+
+    @ViewBuilder
+    private func liveRepoStage(repo: LinkedRepo, palette p: ThemePalette) -> some View {
+        let detected = store.activeDetectedRunCommand
+            ?? repo.localPath.map { LiveRepoCommandDetector.detect(repoURL: URL(fileURLWithPath: $0, isDirectory: true), platformTarget: repo.platformTarget) }
+        VStack(alignment: .leading, spacing: 0) {
+            if let url = store.liveRepoURL {
+                LocalPreviewWebView(url: url)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(rgb: p.bgCanvas))
+                HStack(spacing: 8) {
+                    Text(detected?.displayCommand ?? "")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Text(url.absoluteString)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Color(rgb: p.bgSurface))
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(repo.fullName)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                        Text(detected?.displayCommand ?? "No runnable command detected")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        Text(stageExplanation(kind: detected?.kind, state: store.liveRepoState))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if !store.liveRepoLogs.isEmpty {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(store.liveRepoLogs.enumerated()), id: \.offset) { _, line in
+                                    Text(line)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(12)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: 320)
+                        .background(Color(rgb: p.bgCanvas))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                    }
+
+                    Spacer()
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color(rgb: p.bgCanvas))
+            }
+        }
+    }
+
+    private func stageExplanation(kind: RepoRunKind?, state: LiveRepoSessionState) -> String {
+        if case .failed(let reason) = state {
+            return "Preview stopped: \(reason)"
+        }
+        if case .starting = state {
+            return "Starting local preview process — waiting for localhost URL…"
+        }
+        switch kind {
+        case .webDevServer:
+            return "Click Run to start the local dev server and render it inside the sandboxed preview."
+        case .localHTML:
+            return "Click Run to preview the repository's local HTML entry file with JS restricted to local origins."
+        case .swiftExecutable, .ferroExecutable:
+            return "Native executable detected — click Run to stream process output while auditing design drift."
+        case .sourceOnly, .none:
+            return "Source-only repository — no dev server detected. Use the Drift Inspector to review and patch violations."
+        }
+    }
+
+    private func driftInspectorPane(repo: LinkedRepo, palette p: ThemePalette) -> some View {
+        let report = store.adherenceReportsByRepo[repo.fullName]
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Design System Drift")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                if let report {
+                    let deltaPart: String = {
+                        if report.delta < 0 { return " · ↓ \(-report.delta)" }
+                        if report.delta > 0 { return " · ↑ \(report.delta)" }
+                        return report.baselineCount > 0 ? " · baseline \(report.baselineCount)" : ""
+                    }()
+                    Text("\(report.violationCount) violation\(report.violationCount == 1 ? "" : "s") across \(report.scannedFiles) files\(deltaPart)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                } else {
+                    Text(store.activeDesignSystem == nil ? "Select a design system to scan." : "Click Rescan to audit this repo.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(rgb: p.bgSurface))
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+            }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    if let report {
+                        if report.violations.isEmpty {
+                            Text("Zero drift violations detected.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color(rgb: p.success))
+                                .padding(.vertical, 8)
+                        } else {
+                            ForEach(report.violations) { v in
+                                AdherenceViolationRow(violation: v, palette: p, isCompact: true)
+                            }
+                        }
+                    } else {
+                        Text("No adherence report yet for \(repo.fullName).")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .padding(.vertical, 8)
+                    }
+                }
+                .padding(12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(rgb: p.bgCanvas))
+
+            HStack {
+                FerroPrimaryButton(
+                    title: "Patch Drift",
+                    palette: p,
+                    isDisabled: store.activeDesignSystem == nil || (report?.violationCount ?? 0) == 0
+                ) {
+                    driftPatchRepo = repo
+                }
+                Spacer()
+            }
+            .padding(12)
+            .background(Color(rgb: p.bgSurface))
+            .overlay(alignment: .top) {
+                Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
             }
         }
     }
@@ -671,6 +1280,61 @@ struct AppDesignerView: View {
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "'", with: "&#39;")
+    }
+}
+
+struct LocalPreviewWebView: NSViewRepresentable {
+    let url: URL
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var lastURL: URL? = nil
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            guard let target = navigationAction.request.url else {
+                decisionHandler(.cancel)
+                return
+            }
+            if Self.isAllowedLocalURL(target) {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+
+        static func isAllowedLocalURL(_ url: URL) -> Bool {
+            if url.isFileURL { return true }
+            let scheme = (url.scheme ?? "").lowercased()
+            guard scheme == "http" || scheme == "https" else { return false }
+            let host = (url.host ?? "").lowercased()
+            return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .nonPersistent()
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = Coordinator.isAllowedLocalURL(url)
+        let web = WKWebView(frame: .zero, configuration: cfg)
+        web.navigationDelegate = context.coordinator
+        web.setValue(false, forKey: "drawsBackground")
+        return web
+    }
+
+    func updateNSView(_ web: WKWebView, context: Context) {
+        guard context.coordinator.lastURL != url else { return }
+        context.coordinator.lastURL = url
+        guard Coordinator.isAllowedLocalURL(url) else { return }
+        if url.isFileURL {
+            web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            web.load(URLRequest(url: url))
+        }
     }
 }
 

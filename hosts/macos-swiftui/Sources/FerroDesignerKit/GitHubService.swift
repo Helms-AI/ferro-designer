@@ -833,6 +833,22 @@ public struct LiveGitHubService: GitHubServing, Sendable {
 // MARK: - Live Target Exporter (Compiles Real DesignSystemModel Tokens)
 
 public extension DesignSystemModel {
+    func expectedTokenFileContent(platformTarget: String, syncPath: String) -> String {
+        let ext = URL(fileURLWithPath: syncPath).pathExtension.lowercased()
+        switch ext {
+        case "css", "scss":
+            return platformTarget == "tailwind-v4" ? exportTarget("tailwind-v4") : exportTarget("web-react")
+        case "swift":
+            return exportTarget("swiftui")
+        case "xaml":
+            return exportTarget("windows-winui3")
+        case "ferro":
+            return exportTarget("ferro-ui")
+        default:
+            return exportTarget(platformTarget)
+        }
+    }
+
     func exportTarget(_ target: String) -> String {
         let canvas = resolvedColorHex(named: "color.canvas", fallback: "#0b0d12")
         let surface = resolvedColorHex(named: "color.surface", fallback: "#131720")

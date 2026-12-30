@@ -75,6 +75,10 @@ enum FerroDesignerCLI {
             return 0
         }
 
+        if cmd == "audit" {
+            return runAuditCommand(args: Array(args.dropFirst()), jsonMode: jsonMode)
+        }
+
         let bridge = FerroCoreBridge()
         switch cmd {
         case "status":
@@ -117,6 +121,94 @@ enum FerroDesignerCLI {
             print(#"{"schema_version":1,"ok":false,"error":"unknown command: \#(cmd)"}"#)
             return 1
         }
+    }
+
+    private static func runAuditCommand(args: [String], jsonMode: Bool) -> Int32 {
+        func flagValue(_ name: String) -> String? {
+            guard let idx = args.firstIndex(of: name), idx + 1 < args.count else { return nil }
+            return args[idx + 1]
+        }
+
+        guard let repoPath = flagValue("--repo"), !repoPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            print(#"{"schema_version":1,"ok":false,"error":"missing required flag: --repo <path>"}"#)
+            return 2
+        }
+        let strict = args.contains("--strict")
+        let dataDir = flagValue("--data-dir")
+        let systemID = flagValue("--system")
+
+        let persistence = DiskPersistenceStore(
+            rootURL: dataDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        )
+        let systems = persistence.loadDesignSystems()
+        let selectedDS: DesignSystemModel
+        if let systemID, !systemID.isEmpty {
+            if let found = systems.first(where: { $0.id == systemID }) {
+                selectedDS = found
+            } else if systemID == "ferro-core" {
+                selectedDS = DesignSystemModel.ferroCoreDefault()
+            } else {
+                print(#"{"schema_version":1,"ok":false,"error":"design system not found: \#(systemID)"}"#)
+                return 2
+            }
+        } else {
+            selectedDS = systems.first ?? DesignSystemModel.ferroCoreDefault()
+        }
+
+        let repoURL = URL(fileURLWithPath: repoPath, isDirectory: true).standardizedFileURL
+        let detected = LiveGitHubService().detectRepoStack(at: repoURL)
+        let syncPath = detected?.syncPath ?? ""
+        let expected = syncPath.isEmpty ? nil : selectedDS.expectedTokenFileContent(platformTarget: detected?.platformTarget ?? "", syncPath: syncPath)
+        let baselines = persistence.loadAdherenceBaselines()
+        let repoKey = repoURL.path
+        let report = DesignAdherenceScanner.scan(
+            repoRoot: repoURL,
+            repoFullName: repoURL.lastPathComponent,
+            syncPath: syncPath,
+            designSystem: selectedDS,
+            expectedSyncedContent: expected,
+            previousBaseline: baselines[repoKey]
+        )
+
+        if jsonMode {
+            let violationRows: [[String: Any]] = report.violations.map { v in
+                var row: [String: Any] = [
+                    "location": v.location,
+                    "file_path": v.filePath,
+                    "line": v.line,
+                    "column": v.column,
+                    "category": v.category.rawValue,
+                    "severity": v.severity.rawValue,
+                    "snippet": v.snippet,
+                    "found_value": v.foundValue,
+                    "message": v.message
+                ]
+                if let tok = v.suggestedToken { row["suggested_token"] = tok }
+                if let val = v.suggestedValue { row["suggested_value"] = val }
+                return row
+            }
+            let payload: [String: Any] = [
+                "schema_version": 1,
+                "ok": !strict || report.violationCount == 0,
+                "repo_path": report.localPath,
+                "design_system_id": selectedDS.id,
+                "scanned_files": report.scannedFiles,
+                "violation_count": report.violationCount,
+                "baseline_count": report.baselineCount,
+                "delta": report.delta,
+                "violations": violationRows
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
+                FileHandle.standardOutput.write(data)
+                FileHandle.standardOutput.write(Data("\n".utf8))
+            }
+        } else {
+            print("Audit \(report.repoFullName) (\(selectedDS.id)): \(report.violationCount) violations across \(report.scannedFiles) files (baseline \(report.baselineCount), delta \(report.delta))")
+            for v in report.violations {
+                print("  [\(v.severity.rawValue)] \(v.location) \(v.category.rawValue): \(v.message)")
+            }
+        }
+        return (strict && report.violationCount > 0) ? 1 : 0
     }
 
     private static func emitCore(_ bridge: FerroCoreBridge, args: [String]) -> Int32 {
