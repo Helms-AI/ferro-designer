@@ -23,7 +23,17 @@ public final class StudioStore {
     public var designSystems: [DesignSystemModel] = []
     public var activeDesignSystemID: String = ""
     public var designSystemSection: Int = 0
-    public var designSystemPreviewLightMode: Bool = false
+    public var designSystemLightModeByID: [String: Bool] = [:]
+    public var designSystemPreviewLightMode: Bool = false {
+        didSet {
+            guard !isRestoringLightMode, !activeDesignSystemID.isEmpty else { return }
+            designSystemLightModeByID[activeDesignSystemID] = designSystemPreviewLightMode
+            if hasBootstrapped {
+                persistSettings()
+            }
+        }
+    }
+    private var isRestoringLightMode: Bool = false
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var lastExportStatus: String = ""
 
@@ -194,6 +204,7 @@ public final class StudioStore {
         self.storageConfigs = settings.storageConfigs
         self.connectorConfigs = settings.connectorConfigs
         self.activePreviewTarget = settings.activePreviewTarget
+        self.designSystemLightModeByID = settings.designSystemLightModeByID
 
         self.projects = persistence.loadProjects()
         if let savedProj = settings.activeProjectID, projects.contains(where: { $0.id == savedProj }) {
@@ -208,6 +219,7 @@ public final class StudioStore {
         } else {
             self.activeDesignSystemID = designSystems.first?.id ?? ""
         }
+        restoreLightModeForActiveDesignSystem()
 
         self.deadLetterQueue = persistence.loadDeadLetters()
         self.forgeHistory = persistence.loadForgeHistory()
@@ -345,10 +357,16 @@ public final class StudioStore {
         designSystems.append(model)
         activeDesignSystemID = model.id
         designSystemSection = 0
+        let defaultLight = model.isDefaultLight
         if let tid = ThemePaletteID(rawValue: model.defaultTheme) {
             paletteID = tid
-            designSystemPreviewLightMode = !ThemePalette.resolve(tid).isDark
+        } else {
+            paletteID = defaultLight ? .ferroLight : .ferro
         }
+        designSystemLightModeByID[model.id] = defaultLight
+        isRestoringLightMode = true
+        designSystemPreviewLightMode = defaultLight
+        isRestoringLightMode = false
         _ = try? persistence.saveDesignSystem(model)
         if !bundledFiles.isEmpty {
             let pairs = bundledFiles.map { (sourceURL: $0.sourceURL, relativeDestPath: $0.relativeDestPath) }
@@ -644,6 +662,33 @@ public final class StudioStore {
         log("harnesses", "Detected \(detectedHarnessIDs.count) harnesses, \(providerGroups.reduce(0) { $0 + $1.models.count }) models")
     }
 
+    public func selectDesignSystem(id: String) {
+        guard designSystems.contains(where: { $0.id == id }) else { return }
+        activeDesignSystemID = id
+        restoreLightModeForActiveDesignSystem()
+        persistSettings()
+    }
+
+    public func setDesignSystemPreviewLightMode(_ light: Bool) {
+        designSystemPreviewLightMode = light
+        if !activeDesignSystemID.isEmpty {
+            designSystemLightModeByID[activeDesignSystemID] = light
+        }
+        persistSettings()
+    }
+
+    private func restoreLightModeForActiveDesignSystem() {
+        isRestoringLightMode = true
+        defer { isRestoringLightMode = false }
+        if let saved = designSystemLightModeByID[activeDesignSystemID] {
+            designSystemPreviewLightMode = saved
+        } else if let ds = activeDesignSystem {
+            designSystemPreviewLightMode = ds.isDefaultLight
+        } else {
+            designSystemPreviewLightMode = false
+        }
+    }
+
     public func persistSettings() {
         let settings = AppSettings(
             activeScreen: screen,
@@ -657,7 +702,8 @@ public final class StudioStore {
             routeOverrides: routeOverrides,
             storageConfigs: storageConfigs,
             connectorConfigs: connectorConfigs,
-            activePreviewTarget: activePreviewTarget
+            activePreviewTarget: activePreviewTarget,
+            designSystemLightModeByID: designSystemLightModeByID
         )
         try? persistence.saveSettings(settings)
     }

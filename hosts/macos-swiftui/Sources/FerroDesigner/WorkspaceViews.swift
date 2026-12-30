@@ -178,10 +178,11 @@ struct DesignSystemView: View {
     }
 }
 
-// MARK: - App Designer (Live Token & Component Specimen, Zero Static Copy)
+// MARK: - App Designer (Live Interactive Token & Control Preview, Zero Static HTML)
 
 struct AppDesignerView: View {
     @Bindable var store: StudioStore
+    @State private var lastAction = "Interact with any control to verify live dispatch."
     private let targets = [
         "macOS · SwiftUI", "Windows · WinUI 3", "Linux · GTK4",
         "Web · React", "iOS / Android", "Ferro UI", "Chat Inline 360px"
@@ -189,15 +190,22 @@ struct AppDesignerView: View {
 
     var body: some View {
         let p = store.activePalette
+        let isLight = store.designSystemPreviewLightMode
         let ds = store.activeDesignSystem
-        let contrastRatio = ds.map { model -> Double in
-            let fg = PaletteRGB(hex: model.resolvedColorHex(named: "color.text.primary", fallback: p.textPrimary.hexString))
-            let bg = PaletteRGB(hex: model.resolvedColorHex(named: "color.canvas", fallback: p.bgCanvas.hexString))
-            return PaletteRGB.wcagContrastRatio(fg, bg)
-        } ?? p.textOnCanvasContrast
+        let bundleURL = ds.map { store.persistence.bundleDirectoryURL(for: $0.id) }
+        let tokens = ds.map { ResolvedDesignTokens(system: $0, fallback: p, lightMode: isLight, bundleURL: bundleURL) }
+        let contrastRatio = tokens?.contrastRatio ?? p.textOnCanvasContrast
         let grade = contrastRatio >= 7.0 ? "AAA" : (contrastRatio >= 4.5 ? "AA" : "Fail")
+        let targetWidth: CGFloat? = {
+            switch store.activePreviewTarget {
+            case "Chat Inline 360px": return 360
+            case "iOS / Android": return 390
+            default: return nil
+            }
+        }()
 
         VStack(spacing: 0) {
+            // Single clean toolbar (Anti-AI Slop: <= 2 horizontal bars)
             HStack(spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
@@ -213,7 +221,14 @@ struct AppDesignerView: View {
                         }
                     }
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                Picker("Theme", selection: $store.designSystemPreviewLightMode) {
+                    Text("Dark").tag(false)
+                    Text("Light").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 112)
                 StatusTag(
                     String(format: "%.1f:1 %@", contrastRatio, grade),
                     tone: contrastRatio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.warning),
@@ -227,27 +242,120 @@ struct AppDesignerView: View {
                 Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
             }
 
-            ZStack {
-                Color(rgb: p.bgCanvas)
-                if let ds {
-                    LivePreviewWebView(
-                        html: Self.specimenHTML(palette: p, system: ds, target: store.activePreviewTarget, contrast: contrastRatio, grade: grade)
-                    )
-                    .frame(maxWidth: store.activePreviewTarget == "Chat Inline 360px" ? 360 : (store.activePreviewTarget == "iOS / Android" ? 390 : .infinity))
-                    .frame(maxHeight: store.activePreviewTarget == "Chat Inline 360px" ? 450 : .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: store.activePreviewTarget == "macOS · SwiftUI" ? 0 : 12))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: store.activePreviewTarget == "macOS · SwiftUI" ? 0 : 12)
-                            .stroke(Color(rgb: p.borderSubtle), lineWidth: store.activePreviewTarget == "macOS · SwiftUI" ? 0 : 1)
-                    )
-                    .padding(store.activePreviewTarget == "macOS · SwiftUI" ? 0 : 24)
-                } else {
-                    Text("Create or load a design system to preview live tokens and components.")
+            if let ds, let tokens {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        liveAppFrame(ds: ds, tokens: tokens, target: store.activePreviewTarget)
+                    }
+                    .frame(maxWidth: targetWidth ?? 960, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(store.activePreviewTarget == "macOS · SwiftUI" ? 20 : 28)
+                }
+                .background(tokens.canvasDeep)
+            } else {
+                VStack(spacing: 10) {
+                    Text("No design system loaded")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Create or import a design system to preview live interactive controls.")
                         .font(.system(size: 13))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(rgb: p.bgCanvas))
             }
         }
+    }
+
+    private func liveAppFrame(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, target: String) -> some View {
+        let isCompact = target == "Chat Inline 360px" || target == "iOS / Android"
+        let frameRadius: CGFloat = t.prefersSquareGeometry ? 0 : (target == "macOS · SwiftUI" ? 8 : 12)
+        let headerSpec = ComponentSpec(name: "SiteHeader", tierLabel: "organism", states: [], collapsePx: 360, roleContract: "navigation", group: "Navigation", ferroUIControlId: "SiteHeader")
+        let metricsSpec = ComponentSpec(name: "Metrics", tierLabel: "molecule", states: [], collapsePx: 320, roleContract: "region", group: "Data", ferroUIControlId: "SplitMetricStripFrame")
+        let tableSpec = ComponentSpec(name: "DataTable", tierLabel: "organism", states: [], collapsePx: 360, roleContract: "table", group: "Data", ferroUIControlId: "DataTable")
+        let buttonSpec = ComponentSpec(name: "Button", tierLabel: "atom", states: [], collapsePx: 260, roleContract: "button", group: "Actions", ferroUIControlId: "UiButton")
+        let fieldSpec = ComponentSpec(name: "FormField", tierLabel: "atom", states: [], collapsePx: 260, roleContract: "textbox", group: "Forms", ferroUIControlId: "FormField")
+        let composerSpec = ComponentSpec(name: "Composer", tierLabel: "molecule", states: [], collapsePx: 300, roleContract: "form", group: "Forms", ferroUIControlId: "PromptComposer")
+        let confirmSpec = ComponentSpec(name: "InlineConfirm", tierLabel: "molecule", states: [], collapsePx: 300, roleContract: "alert", group: "Feedback", ferroUIControlId: "InlineConfirm")
+        let cmdSpec = ComponentSpec(name: "InstallCommand", tierLabel: "molecule", states: [], collapsePx: 300, roleContract: "group", group: "Actions", ferroUIControlId: "InstallCommand")
+        let statusBarSpec = ComponentSpec(name: "StatusBar", tierLabel: "organism", states: [], collapsePx: 320, roleContract: "status", group: "Navigation", ferroUIControlId: "StatusBar")
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Top app navigation bar
+            FerroUIDynamicControl(controlId: "SiteHeader", spec: headerSpec, tokens: t) { evt in
+                lastAction = evt
+            }
+
+            VStack(alignment: .leading, spacing: 18) {
+                // Hero banner inside live app frame
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(target.uppercased()) · \(ds.name.uppercased()) v\(ds.version)")
+                        .font(t.monoFont(size: 10.5, weight: .medium))
+                        .tracking(1.0)
+                        .foregroundStyle(t.accentText)
+                    Text(ds.tagline.isEmpty ? ds.name : ds.tagline)
+                        .font(t.displayFont(size: isCompact ? 18 : 24, weight: .semibold))
+                        .foregroundStyle(t.textPrimary)
+                    Text("\(ds.tokens.count) tokens · \(ds.typeScale.count) type styles · \(ds.components.count) components · \(t.prefersSquareGeometry ? "square 0px" : "rounded \(Int(t.radiusControl))px")")
+                        .font(t.monoFont(size: 11.5))
+                        .foregroundStyle(t.textSecondary)
+                }
+
+                // Live metrics strip
+                FerroUIDynamicControl(controlId: "SplitMetricStripFrame", spec: metricsSpec, tokens: t) { evt in
+                    lastAction = evt
+                }
+
+                // Actions + Install command
+                FerroUIDynamicControl(controlId: "UiButton", spec: buttonSpec, tokens: t) { evt in
+                    lastAction = evt
+                }
+                FerroUIDynamicControl(controlId: "InstallCommand", spec: cmdSpec, tokens: t) { evt in
+                    lastAction = evt
+                }
+
+                if isCompact {
+                    FerroUIDynamicControl(controlId: "FormField", spec: fieldSpec, tokens: t) { evt in lastAction = evt }
+                    FerroUIDynamicControl(controlId: "DataTable", spec: tableSpec, tokens: t) { evt in lastAction = evt }
+                    FerroUIDynamicControl(controlId: "InlineConfirm", spec: confirmSpec, tokens: t) { evt in lastAction = evt }
+                } else {
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            FerroUIDynamicControl(controlId: "DataTable", spec: tableSpec, tokens: t) { evt in lastAction = evt }
+                            FerroUIDynamicControl(controlId: "InlineConfirm", spec: confirmSpec, tokens: t) { evt in lastAction = evt }
+                        }
+                        .frame(maxWidth: .infinity)
+                        VStack(alignment: .leading, spacing: 14) {
+                            FerroUIDynamicControl(controlId: "FormField", spec: fieldSpec, tokens: t) { evt in lastAction = evt }
+                            FerroUIDynamicControl(controlId: "PromptComposer", spec: composerSpec, tokens: t) { evt in lastAction = evt }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+
+                // Dispatch log strip
+                HStack(spacing: 8) {
+                    Text("LAST EVENT")
+                        .font(t.monoFont(size: 10, weight: .semibold))
+                        .foregroundStyle(t.textMuted)
+                    Text(lastAction)
+                        .font(t.monoFont(size: 11))
+                        .foregroundStyle(t.accentText)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.top, 4)
+            }
+            .padding(isCompact ? 14 : 20)
+
+            // Bottom live status bar
+            FerroUIDynamicControl(controlId: "StatusBar", spec: statusBarSpec, tokens: t) { evt in
+                lastAction = evt
+            }
+        }
+        .background(t.canvas)
+        .overlay(RoundedRectangle(cornerRadius: frameRadius).stroke(t.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: frameRadius))
     }
 
     public static func escapeHTML(_ text: String) -> String {
@@ -257,58 +365,6 @@ struct AppDesignerView: View {
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "'", with: "&#39;")
-    }
-
-    public static func specimenHTML(
-        palette: ThemePalette,
-        system: DesignSystemModel,
-        target: String,
-        contrast: Double,
-        grade: String
-    ) -> String {
-        let canvas = escapeHTML(system.resolvedColorHex(named: "color.canvas", fallback: palette.bgCanvas.hexString))
-        let surface = escapeHTML(system.resolvedColorHex(named: "color.surface", fallback: palette.bgSurface.hexString))
-        let text = escapeHTML(system.resolvedColorHex(named: "color.text.primary", fallback: palette.textPrimary.hexString))
-        let accent = escapeHTML(system.resolvedColorHex(named: "color.accent", fallback: palette.accent.hexString))
-        let swatches = system.tokens.filter { $0.dtcgType == "color" }.prefix(8).map { tok -> String in
-            let hex = escapeHTML(system.resolvedColorHex(named: tok.name, fallback: tok.value))
-            let nm = escapeHTML(tok.name)
-            return "<div class=\"m\"><div class=\"sw\" style=\"background:\(hex)\"></div><span>\(nm)</span><strong>\(hex)</strong></div>"
-        }.joined()
-        let comps = system.components.prefix(6).map { comp -> String in
-            "<span class=\"chip\">\(escapeHTML(comp.name))</span>"
-        }.joined()
-
-        return """
-        <!doctype html>
-        <html><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
-        <style>
-        *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
-        body{background:\(canvas);color:\(text);padding:28px;line-height:1.45}
-        .card{background:\(surface);border:1px solid \(palette.borderSubtle.hexString);border-radius:10px;padding:24px;max-width:780px;margin:0 auto}
-        .kicker{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:\(palette.textMuted.hexString);margin-bottom:8px}
-        h1{font-size:24px;margin-bottom:8px;letter-spacing:-.02em}
-        p{font-size:13.5px;color:\(palette.textSecondary.hexString);margin-bottom:16px}
-        .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
-        .m{background:\(palette.bgElevated.hexString);border:1px solid \(palette.borderSubtle.hexString);border-radius:8px;padding:10px}
-        .sw{height:22px;border-radius:4px;border:1px solid rgba(128,128,128,.25);margin-bottom:8px}
-        .m span{display:block;font-size:11px;color:\(palette.textMuted.hexString);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-        .m strong{font-size:12.5px;font-family:ui-monospace,monospace}
-        .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
-        .chip{font-size:11.5px;padding:4px 9px;border-radius:4px;border:1px solid \(palette.borderStrong.hexString);color:\(text)}
-        .cta{display:inline-block;background:\(accent);color:\(palette.accentFg.hexString);border:0;border-radius:6px;padding:8px 14px;font-size:12.5px;font-weight:600}
-        </style></head><body>
-        <div class="card">
-          <div class="kicker">\(escapeHTML(target)) · \(escapeHTML(system.name)) v\(escapeHTML(system.version))</div>
-          <h1>\(escapeHTML(system.name))</h1>
-          <p>\(system.tokens.count) tokens · \(system.typeScale.count) type styles · \(system.components.count) components · Contrast \(String(format: "%.1f:1 %@", contrast, grade))</p>
-          <span class="cta">Accent Token</span>
-          <div class="metrics">\(swatches)</div>
-          <div class="chips">\(comps)</div>
-        </div>
-        </body></html>
-        """
     }
 }
 

@@ -126,6 +126,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var storageConfigs: [String: StorageProviderConfig] = [:]
     public var connectorConfigs: [String: ConnectorOAuthConfig] = [:]
     public var activePreviewTarget: String = "macOS · SwiftUI"
+    public var designSystemLightModeByID: [String: Bool] = [:]
 
     public init(
         schemaVersion: Int = 1,
@@ -140,7 +141,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         routeOverrides: [String: String] = [:],
         storageConfigs: [String: StorageProviderConfig] = [:],
         connectorConfigs: [String: ConnectorOAuthConfig] = [:],
-        activePreviewTarget: String = "macOS · SwiftUI"
+        activePreviewTarget: String = "macOS · SwiftUI",
+        designSystemLightModeByID: [String: Bool] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.activeScreen = activeScreen
@@ -155,6 +157,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.storageConfigs = storageConfigs
         self.connectorConfigs = connectorConfigs
         self.activePreviewTarget = activePreviewTarget
+        self.designSystemLightModeByID = designSystemLightModeByID
     }
 
     public init(from decoder: Decoder) throws {
@@ -172,6 +175,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.storageConfigs = (try? c.decodeIfPresent([String: StorageProviderConfig].self, forKey: .storageConfigs)) ?? [:]
         self.connectorConfigs = (try? c.decodeIfPresent([String: ConnectorOAuthConfig].self, forKey: .connectorConfigs)) ?? [:]
         self.activePreviewTarget = (try? c.decodeIfPresent(String.self, forKey: .activePreviewTarget)) ?? "macOS · SwiftUI"
+        self.designSystemLightModeByID = (try? c.decodeIfPresent([String: Bool].self, forKey: .designSystemLightModeByID)) ?? [:]
     }
 }
 

@@ -54,8 +54,7 @@ struct StudioShellView: View {
                     } else {
                         ForEach(store.designSystems) { ds in
                             Button(ds.name) {
-                                store.activeDesignSystemID = ds.id
-                                store.persistSettings()
+                                store.selectDesignSystem(id: ds.id)
                                 store.navigate(to: .designSystem)
                             }
                         }
@@ -603,7 +602,7 @@ private struct ClaudeDesignImportSheet: View {
             if tab == 0 {
                 VStack(alignment: .leading, spacing: 8) {
                     if store.discoveredClaudeSystems.isEmpty {
-                        Text("No local Claude design-system plugins or repo DESIGN.md files found yet.")
+                        Text("No local Claude design-system plugins, repo DESIGN.md files, or ~/Downloads/*.zip handoff bundles found yet.")
                             .font(.system(size: 12))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                             .padding(14)
@@ -643,9 +642,9 @@ private struct ClaudeDesignImportSheet: View {
                                 }
                             }
                         }
-                        .frame(maxHeight: 190)
+                        .frame(maxHeight: 236)
                     }
-                    Text("Cloud systems on claude.ai/design have no public list API yet. Open claude.ai/design, export a handoff bundle, and drop it into Handoff File / .zip.")
+                    Text("Auto-discovers Claude plugins, repo DESIGN.md files, and ~/Downloads/*.zip handoff bundles. For cloud-only systems on claude.ai/design, export a zip and drop it into Handoff File / .zip.")
                         .font(.system(size: 11))
                         .foregroundStyle(Color(rgb: p.textMuted))
                     VStack(alignment: .leading, spacing: 4) {
@@ -716,11 +715,12 @@ private struct ClaudeDesignImportSheet: View {
                 Text("Inheritance Mode")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color(rgb: p.textSecondary))
-                Picker("Mode", selection: $mode) {
-                    Text("Linked Base (Track Upstream)").tag(InheritanceMode.linkedBase)
-                    Text("Fork (Independent Copy)").tag(InheritanceMode.fork)
-                }
-                .labelsHidden()
+                StudioMenuPicker(
+                    selection: $mode,
+                    options: [InheritanceMode.linkedBase, InheritanceMode.fork],
+                    label: { $0.label },
+                    palette: p
+                )
             }
 
             if let err = store.claudeImportError {

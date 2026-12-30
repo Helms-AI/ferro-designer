@@ -355,16 +355,7 @@ public extension DesignSystemModel {
             lines.append("</ResourceDictionary>")
             return lines.joined(separator: "\n") + "\n"
         case "ferro-ui":
-            let slug = defaultTheme.replacingOccurrences(of: "-", with: "_")
-            return """
-            // Generated @ferro/theme@1 provider for "\(defaultTheme)" (\(name) v\(version))
-            namespace theme;
-
-            pub fn resolve_\(slug)_tokens() -> ThemeTokens {
-                // color.canvas: \(canvas) · color.surface: \(surface) · color.text.primary: \(text) · color.accent: \(accent)
-                resolve_theme_by_id("\(defaultTheme)")
-            }
-            """
+            return ferroUIThemeSource()
         case "three-3d":
             let payload: [String: String] = [
                 "design_system": "\(id)@\(version)",
@@ -384,12 +375,30 @@ public extension DesignSystemModel {
             </body></html>
             """
         case "widget-catalog":
+            let mappedComponents: [[String: String]] = components.map { spec in
+                let ctrl = FerroUIControlMapper.controlId(for: spec)
+                var row: [String: String] = [
+                    "name": spec.name,
+                    "group": spec.group,
+                    "tier": spec.tierLabel,
+                    "ferro_ui_control": ctrl
+                ]
+                if let dsID = FerroUIControlMapper.dsCatalogId(forControlId: ctrl) {
+                    row["ds_catalog_id"] = dsID
+                }
+                return row
+            }
+            let dsCatalogIDs = Array(Set(components.compactMap { FerroUIControlMapper.dsCatalogId(for: $0) })).sorted()
             let payload: [String: Any] = [
                 "schema_version": 1,
                 "design_system": "\(id)@\(version)",
+                "prefers_square_geometry": prefersSquareGeometry,
+                "default_is_light": isDefaultLight,
                 "lock_sha256": computeLockSha256(),
                 "tokens_count": tokens.count,
-                "components": components.map(\.name)
+                "components": components.map(\.name),
+                "ds_catalog_ids": dsCatalogIDs,
+                "component_mappings": mappedComponents
             ]
             let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])) ?? Data("{}".utf8)
             return String(decoding: data, as: UTF8.self) + "\n"

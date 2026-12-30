@@ -402,7 +402,7 @@ pub fn compile_dtcg_json(b: DesignSystemBundle) -> str {
 pub fn compile_ferro_theme_source(p: ThemePalette) -> str {
     let out: str = "// Generated @ferro/theme@1 provider for \""
     out.push(p.id)
-    out.push("\"\nnamespace theme;\n\npub fn ")
+    out.push("\"\nnamespace ui;\n\npub fn ")
     out.push("resolve_")
     let i: u64 = 0u64
     while i < p.id.len() {
@@ -417,7 +417,10 @@ pub fn compile_ferro_theme_source(p: ThemePalette) -> str {
     out.push(rgb_to_hex(p.bg_surface))
     out.push(" · accent: ")
     out.push(rgb_to_hex(p.accent))
-    out.push("\n    resolve_theme_by_id(\"")
+    out.push(" · signal/focus_ring: ")
+    out.push(rgb_to_hex(p.accent))
+    out.push(" · dur_fast_ms: 120 · dur_med_ms: 200 · dur_slow_ms: 400\n")
+    out.push("    resolve_theme_by_id(\"")
     out.push(p.id)
     out.push("\")\n}\n")
     out
