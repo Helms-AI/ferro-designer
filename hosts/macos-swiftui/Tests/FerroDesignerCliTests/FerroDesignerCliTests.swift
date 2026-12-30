@@ -13,5 +13,15 @@ final class FerroDesignerCliTests: XCTestCase {
         let denied = bridge.run(args: ["storage-sync", "--json"])
         XCTAssertNotEqual(denied.exitCode, 0)
         XCTAssertTrue(denied.stdout.contains("\"policy_denied\":true"))
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-cli-empty-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let projects = bridge.run(args: ["projects", "--json", "--data-dir", tmp.path])
+        XCTAssertEqual(projects.exitCode, 0)
+        XCTAssertTrue(projects.stdout.contains("\"projects\":[]"))
+
+        let router = bridge.run(args: ["router", "--json"])
+        XCTAssertEqual(router.exitCode, 0)
+        XCTAssertTrue(router.stdout.contains("\"detected_ids\":["))
     }
 }

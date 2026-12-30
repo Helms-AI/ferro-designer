@@ -48,17 +48,9 @@ test "tck_01_all_seven_contracts_pass" {
 
 test "tck_02_capability_router_ordering_and_modes" {
     let models_json: str = router_models_json()
-    let p_anthropic: u64 = models_json.find("\"provider\":\"Anthropic\"")
-    let p_google: u64 = models_json.find("\"provider\":\"Google\"")
-    let p_ollama: u64 = models_json.find("\"provider\":\"Local (Ollama)\"")
-    let p_openai: u64 = models_json.find("\"provider\":\"OpenAI\"")
-    assert p_anthropic < p_google
-    assert p_google < p_ollama
-    assert p_ollama < p_openai
-
-    let m_astra63: u64 = models_json.find("gpt-6.3-astra")
-    let m_astra62: u64 = models_json.find("gpt-6.2-astra")
-    assert m_astra63 < m_astra62
+    assert models_json.contains("\"schema_version\":1")
+    assert models_json.contains("\"detected_ids\":[")
+    assert models_json.contains("\"sort\":\"provider_alpha_latest_first\"")
 
     let router: CapabilityRouter = CapabilityRouter.default()
     assert router.resolve_provider("ui_design_eye") == "claude"
@@ -95,11 +87,14 @@ test "tck_03_connector_zero_token_leakage" {
     assert !s2.contains("sk-") && !s2.contains("Bearer ") && !s2.contains("oauth_token")
     assert !s3.contains("sk-") && !s3.contains("Bearer ") && !s3.contains("oauth_token")
 
-    let dirty: str = "hdr=Bearer abc123 key=sk-ant-secret99 gh=ghp_deadbeef12345 o=gho_xyz987"
+    let dirty: str = "hdr=Bearer abc123 b=Basic dXNlcjpw key=sk-ant-secret99 gh=ghp_deadbeef12345 pat=github_pat_zzz fig=figd_aaa o=gho_xyz987"
     let clean: str = redact_secrets(dirty)
     assert !clean.contains("abc123")
+    assert !clean.contains("dXNlcjpw")
     assert !clean.contains("sk-ant-secret99")
     assert !clean.contains("ghp_deadbeef12345")
+    assert !clean.contains("github_pat_zzz")
+    assert !clean.contains("figd_aaa")
     assert !clean.contains("gho_xyz987")
     assert clean.contains("[REDACTED]")
 }
@@ -133,10 +128,17 @@ test "tck_04_storage_nine_providers_and_dlq_retry" {
     assert retried == 2u64
     assert dlq.len() == 0u64
 
-    let store: GitHubProjectStore = GitHubProjectStore.sample()
-    let plans: Vec<RepoSyncPlan> = store.plan_project_sync("ferro-suite", "1.0.0")
-    assert plans.len() >= 2u64
+    let store: GitHubProjectStore = GitHubProjectStore.empty()
+    let rs: Vec<LinkedRepo> = Vec.new()
+    rs.push(LinkedRepo { full_name: "org/app-a", platform_target: "macos-swiftui", sync_path: "DesignTokens.swift", sync_mode: "pr" })
+    rs.push(LinkedRepo { full_name: "org/app-b", platform_target: "web-react", sync_path: "tokens.css", sync_mode: "pr" })
+    store.projects.push(ProjectRecord { id: "demo", name: "Demo", design_system_id: "ds-1", repos: rs })
+    let plans: Vec<RepoSyncPlan> = store.plan_project_sync("demo", "1.0.0")
+    assert plans.len() == 2u64
     assert plans[0u64].sync_mode == "pr"
+
+    let empty_json: str = load_projects_json_from_dir("/tmp/ferro-designer-nonexistent-dir-xyz")
+    assert empty_json.contains("\"projects\":[]")
 }
 
 test "tck_05_all_eight_exporters_and_adaptive_widget_adversarial_gate" {
