@@ -8,6 +8,7 @@
 - **OS-Native Secret Storage:** OAuth tokens live exclusively inside macOS Keychain, Windows Credential Manager, or Linux Secret Service (`libsecret`). Tokens never appear in prompts, logs, receipts, CLI stdout, or MCP responses.
 - **Instant Organization & Repository Access:** Immediately upon login, Ferro Designer queries the user's accessible GitHub organizations, repositories, and org/repo creation permissions (showing `Admin` / `Can create repos` vs. `Read-only`).
 - **Permission-Gated Repo Creation:** Users can create new repositories inside their personal account or any organization where they have creation rights directly from the Project view (`+ Create Repo`).
+- **Anytime Repo Linking + Local Clone Prompt:** From **`Projects ▾ -> Link GitHub Repo…`** (or inside any Project), users can link any accessible GitHub repository at any time. If the repository is **not yet cloned locally**, Ferro Designer prompts for the clone destination (defaulting to `~/GitHub/<org>/<repo>`), clones it, records the local path, and attaches it to the active Project.
 
 ## 2. Project Schema (`project.json`)
 
@@ -51,6 +52,7 @@
 | `github_orgs_list` | `network_read` | List organizations and `can_create_repo` flags |
 | `github_repos_list` | `network_read` | List accessible repos across orgs |
 | `github_repo_create` | `network_write` | Create a new repo in an allowed org/account |
+| `github_repo_clone_and_link` | `local_write` | Clone an uncloned GitHub repo to chosen path and link to a Project |
 | `project_list` | `read_only` | List local/synced Projects and bound design systems |
 | `project_create` | `local_write` | Create a new Project bound to a Design System |
 | `project_add_repo` | `local_write` | Attach a GitHub repo and platform target to a Project |

@@ -58,11 +58,18 @@ Every Ferro Design System is stored as a human-readable, Git-diffable, portable 
 3. **Read-Only Repo / URL / Screenshot Ingest:** Scan an existing local Git repository (read-only), screenshot, live URL, brand PDF, or natural-language brief.
 4. **Blank Ferro Foundation:** Clean WCAG 2.1 AA `@ferro/theme@1` starter scaffold.
 
-## 4. Token & Theme Architecture
+## 4. Claude-Modeled 5-Section Design System Structure
 
-- **Semantic Layers:** Primitive -> Semantic -> Component tokens in W3C DTCG format (`OKLCH` ramps, contrast-verified surface/text/border roles, modular typography scales, spacing/radii/elevation/motion curves).
-- **Theme Parity:** Compiles cleanly to `@ferro/theme@1` providers supporting `dark`, `light`, `brand`, and `high-contrast` modes.
-- **Atomic Component Specs:** Typed state matrices (`default`, `hover`, `focus`, `active`, `disabled`, `error`), responsive collapse thresholds (`< 260px` / `< 360px`), and accessibility role contracts.
+Every managed `.ferro-ds/` artifact follows the **Claude Design System** anatomy as a single editable source of truth:
+
+1. **Principles & Brand Guidelines:** Line-by-line editable guardrails (concise rules AI harnesses enforce on every output), voice & tone, creative direction, and dark/light wordmark lockups.
+2. **Tokens (3-Tier Hierarchy):**
+   - **Primitive Tokens:** Raw values (OKLCH/HEX color ramps, raw pixel scales).
+   - **Semantic Tokens:** Purpose-driven aliases (`--color-accent`, `--surface`, `--text-primary`, `--border-subtle`).
+   - **Component Tokens:** Element-specific bindings (`--button-bg`, `--input-border`, `--card-radius`).
+3. **Typography & Scales:** Font families (`Syne`, native OS UI sans, `IBM Plex Mono`) mapped to semantic roles (`Display`, `Heading 1`, `Heading 2`, `Body`, `Caption`, `Code`) with exact size, weight, and line-height.
+4. **Components & Variants:** Foundational UI (`Button`, `Input`, `Toggle`, `Status Line`) and composed patterns (`MetricCard`, `Modal`, `Table`, `Nav Bar`) with interactive states (`default`, `hover`, `focus`, `disabled`, `error`), responsive collapse thresholds (`< 260px` / `< 360px`), and accessibility role contracts.
+5. **Sync & Export:** Origin metadata (`fork` or `linked_base`), cross-platform export targets, and linked Project repositories.
 
 ## 5. Target Exporters (`@ferro/design-exporter@1`)
 

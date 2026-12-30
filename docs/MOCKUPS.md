@@ -16,15 +16,16 @@ Six high-fidelity visual concept mockups defining the layout, token density, hie
 ## Phase 4 — Clickable Interactive Mockup (`mockups/index.html`)
 
 Open [`mockups/index.html`](../mockups/index.html) directly in any modern browser (zero CDN, zero external asset dependencies):
+- **Overlay Hover/Click Top-Bar Dropdowns:** `Projects ▾` (switcher, `+ New Project`, `Link GitHub Repo…`), `Design System ▾` (switcher, `+ New Design System`, `Import from Claude Design…`), and `Settings ▾` (`Router & Connectors`, `Storage`, `CLI & MCP`) — zero top-bar overflow or clipped menus.
 - **9 interactive surfaces (`1`–`9` shortcuts):**
-  1. `projects` (default) — Direct GitHub auth, orgs/repos, permission-aware `+ Create Repo`, active Design System banner, and multi-repo **`Sync Design to Repos`** PR flow.
-  2. `new-system` (`+ New System`) — Pick an existing `.ferro-ds/` from any Storage provider, import from Claude Design (`Fork` / `Linked Base`), Figma/Mobbin, or start blank.
-  3. `design-system` — Cross-platform Design System Studio with OKLCH ramps, computed WCAG contrast, and export target checklist (`Ferro UI`, `SwiftUI`, `WinUI 3`, `GTK4`, `React`, `iOS / Android`).
-  4. `app-designer` — Cross-platform App Designer with authentic target chrome (`macOS · SwiftUI`, `Windows · WinUI 3`, `Linux · GTK4`, `Web · React`, `iOS / Android`), passive context-sensitive inspector controls (zero "Gen UI" chrome callouts), `Design Eye` proposal card, and **`Auto-Parallel` / `Director`** composer switch.
-  5. `asset-forge` — Interactive draggable 3D forged-titanium cube `<canvas>` + PBR sliders + 2D Nano Banana mode.
-  6. `decks-brand` — Live-token 4-slide brand deck.
-  7. `router-connectors` — Real brand icons for all 5 AI harnesses & 4 OAuth connectors (`GitHub`, `Claude Design`, `Figma`, `Mobbin`).
-  8. `storage` — All 9 `@ferro/storage@1` providers with real brand SVG icons and clean vertical card hierarchy.
-  9. `cli-mcp` — Universal Plugin discovery (`help --llms`, `help --json`), safety gates, and audit log.
+  1. `projects` (default) — Direct GitHub auth, orgs/repos, anytime **`Link GitHub Repo`** modal with **local clone destination prompt** when uncloned, `+ Create Repo`, active Design System banner, and **`Sync Design to Repos`**.
+  2. `link-repo` — Link existing GitHub repo (detects local clone vs. prompts where to clone) or create new repo inside an allowed org.
+  3. `new-system` — Pick an existing `.ferro-ds/` from Storage, import from Claude Design (`Fork` / `Linked Base`), Figma/Mobbin, or start blank.
+  4. `design-system` — **Claude-modeled 5-section Design System** (`Principles & Brand`, 3-tier `Primitive -> Semantic -> Component` Tokens, `Typography & Scales`, `Components & Variants` with interactive states, `Sync & Export`).
+  5. `app-designer` — 2-column studio showing the active **Project's Design System** (toggleable to cross-platform App Preview) paired with the always-available **AI Harnesses Workbench** (`Auto-Route`, `Claude`, `Nano Banana`, `Astra 6.3`, `Ollama`, `Auto-Parallel` / `Director`, live proposals & composer).
+  6. `asset-forge` — Interactive draggable 3D forged-titanium cube `<canvas>` + PBR sliders + 2D Nano Banana mode.
+  7. `decks-brand` — Live-token brand deck.
+  8. `router-connectors` — Real brand icons for all 5 AI harnesses & 4 OAuth connectors (`GitHub`, `Claude Design`, `Figma`, `Mobbin`).
+  9. `storage` — Clean 9-provider `@ferro/storage@1` grid with real brand SVG icons (`Sync All` + `Configure`, zero Token Diff / CLI pull clutter).
 - **Live 6-theme hot-swapper:** `ferro`, `ferro-light`, `obsidian`, `paper`, `helms`, and `high-contrast` (`@ferro/theme@1`).
 - **Query parameters:** `?screen=<slug>&theme=<theme-id>&embed=1`.

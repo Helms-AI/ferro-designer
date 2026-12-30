@@ -3,43 +3,48 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Ferro Designer — Interactive Cross-Platform Studio</title>
+<title>Ferro Designer — Interactive Studio</title>
 <style>
   :root, [data-theme="ferro"] {
     --canvas:#0b0d12; --surface:#131720; --elevated:#1c212e; --border-subtle:#272e3f; --border-strong:#3e4860;
     --text-primary:#f1f5f9; --text-secondary:#a1adbf; --text-muted:#7c879b; --accent:#dc2626; --accent-fg:#ffffff;
     --accent-soft:rgba(220,38,38,0.14); --success:#34d399; --warning:#fbbf24; --danger:#f87171;
     --radius:4px; --outer-bg:#07080c; --backdrop:rgba(4,6,10,0.72); --shadow:0 24px 60px rgba(0,0,0,0.52);
+    --menu-shadow:0 16px 36px rgba(0,0,0,0.62);
   }
   [data-theme="ferro-light"] {
     --canvas:#f8fafc; --surface:#ffffff; --elevated:#f1f5f9; --border-subtle:#e2e8f0; --border-strong:#94a3b8;
     --text-primary:#0f172a; --text-secondary:#475569; --text-muted:#64748b; --accent:#b91c1c; --accent-fg:#ffffff;
     --accent-soft:rgba(185,28,28,0.10); --success:#15803d; --warning:#b45309; --danger:#b91c1c;
     --radius:4px; --outer-bg:#e2e8f0; --backdrop:rgba(15,23,42,0.45); --shadow:0 24px 60px rgba(15,23,42,0.18);
+    --menu-shadow:0 14px 32px rgba(15,23,42,0.18);
   }
   [data-theme="obsidian"] {
     --canvas:#0b0f17; --surface:#121826; --elevated:#1b2436; --border-subtle:#243047; --border-strong:#3b4c6e;
     --text-primary:#e6edf3; --text-secondary:#9fb0c8; --text-muted:#7c8ea8; --accent:#38bdf8; --accent-fg:#08121f;
     --accent-soft:rgba(56,189,248,0.15); --success:#34d399; --warning:#fbbf24; --danger:#f87171;
     --radius:4px; --outer-bg:#06090f; --backdrop:rgba(5,8,15,0.72); --shadow:0 24px 60px rgba(0,0,0,0.55);
+    --menu-shadow:0 16px 36px rgba(0,0,0,0.65);
   }
   [data-theme="paper"] {
     --canvas:#f8fafc; --surface:#ffffff; --elevated:#f1f5f9; --border-subtle:#e2e8f0; --border-strong:#94a3b8;
     --text-primary:#0f172a; --text-secondary:#475569; --text-muted:#64748b; --accent:#1d4ed8; --accent-fg:#ffffff;
     --accent-soft:rgba(29,78,216,0.10); --success:#15803d; --warning:#b45309; --danger:#b91c1c;
     --radius:4px; --outer-bg:#e2e8f0; --backdrop:rgba(15,23,42,0.42); --shadow:0 24px 60px rgba(15,23,42,0.16);
+    --menu-shadow:0 14px 32px rgba(15,23,42,0.16);
   }
   [data-theme="helms"] {
     --canvas:#090d16; --surface:#111827; --elevated:#1c2538; --border-subtle:#263248; --border-strong:#3f5273;
     --text-primary:#f1f5f9; --text-secondary:#a5b4cf; --text-muted:#7b8ba6; --accent:#60a5fa; --accent-fg:#07101f;
     --accent-soft:rgba(96,165,250,0.16); --success:#22c55e; --warning:#f59e0b; --danger:#ef4444;
     --radius:4px; --outer-bg:#05080f; --backdrop:rgba(5,8,15,0.75); --shadow:0 24px 60px rgba(0,0,0,0.56);
+    --menu-shadow:0 16px 36px rgba(0,0,0,0.68);
   }
   [data-theme="high-contrast"] {
     --canvas:#000000; --surface:#0a0a0a; --elevated:#161616; --border-subtle:#767676; --border-strong:#ffffff;
     --text-primary:#ffffff; --text-secondary:#e5e5e5; --text-muted:#cccccc; --accent:#ffd400; --accent-fg:#000000;
     --accent-soft:rgba(255,212,0,0.18); --success:#4ade80; --warning:#fde047; --danger:#ff6b6b;
-    --radius:2px; --outer-bg:#000000; --backdrop:rgba(0,0,0,0.85); --shadow:none;
+    --radius:2px; --outer-bg:#000000; --backdrop:rgba(0,0,0,0.85); --shadow:none; --menu-shadow:none;
   }
 
   * { box-sizing: border-box; }
@@ -53,6 +58,7 @@
   button, input, select, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; }
 
+  /* Outer prototype switcher bar */
   .proto-bar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
     padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--border-subtle);
@@ -69,39 +75,79 @@
   .theme-select { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
   .theme-select select { padding: 4px 8px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); color: var(--text-primary); font-size: 12px; }
 
+  /* Shell — overflow: visible so top-bar dropdowns cleanly overlay content! */
   .stage-wrap { padding: 14px; display: flex; justify-content: center; }
   body.embed .stage-wrap { padding: 0; }
   .app-shell {
-    width: 100%; max-width: 1440px; min-height: 760px; background: var(--canvas);
-    border: 1px solid var(--border-subtle); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow);
-    display: flex; flex-direction: column; position: relative;
+    width: 100%; max-width: 1440px; min-height: 740px; background: var(--canvas);
+    border: 1px solid var(--border-subtle); border-radius: 10px;
+    overflow: visible; box-shadow: var(--shadow); display: flex; flex-direction: column; position: relative;
   }
   body.embed .app-shell { border-radius: 0; border: 0; min-height: 100vh; }
 
+  /* Top window bar with proper overlay stacking */
   .win-topbar {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 48px; padding: 0 14px;
-    background: var(--surface); border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+    min-height: 48px; padding: 0 14px; background: var(--surface);
+    border-bottom: 1px solid var(--border-subtle); border-radius: 9px 9px 0 0;
+    position: relative; z-index: 50; overflow: visible; flex-shrink: 0;
   }
-  .win-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  body.embed .win-topbar { border-radius: 0; }
+  .win-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
   .traffic { display: flex; gap: 7px; flex-shrink: 0; }
   .traffic span { width: 11px; height: 11px; border-radius: 50%; display: block; }
   .traffic .r { background: #ff5f57; } .traffic .y { background: #febc2e; } .traffic .g { background: #28c840; }
   .brand-lock { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .brand-word .acc { color: var(--accent); }
-  .nav-tabs { display: flex; align-items: stretch; gap: 2px; height: 48px; overflow-x: auto; }
+  .win-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  /* Clean top nav & true overlaying hover/click dropdowns */
+  .nav-tabs { display: flex; align-items: center; gap: 2px; overflow: visible; }
+  .nav-drop { position: relative; display: flex; align-items: stretch; }
   .nav-tab {
+    display: inline-flex; align-items: center; gap: 5px; height: 48px;
     background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 0 11px;
     font-size: 12.5px; font-weight: 500; color: var(--text-secondary); white-space: nowrap;
   }
   .nav-tab:hover { color: var(--text-primary); }
   .nav-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); font-weight: 600; }
-  .win-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .caret { font-size: 10px; opacity: 0.72; }
+
+  .drop-menu {
+    position: absolute; top: 100%; left: 0; min-width: 248px; z-index: 90;
+    background: var(--elevated); border: 1px solid var(--border-strong);
+    border-radius: 6px; box-shadow: var(--menu-shadow); padding: 6px;
+    display: none; flex-direction: column; gap: 2px;
+  }
+  .nav-drop.align-right .drop-menu { left: auto; right: 0; min-width: 220px; }
+  .nav-drop:hover > .drop-menu,
+  .nav-drop:focus-within > .drop-menu,
+  .nav-drop.open > .drop-menu { display: flex; }
+
+  .drop-label { padding: 5px 9px 3px; font-size: 11px; font-weight: 600; color: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase; }
+  .drop-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; text-align: left; padding: 7px 9px; border-radius: var(--radius);
+    border: 0; background: transparent; color: var(--text-primary); font-size: 12.5px;
+  }
+  .drop-item:hover { background: var(--surface); }
+  .drop-item.active { background: var(--accent-soft); font-weight: 600; }
+  .drop-sep { height: 1px; background: var(--border-subtle); margin: 4px 2px; }
+  .drop-action { color: var(--text-primary); font-weight: 600; }
+  .drop-action .plus { color: var(--accent); font-weight: 700; margin-right: 4px; }
 
   .gh-chip {
     display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; font-size: 12px;
     border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); color: var(--text-primary);
   }
   .gh-chip:hover { border-color: var(--border-strong); }
+
+  /* Body wrapper handles bottom rounded clipping cleanly */
+  .shell-body {
+    flex: 1; display: flex; min-height: 0; position: relative;
+    border-radius: 0 0 9px 9px; overflow: hidden;
+  }
+  body.embed .shell-body { border-radius: 0; }
 
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px;
@@ -139,9 +185,17 @@
   .input:focus { border-color: var(--accent); }
   input[type="range"] { width: 100%; accent-color: var(--accent); }
 
-  .view-body { flex: 1; display: flex; min-height: 0; min-width: 0; }
-  .sidebar { width: 244px; flex-shrink: 0; background: var(--surface); border-right: 1px solid var(--border-subtle); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-  .inspector { width: 300px; flex-shrink: 0; background: var(--surface); border-left: 1px solid var(--border-subtle); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .view-body { flex: 1; display: flex; min-height: 0; min-width: 0; width: 100%; }
+  .sidebar {
+    width: 240px; flex-shrink: 0; background: var(--surface);
+    border-right: 1px solid var(--border-subtle); padding: 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .inspector {
+    width: 340px; flex-shrink: 0; background: var(--surface);
+    border-left: 1px solid var(--border-subtle); padding: 14px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
   .main-pane { flex: 1; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase; }
   .card { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 14px; }
@@ -155,41 +209,48 @@
   .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 
-  .ramp-row { display: grid; grid-template-columns: 104px repeat(9, minmax(0, 1fr)); gap: 4px; align-items: center; }
-  .swatch-btn { height: 30px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.25); padding: 0; }
+  .ramp-row { display: grid; grid-template-columns: 96px repeat(9, minmax(0, 1fr)); gap: 4px; align-items: center; }
+  .swatch-btn { height: 28px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.25); padding: 0; }
   .swatch-btn.selected { outline: 2px solid var(--text-primary); outline-offset: 1px; }
 
   .canvas-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .sub-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--border-subtle); }
-  .canvas-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--canvas); overflow: auto; }
-
-  .preview-frame { width: 100%; max-width: 820px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--surface); overflow: hidden; transition: max-width 200ms ease; }
-  .preview-frame.plat-mobile { max-width: 390px; border-radius: 22px; border-width: 2px; border-color: var(--border-strong); }
-  .preview-frame.plat-win { border-radius: 4px; }
+  .canvas-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 18px; background: var(--canvas); overflow: auto; }
+  .preview-frame { width: 100%; max-width: 760px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--surface); overflow: hidden; transition: max-width 200ms ease; }
+  .preview-frame.plat-mobile { max-width: 380px; border-radius: 22px; border-width: 2px; border-color: var(--border-strong); }
   .preview-frame.plat-linux { border-radius: 10px; }
-  .preview-frame.plat-web { border-radius: 6px; }
-  .sel-zone { border: 1px solid transparent; border-radius: var(--radius); padding: 8px; cursor: pointer; transition: border-color 120ms, background 120ms; }
-  .sel-zone:hover { border-color: var(--border-strong); }
-  .sel-zone.selected { border-color: var(--accent); background: var(--accent-soft); }
+
+  /* Principle line-by-line guardrail rows */
+  .principle-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; border-radius: var(--radius); background: var(--canvas); border: 1px solid var(--border-subtle); }
+  .principle-num { font-family: "IBM Plex Mono", monospace; font-size: 12px; color: var(--accent); font-weight: 700; flex-shrink: 0; }
+
+  /* Harness chip selector in App Designer */
+  .harness-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .h-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; font-size: 12px;
+    border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); color: var(--text-secondary);
+  }
+  .h-chip:hover { border-color: var(--border-strong); color: var(--text-primary); }
+  .h-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text-primary); font-weight: 600; }
 
   .composer-dock { padding: 10px 14px; background: var(--surface); border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
-  .composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .director-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .dir-step { padding: 6px 8px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .dir-step.current { border-color: var(--accent); background: var(--accent-soft); }
 
-  .pin-anchor { display: inline-flex; align-items: flex-start; gap: 8px; margin-top: 10px; max-width: 320px; padding: 8px 10px; background: var(--elevated); border: 1px solid var(--border-strong); border-radius: var(--radius); font-size: 12px; }
-  .pin-num { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-weight: 700; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-
-  .modal-backdrop { position: absolute; inset: 48px 0 0 0; background: var(--backdrop); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 20; }
+  /* Modals cleanly overlay content */
+  .modal-backdrop { position: absolute; inset: 0; background: var(--backdrop); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60; }
   .modal-sheet { width: 100%; max-width: 720px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; }
   .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); }
-  .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; max-height: 70vh; overflow: auto; }
+  .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; max-height: 68vh; overflow: auto; }
   .modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border-subtle); background: var(--elevated); }
 
   .sys-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--canvas); width: 100%; text-align: left; }
+  .sys-row:hover { border-color: var(--border-strong); }
   .sys-row.active { border-color: var(--accent); background: var(--elevated); }
   .swatch-strip { display: flex; gap: 3px; } .swatch-strip span { width: 12px; height: 12px; border-radius: 2px; display: block; }
+
+  .clone-box { padding: 12px; border-radius: var(--radius); border: 1px solid var(--accent); background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
 
   .viewport-3d { flex: 1; min-height: 360px; background: radial-gradient(circle at 50% 38%, var(--elevated), var(--canvas) 74%); border: 1px solid var(--border-subtle); border-radius: var(--radius); position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
   .viewport-3d canvas { width: 100%; height: 100%; display: block; cursor: grab; }
@@ -201,20 +262,20 @@
   table.clean-table th, table.clean-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border-subtle); vertical-align: middle; }
   table.clean-table th { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 
-  .toast { position: fixed; right: 20px; bottom: 20px; padding: 9px 14px; border-radius: var(--radius); background: var(--elevated); border: 1px solid var(--border-strong); color: var(--text-primary); font-size: 12.5px; box-shadow: var(--shadow); z-index: 90; display: none; }
+  .toast { position: fixed; right: 20px; bottom: 20px; padding: 9px 14px; border-radius: var(--radius); background: var(--elevated); border: 1px solid var(--border-strong); color: var(--text-primary); font-size: 12.5px; box-shadow: var(--shadow); z-index: 120; display: none; }
   .toast.show { display: block; }
 
-  @media (max-width: 980px) {
+  /* Responsive stacking — prevents narrow sidebar + empty void bug! */
+  @media (max-width: 960px) {
     .view-body { flex-direction: column; }
     .sidebar, .inspector { width: 100%; border-right: 0; border-left: 0; border-bottom: 1px solid var(--border-subtle); }
     .grid-3, .grid-4, .director-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 640px) {
     .stage-wrap { padding: 0; }
-    .app-shell { border-radius: 0; border-left: 0; border-right: 0; }
+    .app-shell { border-radius: 0; border: 0; }
     .grid-2, .grid-3, .grid-4, .director-steps { grid-template-columns: 1fr; }
-    .win-topbar { flex-wrap: wrap; height: auto; padding: 8px 10px; }
-    .nav-tabs { height: 34px; width: 100%; }
+    .nav-tab { height: 38px; padding: 0 8px; }
   }
 </style>
 </head>
@@ -237,7 +298,7 @@
 
 <div class="stage-wrap">
   <div class="app-shell">
-    <header class="win-topbar">
+    <header class="win-topbar" id="winTopbar">
       <div class="win-left">
         <div class="traffic" aria-hidden="true"><span class="r"></span><span class="y"></span><span class="g"></span></div>
         <div class="brand-lock">
@@ -253,15 +314,9 @@
         </div>
         <nav class="nav-tabs" id="appNavTabs" aria-label="Studio navigation"></nav>
       </div>
-      <div class="win-right">
-        <button class="gh-chip" id="ghStatusBtn" type="button" title="GitHub Account & Organizations">
-          <span class="icon-sm" id="ghTopIcon"></span>
-          <span class="mono">@ryanhelms</span>
-        </button>
-        <button class="btn" id="openImportBtn" type="button">+ New System</button>
-      </div>
+      <div class="win-right" id="winRight"></div>
     </header>
-    <div id="viewMount" style="display:flex;flex:1;min-height:0;position:relative;"></div>
+    <div class="shell-body" id="viewMount"></div>
   </div>
 </div>
 
@@ -271,7 +326,6 @@
 (function () {
   "use strict";
 
-  /* Recognizable inline brand SVG icons (zero external requests) */
   const ICONS = {
     github: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>`,
     local: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/><circle cx="7.5" cy="17" r="1" fill="currentColor" stroke="none"/></svg>`,
@@ -291,96 +345,90 @@
   };
 
   const SCREENS = [
-    { id: "projects", key: "1", label: "Projects", nav: true },
-    { id: "new-system", key: "2", label: "New System", nav: false },
-    { id: "design-system", key: "3", label: "Design System", nav: true },
-    { id: "app-designer", key: "4", label: "App Designer", nav: true },
-    { id: "asset-forge", key: "5", label: "Asset Forge", nav: true },
-    { id: "decks-brand", key: "6", label: "Decks", nav: true },
-    { id: "router-connectors", key: "7", label: "Router & Connectors", nav: true },
-    { id: "storage", key: "8", label: "Storage", nav: true },
-    { id: "cli-mcp", key: "9", label: "CLI & MCP", nav: true }
+    { id: "projects", key: "1", label: "Projects" },
+    { id: "link-repo", key: "2", label: "Link Repo" },
+    { id: "new-system", key: "3", label: "New System" },
+    { id: "design-system", key: "4", label: "Design System" },
+    { id: "app-designer", key: "5", label: "App Designer" },
+    { id: "asset-forge", key: "6", label: "Asset Forge" },
+    { id: "decks-brand", key: "7", label: "Decks" },
+    { id: "router-connectors", key: "8", label: "Router" },
+    { id: "storage", key: "9", label: "Storage" }
   ];
 
   const ORGS = [
-    { id: "all", name: "All Orgs", role: "2 orgs" },
+    { id: "all", name: "All Orgs" },
     { id: "Helms-AI", name: "Helms-AI", role: "Admin · Can create", canCreate: true },
     { id: "ryanhelms", name: "ryanhelms", role: "Owner · Can create", canCreate: true }
   ];
 
-  const AVAILABLE_REPOS = [
-    { full: "Helms-AI/ferro-designer", org: "Helms-AI", target: "macOS · SwiftUI", status: "In Sync" },
-    { full: "Helms-AI/ferro-capture", org: "Helms-AI", target: "macOS · SwiftUI", status: "3 token diffs" },
-    { full: "Helms-AI/ferro-ui", org: "Helms-AI", target: "Ferro UI", status: "2 token diffs" },
-    { full: "Helms-AI/ferro-desktop", org: "Helms-AI", target: "Windows · WinUI 3", status: "PR #14 Open" },
-    { full: "Helms-AI/workshop", org: "Helms-AI", target: "macOS · SwiftUI", status: "In Sync" },
-    { full: "Helms-AI/website", org: "Helms-AI", target: "Web · React", status: "4 token diffs" },
-    { full: "ryanhelms/MangoDisk", org: "ryanhelms", target: "macOS · SwiftUI", status: "In Sync" },
-    { full: "ryanhelms/mobile-kit", org: "ryanhelms", target: "iOS / Android", status: "1 token diff" }
+  const GITHUB_REPOS_CATALOG = [
+    { full: "Helms-AI/ferro-designer", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-designer", status: "In Sync" },
+    { full: "Helms-AI/ferro-capture", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-capture", status: "3 token diffs" },
+    { full: "Helms-AI/ferro-ui", org: "Helms-AI", target: "Ferro UI", cloned: true, localPath: "~/GitHub/helms-ai/ferro-ui", status: "2 token diffs" },
+    { full: "Helms-AI/ferro-desktop", org: "Helms-AI", target: "Windows · WinUI 3", cloned: true, localPath: "~/GitHub/helms-ai/ferro-desktop", status: "PR #14 Open" },
+    { full: "Helms-AI/workshop", org: "Helms-AI", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/helms-ai/workshop", status: "In Sync" },
+    { full: "Helms-AI/website", org: "Helms-AI", target: "Web · React", cloned: false, localPath: "", status: "Not cloned" },
+    { full: "Helms-AI/marketing-site", org: "Helms-AI", target: "Web · React", cloned: false, localPath: "", status: "Not cloned" },
+    { full: "ryanhelms/mobile-kit", org: "ryanhelms", target: "iOS / Android", cloned: false, localPath: "", status: "Not cloned" },
+    { full: "ryanhelms/MangoDisk", org: "ryanhelms", target: "macOS · SwiftUI", cloned: true, localPath: "~/GitHub/ryanhelms/MangoDisk", status: "In Sync" }
   ];
 
   const INITIAL_PROJECTS = [
     {
-      id: "ferro-suite",
-      name: "Ferro Suite",
-      dsName: "Ferro Core v1.2",
-      dsStorage: "github",
-      dsStorageLabel: "Git / GitHub",
+      id: "ferro-suite", name: "Ferro Suite", dsId: "ferro-core", dsName: "Ferro Core v1.2", dsStorage: "github", dsStorageLabel: "Git / GitHub",
       repos: [
-        { full: "Helms-AI/ferro-ui", org: "Helms-AI", target: "Ferro UI", status: "2 token diffs" },
-        { full: "Helms-AI/ferro-capture", org: "Helms-AI", target: "macOS · SwiftUI", status: "3 token diffs" },
-        { full: "Helms-AI/ferro-desktop", org: "Helms-AI", target: "Windows · WinUI 3", status: "PR #14 Open" },
-        { full: "Helms-AI/ferro-designer", org: "Helms-AI", target: "macOS · SwiftUI", status: "In Sync" }
+        { full: "Helms-AI/ferro-ui", org: "Helms-AI", target: "Ferro UI", localPath: "~/GitHub/helms-ai/ferro-ui", status: "2 token diffs" },
+        { full: "Helms-AI/ferro-capture", org: "Helms-AI", target: "macOS · SwiftUI", localPath: "~/GitHub/helms-ai/ferro-capture", status: "3 token diffs" },
+        { full: "Helms-AI/ferro-desktop", org: "Helms-AI", target: "Windows · WinUI 3", localPath: "~/GitHub/helms-ai/ferro-desktop", status: "PR #14 Open" },
+        { full: "Helms-AI/ferro-designer", org: "Helms-AI", target: "macOS · SwiftUI", localPath: "~/GitHub/helms-ai/ferro-designer", status: "In Sync" }
       ]
     },
     {
-      id: "workshop",
-      name: "Workshop Platform",
-      dsName: "Workshop Obsidian v2.1",
-      dsStorage: "github",
-      dsStorageLabel: "Git / GitHub",
+      id: "workshop", name: "Workshop Platform", dsId: "workshop-obs", dsName: "Workshop Obsidian v2.1", dsStorage: "github", dsStorageLabel: "Git / GitHub",
       repos: [
-        { full: "Helms-AI/workshop", org: "Helms-AI", target: "macOS · SwiftUI", status: "In Sync" },
-        { full: "Helms-AI/website", org: "Helms-AI", target: "Web · React", status: "4 token diffs" }
+        { full: "Helms-AI/workshop", org: "Helms-AI", target: "macOS · SwiftUI", localPath: "~/GitHub/helms-ai/workshop", status: "In Sync" }
       ]
     },
     {
-      id: "acme-apps",
-      name: "Acme Web & Mobile",
-      dsName: "Acme Product · Linked",
-      dsStorage: "claude",
-      dsStorageLabel: "Claude Design",
+      id: "acme-apps", name: "Acme Web & Mobile", dsId: "acme-linked", dsName: "Acme Product · Linked", dsStorage: "claude", dsStorageLabel: "Claude Design",
       repos: [
-        { full: "ryanhelms/MangoDisk", org: "ryanhelms", target: "macOS · SwiftUI", status: "In Sync" },
-        { full: "ryanhelms/mobile-kit", org: "ryanhelms", target: "iOS / Android", status: "1 token diff" }
+        { full: "ryanhelms/MangoDisk", org: "ryanhelms", target: "macOS · SwiftUI", localPath: "~/GitHub/ryanhelms/MangoDisk", status: "In Sync" }
       ]
     }
   ];
 
+  const DESIGN_SYSTEMS = [
+    { id: "ferro-core", icon: "github", name: "Ferro Core v1.2", loc: "Git / GitHub · Helms-AI/design-tokens" },
+    { id: "acme-linked", icon: "claude", name: "Acme Product · Linked", loc: "Claude Design · Linked Base" },
+    { id: "ferrodisk-dark", icon: "local", name: "FerroDisk Dark", loc: "Local Vault · ~/.ferro-ds/" },
+    { id: "workshop-obs", icon: "icloud", name: "Workshop Obsidian v2.1", loc: "iCloud Drive · Brand/Systems" }
+  ];
+
   const STORAGE_PROVIDERS = [
-    { id: "local", icon: "local", name: "Local Vault", state: "Connected", note: "Default · Zero network", systems: 2 },
-    { id: "github", icon: "github", name: "Git / GitHub", state: "Connected", note: "Helms-AI · 2 orgs synced", systems: 4 },
-    { id: "icloud", icon: "icloud", name: "iCloud Drive", state: "Ready", note: "macOS native container", systems: 1 },
-    { id: "gdrive", icon: "gdrive", name: "Google Drive", state: "Ready", note: "OAuth PKCE · drive.file", systems: 0 },
-    { id: "onedrive", icon: "onedrive", name: "OneDrive", state: "Ready", note: "OAuth PKCE · app folder", systems: 0 },
-    { id: "dropbox", icon: "dropbox", name: "Dropbox", state: "Ready", note: "OAuth PKCE · scoped", systems: 0 },
-    { id: "box", icon: "box", name: "Box", state: "Ready", note: "OAuth PKCE · versioned", systems: 0 },
-    { id: "nextcloud", icon: "nextcloud", name: "Nextcloud / WebDAV", state: "Ready", note: "HTTPS · self-hosted", systems: 0 },
-    { id: "s3", icon: "s3", name: "S3-Compatible", state: "Ready", note: "R2 · MinIO · AWS S3", systems: 0 }
+    { icon: "local", name: "Local Vault", state: "Connected", note: "Default · Zero network", systems: 2 },
+    { icon: "github", name: "Git / GitHub", state: "Connected", note: "Helms-AI · 2 orgs synced", systems: 4 },
+    { icon: "icloud", name: "iCloud Drive", state: "Ready", note: "macOS native container", systems: 1 },
+    { icon: "gdrive", name: "Google Drive", state: "Ready", note: "OAuth PKCE · drive.file", systems: 0 },
+    { icon: "onedrive", name: "OneDrive", state: "Ready", note: "OAuth PKCE · app folder", systems: 0 },
+    { icon: "dropbox", name: "Dropbox", state: "Ready", note: "OAuth PKCE · scoped", systems: 0 },
+    { icon: "box", name: "Box", state: "Ready", note: "OAuth PKCE · versioned", systems: 0 },
+    { icon: "nextcloud", name: "Nextcloud / WebDAV", state: "Ready", note: "HTTPS · self-hosted", systems: 0 },
+    { icon: "s3", name: "S3-Compatible", state: "Ready", note: "R2 · MinIO · AWS S3", systems: 0 }
   ];
 
   const RAMPS = [
-    { name: "Crimson", token: "color.accent", colors: ["#fef2f2","#fee2e2","#fecaca","#fca5a5","#f87171","#ef4444","#dc2626","#b91c1c","#7f1d1d"] },
-    { name: "Slate", token: "color.text", colors: ["#f8fafc","#f1f5f9","#e2e8f0","#cbd5e1","#a1adbf","#7c879b","#475569","#1e293b","#0f172a"] },
-    { name: "Surface", token: "color.surface", colors: ["#e2e8f0","#94a3b8","#64748b","#475569","#3e4860","#272e3f","#1c212e","#131720","#0b0d12"] },
-    { name: "Emerald", token: "color.success", colors: ["#ecfdf5","#d1fae5","#a7f3d0","#6ee7b7","#34d399","#10b981","#059669","#047857","#065f46"] },
-    { name: "Amber", token: "color.warning", colors: ["#fffbeb","#fef3c7","#fde68a","#fcd34d","#fbbf24","#f59e0b","#d97706","#b45309","#92400e"] }
+    { name: "Crimson", token: "color.accent", semantic: "--color-accent", component: "--button-primary-bg", colors: ["#fef2f2","#fee2e2","#fecaca","#fca5a5","#f87171","#ef4444","#dc2626","#b91c1c","#7f1d1d"] },
+    { name: "Slate", token: "color.text", semantic: "--text-secondary", component: "--input-placeholder", colors: ["#f8fafc","#f1f5f9","#e2e8f0","#cbd5e1","#a1adbf","#7c879b","#475569","#1e293b","#0f172a"] },
+    { name: "Surface", token: "color.surface", semantic: "--surface", component: "--card-bg", colors: ["#e2e8f0","#94a3b8","#64748b","#475569","#3e4860","#272e3f","#1c212e","#131720","#0b0d12"] },
+    { name: "Emerald", token: "color.success", semantic: "--status-success", component: "--badge-pass-fg", colors: ["#ecfdf5","#d1fae5","#a7f3d0","#6ee7b7","#34d399","#10b981","#059669","#047857","#065f46"] },
+    { name: "Amber", token: "color.warning", semantic: "--status-warning", component: "--banner-warn-fg", colors: ["#fffbeb","#fef3c7","#fde68a","#fcd34d","#fbbf24","#f59e0b","#d97706","#b45309","#92400e"] }
   ];
 
-  const CLAUDE_SYSTEMS = [
-    { id: "acme", name: "Acme Product System", meta: "142 tokens · 28 components", sourceId: "ds_01JACME88", swatches: ["#dc2626","#0f172a","#38bdf8","#34d399","#f59e0b"] },
-    { id: "helms", name: "Helms Web v3", meta: "96 tokens · 19 components", sourceId: "ds_01JHELMS3", swatches: ["#60a5fa","#090d16","#1c2538","#22c55e","#f59e0b"] },
-    { id: "minimal", name: "Studio Minimal", meta: "64 tokens · 12 components", sourceId: "ds_01JMIN001", swatches: ["#111827","#f8fafc","#94a3b8","#1d4ed8","#b45309"] }
+  const CLAUDE_IMPORT_LIST = [
+    { id: "acme", name: "Acme Product System", meta: "142 tokens · 28 components", swatches: ["#dc2626","#0f172a","#38bdf8","#34d399","#f59e0b"] },
+    { id: "helms", name: "Helms Web v3", meta: "96 tokens · 19 components", swatches: ["#60a5fa","#090d16","#1c2538","#22c55e","#f59e0b"] },
+    { id: "minimal", name: "Studio Minimal", meta: "64 tokens · 12 components", swatches: ["#111827","#f8fafc","#94a3b8","#1d4ed8","#b45309"] }
   ];
 
   const ROUTER_ROWS = [
@@ -393,62 +441,64 @@
 
   const state = {
     screen: "projects",
+    prevScreen: "projects",
     theme: "ferro",
+    openMenu: null,
     projects: JSON.parse(JSON.stringify(INITIAL_PROJECTS)),
     activeProjectId: "ferro-suite",
     orgFilter: "all",
-    showCreateRepoModal: false,
-    newRepoOrg: "Helms-AI",
-    newRepoName: "",
-    newRepoVis: "private",
-    newRepoTarget: "macOS · SwiftUI",
-    addExistingSel: "Helms-AI/website",
-    dsSelected: "Ferro Core v1.2",
-    selectedRamp: 0,
-    selectedShade: 6,
+    /* Link Repo / Clone modal */
+    linkTab: "existing",
+    linkOrgFilter: "all",
+    linkSearch: "",
+    selectedCatalogRepo: "Helms-AI/website",
+    clonePath: "~/GitHub/helms-ai/website",
+    createOrg: "Helms-AI",
+    createName: "",
+    createVis: "private",
+    createTarget: "Web · React",
+    createClonePath: "~/GitHub/helms-ai/new-app",
+    /* New System modal */
     importTab: "storage",
     importSearch: "",
     importSystem: "acme",
     importMode: "linked_base",
     importFallback: false,
-    selectedStorageDs: "Ferro Core v1.2",
-    canvasScreen: "dashboard",
-    canvasPlatform: "macos",
-    selectedZone: "hero",
+    selectedStorageDs: "ferro-core",
+    /* Claude-modeled Design System */
+    dsSection: "principles",
+    selectedRamp: 0,
+    selectedShade: 6,
+    compState: "default",
+    /* App Designer (Design System + AI Harnesses) */
+    adView: "system",
+    adPlatform: "macos",
+    activeHarness: "auto",
     execMode: "auto_parallel",
     directorStage: 1,
     contrastApplied: false,
     contrastPreview: false,
     tunerRatio: 1.25,
-    tunerPad: 22,
+    tunerPad: 18,
     tunerRadius: 4,
-    tunerChroma: 100,
-    quickMood: "Forged Dark",
+    aiPrompt: "",
+    aiFeed: [
+      { harness: "claude", title: "Tighten body copy contrast", detail: "4.2:1 -> 7.1:1 across dark surfaces (WCAG AAA)", applied: false, id: "p-contrast" }
+    ],
+    /* Forge / Decks / Router / CLI */
     forgeMode: "3d",
-    forgeThumb: 0,
-    forgeMetal: 92,
-    forgeRough: 24,
-    forgeRim: 78,
-    forgeLight: "dark",
-    forgeWire: false,
-    cubeYaw: 0.62,
-    cubePitch: 0.42,
+    forgeMetal: 92, forgeRough: 24, forgeRim: 78, forgeWire: false, cubeYaw: 0.62, cubePitch: 0.42,
     deckSlide: 0,
     routerDirty: false,
     routerValues: ROUTER_ROWS.map((r) => r.selected),
-    cliTab: "llms",
-    policySync: false,
-    policyConnectors: false,
-    policy3d: false
+    cliTab: "llms"
   };
 
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById("toast");
-    el.textContent = msg;
-    el.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+    el.textContent = msg; el.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   }
   function hexToLum(hex) {
     const c = hex.replace("#", "");
@@ -464,94 +514,114 @@
     const x = getComputedStyle(document.documentElement).getPropertyValue(v).trim();
     return /^#[0-9a-fA-F]{6}$/.test(x) ? x : "#131720";
   }
-  function activeProject() {
-    return state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0];
+  function activeProject() { return state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0]; }
+  function openModal(id) {
+    if (state.screen !== "link-repo" && state.screen !== "new-system") state.prevScreen = state.screen;
+    state.screen = id; state.openMenu = null; render();
   }
-  function setScreen(id) { state.screen = id; state.showCreateRepoModal = false; render(); }
+  function setScreen(id) { state.screen = id; state.openMenu = null; render(); }
 
-  function applyQuery() {
-    const p = new URLSearchParams(window.location.search);
-    const s = p.get("screen"), t = p.get("theme");
-    if (p.get("embed") === "1") document.body.classList.add("embed");
-    if (s && SCREENS.some((x) => x.id === s)) state.screen = s;
-    if (t && ["ferro","ferro-light","obsidian","paper","helms","high-contrast"].includes(t)) state.theme = t;
-    document.documentElement.setAttribute("data-theme", state.theme);
-    document.getElementById("themePicker").value = state.theme;
-  }
-
-  function renderChrome() {
-    document.getElementById("ghTopIcon").innerHTML = ICONS.github;
+  function renderTopBar() {
     const pills = document.getElementById("protoPills");
     pills.innerHTML = SCREENS.map((s) =>
       `<button type="button" class="proto-pill ${state.screen === s.id ? "active" : ""}" data-go="${s.id}"><span class="proto-key">${s.key}</span>${s.label}</button>`
     ).join("");
     pills.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => setScreen(b.dataset.go)));
 
-    const tabs = document.getElementById("appNavTabs");
-    tabs.innerHTML = SCREENS.filter((s) => s.nav).map((s) =>
-      `<button type="button" class="nav-tab ${state.screen === s.id || (state.screen === "new-system" && s.id === "design-system") ? "active" : ""}" data-go="${s.id}">${s.label}</button>`
-    ).join("");
-    tabs.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => setScreen(b.dataset.go)));
+    const nav = document.getElementById("appNavTabs");
+    const isProjActive = state.screen === "projects" || state.screen === "link-repo";
+    const isDsActive = state.screen === "design-system" || state.screen === "new-system";
+    nav.innerHTML = `
+      <div class="nav-drop ${state.openMenu === "projects" ? "open" : ""}" data-drop="projects">
+        <button type="button" class="nav-tab ${isProjActive ? "active" : ""}" data-go="projects">Projects <span class="caret">▾</span></button>
+        <div class="drop-menu" role="menu">
+          <div class="drop-label">Switch Project</div>
+          ${state.projects.map((p) => `
+            <button type="button" class="drop-item ${p.id === state.activeProjectId ? "active" : ""}" data-pickproj="${p.id}">
+              <span>${p.name}</span><span class="sub-text mono">${p.repos.length}</span>
+            </button>`).join("")}
+          <div class="drop-sep"></div>
+          <button type="button" class="drop-item drop-action" id="menuNewProject"><span><span class="plus">+</span>New Project</span></button>
+          <button type="button" class="drop-item drop-action" id="menuLinkRepo">
+            <span style="display:inline-flex;align-items:center;gap:6px;"><span class="icon-sm">${ICONS.github}</span>Link GitHub Repo…</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="nav-drop ${state.openMenu === "ds" ? "open" : ""}" data-drop="ds">
+        <button type="button" class="nav-tab ${isDsActive ? "active" : ""}" data-go="design-system">Design System <span class="caret">▾</span></button>
+        <div class="drop-menu" role="menu">
+          <div class="drop-label">Design Systems</div>
+          ${DESIGN_SYSTEMS.map((d) => `
+            <button type="button" class="drop-item ${activeProject().dsId === d.id ? "active" : ""}" data-pickds="${d.id}">
+              <span style="display:inline-flex;align-items:center;gap:7px;"><span class="icon-sm">${ICONS[d.icon]}</span>${d.name}</span>
+            </button>`).join("")}
+          <div class="drop-sep"></div>
+          <button type="button" class="drop-item drop-action" id="menuNewSystem"><span><span class="plus">+</span>New Design System</span></button>
+          <button type="button" class="drop-item" id="menuImportClaude">
+            <span style="display:inline-flex;align-items:center;gap:7px;"><span class="icon-sm">${ICONS.claude}</span>Import from Claude Design…</span>
+          </button>
+        </div>
+      </div>
+
+      <button type="button" class="nav-tab ${state.screen === "app-designer" ? "active" : ""}" data-go="app-designer">App Designer</button>
+      <button type="button" class="nav-tab ${state.screen === "asset-forge" ? "active" : ""}" data-go="asset-forge">Asset Forge</button>
+      <button type="button" class="nav-tab ${state.screen === "decks-brand" ? "active" : ""}" data-go="decks-brand">Decks</button>
+    `;
+
+    const right = document.getElementById("winRight");
+    const isSettingsActive = ["router-connectors", "storage", "cli-mcp"].includes(state.screen);
+    right.innerHTML = `
+      <div class="nav-drop align-right ${state.openMenu === "settings" ? "open" : ""}" data-drop="settings">
+        <button type="button" class="nav-tab ${isSettingsActive ? "active" : ""}" style="height:36px;border-bottom:0;" data-togglemenu="settings">Settings <span class="caret">▾</span></button>
+        <div class="drop-menu" role="menu">
+          <button type="button" class="drop-item ${state.screen === "router-connectors" ? "active" : ""}" data-go="router-connectors">Router &amp; Connectors</button>
+          <button type="button" class="drop-item ${state.screen === "storage" ? "active" : ""}" data-go="storage">Storage Providers</button>
+          <button type="button" class="drop-item ${state.screen === "cli-mcp" ? "active" : ""}" data-go="cli-mcp">CLI &amp; MCP</button>
+        </div>
+      </div>
+      <button class="gh-chip" id="ghTopBtn" type="button" title="Link GitHub Repository">
+        <span class="icon-sm">${ICONS.github}</span><span class="mono">@ryanhelms</span>
+      </button>
+    `;
+
+    /* Bind topbar actions */
+    document.querySelectorAll("#winTopbar [data-go]").forEach((el) => el.addEventListener("click", () => setScreen(el.dataset.go)));
+    document.querySelectorAll("#winTopbar [data-pickproj]").forEach((el) => el.addEventListener("click", () => {
+      state.activeProjectId = el.dataset.pickproj; state.orgFilter = "all"; state.openMenu = null; setScreen("projects");
+    }));
+    document.querySelectorAll("#winTopbar [data-pickds]").forEach((el) => el.addEventListener("click", () => {
+      const ds = DESIGN_SYSTEMS.find((x) => x.id === el.dataset.pickds);
+      if (ds) { activeProject().dsId = ds.id; activeProject().dsName = ds.name; activeProject().dsStorage = ds.icon; activeProject().dsStorageLabel = ds.loc.split(" · ")[0]; }
+      state.openMenu = null; showToast(`Active system: ${ds.name}`); setScreen("design-system");
+    }));
+    document.getElementById("menuNewProject")?.addEventListener("click", () => {
+      const idx = state.projects.length + 1, id = `project-${idx}`;
+      state.projects.push({ id, name: `New Project ${idx}`, dsId: "ferro-core", dsName: "Ferro Core v1.2", dsStorage: "github", dsStorageLabel: "Git / GitHub", repos: [] });
+      state.activeProjectId = id; state.openMenu = null; showToast(`Created New Project ${idx}`); setScreen("projects");
+    });
+    document.getElementById("menuLinkRepo")?.addEventListener("click", () => openModal("link-repo"));
+    document.getElementById("menuNewSystem")?.addEventListener("click", () => { state.importTab = "storage"; openModal("new-system"); });
+    document.getElementById("menuImportClaude")?.addEventListener("click", () => { state.importTab = "claude"; openModal("new-system"); });
+    document.getElementById("ghTopBtn")?.addEventListener("click", () => openModal("link-repo"));
+    document.querySelectorAll("[data-togglemenu]").forEach((el) => el.addEventListener("click", (e) => {
+      e.stopPropagation(); state.openMenu = state.openMenu === el.dataset.togglemenu ? null : el.dataset.togglemenu; renderTopBar();
+    }));
   }
 
-  function renderProjects() {
+  function renderProjects(asBg) {
     const proj = activeProject();
     const visibleRepos = proj.repos.filter((r) => state.orgFilter === "all" || r.org === state.orgFilter);
     const outOfSyncCount = proj.repos.filter((r) => r.status.includes("diff")).length;
-    const candidateRepos = AVAILABLE_REPOS.filter((r) => !proj.repos.some((pr) => pr.full === r.full));
-
-    const modalHtml = state.showCreateRepoModal ? `
-      <div class="modal-backdrop">
-        <div class="modal-sheet" style="max-width:520px;" role="dialog" aria-modal="true" aria-label="Create GitHub Repository">
-          <div class="modal-head">
-            <div style="display:flex;align-items:center;gap:8px;font-weight:700;">
-              <span class="icon-sm">${ICONS.github}</span>
-              <span>Create Repository & Link to ${proj.name}</span>
-            </div>
-            <button type="button" class="btn btn-ghost" id="closeCreateRepo">Close</button>
-          </div>
-          <div class="modal-body">
-            <div class="field">
-              <label for="newRepoOrg">Organization / Account (allowed to create)</label>
-              <select id="newRepoOrg" class="input">
-                ${ORGS.filter((o) => o.canCreate).map((o) => `<option value="${o.id}" ${state.newRepoOrg === o.id ? "selected" : ""}>${o.name} (${o.role})</option>`).join("")}
-              </select>
-            </div>
-            <div class="field">
-              <label for="newRepoName">Repository Name</label>
-              <input id="newRepoName" class="input mono" type="text" placeholder="e.g. ferro-studio-web" value="${state.newRepoName}" />
-            </div>
-            <div class="field">
-              <label for="newRepoTarget">Target Platform</label>
-              <select id="newRepoTarget" class="input">
-                ${["macOS · SwiftUI","Windows · WinUI 3","Linux · GTK4","Web · React","iOS / Android","Ferro UI"].map((t) => `<option ${state.newRepoTarget === t ? "selected" : ""}>${t}</option>`).join("")}
-              </select>
-            </div>
-            <div class="field">
-              <label>Visibility</label>
-              <div class="segmented" style="width:100%;">
-                <button type="button" style="flex:1;" class="${state.newRepoVis === "private" ? "active" : ""}" data-rvis="private">Private</button>
-                <button type="button" style="flex:1;" class="${state.newRepoVis === "public" ? "active" : ""}" data-rvis="public">Public</button>
-              </div>
-            </div>
-          </div>
-          <div class="modal-foot">
-            <button type="button" class="btn" id="cancelCreateRepo">Cancel</button>
-            <button type="button" class="btn btn-primary" id="confirmCreateRepo">Create &amp; Link Repo</button>
-          </div>
-        </div>
-      </div>` : "";
-
     return `
-      <div class="view-body">
+      <div class="view-body" ${asBg ? 'style="filter:blur(2px);opacity:0.4;pointer-events:none;"' : ""}>
         <aside class="sidebar">
           <div class="section-head"><span>Projects</span><span>${state.projects.length}</span></div>
           ${state.projects.map((p) => `
             <button type="button" class="list-item ${p.id === state.activeProjectId ? "active" : ""}" data-proj="${p.id}">
-              <span style="font-weight:600;">${p.name}</span>
+              <strong>${p.name}</strong>
               <span class="sub-text">${p.dsName} · ${p.repos.length} repos</span>
             </button>`).join("")}
-          <button type="button" class="btn" style="margin-top:auto;" id="newProjBtn">+ New Project</button>
         </aside>
         <main class="main-pane">
           <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
@@ -563,8 +633,7 @@
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn" data-go="new-system">Switch from Storage</button>
-              <button type="button" class="btn" data-go="design-system">Edit System</button>
+              <button type="button" class="btn" data-go="design-system">View Design System</button>
               <button type="button" class="btn" data-go="app-designer">Open App Designer</button>
             </div>
           </div>
@@ -573,365 +642,456 @@
             <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
               <div style="display:flex;align-items:center;gap:8px;">
                 <span class="icon-sm">${ICONS.github}</span>
-                <strong>GitHub Repositories</strong>
-                <span class="sub-text">· ${outOfSyncCount > 0 ? `${outOfSyncCount} need sync` : "All synced or PR open"}</span>
+                <strong>Linked Repositories</strong>
+                <span class="sub-text">· ${outOfSyncCount > 0 ? `${outOfSyncCount} need sync` : "Synced or PR open"}</span>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <div class="segmented">
                   ${ORGS.map((o) => `<button type="button" class="${state.orgFilter === o.id ? "active" : ""}" data-org="${o.id}">${o.name}</button>`).join("")}
                 </div>
-                <button type="button" class="btn" id="openCreateRepoBtn">+ Create Repo</button>
+                <button type="button" class="btn" id="openLinkRepoBtn">+ Link GitHub Repo</button>
                 <button type="button" class="btn btn-primary" id="syncReposBtn" ${outOfSyncCount === 0 ? "disabled" : ""}>Sync Design to Repos</button>
               </div>
             </div>
 
             <table class="clean-table">
-              <thead><tr><th>Repository</th><th>Target Platform</th><th>Sync Status</th><th>Action</th></tr></thead>
+              <thead><tr><th>Repository</th><th>Local Path</th><th>Target</th><th>Status</th></tr></thead>
               <tbody>
                 ${visibleRepos.map((r) => `
                   <tr>
-                    <td>
-                      <div style="display:flex;align-items:center;gap:8px;">
-                        <span class="icon-sm">${ICONS.github}</span>
-                        <span class="mono">${r.full}</span>
-                      </div>
-                    </td>
+                    <td><div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS.github}</span><span class="mono">${r.full}</span></div></td>
+                    <td class="mono sub-text">${r.localPath || "Cloned on link"}</td>
                     <td><span class="tag">${r.target}</span></td>
-                    <td>
-                      <span class="status-line">
-                        <span class="dot ${r.status === "In Sync" ? "ok" : r.status.includes("PR") ? "acc" : "warn"}"></span>
-                        <span>${r.status}</span>
-                      </span>
-                    </td>
-                    <td>
-                      <button type="button" class="btn" style="padding:3px 9px;" data-toast="Preview token diff for ${r.full}">Diff</button>
-                    </td>
-                  </tr>`).join("") || `<tr><td colspan="4" class="sub-text">No repositories match this org filter.</td></tr>`}
+                    <td><span class="status-line"><span class="dot ${r.status === "In Sync" ? "ok" : r.status.includes("PR") ? "acc" : "warn"}"></span>${r.status}</span></td>
+                  </tr>`).join("") || `<tr><td colspan="4" class="sub-text">No linked repositories for this filter. Use <strong>+ Link GitHub Repo</strong> anytime.</td></tr>`}
               </tbody>
             </table>
-
-            ${candidateRepos.length ? `
-              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:6px;border-top:1px solid var(--border-subtle);">
-                <span class="sub-text">Link existing repo:</span>
-                <select class="input mono" id="existingRepoSel" style="max-width:280px;">
-                  ${candidateRepos.map((r) => `<option value="${r.full}" ${state.addExistingSel === r.full ? "selected" : ""}>${r.full} (${r.target})</option>`).join("")}
-                </select>
-                <button type="button" class="btn" id="linkExistingRepoBtn">+ Add to Project</button>
-              </div>` : ""}
           </div>
         </main>
-      </div>${modalHtml}`;
+      </div>`;
+  }
+
+  function renderLinkRepoModal() {
+    const proj = activeProject();
+    const q = state.linkSearch.trim().toLowerCase();
+    const repos = GITHUB_REPOS_CATALOG.filter((r) =>
+      (state.linkOrgFilter === "all" || r.org === state.linkOrgFilter) &&
+      (!q || r.full.toLowerCase().includes(q)) &&
+      !proj.repos.some((pr) => pr.full === r.full)
+    );
+    const sel = GITHUB_REPOS_CATALOG.find((r) => r.full === state.selectedCatalogRepo) || repos[0];
+    const needsClone = sel && !sel.cloned;
+
+    const body = state.linkTab === "existing" ? `
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;">
+        <div class="segmented">
+          ${ORGS.map((o) => `<button type="button" class="${state.linkOrgFilter === o.id ? "active" : ""}" data-lorg="${o.id}">${o.name}</button>`).join("")}
+        </div>
+        <input class="input" id="linkSearch" style="max-width:240px;" placeholder="Filter org repos…" value="${state.linkSearch}" />
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        ${repos.map((r) => `
+          <button type="button" class="sys-row ${sel && sel.full === r.full ? "active" : ""}" data-lrepo="${r.full}">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="icon-sm">${ICONS.github}</span>
+              <div>
+                <div class="mono" style="font-weight:600;">${r.full}</div>
+                <div class="sub-text">${r.cloned ? `Cloned · ${r.localPath}` : "Not cloned locally"}</div>
+              </div>
+            </div>
+            <span class="status-line"><span class="dot ${r.cloned ? "ok" : "warn"}"></span>${r.cloned ? "Local" : "Clone needed"}</span>
+          </button>`).join("") || `<div class="sub-text">All matching repos are already linked.</div>`}
+      </div>
+      ${sel && needsClone ? `
+        <div class="clone-box">
+          <strong>Where should we clone <span class="mono">${sel.full}</span>?</strong>
+          <div class="sub-text">This repository is not cloned on your machine yet. Choose a folder to clone before linking it to ${proj.name}.</div>
+          <div style="display:flex;gap:8px;">
+            <input class="input mono" id="clonePathInput" value="${state.clonePath}" aria-label="Local clone path" />
+            <button type="button" class="btn" id="browseCloneBtn">Browse…</button>
+          </div>
+        </div>` : sel ? `
+        <div class="card-elev status-line"><span class="dot ok"></span><span>Ready to link from <span class="mono">${sel.localPath}</span></span></div>` : ""}
+    ` : `
+      <div class="field">
+        <label for="crOrg">Organization / Account (creation allowed)</label>
+        <select id="crOrg" class="input">
+          ${ORGS.filter((o) => o.canCreate).map((o) => `<option value="${o.id}" ${state.createOrg === o.id ? "selected" : ""}>${o.name} (${o.role})</option>`).join("")}
+        </select>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label for="crName">Repository Name</label><input id="crName" class="input mono" placeholder="e.g. ferro-studio-web" value="${state.createName}" /></div>
+        <div class="field"><label for="crTarget">Platform Target</label><select id="crTarget" class="input">${["macOS · SwiftUI","Windows · WinUI 3","Linux · GTK4","Web · React","iOS / Android","Ferro UI"].map((t) => `<option ${state.createTarget === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      </div>
+      <div class="field">
+        <label>Visibility</label>
+        <div class="segmented" style="width:100%;">
+          <button type="button" style="flex:1;" class="${state.createVis === "private" ? "active" : ""}" data-crvis="private">Private</button>
+          <button type="button" style="flex:1;" class="${state.createVis === "public" ? "active" : ""}" data-crvis="public">Public</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="crClone">Clone Destination</label>
+        <div style="display:flex;gap:8px;">
+          <input id="crClone" class="input mono" value="${state.createClonePath}" />
+          <button type="button" class="btn" id="browseCreateBtn">Browse…</button>
+        </div>
+      </div>`;
+
+    const primaryLabel = state.linkTab === "create"
+      ? "Create, Clone & Link"
+      : (needsClone ? "Clone & Link to Project" : "Link to Project");
+
+    return renderProjects(true) + `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Link GitHub Repository">
+          <div class="modal-head">
+            <div style="display:flex;align-items:center;gap:8px;font-weight:700;"><span class="icon-sm">${ICONS.github}</span>Link GitHub Repo to ${proj.name}</div>
+            <button type="button" class="btn btn-ghost" id="closeModalBtn">Close</button>
+          </div>
+          <div class="modal-body">
+            <div class="segmented" style="width:100%;">
+              <button type="button" style="flex:1;" class="${state.linkTab === "existing" ? "active" : ""}" data-ltab="existing">Existing Repo</button>
+              <button type="button" style="flex:1;" class="${state.linkTab === "create" ? "active" : ""}" data-ltab="create">Create New Repo</button>
+            </div>
+            ${body}
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
+            <button type="button" class="btn btn-primary" id="confirmLinkRepoBtn" ${state.linkTab === "existing" && !sel ? "disabled" : ""}>${primaryLabel}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderClaudeDesignContent(compact) {
+    const ramp = RAMPS[state.selectedRamp];
+    const activeHex = ramp.colors[state.selectedShade];
+    const crBg = contrastRatio(activeHex, getThemeHex("--canvas"));
+    const crFg = contrastRatio(activeHex, getThemeHex("--text-primary"));
+
+    if (state.dsSection === "principles") {
+      return `
+        <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="section-head"><span>Design Principles &amp; Guardrails</span><span class="sub-text">Claude Design System model</span></div>
+          ${[
+            "Forged-iron calm over decorative chrome — keep containers crisp, borders 1px, and surfaces quiet.",
+            "Reserve primary accent fill strictly for at most one primary action per surface.",
+            "Never wrap passive metadata, counts, or IDs in button-like bordered pills.",
+            "Preserve technical identifier casing and show truthful lock states for protected settings."
+          ].map((rule, i) => `<div class="principle-row"><span class="principle-num">0${i + 1}</span><span>${rule}</span></div>`).join("")}
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="section-head" style="margin-bottom:6px;"><span>Voice &amp; Tone</span></div>
+            <p style="margin:0;color:var(--text-secondary);">Direct, technical, human-first. Short active labels and concise placeholders (&lt; 40 chars). Zero marketing filler.</p>
+          </div>
+          <div class="card">
+            <div class="section-head" style="margin-bottom:6px;"><span>Creative Direction</span></div>
+            <div class="swatch-strip" style="margin-bottom:6px;">
+              <span style="background:#0b0d12;width:28px;height:18px;border:1px solid var(--border-strong);"></span>
+              <span style="background:#131720;width:28px;height:18px;border:1px solid var(--border-strong);"></span>
+              <span style="background:#dc2626;width:28px;height:18px;"></span>
+              <span style="background:#f1f5f9;width:28px;height:18px;"></span>
+            </div>
+            <span class="sub-text">Brushed steel · High-legibility contrast · Zero Electron</span>
+          </div>
+        </div>`;
+    }
+    if (state.dsSection === "tokens") {
+      return `
+        <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="section-head"><span>1. Primitive Tokens (OKLCH / HEX)</span><span class="sub-text">Click a swatch to inspect mapping</span></div>
+          ${RAMPS.map((r, ri) => `
+            <div class="ramp-row">
+              <div><strong style="font-size:12px;">${r.name}</strong></div>
+              ${r.colors.map((hex, si) => `<button type="button" class="swatch-btn ${ri === state.selectedRamp && si === state.selectedShade ? "selected" : ""}" style="background:${hex}" data-ramp="${ri}" data-shade="${si}"></button>`).join("")}
+            </div>`).join("")}
+        </div>
+        <div class="grid-3">
+          <div class="card"><div class="section-head"><span>Primitive</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${activeHex}</div><div class="sub-text mono">vs bg ${crBg}:1 · vs fg ${crFg}:1</div></div>
+          <div class="card"><div class="section-head"><span>2. Semantic Alias</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${ramp.semantic}</div><div class="sub-text">Purpose-driven role</div></div>
+          <div class="card"><div class="section-head"><span>3. Component Token</span></div><div class="mono" style="margin-top:6px;font-weight:600;">${ramp.component}</div><div class="sub-text">Bound inside components</div></div>
+        </div>`;
+    }
+    if (state.dsSection === "typography") {
+      return `
+        <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="section-head"><span>Font Families</span></div>
+          <div class="grid-3">
+            <div class="card-elev"><div class="brand-word" style="font-size:16px;">Syne Bold</div><div class="sub-text">Display &amp; brand headings</div></div>
+            <div class="card-elev"><div style="font-size:16px;font-weight:600;">SF Pro / System</div><div class="sub-text">Cross-platform UI sans</div></div>
+            <div class="card-elev"><div class="mono" style="font-size:15px;">IBM Plex Mono</div><div class="sub-text">Tokens, code &amp; metrics</div></div>
+          </div>
+          <div class="section-head" style="margin-top:4px;"><span>Semantic Type Scale</span></div>
+          <table class="clean-table">
+            <thead><tr><th>Role</th><th>Sample</th><th>Spec</th></tr></thead>
+            <tbody>
+              <tr><td>Display</td><td style="font-size:${Math.round(22 * state.tunerRatio)}px;font-weight:700;">Forged Steel</td><td class="mono sub-text">${Math.round(22 * state.tunerRatio)}px / 700 / 1.15</td></tr>
+              <tr><td>Heading 1</td><td style="font-size:19px;font-weight:600;">Design System</td><td class="mono sub-text">19px / 600 / 1.25</td></tr>
+              <tr><td>Body</td><td style="font-size:13.5px;">Clear, crisp cross-platform UI text.</td><td class="mono sub-text">13.5px / 400 / 1.45</td></tr>
+              <tr><td>Caption</td><td class="sub-text">Supporting metadata line</td><td class="mono sub-text">12px / 400 / 1.35</td></tr>
+              <tr><td>Code</td><td class="mono">--color-accent: #dc2626</td><td class="mono sub-text">12.5px / 500 / 1.4</td></tr>
+            </tbody>
+          </table>
+        </div>`;
+    }
+    if (state.dsSection === "components") {
+      const disabledAttr = state.compState === "disabled" ? "disabled" : "";
+      const focusRing = state.compState === "focus" ? "outline:2px solid var(--accent);outline-offset:2px;" : "";
+      const errBorder = state.compState === "error" ? "border-color:var(--danger);" : "";
+      return `
+        <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+            <span class="section-head">Components &amp; Variants</span>
+            <div class="segmented">
+              ${["default","hover","focus","disabled","error"].map((st) => `<button type="button" class="${state.compState === st ? "active" : ""}" data-cstate="${st}">${st[0].toUpperCase() + st.slice(1)}</button>`).join("")}
+            </div>
+          </div>
+          <div class="grid-${compact ? "2" : "2"}">
+            <div class="card-elev">
+              <div class="section-head" style="margin-bottom:8px;"><span>Button</span><span class="mono sub-text">${state.compState}</span></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" ${disabledAttr} style="${focusRing}">Primary Action</button>
+                <button type="button" class="btn" ${disabledAttr} style="${errBorder}">Secondary</button>
+              </div>
+            </div>
+            <div class="card-elev">
+              <div class="section-head" style="margin-bottom:8px;"><span>Input</span><span class="mono sub-text">${state.compState}</span></div>
+              <input class="input" placeholder="Token name…" ${disabledAttr} style="${focusRing}${errBorder}" />
+              ${state.compState === "error" ? `<div style="font-size:12px;color:var(--danger);margin-top:4px;">Contrast ratio below 4.5:1 AA minimum.</div>` : ""}
+            </div>
+            <div class="card-elev">
+              <div class="section-head" style="margin-bottom:8px;"><span>Status Line</span><span class="tag pass">AA Pass</span></div>
+              <div class="status-line"><span class="dot ok"></span><span>Synced · lock.sha256 verified</span></div>
+            </div>
+            <div class="card-elev">
+              <div class="section-head" style="margin-bottom:6px;"><span>MetricCard</span><span class="tag pass">WCAG AAA</span></div>
+              <div class="mono" style="font-size:20px;font-weight:700;">14.2 ms</div>
+              <div class="sub-text">Native frame budget</div>
+            </div>
+          </div>
+        </div>`;
+    }
+    /* sync */
+    return `
+      <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="section-head"><span>Sync Targets &amp; Origin</span></div>
+        <div class="card-elev status-line"><span class="icon-sm">${ICONS[activeProject().dsStorage] || ICONS.github}</span><span>${activeProject().dsName} · ${activeProject().dsStorageLabel}</span></div>
+        <div class="grid-3">
+          ${["Ferro UI","macOS · SwiftUI","Windows · WinUI 3","Linux · GTK4","Web · React / Tailwind","iOS / Android"].map((t) => `
+            <label class="card-elev status-line"><input type="checkbox" checked /><span>${t}</span></label>`).join("")}
+        </div>
+        <div class="sub-text">${activeProject().repos.length} GitHub repositories in <strong>${activeProject().name}</strong> consume this system.</div>
+      </div>`;
   }
 
   function renderDesignSystem(asBg) {
-    const ramp = RAMPS[state.selectedRamp];
-    const activeHex = ramp.colors[state.selectedShade];
-    const crOnBg = contrastRatio(activeHex, getThemeHex("--canvas"));
-    const crWithFg = contrastRatio(activeHex, getThemeHex("--text-primary"));
-    const systems = [
-      { icon: "github", name: "Ferro Core v1.2", sub: "Git / GitHub" },
-      { icon: "claude", name: "Acme Product · Linked", sub: "Claude Design Base" },
-      { icon: "local", name: "FerroDisk Dark", sub: "Local Vault" }
+    const sections = [
+      ["principles", "Principles & Brand", "Guardrails, voice, direction"],
+      ["tokens", "Tokens (3-Tier)", "Primitive -> Semantic -> Component"],
+      ["typography", "Typography & Scales", "Fonts, roles & line heights"],
+      ["components", "Components & Variants", "States & accessible patterns"],
+      ["sync", "Sync & Export", "Targets & linked repos"]
     ];
     return `
-      <div class="view-body" ${asBg ? 'style="filter:blur(2px);opacity:0.42;pointer-events:none;"' : ""}>
+      <div class="view-body" ${asBg ? 'style="filter:blur(2px);opacity:0.4;pointer-events:none;"' : ""}>
         <aside class="sidebar">
-          <div class="section-head"><span>.ferro-ds/</span><span>3</span></div>
-          ${systems.map((sys) => `
-            <button type="button" class="list-item ${state.dsSelected === sys.name ? "active" : ""}" data-ds="${sys.name}">
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span class="icon-sm">${ICONS[sys.icon]}</span>
-                <span style="font-weight:600;">${sys.name}</span>
-              </div>
-              <span class="sub-text" style="padding-left:24px;">${sys.sub}</span>
+          <div class="section-head"><span>${activeProject().dsName}</span></div>
+          ${sections.map(([id, title, sub]) => `
+            <button type="button" class="list-item ${state.dsSection === id ? "active" : ""}" data-dssec="${id}">
+              <strong>${title}</strong>
+              <span class="sub-text">${sub}</span>
             </button>`).join("")}
-          <button type="button" class="btn" style="margin-top:auto;" data-go="app-designer">Start Designing App</button>
+          <button type="button" class="btn" style="margin-top:auto;" data-go="app-designer">Open in App Designer</button>
         </aside>
         <main class="main-pane">
-          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="section-head"><span>OKLCH Color Ramps</span><span class="mono" style="text-transform:none;">Click any swatch to inspect</span></div>
-            ${RAMPS.map((r, ri) => `
-              <div class="ramp-row">
-                <div><div style="font-weight:600;font-size:12.5px;">${r.name}</div><div class="mono sub-text">${r.token.split(".")[1]}</div></div>
-                ${r.colors.map((hex, si) => `<button type="button" class="swatch-btn ${ri === state.selectedRamp && si === state.selectedShade ? "selected" : ""}" style="background:${hex}" data-ramp="${ri}" data-shade="${si}" aria-label="${r.name} ${(si + 1) * 100}"></button>`).join("")}
-              </div>`).join("")}
-          </div>
-          <div class="grid-2">
-            <div class="card">
-              <div class="section-head" style="margin-bottom:8px;"><span>Button</span><span class="tag pass mono">${contrastRatio(getThemeHex("--text-primary"), getThemeHex("--elevated"))}:1 Pass</span></div>
-              <div style="display:flex;gap:8px;"><button type="button" class="btn">Secondary</button><button type="button" class="btn btn-ghost" style="border-color:var(--border-subtle);">Outline</button></div>
-            </div>
-            <div class="card">
-              <div class="section-head" style="margin-bottom:8px;"><span>Input</span><span class="tag pass mono">AA Pass</span></div>
-              <input class="input" type="text" placeholder="Search tokens…" />
-            </div>
-            <div class="card">
-              <div class="section-head" style="margin-bottom:8px;"><span>Status Line</span><span class="tag pass mono">Cross-Platform</span></div>
-              <div class="status-line"><span class="dot ok"></span><span>Synced · lock.sha256 verified</span></div>
-            </div>
-            <div class="card">
-              <div class="section-head" style="margin-bottom:6px;"><span>MetricCard</span><span class="tag pass mono">WCAG AAA</span></div>
-              <div class="mono" style="font-size:20px;font-weight:700;">14.2 ms</div>
-              <div class="sub-text">Native render budget</div>
-            </div>
-          </div>
-        </main>
-        <aside class="inspector">
-          <div class="section-head"><span>W3C DTCG</span><span class="mono" style="text-transform:none;">@ferro/theme@1</span></div>
-          <div class="field">
-            <label>${ramp.token}.${(state.selectedShade + 1) * 100}</label>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <span style="width:28px;height:28px;border-radius:var(--radius);border:1px solid var(--border-strong);background:${activeHex};flex-shrink:0;"></span>
-              <input class="input mono" value="${activeHex}" readonly />
-            </div>
-            <span class="sub-text mono">vs canvas ${crOnBg}:1 · vs text ${crWithFg}:1</span>
-          </div>
-          <div class="field">
-            <label>Export Targets</label>
-            <div class="grid-2" style="gap:6px;">
-              ${["Ferro UI","SwiftUI","WinUI 3","GTK4","React","iOS / Android"].map((t) => `<label class="status-line" style="font-size:12px;"><input type="checkbox" checked /><span>${t}</span></label>`).join("")}
-            </div>
-          </div>
-          <div style="margin-top:auto;display:flex;flex-direction:column;gap:10px;padding-top:12px;border-top:1px solid var(--border-subtle);">
-            <div class="status-line"><span class="dot ok"></span><span class="mono">UiAuditVisitor: 0 violations · AA</span></div>
+          ${renderClaudeDesignContent(false)}
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:auto;">
+            <span class="status-line"><span class="dot ok"></span><span class="mono">UiAuditVisitor: 0 violations · WCAG AA Pass</span></span>
             <button type="button" class="btn btn-primary" id="publishBtn">Publish v1.3</button>
           </div>
-        </aside>
+        </main>
       </div>`;
   }
 
   function renderNewSystemModal() {
     const q = state.importSearch.trim().toLowerCase();
-    const list = CLAUDE_SYSTEMS.filter((x) => !q || x.name.toLowerCase().includes(q));
-    const sel = CLAUDE_SYSTEMS.find((x) => x.id === state.importSystem) || CLAUDE_SYSTEMS[0];
-    const storageSystems = [
-      { icon: "github", name: "Ferro Core v1.2", loc: "Git / GitHub · Helms-AI/design-tokens" },
-      { icon: "local", name: "FerroDisk Dark", loc: "Local Vault · ~/.ferro-ds/" },
-      { icon: "icloud", name: "Personal Brand Kit", loc: "iCloud Drive · Brand/Systems" }
-    ];
-
-    let bodyContent = "";
+    const list = CLAUDE_IMPORT_LIST.filter((x) => !q || x.name.toLowerCase().includes(q));
+    let body = "";
     if (state.importTab === "storage") {
-      bodyContent = `
-        <div class="sub-text">Pick an existing design system from any connected storage provider:</div>
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          ${storageSystems.map((s) => `
-            <button type="button" class="sys-row ${state.selectedStorageDs === s.name ? "active" : ""}" data-sds="${s.name}">
-              <div style="display:flex;align-items:center;gap:10px;">
-                <div class="icon-tile">${ICONS[s.icon]}</div>
-                <div><div style="font-weight:600;">${s.name}</div><div class="sub-text mono">${s.loc}</div></div>
-              </div>
-              <span class="status-line"><span class="dot ok"></span>Ready</span>
-            </button>`).join("")}
-        </div>`;
+      body = `<div style="display:flex;flex-direction:column;gap:6px;">
+        ${DESIGN_SYSTEMS.map((s) => `
+          <button type="button" class="sys-row ${state.selectedStorageDs === s.id ? "active" : ""}" data-sds="${s.id}">
+            <div style="display:flex;align-items:center;gap:10px;"><div class="icon-tile">${ICONS[s.icon]}</div><div><strong>${s.name}</strong><div class="sub-text mono">${s.loc}</div></div></div>
+            <span class="status-line"><span class="dot ok"></span>Ready</span>
+          </button>`).join("")}
+      </div>`;
     } else if (state.importTab === "claude") {
-      bodyContent = `
-        <div class="card-elev" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;">
-          <div class="status-line">
-            <span class="icon-sm">${ICONS.claude}</span>
-            <span>${state.importFallback ? "Local Claude CLI (/design-sync) · Fallback Ready" : "Claude Account · Connected via OAuth PKCE"}</span>
-          </div>
+      body = `
+        <div class="card-elev" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div class="status-line"><span class="icon-sm">${ICONS.claude}</span><span>${state.importFallback ? "Local Claude CLI (/design-sync)" : "Claude Account · OAuth PKCE"}</span></div>
           <button type="button" class="btn" id="toggleFallbackBtn">${state.importFallback ? "Use OAuth" : "CLI Fallback"}</button>
         </div>
-        <input class="input" id="importSearch" type="text" placeholder="Search Claude Design systems…" value="${state.importSearch}" />
+        <input class="input" id="importSearch" placeholder="Search Claude Design systems…" value="${state.importSearch}" />
         <div style="display:flex;flex-direction:column;gap:6px;">
           ${list.map((sys) => `
             <button type="button" class="sys-row ${state.importSystem === sys.id ? "active" : ""}" data-isys="${sys.id}">
-              <div><div style="font-weight:600;">${sys.name}</div><div class="sub-text mono">${sys.meta}</div></div>
+              <div><strong>${sys.name}</strong><div class="sub-text mono">${sys.meta}</div></div>
               <div class="swatch-strip">${sys.swatches.map((c) => `<span style="background:${c}"></span>`).join("")}</div>
             </button>`).join("")}
         </div>
-        <div class="field">
-          <label>Base Inheritance Mode</label>
-          <div class="segmented" style="width:100%;">
-            <button type="button" style="flex:1;" class="${state.importMode === "fork" ? "active" : ""}" data-imode="fork">Fork (Independent)</button>
-            <button type="button" style="flex:1;" class="${state.importMode === "linked_base" ? "active" : ""}" data-imode="linked_base">Linked Base</button>
-          </div>
-          <span class="sub-text">${state.importMode === "linked_base" ? "Tracks upstream origin for previewable diffs without overwriting local overrides." : "Standalone copy with zero upstream sync link."}</span>
+        <div class="segmented" style="width:100%;">
+          <button type="button" style="flex:1;" class="${state.importMode === "fork" ? "active" : ""}" data-imode="fork">Fork (Independent)</button>
+          <button type="button" style="flex:1;" class="${state.importMode === "linked_base" ? "active" : ""}" data-imode="linked_base">Linked Base</button>
         </div>`;
     } else if (state.importTab === "figma") {
-      bodyContent = `
-        <div class="grid-2">
-          <div class="card-elev" style="display:flex;flex-direction:column;gap:8px;">
-            <div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS.figma}</span><strong>Figma</strong></div>
-            <div class="sub-text">Import Variables, Styles, and frames via OAuth PKCE or local Figma MCP.</div>
-            <button type="button" class="btn" data-toast="Connected Figma file picker">Browse Files</button>
-          </div>
-          <div class="card-elev" style="display:flex;flex-direction:column;gap:8px;">
-            <div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS.mobbin}</span><strong>Mobbin</strong></div>
-            <div class="sub-text">Seed layout references and moodboards from saved collections.</div>
-            <button type="button" class="btn" data-toast="Connected Mobbin collections">Browse Collections</button>
-          </div>
-        </div>`;
+      body = `<div class="grid-2">
+        <div class="card-elev"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><span class="icon-sm">${ICONS.figma}</span><strong>Figma</strong></div><div class="sub-text">Import Variables, Styles &amp; frames.</div></div>
+        <div class="card-elev"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><span class="icon-sm">${ICONS.mobbin}</span><strong>Mobbin</strong></div><div class="sub-text">Seed collections &amp; layout moodboards.</div></div>
+      </div>`;
     } else {
-      bodyContent = `
-        <div class="field"><label for="blankDsName">New Design System Name</label><input id="blankDsName" class="input" value="Untitled Ferro System" /></div>
-        <div class="sub-text">Starts with a clean WCAG 2.1 AA dark &amp; light token foundation ready for cross-platform apps.</div>`;
+      body = `<div class="field"><label for="blankDsName">New Design System Name</label><input id="blankDsName" class="input" value="Untitled Ferro System" /></div>
+              <div class="sub-text">Initialized with Claude-modeled Principles, 3-tier Tokens, Typography Scales, and WCAG AA component variants.</div>`;
     }
-
     return renderDesignSystem(true) + `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Create or Select Design System">
-          <div class="modal-head">
-            <div style="font-weight:700;font-size:15px;">Create or Select Design System</div>
-            <button type="button" class="btn btn-ghost" data-go="projects">Close</button>
-          </div>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="New Design System">
+          <div class="modal-head"><strong>Create or Select Design System</strong><button type="button" class="btn btn-ghost" id="closeModalBtn">Close</button></div>
           <div class="modal-body">
             <div class="segmented" style="width:100%;">
-              ${[["storage","From Storage"],["claude","Claude Design"],["figma","Figma / Mobbin"],["blank","Blank Ferro"]].map(([id, lbl]) =>
-                `<button type="button" style="flex:1;" class="${state.importTab === id ? "active" : ""}" data-itab="${id}">${lbl}</button>`
-              ).join("")}
+              ${[["storage","From Storage"],["claude","Claude Design"],["figma","Figma / Mobbin"],["blank","Blank Ferro"]].map(([id, l]) =>
+                `<button type="button" style="flex:1;" class="${state.importTab === id ? "active" : ""}" data-itab="${id}">${l}</button>`).join("")}
             </div>
-            ${bodyContent}
+            ${body}
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn" data-go="projects">Cancel</button>
-            <button type="button" class="btn btn-primary" id="useSystemBtn">Use Design System &amp; Design</button>
+            <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
+            <button type="button" class="btn btn-primary" id="useSystemBtn">Use Design System</button>
           </div>
         </div>
       </div>`;
   }
 
+  /* App Designer: Active Project's Design System + Direct AI Harnesses Workbench */
   function renderAppDesigner() {
     const proj = activeProject();
     const improved = state.contrastApplied || state.contrastPreview;
-    const hSize = Math.round(23 * state.tunerRatio);
+    const hSize = Math.round(22 * state.tunerRatio);
     const platChrome = {
-      macos: `<div style="display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span style="width:9px;height:9px;border-radius:50%;background:#ff5f57;"></span><span style="width:9px;height:9px;border-radius:50%;background:#febc2e;"></span><span style="width:9px;height:9px;border-radius:50%;background:#28c840;"></span><span class="mono sub-text" style="margin-left:8px;">macOS · SwiftUI · ${state.canvasScreen}</span></div>`,
-      win: `<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);font-size:12px;"><span class="mono sub-text">Windows · WinUI 3 · ${state.canvasScreen}</span><span class="mono sub-text">—  □  ×</span></div>`,
-      linux: `<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);font-size:12px;"><span class="mono sub-text">Linux · GTK4 · ${state.canvasScreen}</span><span class="mono sub-text">○</span></div>`,
-      web: `<div style="display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);font-size:12px;"><span class="mono sub-text" style="padding:2px 8px;background:var(--canvas);border-radius:3px;border:1px solid var(--border-subtle);">https://app.helms.ai/${state.canvasScreen}</span></div>`,
-      mobile: `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 16px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);font-size:12px;"><span class="mono">9:41</span><span style="width:52px;height:12px;border-radius:8px;background:var(--canvas);"></span><span class="mono">100%</span></div>`
-    }[state.canvasPlatform];
-    const platClass = { macos: "", win: "plat-win", linux: "plat-linux", web: "plat-web", mobile: "plat-mobile" }[state.canvasPlatform];
+      macos: `<div style="display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span style="width:9px;height:9px;border-radius:50%;background:#ff5f57;"></span><span style="width:9px;height:9px;border-radius:50%;background:#febc2e;"></span><span style="width:9px;height:9px;border-radius:50%;background:#28c840;"></span><span class="mono sub-text" style="margin-left:8px;">macOS · SwiftUI</span></div>`,
+      win: `<div style="display:flex;justify-content:space-between;padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span class="mono sub-text">Windows · WinUI 3</span><span class="mono sub-text">—  □  ×</span></div>`,
+      linux: `<div style="display:flex;justify-content:space-between;padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span class="mono sub-text">Linux · GTK4</span><span class="mono sub-text">○</span></div>`,
+      web: `<div style="padding:7px 12px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span class="mono sub-text">https://app.helms.ai/${proj.id}</span></div>`,
+      mobile: `<div style="display:flex;justify-content:space-between;padding:8px 16px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);"><span class="mono">9:41</span><span style="width:48px;height:11px;border-radius:8px;background:var(--canvas);"></span><span class="mono">100%</span></div>`
+    }[state.adPlatform];
 
-    /* Passive context-sensitive inspector — adapts silently to selected element */
-    let contextualPanel = "";
-    if (state.selectedZone === "hero") {
-      contextualPanel = `
-        <div class="card-elev" style="display:flex;flex-direction:column;gap:9px;">
-          <div class="section-head"><span>Typography &amp; Spacing</span></div>
-          <div class="field"><label>Type Scale <span class="mono">${state.tunerRatio.toFixed(2)}×</span></label><input id="tRatio" type="range" min="1.12" max="1.45" step="0.01" value="${state.tunerRatio}" /></div>
-          <div class="field"><label>Padding <span class="mono">${state.tunerPad}px</span></label><input id="tPad" type="range" min="12" max="36" step="2" value="${state.tunerPad}" /></div>
-          <div class="field"><label>Corner Radius <span class="mono">${state.tunerRadius}px</span></label><input id="tRad" type="range" min="0" max="12" step="1" value="${state.tunerRadius}" /></div>
-        </div>`;
-    } else if (state.selectedZone === "object3d") {
-      contextualPanel = `
-        <div class="card-elev" style="display:flex;flex-direction:column;gap:9px;">
-          <div class="section-head"><span>3D Seam &amp; Lighting</span></div>
-          <div class="field"><label>Seam Glow <span class="mono">${state.tunerChroma}%</span></label><input id="tChr" type="range" min="20" max="100" step="5" value="${state.tunerChroma}" /></div>
-          <div class="field"><label>Stage Padding <span class="mono">${state.tunerPad}px</span></label><input id="tPad" type="range" min="12" max="36" step="2" value="${state.tunerPad}" /></div>
-        </div>`;
-    } else {
-      contextualPanel = `
-        <div class="card-elev" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="section-head"><span>Quick Mood Directions</span></div>
-          <div class="grid-2" style="gap:6px;">
-            ${["Forged Dark","Editorial Crisp","Warm Studio","High Contrast"].map((m) =>
-              `<button type="button" class="list-item ${state.quickMood === m ? "active" : ""}" style="border:1px solid ${state.quickMood === m ? "var(--accent)" : "var(--border-subtle)"};padding:6px 8px;" data-mood="${m}"><span style="font-size:12px;">${m}</span></button>`
-            ).join("")}
-          </div>
-        </div>`;
-    }
-
-    const stages = ["1. Brief & Tokens", "2. 2D Concept", "3. 3D Assets", "4. Screen Build"];
-    return `
-      <div class="view-body">
-        <aside class="sidebar" style="width:202px;">
-          <div class="section-head"><span>${proj.name}</span><span>4</span></div>
-          ${[["dashboard","Dashboard"],["onboarding","Onboarding"],["settings","Settings"],["pricing","Pricing"]].map(([id, lbl]) =>
-            `<button type="button" class="list-item ${state.canvasScreen === id ? "active" : ""}" data-cscreen="${id}"><span>${lbl}</span><span class="sub-text mono">${id}</span></button>`).join("")}
-          <div style="margin-top:auto;padding-top:10px;border-top:1px solid var(--border-subtle);" class="sub-text">
-            System: <strong>${proj.dsName}</strong>
-          </div>
-        </aside>
-        <div class="canvas-col">
-          <div class="sub-toolbar">
-            <div class="segmented" aria-label="Target platform">
-              ${[["macos","macOS · SwiftUI"],["win","Windows · WinUI 3"],["linux","Linux · GTK4"],["web","Web · React"],["mobile","iOS / Android"]].map(([id, lbl]) =>
-                `<button type="button" class="${state.canvasPlatform === id ? "active" : ""}" data-plat="${id}">${lbl}</button>`
-              ).join("")}
-            </div>
-            <div class="status-line"><span class="dot ${improved ? "ok" : "warn"}"></span><span class="mono">Contrast ${improved ? "7.1:1 Pass" : "4.2:1 Warn"}</span></div>
-          </div>
-          <div class="canvas-stage">
-            <div class="preview-frame ${platClass}" style="border-radius:${state.tunerRadius + 2}px;">
-              ${platChrome}
-              <div style="padding:${state.tunerPad}px;display:grid;grid-template-columns:${state.canvasPlatform === "mobile" ? "1fr" : "1.2fr 0.8fr"};gap:14px;align-items:center;">
-                <div class="sel-zone ${state.selectedZone === "hero" ? "selected" : ""}" data-zone="hero">
-                  <h2 style="margin:0 0 8px 0;font-size:${hSize}px;line-height:1.15;">${proj.name} — ${state.canvasScreen[0].toUpperCase() + state.canvasScreen.slice(1)}</h2>
-                  <p style="margin:0 0 12px 0;color:${improved ? "var(--text-primary)" : "var(--text-muted)"};font-size:13.5px;">
-                    Click this headline, the surface, or the 3D object to adapt controls seamlessly in the inspector.
-                  </p>
-                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" class="btn" style="border-radius:${state.tunerRadius}px;border-color:var(--accent);background:var(--accent-soft);">Primary Action</button>
-                    <button type="button" class="btn btn-ghost" style="border-radius:${state.tunerRadius}px;border-color:var(--border-subtle);" data-zone="surface">Theme Mood</button>
-                  </div>
-                  <div class="pin-anchor" style="border-radius:${state.tunerRadius}px;">
-                    <span class="pin-num">1</span>
-                    <div><strong>Tighten subcopy contrast</strong><div class="sub-text">${improved ? "Resolved and synced" : "Flagged 4.2:1 contrast"}</div></div>
-                  </div>
-                </div>
-                <div class="sel-zone ${state.selectedZone === "object3d" ? "selected" : ""}" data-zone="object3d" style="background:linear-gradient(145deg,var(--elevated),var(--canvas));border:1px solid ${state.selectedZone === "object3d" ? "var(--accent)" : "var(--border-subtle)"};text-align:center;padding:16px;">
-                  <svg viewBox="0 0 160 110" width="100%" style="max-width:180px;display:block;margin:0 auto;">
-                    <polygon points="80,14 134,40 80,66 26,40" fill="#272e3f" stroke="#7c879b" stroke-width="1.2"/>
-                    <polygon points="26,40 80,66 80,98 26,72" fill="#131720" stroke="#3e4860" stroke-width="1.2"/>
-                    <polygon points="134,40 80,66 80,98 134,72" fill="#1c212e" stroke="#3e4860" stroke-width="1.2"/>
-                    <line x1="26" y1="48" x2="80" y2="74" stroke="var(--accent)" stroke-width="2" style="opacity:${state.tunerChroma / 100};"/>
-                    <line x1="80" y1="74" x2="134" y2="48" stroke="var(--accent)" stroke-width="2" style="opacity:${state.tunerChroma / 100};"/>
-                  </svg>
-                  <div class="sub-text mono">Astra 6.3 · 18.4k tris</div>
-                </div>
+    const leftBody = state.adView === "system" ? `
+      <div class="main-pane">
+        <div class="segmented" style="width:fit-content;">
+          ${[["principles","Principles"],["tokens","Tokens"],["typography","Typography"],["components","Components"]].map(([id, lbl]) =>
+            `<button type="button" class="${state.dsSection === id ? "active" : ""}" data-dssec="${id}">${lbl}</button>`).join("")}
+        </div>
+        ${renderClaudeDesignContent(true)}
+      </div>` : `
+      <div class="main-pane" style="align-items:center;justify-content:center;">
+        <div class="segmented" style="margin-bottom:12px;">
+          ${[["macos","macOS · SwiftUI"],["win","Windows · WinUI 3"],["linux","Linux · GTK4"],["web","Web · React"],["mobile","iOS / Android"]].map(([id, lbl]) =>
+            `<button type="button" class="${state.adPlatform === id ? "active" : ""}" data-plat="${id}">${lbl}</button>`).join("")}
+        </div>
+        <div class="preview-frame ${state.adPlatform === "mobile" ? "plat-mobile" : state.adPlatform === "linux" ? "plat-linux" : ""}" style="border-radius:${state.tunerRadius + 2}px;">
+          ${platChrome}
+          <div style="padding:${state.tunerPad}px;display:grid;grid-template-columns:${state.adPlatform === "mobile" ? "1fr" : "1.2fr 0.8fr"};gap:14px;align-items:center;">
+            <div>
+              <h2 style="margin:0 0 8px 0;font-size:${hSize}px;line-height:1.15;">${proj.name}</h2>
+              <p style="margin:0 0 12px 0;color:${improved ? "var(--text-primary)" : "var(--text-muted)"};">Live preview bound directly to ${proj.dsName} tokens and component rules.</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn" style="border-radius:${state.tunerRadius}px;border-color:var(--accent);background:var(--accent-soft);">Primary Action</button>
+                <button type="button" class="btn btn-ghost" style="border-radius:${state.tunerRadius}px;border-color:var(--border-subtle);">Secondary</button>
               </div>
             </div>
-          </div>
-          <div class="composer-dock">
-            ${state.execMode === "director" ? `
-              <div class="director-steps">
-                ${stages.map((st, idx) => `
-                  <div class="dir-step ${idx + 1 === state.directorStage ? "current" : ""}">
-                    <span>${st}</span>
-                    ${idx + 1 === state.directorStage ? `<button type="button" class="btn" style="padding:2px 6px;" id="approveStageBtn">Approve</button>` : ""}
-                  </div>`).join("")}
-              </div>` : ""}
-            <div class="composer-row">
-              <input class="input" style="flex:1;min-width:200px;" type="text" placeholder="Describe the screen, layout, or 3D detail…" />
-              <div class="segmented">
-                <button type="button" class="${state.execMode === "auto_parallel" ? "active" : ""}" data-emode="auto_parallel">Auto-Parallel</button>
-                <button type="button" class="${state.execMode === "director" ? "active" : ""}" data-emode="director">Director</button>
-              </div>
-              <button type="button" class="btn btn-primary" id="canvasGenBtn">Generate</button>
-            </div>
-            <div class="status-line" style="gap:12px;">
-              <span style="display:inline-flex;align-items:center;gap:5px;"><span class="icon-sm">${ICONS.claude}</span>Claude · Layout</span>
-              <span style="display:inline-flex;align-items:center;gap:5px;"><span class="icon-sm">${ICONS.nanobanana}</span>Nano Banana · 2D</span>
-              <span style="display:inline-flex;align-items:center;gap:5px;"><span class="icon-sm">${ICONS.astra}</span>Astra 6.3 · 3D</span>
+            <div style="background:linear-gradient(145deg,var(--elevated),var(--canvas));border:1px solid var(--border-subtle);border-radius:${state.tunerRadius}px;padding:16px;text-align:center;">
+              <svg viewBox="0 0 160 110" width="100%" style="max-width:170px;display:block;margin:0 auto;">
+                <polygon points="80,14 134,40 80,66 26,40" fill="#272e3f" stroke="#7c879b"/>
+                <polygon points="26,40 80,66 80,98 26,72" fill="#131720" stroke="#3e4860"/>
+                <polygon points="134,40 80,66 80,98 134,72" fill="#1c212e" stroke="#3e4860"/>
+                <line x1="26" y1="48" x2="80" y2="74" stroke="var(--accent)" stroke-width="2"/>
+                <line x1="80" y1="74" x2="134" y2="48" stroke="var(--accent)" stroke-width="2"/>
+              </svg>
+              <div class="sub-text mono">Astra 6.3 · 18.4k tris</div>
             </div>
           </div>
         </div>
-        <aside class="inspector">
-          <div class="section-head"><span>Design Eye</span><span class="icon-sm">${ICONS.claude}</span></div>
-          <div class="card-elev" style="display:flex;flex-direction:column;gap:8px;">
-            <div style="font-weight:600;">Increase subcopy contrast</div>
-            <div class="sub-text mono">4.2:1 -&gt; 7.1:1 (Pass)</div>
-            <div style="display:flex;gap:8px;">
-              <button type="button" class="btn" id="previewFixBtn">${state.contrastPreview ? "Stop" : "Preview"}</button>
-              <button type="button" class="btn" id="applyFixBtn" ${state.contrastApplied ? "disabled" : ""}>${state.contrastApplied ? "Applied" : "Apply"}</button>
+      </div>`;
+
+    const stages = ["1. Tokens", "2. 2D Concept", "3. 3D Assets", "4. Verify"];
+    return `
+      <div class="view-body">
+        <div class="canvas-col">
+          <div class="sub-toolbar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span class="icon-sm">${ICONS[proj.dsStorage] || ICONS.github}</span>
+              <strong>${proj.name}</strong>
+              <span class="sub-text">· ${proj.dsName}</span>
+            </div>
+            <div class="segmented">
+              <button type="button" class="${state.adView === "system" ? "active" : ""}" data-adview="system">Design System</button>
+              <button type="button" class="${state.adView === "preview" ? "active" : ""}" data-adview="preview">App Preview</button>
             </div>
           </div>
-          ${contextualPanel}
-          <div style="margin-top:auto;" class="status-line"><span class="dot ok"></span><span class="mono">UiAuditVisitor: Pass</span></div>
+          ${leftBody}
+        </div>
+
+        <aside class="inspector">
+          <div class="section-head"><span>AI Harnesses</span><span class="mono" style="text-transform:none;">4 Ready</span></div>
+          <div class="harness-chips">
+            <button type="button" class="h-chip ${state.activeHarness === "auto" ? "active" : ""}" data-hpick="auto">Auto-Route</button>
+            <button type="button" class="h-chip ${state.activeHarness === "claude" ? "active" : ""}" data-hpick="claude"><span class="icon-sm">${ICONS.claude}</span>Claude</button>
+            <button type="button" class="h-chip ${state.activeHarness === "nanobanana" ? "active" : ""}" data-hpick="nanobanana"><span class="icon-sm">${ICONS.nanobanana}</span>Nano Banana</button>
+            <button type="button" class="h-chip ${state.activeHarness === "astra" ? "active" : ""}" data-hpick="astra"><span class="icon-sm">${ICONS.astra}</span>Astra 6.3</button>
+            <button type="button" class="h-chip ${state.activeHarness === "ollama" ? "active" : ""}" data-hpick="ollama"><span class="icon-sm">${ICONS.ollama}</span>Ollama</button>
+          </div>
+
+          <div class="segmented" style="width:100%;">
+            <button type="button" style="flex:1;" class="${state.execMode === "auto_parallel" ? "active" : ""}" data-emode="auto_parallel">Auto-Parallel</button>
+            <button type="button" style="flex:1;" class="${state.execMode === "director" ? "active" : ""}" data-emode="director">Director</button>
+          </div>
+
+          ${state.execMode === "director" ? `
+            <div class="card-elev" style="display:flex;flex-direction:column;gap:6px;">
+              ${stages.map((st, idx) => `
+                <div class="dir-step ${idx + 1 === state.directorStage ? "current" : ""}">
+                  <span>${st}</span>
+                  ${idx + 1 === state.directorStage ? `<button type="button" class="btn" style="padding:2px 6px;" id="approveStageBtn">Approve</button>` : ""}
+                </div>`).join("")}
+            </div>` : ""}
+
+          <div style="display:flex;flex-direction:column;gap:8px;overflow:auto;">
+            ${state.aiFeed.map((item) => `
+              <div class="card-elev" style="display:flex;flex-direction:column;gap:6px;">
+                <div style="display:flex;align-items:center;gap:6px;"><span class="icon-sm">${ICONS[item.harness] || ICONS.claude}</span><strong style="font-size:12.5px;">${item.title}</strong></div>
+                <div class="sub-text mono">${item.detail}</div>
+                <div style="display:flex;gap:6px;">
+                  ${item.id === "p-contrast" ? `<button type="button" class="btn" id="previewFixBtn">${state.contrastPreview ? "Stop" : "Preview"}</button>` : ""}
+                  <button type="button" class="btn" data-applyprop="${item.id}" ${item.applied ? "disabled" : ""}>${item.applied ? "Applied" : "Apply"}</button>
+                </div>
+              </div>`).join("")}
+          </div>
+
+          <div class="card-elev" style="display:flex;flex-direction:column;gap:8px;margin-top:auto;">
+            <div class="field"><label for="tRatio">Type Scale <span class="mono">${state.tunerRatio.toFixed(2)}×</span></label><input id="tRatio" type="range" min="1.12" max="1.45" step="0.01" value="${state.tunerRatio}" /></div>
+            <div class="field"><label for="aiPromptInput">Ask harness to update ${proj.dsName}</label><input id="aiPromptInput" class="input" placeholder="e.g. Refine dark surface hierarchy…" value="${state.aiPrompt}" /></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn" style="padding:3px 7px;" data-quick="Audit WCAG AA across all modes">Audit Contrast</button>
+              <button type="button" class="btn" style="padding:3px 7px;" data-quick="Generate 2D brand hero mockup">2D Hero</button>
+            </div>
+            <button type="button" class="btn btn-primary" id="updateSystemBtn">Update System</button>
+          </div>
         </aside>
       </div>`;
   }
 
   function renderForge() {
-    const thumbs = [
-      { t: "01 · Hero Concept", k: "Nano Banana 2D" },
-      { t: "02 · Steel PBR", k: "Texture Map" },
-      { t: "03 · Rim Light", k: "Moodboard" },
-      { t: "04 · Wireframe Rig", k: "Astra 6.3 3D" }
-    ];
     return `
       <div class="view-body">
         <div class="canvas-col">
@@ -943,27 +1103,9 @@
             <label class="status-line"><input type="checkbox" id="wireToggle" ${state.forgeWire ? "checked" : ""} /> Wireframe</label>
           </div>
           <main class="main-pane" style="gap:12px;">
-            ${state.forgeMode === "3d" ? `
-              <div class="viewport-3d"><canvas id="forgeCanvas" width="900" height="440"></canvas><div class="orbit-hint mono">Drag to orbit</div><div class="telemetry mono">18.4k tris · .glb / .usdz · Blender Connected</div></div>` : `
-              <div class="viewport-3d" style="flex-direction:column;gap:10px;padding:24px;">
-                <svg viewBox="0 0 360 180" width="100%" style="max-width:440px;border:1px solid var(--border-subtle);border-radius:var(--radius);background:var(--canvas);">
-                  <rect x="24" y="24" width="312" height="132" rx="4" fill="#131720" stroke="#272e3f"/>
-                  <rect x="44" y="46" width="130" height="16" rx="2" fill="#f1f5f9"/>
-                  <rect x="44" y="72" width="152" height="8" rx="2" fill="#7c879b"/>
-                  <rect x="44" y="114" width="76" height="22" rx="3" fill="#dc2626"/>
-                  <polygon points="268,48 314,72 268,96 222,72" fill="#272e3f" stroke="#7c879b"/>
-                  <polygon points="222,72 268,96 268,128 222,104" fill="#1c212e" stroke="#3e4860"/>
-                  <polygon points="314,72 268,96 268,128 314,104" fill="#131720" stroke="#3e4860"/>
-                </svg>
-                <div class="sub-text mono">Nano Banana · Seed 48291 · Palette locked</div>
-              </div>`}
-            <div class="grid-4">
-              ${thumbs.map((th, i) => `
-                <button type="button" class="card-elev" style="text-align:left;border-color:${state.forgeThumb === i ? "var(--accent)" : "var(--border-subtle)"};" data-fthumb="${i}">
-                  <div style="font-weight:600;font-size:12.5px;">${th.t}</div>
-                  <div class="sub-text mono">${th.k}</div>
-                </button>`).join("")}
-            </div>
+            ${state.forgeMode === "3d"
+              ? `<div class="viewport-3d"><canvas id="forgeCanvas" width="900" height="440"></canvas><div class="orbit-hint mono">Drag to orbit</div><div class="telemetry mono">18.4k tris · .glb / .usdz · Blender Connected</div></div>`
+              : `<div class="viewport-3d"><div class="sub-text mono">Nano Banana · Seed 48291 · Palette locked to ${activeProject().dsName}</div></div>`}
           </main>
         </div>
         <aside class="inspector">
@@ -971,34 +1113,28 @@
           <div class="field"><label>Metalness <span class="mono">${(state.forgeMetal / 100).toFixed(2)}</span></label><input id="fMetal" type="range" min="10" max="100" value="${state.forgeMetal}" /></div>
           <div class="field"><label>Roughness <span class="mono">${(state.forgeRough / 100).toFixed(2)}</span></label><input id="fRough" type="range" min="5" max="95" value="${state.forgeRough}" /></div>
           <div class="field"><label>Rim Light <span class="mono">${(state.forgeRim / 100).toFixed(2)}</span></label><input id="fRim" type="range" min="0" max="100" value="${state.forgeRim}" /></div>
-          <div class="field"><label>Lighting</label><div class="segmented" style="width:100%;">${[["studio","Studio"],["dark","Dark"],["warm","Warm"]].map(([id, lbl]) => `<button type="button" style="flex:1;" class="${state.forgeLight === id ? "active" : ""}" data-flight="${id}">${lbl}</button>`).join("")}</div></div>
-          <button type="button" class="btn btn-primary" style="margin-top:auto;" id="insertCanvasBtn">Insert into App Designer</button>
+          <button type="button" class="btn btn-primary" style="margin-top:auto;" id="insertCanvasBtn">Attach to Design System</button>
         </aside>
       </div>`;
   }
 
   function renderDecks() {
     const slides = [
-      { t: "01 · Brand Cover", h: "Ferro Core Design System v1.2", b: "Cross-platform, WCAG AA verified design tokens powering native macOS, Windows, Linux, web, and mobile apps." },
-      { t: "02 · Color & Contrast", h: "Forged Iron + Heme Crimson", b: "6 swappable @ferro/theme@1 palettes verified by run_theme_tck (>= 4.5:1 AA; >= 7.0:1 High Contrast)." },
-      { t: "03 · Multi-Repo Projects", h: "One System, Many Repositories", b: "Tie GitHub org repos to a single Design System and push synchronized PRs across every platform target." },
-      { t: "04 · 3D & Asset Standards", h: "Live Tokens Everywhere", b: "Every slide, 3D PBR rig, and exported bundle stays synchronized automatically on token updates." }
+      { t: "01 · Brand Cover", h: `${activeProject().dsName}`, b: "Modeled after Claude Design Systems: Principles, 3-tier Tokens, Typography Scales, and Component Variants." },
+      { t: "02 · Multi-Repo Sync", h: "One System, Many Repositories", b: "Push synchronized PRs across every linked GitHub org repository — cloning locally when needed." }
     ];
-    const s = slides[state.deckSlide];
+    const s = slides[state.deckSlide % slides.length];
     return `
       <div class="view-body">
         <aside class="sidebar">
-          <div class="section-head"><span>Slides</span><span>4</span></div>
-          ${slides.map((sl, i) => `<button type="button" class="list-item ${state.deckSlide === i ? "active" : ""}" data-slide="${i}"><span>${sl.t}</span><span class="sub-text">Live token bound</span></button>`).join("")}
+          <div class="section-head"><span>Slides</span><span>${slides.length}</span></div>
+          ${slides.map((sl, i) => `<button type="button" class="list-item ${state.deckSlide === i ? "active" : ""}" data-slide="${i}">${sl.t}</button>`).join("")}
         </aside>
         <main class="main-pane" style="align-items:center;justify-content:center;">
           <div class="card" style="width:100%;max-width:860px;aspect-ratio:16/9;padding:38px;display:flex;flex-direction:column;justify-content:space-between;border-color:var(--border-strong);">
-            <div class="section-head"><span>${s.t}</span><span class="mono" style="text-transform:none;">@ferro/theme@1</span></div>
-            <div><h1 style="margin:0 0 10px 0;font-size:30px;">${s.h}</h1><p style="margin:0;color:var(--text-secondary);font-size:15px;">${s.b}</p></div>
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <div class="swatch-strip"><span style="background:var(--canvas);border:1px solid var(--border-strong);"></span><span style="background:var(--accent);"></span><span style="background:var(--success);"></span></div>
-              <button type="button" class="btn btn-primary" id="exportDeckBtn">Export HTML / PDF</button>
-            </div>
+            <div class="section-head"><span>${s.t}</span></div>
+            <div><h1 style="margin:0 0 10px 0;">${s.h}</h1><p style="margin:0;color:var(--text-secondary);font-size:15px;">${s.b}</p></div>
+            <div style="text-align:right;"><button type="button" class="btn btn-primary" id="exportDeckBtn">Export HTML / PDF</button></div>
           </div>
         </main>
       </div>`;
@@ -1006,7 +1142,7 @@
 
   function renderRouter() {
     const connectors = [
-      { icon: "github", name: "GitHub", desc: "Signed in as @ryanhelms · 2 orgs · Create repos enabled" },
+      { icon: "github", name: "GitHub", desc: "@ryanhelms · 2 orgs · Create & clone enabled" },
       { icon: "claude", name: "Claude Design", desc: "OAuth PKCE · Base System Picker" },
       { icon: "figma", name: "Figma", desc: "Variables & Styles · MCP Pass-Through" },
       { icon: "mobbin", name: "Mobbin", desc: "Local MCP Reuse · Flows & Screens" }
@@ -1016,61 +1152,37 @@
         <div class="grid-2" style="align-items:start;">
           <div class="card" style="display:flex;flex-direction:column;gap:12px;">
             <div class="section-head"><span>Capability Router</span><span class="mono" style="text-transform:none;">5 harnesses detected</span></div>
-            <div class="card-elev" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-              <div><strong>Default Orchestration</strong><div class="sub-text">Overridable per prompt in App Designer.</div></div>
-              <div class="segmented">
-                <button type="button" class="${state.execMode === "auto_parallel" ? "active" : ""}" data-emode="auto_parallel">Auto-Parallel</button>
-                <button type="button" class="${state.execMode === "director" ? "active" : ""}" data-emode="director">Director</button>
-              </div>
-            </div>
             <table class="clean-table">
               <thead><tr><th>Specialty</th><th>Provider</th><th>Status</th></tr></thead>
               <tbody>
                 ${ROUTER_ROWS.map((r, i) => `
                   <tr>
                     <td>${r.spec}</td>
-                    <td>
-                      <div style="display:flex;align-items:center;gap:8px;">
-                        <span class="icon-sm">${ICONS[r.icon]}</span>
-                        <select class="input" data-ridx="${i}" aria-label="${r.spec} provider">
-                          ${r.options.map((o) => `<option ${state.routerValues[i] === o ? "selected" : ""}>${o}</option>`).join("")}
-                        </select>
-                      </div>
-                    </td>
+                    <td><div style="display:flex;align-items:center;gap:8px;"><span class="icon-sm">${ICONS[r.icon]}</span><select class="input" data-ridx="${i}">${r.options.map((o) => `<option ${state.routerValues[i] === o ? "selected" : ""}>${o}</option>`).join("")}</select></div></td>
                     <td><span class="status-line"><span class="dot ok"></span>Ready</span></td>
                   </tr>`).join("")}
               </tbody>
             </table>
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span class="sub-text">${state.routerDirty ? "Unsaved routing changes." : "No unsaved changes."}</span>
+              <span class="sub-text">${state.routerDirty ? "Unsaved changes." : "No unsaved changes."}</span>
               <button type="button" class="btn btn-primary" id="saveRouterBtn" ${state.routerDirty ? "" : "disabled"}>Save Routing</button>
             </div>
           </div>
-
           <div class="card" style="display:flex;flex-direction:column;gap:10px;">
             <div class="section-head"><span>OAuth Connectors</span><span class="mono" style="text-transform:none;">@ferro/design-connector@1</span></div>
             ${connectors.map((c) => `
               <div class="card-elev" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                <div style="display:flex;align-items:center;gap:10px;">
-                  <div class="icon-tile">${ICONS[c.icon]}</div>
-                  <div>
-                    <div style="display:flex;align-items:center;gap:8px;"><strong>${c.name}</strong><span class="status-line"><span class="dot ok"></span>Connected</span></div>
-                    <div class="sub-text">${c.desc}</div>
-                  </div>
-                </div>
+                <div style="display:flex;align-items:center;gap:10px;"><div class="icon-tile">${ICONS[c.icon]}</div><div><strong>${c.name}</strong><div class="sub-text">${c.desc}</div></div></div>
                 <button type="button" class="btn" data-toast="Manage ${c.name}">Manage</button>
               </div>`).join("")}
-            <div class="card-elev" style="border-color:var(--border-strong);">
-              <strong>Token Storage: macOS Keychain · Protected</strong>
-              <div class="sub-text">Never exposed to prompts, logs, or CLI/MCP output.</div>
-            </div>
+            <div class="card-elev" style="border-color:var(--border-strong);"><strong>Token Storage: macOS Keychain · Protected</strong><div class="sub-text">Never exposed to prompts, logs, or CLI/MCP output.</div></div>
           </div>
         </div>
       </main>`;
   }
 
+  /* Clean Storage Providers page — zero Token Diff / pull box clutter! */
   function renderStorage() {
-    const cmd = "ferro-designer pull --from git --system ferro-core@1.2.0 --target ferro-ui";
     return `
       <main class="main-pane">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
@@ -1091,25 +1203,13 @@
               <button type="button" class="btn" data-toast="Configure ${p.name}">Configure</button>
             </div>`).join("")}
         </div>
-        <div class="grid-2">
-          <div class="card">
-            <div class="section-head" style="margin-bottom:6px;"><span>Token Diff</span><span class="mono" style="text-transform:none;">ferro-core v1.2 -&gt; v1.3</span></div>
-            <div class="mono" style="font-size:12.5px;">color.accent: <span style="color:var(--danger);">#c82838</span> -&gt; <span style="color:var(--success);">#dc2626</span></div>
-          </div>
-          <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-            <code class="mono" style="font-size:12px;overflow:auto;">${cmd}</code>
-            <button type="button" class="btn" data-copy="${cmd}">Copy</button>
-          </div>
-        </div>
       </main>`;
   }
 
   function renderCliMcp() {
-    const llms = "# ferro-designer v0.1.0\nCross-platform design system studio, GitHub multi-repo sync, and 2D/3D Asset Forge.\n\nCommands:\n  status --json         Version, targets, and project capabilities\n  project-sync-design   Open design-sync PRs across linked repos\n  help --json           RFC 8259 command/MCP schema & policy";
+    const llms = "# ferro-designer v0.1.0\nCross-platform design system studio & multi-repo GitHub sync.\nCommands:\n  status --json              Version, targets & capabilities\n  github-repo-clone-and-link Clone an uncloned repo and attach to Project\n  project-sync-design        Open design-sync PRs across linked repos";
     const jsn = JSON.stringify({
-      schema_version: 1,
-      name: "ferro-designer",
-      github_projects: true,
+      schema_version: 1, name: "ferro-designer", github_projects: true,
       cross_platform_targets: ["macos-swiftui","windows-winui3","linux-gtk4","web-react","ios-android","ferro-ui"],
       policy: { read_only_default: true, allow_storage_sync: false, allow_connector_network: false, allow_local_3d_tools: false }
     }, null, 2);
@@ -1117,10 +1217,7 @@
       <main class="main-pane">
         <div class="grid-2">
           <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="section-head"><span>Universal Plugin</span><span class="mono" style="text-transform:none;">ferro-designer@helms-ai</span></div>
-            <div class="grid-2">
-              ${["Antigravity","Claude Code","Codex","Cursor"].map((h) => `<div class="card-elev"><strong>${h}</strong><div class="sub-text mono">1:1 CLI == MCP</div></div>`).join("")}
-            </div>
+            <div class="section-head"><span>Universal Plugin</span><span class="mono">ferro-designer@helms-ai</span></div>
             <div class="segmented" style="width:fit-content;">
               <button type="button" class="${state.cliTab === "llms" ? "active" : ""}" data-clitab="llms">help --llms</button>
               <button type="button" class="${state.cliTab === "json" ? "active" : ""}" data-clitab="json">help --json</button>
@@ -1128,30 +1225,14 @@
             <pre class="code-box">${state.cliTab === "llms" ? llms : jsn}</pre>
           </div>
           <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="section-head"><span>Process-Level Safety Gates</span></div>
-            <div class="card-elev" style="display:flex;justify-content:space-between;align-items:center;">
-              <div><strong>Read-Only Default</strong><div class="sub-text">External MCP callers cannot mutate without approval.</div></div>
-              <span class="mono sub-text">On · Protected</span>
-            </div>
-            <label class="card-elev" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
-              <span>Allow MCP Storage Sync (<span class="mono">--allow-storage-sync</span>)</span>
-              <input type="checkbox" id="polSync" ${state.policySync ? "checked" : ""} />
-            </label>
-            <label class="card-elev" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
-              <span>Allow Connector Network (<span class="mono">--allow-connector-network</span>)</span>
-              <input type="checkbox" id="polConn" ${state.policyConnectors ? "checked" : ""} />
-            </label>
-            <label class="card-elev" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
-              <span>Allow Local 3D Tools (<span class="mono">--allow-local-3d-tools</span>)</span>
-              <input type="checkbox" id="pol3d" ${state.policy3d ? "checked" : ""} />
-            </label>
-            <div class="section-head" style="margin-top:4px;"><span>O_APPEND JSONL Audit Log</span></div>
+            <div class="section-head"><span>Process Safety Gates</span></div>
+            <div class="card-elev" style="display:flex;justify-content:space-between;"><strong>Read-Only Default</strong><span class="mono sub-text">On · Protected</span></div>
             <table class="clean-table mono">
               <thead><tr><th>Tool</th><th>Caller</th><th>Status</th></tr></thead>
               <tbody>
                 <tr><td>github_orgs_list</td><td>studio</td><td>ok (2 orgs)</td></tr>
+                <tr><td>github_repo_clone_and_link</td><td>studio</td><td>ok</td></tr>
                 <tr><td>project_sync_design</td><td>studio</td><td>ok (PRs opened)</td></tr>
-                <tr><td>storage_sync</td><td>codex</td><td>denied (policy)</td></tr>
               </tbody>
             </table>
           </div>
@@ -1161,133 +1242,130 @@
 
   function drawCube() {
     const cv = document.getElementById("forgeCanvas"); if (!cv) return;
-    const ctx = cv.getContext("2d"), w = cv.width, h = cv.height;
-    ctx.clearRect(0, 0, w, h);
+    const ctx = cv.getContext("2d"), w = cv.width, h = cv.height; ctx.clearRect(0, 0, w, h);
     const rim = state.forgeRim / 100, wire = state.forgeWire, accent = getThemeHex("--accent");
-    const tint = state.forgeLight === "warm" ? "251,191,36" : state.forgeLight === "studio" ? "226,232,240" : "220,38,38";
     ctx.strokeStyle = "rgba(124,135,155,0.16)";
     for (let i = -8; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(w / 2 + i * 32, h * 0.62); ctx.lineTo(w / 2 + i * 86, h + 20); ctx.stroke(); }
-    for (let j = 0; j < 7; j++) { const y = h * 0.64 + j * 28; ctx.beginPath(); ctx.moveTo(w * 0.08, y); ctx.lineTo(w * 0.92, y); ctx.stroke(); }
     const pts = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
     const cY = Math.cos(state.cubeYaw), sY = Math.sin(state.cubeYaw), cP = Math.cos(state.cubePitch), sP = Math.sin(state.cubePitch);
     const proj = pts.map(([x,y,z]) => { const x1=x*cY-z*sY, z1=x*sY+z*cY, y2=y*cP-z1*sP, z2=y*sP+z1*cP+4.2, s=380/z2; return [w/2+x1*s, h*0.46+y2*s, z2]; });
-    const faces = [{idx:[0,1,2,3],sh:36},{idx:[4,5,6,7],sh:62},{idx:[0,1,5,4],sh:88},{idx:[2,3,7,6],sh:26},{idx:[0,3,7,4],sh:48},{idx:[1,2,6,5],sh:74}]
-      .map((f) => ({ ...f, d: f.idx.reduce((a,k) => a + proj[k][2], 0) / 4 })).sort((a,b) => b.d - a.d);
-    const mb = Math.round((state.forgeMetal / 100) * 32 - (state.forgeRough / 100) * 16);
-    faces.forEach((f) => {
-      ctx.beginPath(); f.idx.forEach((k,i) => i === 0 ? ctx.moveTo(proj[k][0], proj[k][1]) : ctx.lineTo(proj[k][0], proj[k][1])); ctx.closePath();
-      if (!wire) {
-        const g = Math.max(18, Math.min(180, f.sh + mb));
-        const gr = ctx.createLinearGradient(proj[f.idx[0]][0], proj[f.idx[0]][1], proj[f.idx[2]][0], proj[f.idx[2]][1]);
-        gr.addColorStop(0, `rgb(${g+26},${g+30},${g+38})`); gr.addColorStop(1, `rgb(${g-14},${g-12},${g-8})`);
-        ctx.fillStyle = gr; ctx.fill();
-      }
-      ctx.strokeStyle = wire ? accent : `rgba(${tint},${0.25 + rim * 0.55})`; ctx.lineWidth = wire ? 1.5 : 1.25; ctx.stroke();
-    });
-    if (!wire) {
-      const lerp = (a,b,t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t];
-      const pL = lerp(proj[4], proj[7], 0.22), pM = lerp(proj[5], proj[6], 0.22), pR = lerp(proj[1], proj[2], 0.22);
-      ctx.beginPath(); ctx.moveTo(pL[0], pL[1]); ctx.lineTo(pM[0], pM[1]); ctx.lineTo(pR[0], pR[1]);
-      ctx.strokeStyle = accent; ctx.lineWidth = 2 + rim * 2.2; ctx.stroke();
-    }
+    [{idx:[0,1,2,3],sh:36},{idx:[4,5,6,7],sh:62},{idx:[0,1,5,4],sh:88},{idx:[2,3,7,6],sh:26},{idx:[0,3,7,4],sh:48},{idx:[1,2,6,5],sh:74}]
+      .map((f) => ({ ...f, d: f.idx.reduce((a,k) => a + proj[k][2], 0) / 4 })).sort((a,b) => b.d - a.d)
+      .forEach((f) => {
+        ctx.beginPath(); f.idx.forEach((k,i) => i === 0 ? ctx.moveTo(proj[k][0], proj[k][1]) : ctx.lineTo(proj[k][0], proj[k][1])); ctx.closePath();
+        if (!wire) { const g = Math.max(20, Math.min(180, f.sh + Math.round((state.forgeMetal / 100) * 28))); ctx.fillStyle = `rgb(${g},${g+6},${g+14})`; ctx.fill(); }
+        ctx.strokeStyle = wire ? accent : `rgba(220,38,38,${0.3 + rim * 0.5})`; ctx.lineWidth = 1.4; ctx.stroke();
+      });
   }
 
   function bindEvents() {
     const m = document.getElementById("viewMount");
     m.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => setScreen(el.dataset.go)));
     m.querySelectorAll("[data-toast]").forEach((el) => el.addEventListener("click", () => showToast(el.dataset.toast)));
-    m.querySelectorAll("[data-copy]").forEach((el) => el.addEventListener("click", () => { navigator.clipboard?.writeText(el.dataset.copy).catch(() => {}); showToast(`Copied: ${el.dataset.copy}`); }));
     m.querySelectorAll("[data-proj]").forEach((el) => el.addEventListener("click", () => { state.activeProjectId = el.dataset.proj; state.orgFilter = "all"; render(); }));
     m.querySelectorAll("[data-org]").forEach((el) => el.addEventListener("click", () => { state.orgFilter = el.dataset.org; render(); }));
-    m.querySelectorAll("[data-rvis]").forEach((el) => el.addEventListener("click", () => { state.newRepoVis = el.dataset.rvis; render(); }));
-    m.querySelectorAll("[data-ds]").forEach((el) => el.addEventListener("click", () => { state.dsSelected = el.dataset.ds; render(); }));
-    m.querySelectorAll("[data-sds]").forEach((el) => el.addEventListener("click", () => { state.selectedStorageDs = el.dataset.sds; render(); }));
+    m.querySelectorAll("[data-dssec]").forEach((el) => el.addEventListener("click", () => { state.dsSection = el.dataset.dssec; render(); }));
+    m.querySelectorAll("[data-cstate]").forEach((el) => el.addEventListener("click", () => { state.compState = el.dataset.cstate; render(); }));
     m.querySelectorAll("[data-ramp]").forEach((el) => el.addEventListener("click", () => { state.selectedRamp = Number(el.dataset.ramp); state.selectedShade = Number(el.dataset.shade); render(); }));
+    m.querySelectorAll("[data-ltab]").forEach((el) => el.addEventListener("click", () => { state.linkTab = el.dataset.ltab; render(); }));
+    m.querySelectorAll("[data-lorg]").forEach((el) => el.addEventListener("click", () => { state.linkOrgFilter = el.dataset.lorg; render(); }));
+    m.querySelectorAll("[data-lrepo]").forEach((el) => el.addEventListener("click", () => {
+      state.selectedCatalogRepo = el.dataset.lrepo;
+      const [org, name] = el.dataset.lrepo.split("/");
+      state.clonePath = `~/GitHub/${org.toLowerCase()}/${name}`;
+      render();
+    }));
+    m.querySelectorAll("[data-crvis]").forEach((el) => el.addEventListener("click", () => { state.createVis = el.dataset.crvis; render(); }));
     m.querySelectorAll("[data-itab]").forEach((el) => el.addEventListener("click", () => { state.importTab = el.dataset.itab; render(); }));
+    m.querySelectorAll("[data-sds]").forEach((el) => el.addEventListener("click", () => { state.selectedStorageDs = el.dataset.sds; render(); }));
     m.querySelectorAll("[data-isys]").forEach((el) => el.addEventListener("click", () => { state.importSystem = el.dataset.isys; render(); }));
     m.querySelectorAll("[data-imode]").forEach((el) => el.addEventListener("click", () => { state.importMode = el.dataset.imode; render(); }));
-    m.querySelectorAll("[data-cscreen]").forEach((el) => el.addEventListener("click", () => { state.canvasScreen = el.dataset.cscreen; render(); }));
-    m.querySelectorAll("[data-plat]").forEach((el) => el.addEventListener("click", () => { state.canvasPlatform = el.dataset.plat; render(); }));
-    m.querySelectorAll("[data-zone]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); state.selectedZone = el.dataset.zone; render(); }));
-    m.querySelectorAll("[data-mood]").forEach((el) => el.addEventListener("click", () => { state.quickMood = el.dataset.mood; showToast(`Applied mood: ${el.dataset.mood}`); render(); }));
+    m.querySelectorAll("[data-adview]").forEach((el) => el.addEventListener("click", () => { state.adView = el.dataset.adview; render(); }));
+    m.querySelectorAll("[data-plat]").forEach((el) => el.addEventListener("click", () => { state.adPlatform = el.dataset.plat; render(); }));
+    m.querySelectorAll("[data-hpick]").forEach((el) => el.addEventListener("click", () => { state.activeHarness = el.dataset.hpick; render(); }));
     m.querySelectorAll("[data-emode]").forEach((el) => el.addEventListener("click", () => { state.execMode = el.dataset.emode; render(); }));
+    m.querySelectorAll("[data-quick]").forEach((el) => el.addEventListener("click", () => { state.aiPrompt = el.dataset.quick; document.getElementById("aiPromptInput").value = el.dataset.quick; }));
+    m.querySelectorAll("[data-applyprop]").forEach((el) => el.addEventListener("click", () => {
+      const it = state.aiFeed.find((x) => x.id === el.dataset.applyprop);
+      if (it) { it.applied = true; if (it.id === "p-contrast") { state.contrastApplied = true; state.contrastPreview = false; } showToast(`Applied: ${it.title}`); render(); }
+    }));
     m.querySelectorAll("[data-fmode]").forEach((el) => el.addEventListener("click", () => { state.forgeMode = el.dataset.fmode; render(); }));
-    m.querySelectorAll("[data-fthumb]").forEach((el) => el.addEventListener("click", () => { state.forgeThumb = Number(el.dataset.fthumb); render(); }));
-    m.querySelectorAll("[data-flight]").forEach((el) => el.addEventListener("click", () => { state.forgeLight = el.dataset.flight; render(); }));
     m.querySelectorAll("[data-slide]").forEach((el) => el.addEventListener("click", () => { state.deckSlide = Number(el.dataset.slide); render(); }));
     m.querySelectorAll("[data-clitab]").forEach((el) => el.addEventListener("click", () => { state.cliTab = el.dataset.clitab; render(); }));
     m.querySelectorAll("[data-ridx]").forEach((el) => el.addEventListener("change", () => { state.routerValues[Number(el.dataset.ridx)] = el.value; state.routerDirty = true; render(); }));
 
-    document.getElementById("openCreateRepoBtn")?.addEventListener("click", () => { state.showCreateRepoModal = true; render(); });
-    document.getElementById("closeCreateRepo")?.addEventListener("click", () => { state.showCreateRepoModal = false; render(); });
-    document.getElementById("cancelCreateRepo")?.addEventListener("click", () => { state.showCreateRepoModal = false; render(); });
-    document.getElementById("newRepoOrg")?.addEventListener("change", (e) => { state.newRepoOrg = e.target.value; });
-    document.getElementById("newRepoName")?.addEventListener("input", (e) => { state.newRepoName = e.target.value; });
-    document.getElementById("newRepoTarget")?.addEventListener("change", (e) => { state.newRepoTarget = e.target.value; });
-    document.getElementById("confirmCreateRepo")?.addEventListener("click", () => {
-      const slug = (state.newRepoName.trim() || "new-ferro-app").toLowerCase().replace(/[^a-z0-9._-]/g, "-");
-      const full = `${state.newRepoOrg}/${slug}`;
-      activeProject().repos.push({ full, org: state.newRepoOrg, target: state.newRepoTarget, status: "In Sync" });
-      state.newRepoName = ""; state.showCreateRepoModal = false;
-      showToast(`Created ${state.newRepoVis} repo ${full} and linked to ${activeProject().name}`);
-      render();
-    });
-    document.getElementById("existingRepoSel")?.addEventListener("change", (e) => { state.addExistingSel = e.target.value; });
-    document.getElementById("linkExistingRepoBtn")?.addEventListener("click", () => {
-      const sel = document.getElementById("existingRepoSel")?.value;
-      const found = AVAILABLE_REPOS.find((r) => r.full === sel);
-      if (found) { activeProject().repos.push({ ...found }); showToast(`Linked ${found.full} to ${activeProject().name}`); render(); }
-    });
-    document.getElementById("syncReposBtn")?.addEventListener("click", () => {
-      let count = 0;
-      activeProject().repos.forEach((r) => { if (r.status.includes("diff")) { r.status = `PR #${15 + count} Open`; count += 1; } });
-      showToast(`Opened ${count} design-sync PR${count === 1 ? "" : "s"} for ${activeProject().name}`);
-      render();
-    });
-    document.getElementById("newProjBtn")?.addEventListener("click", () => {
-      const idx = state.projects.length + 1;
-      const id = `project-${idx}`;
-      state.projects.push({ id, name: `New Project ${idx}`, dsName: "Ferro Core v1.2", dsStorage: "github", dsStorageLabel: "Git / GitHub", repos: [] });
-      state.activeProjectId = id;
-      showToast(`Created New Project ${idx}`);
-      render();
+    document.getElementById("openLinkRepoBtn")?.addEventListener("click", () => openModal("link-repo"));
+    document.getElementById("closeModalBtn")?.addEventListener("click", () => setScreen(state.prevScreen || "projects"));
+    document.getElementById("cancelModalBtn")?.addEventListener("click", () => setScreen(state.prevScreen || "projects"));
+    document.getElementById("linkSearch")?.addEventListener("input", (e) => { state.linkSearch = e.target.value; render(); });
+    document.getElementById("clonePathInput")?.addEventListener("input", (e) => { state.clonePath = e.target.value; });
+    document.getElementById("browseCloneBtn")?.addEventListener("click", () => showToast("Native macOS folder picker opens here"));
+    document.getElementById("browseCreateBtn")?.addEventListener("click", () => showToast("Native macOS folder picker opens here"));
+    document.getElementById("crOrg")?.addEventListener("change", (e) => { state.createOrg = e.target.value; });
+    document.getElementById("crName")?.addEventListener("input", (e) => { state.createName = e.target.value; state.createClonePath = `~/GitHub/${state.createOrg.toLowerCase()}/${e.target.value || "new-app"}`; });
+    document.getElementById("crTarget")?.addEventListener("change", (e) => { state.createTarget = e.target.value; });
+    document.getElementById("crClone")?.addEventListener("input", (e) => { state.createClonePath = e.target.value; });
+
+    document.getElementById("confirmLinkRepoBtn")?.addEventListener("click", () => {
+      const proj = activeProject();
+      if (state.linkTab === "existing") {
+        const repo = GITHUB_REPOS_CATALOG.find((r) => r.full === state.selectedCatalogRepo);
+        if (!repo) return;
+        const finalPath = repo.cloned ? repo.localPath : (state.clonePath || `~/GitHub/${repo.full.toLowerCase()}`);
+        if (!repo.cloned) { repo.cloned = true; repo.localPath = finalPath; repo.status = "In Sync"; showToast(`Cloned ${repo.full} -> ${finalPath} and linked`); }
+        else { showToast(`Linked ${repo.full} to ${proj.name}`); }
+        proj.repos.push({ full: repo.full, org: repo.org, target: repo.target, localPath: finalPath, status: "In Sync" });
+      } else {
+        const slug = (state.createName.trim() || "new-ferro-app").toLowerCase().replace(/[^a-z0-9._-]/g, "-");
+        const full = `${state.createOrg}/${slug}`;
+        const dest = state.createClonePath || `~/GitHub/${state.createOrg.toLowerCase()}/${slug}`;
+        GITHUB_REPOS_CATALOG.push({ full, org: state.createOrg, target: state.createTarget, cloned: true, localPath: dest, status: "In Sync" });
+        proj.repos.push({ full, org: state.createOrg, target: state.createTarget, localPath: dest, status: "In Sync" });
+        state.createName = "";
+        showToast(`Created ${state.createVis} ${full}, cloned to ${dest}`);
+      }
+      setScreen("projects");
     });
 
-    document.getElementById("publishBtn")?.addEventListener("click", () => showToast("Published Ferro Core v1.3 (0 violations)"));
+    document.getElementById("syncReposBtn")?.addEventListener("click", () => {
+      let c = 0; activeProject().repos.forEach((r) => { if (r.status.includes("diff")) { r.status = `PR #${15 + c} Open`; c++; } });
+      showToast(`Opened ${c} design-sync PR${c === 1 ? "" : "s"}`); render();
+    });
+    document.getElementById("publishBtn")?.addEventListener("click", () => showToast(`Published ${activeProject().dsName} update`));
     document.getElementById("toggleFallbackBtn")?.addEventListener("click", () => { state.importFallback = !state.importFallback; render(); });
     document.getElementById("importSearch")?.addEventListener("input", (e) => { state.importSearch = e.target.value; render(); });
     document.getElementById("useSystemBtn")?.addEventListener("click", () => {
-      const proj = activeProject();
-      if (state.importTab === "storage") { proj.dsName = state.selectedStorageDs; proj.dsStorage = "github"; proj.dsStorageLabel = "Storage"; }
-      else if (state.importTab === "claude") {
-        const cs = CLAUDE_SYSTEMS.find((x) => x.id === state.importSystem);
-        proj.dsName = `${cs.name} · ${state.importMode === "linked_base" ? "Linked" : "Fork"}`;
-        proj.dsStorage = "claude"; proj.dsStorageLabel = "Claude Design";
-      } else { proj.dsName = "New Ferro System v0.1"; proj.dsStorage = "local"; proj.dsStorageLabel = "Local Vault"; }
-      showToast(`Active system set to ${proj.dsName} — ready to design apps`);
-      setScreen("app-designer");
+      const p = activeProject();
+      if (state.importTab === "storage") {
+        const found = DESIGN_SYSTEMS.find((x) => x.id === state.selectedStorageDs);
+        if (found) { p.dsId = found.id; p.dsName = found.name; p.dsStorage = found.icon; p.dsStorageLabel = found.loc.split(" · ")[0]; }
+      } else if (state.importTab === "claude") {
+        const cs = CLAUDE_IMPORT_LIST.find((x) => x.id === state.importSystem);
+        p.dsId = `claude-${cs.id}`; p.dsName = `${cs.name} · ${state.importMode === "linked_base" ? "Linked" : "Fork"}`;
+        p.dsStorage = "claude"; p.dsStorageLabel = "Claude Design";
+      } else { p.dsId = "new-ferro"; p.dsName = "Untitled Ferro System"; p.dsStorage = "local"; p.dsStorageLabel = "Local Vault"; }
+      showToast(`Loaded ${p.dsName}`); setScreen("app-designer");
     });
 
     document.getElementById("previewFixBtn")?.addEventListener("click", () => { state.contrastPreview = !state.contrastPreview; render(); });
-    document.getElementById("applyFixBtn")?.addEventListener("click", () => { state.contrastApplied = true; state.contrastPreview = false; showToast("Applied contrast fix (7.1:1 Pass)"); render(); });
     document.getElementById("approveStageBtn")?.addEventListener("click", () => { state.directorStage = state.directorStage >= 4 ? 1 : state.directorStage + 1; render(); });
-    document.getElementById("canvasGenBtn")?.addEventListener("click", () => showToast(state.execMode === "director" ? "Running Director stage…" : "Auto-Parallel: Claude + Nano Banana + Astra 6.3"));
     document.getElementById("tRatio")?.addEventListener("input", (e) => { state.tunerRatio = Number(e.target.value); render(); });
-    document.getElementById("tPad")?.addEventListener("input", (e) => { state.tunerPad = Number(e.target.value); render(); });
-    document.getElementById("tRad")?.addEventListener("input", (e) => { state.tunerRadius = Number(e.target.value); render(); });
-    document.getElementById("tChr")?.addEventListener("input", (e) => { state.tunerChroma = Number(e.target.value); render(); });
+    document.getElementById("aiPromptInput")?.addEventListener("input", (e) => { state.aiPrompt = e.target.value; });
+    document.getElementById("updateSystemBtn")?.addEventListener("click", () => {
+      const txt = state.aiPrompt.trim() || "Refined semantic token hierarchy";
+      const h = state.activeHarness === "auto" ? "claude" : state.activeHarness;
+      state.aiFeed.unshift({ id: `p-${Date.now()}`, harness: h, title: txt, detail: `Proposed by ${h === "auto" ? "Claude" : h} · review before apply`, applied: false });
+      state.aiPrompt = ""; showToast(`Proposed update via ${h === "auto" ? "Auto-Route" : h}`); render();
+    });
 
     document.getElementById("wireToggle")?.addEventListener("change", (e) => { state.forgeWire = e.target.checked; drawCube(); });
     document.getElementById("fMetal")?.addEventListener("input", (e) => { state.forgeMetal = Number(e.target.value); drawCube(); });
     document.getElementById("fRough")?.addEventListener("input", (e) => { state.forgeRough = Number(e.target.value); drawCube(); });
     document.getElementById("fRim")?.addEventListener("input", (e) => { state.forgeRim = Number(e.target.value); drawCube(); });
-    document.getElementById("insertCanvasBtn")?.addEventListener("click", () => { showToast("Inserted ferro-drive.glb into App Designer"); setScreen("app-designer"); });
+    document.getElementById("insertCanvasBtn")?.addEventListener("click", () => { showToast("Attached 3D asset to Design System"); setScreen("app-designer"); });
     document.getElementById("exportDeckBtn")?.addEventListener("click", () => showToast("Exported brand-deck.html + .pdf"));
     document.getElementById("saveRouterBtn")?.addEventListener("click", () => { state.routerDirty = false; showToast("Saved Capability Router defaults"); render(); });
     document.getElementById("syncAllBtn")?.addEventListener("click", () => showToast("Synced 9 storage providers (lock.sha256 OK)"));
-    document.getElementById("polSync")?.addEventListener("change", (e) => { state.policySync = e.target.checked; });
-    document.getElementById("polConn")?.addEventListener("change", (e) => { state.policyConnectors = e.target.checked; });
-    document.getElementById("pol3d")?.addEventListener("change", (e) => { state.policy3d = e.target.checked; });
 
     const cv = document.getElementById("forgeCanvas");
     if (cv) {
@@ -1300,9 +1378,10 @@
   }
 
   function render() {
-    renderChrome();
+    renderTopBar();
     const map = {
-      "projects": renderProjects,
+      "projects": () => renderProjects(false),
+      "link-repo": renderLinkRepoModal,
       "new-system": renderNewSystemModal,
       "design-system": () => renderDesignSystem(false),
       "app-designer": renderAppDesigner,
@@ -1312,16 +1391,15 @@
       "storage": renderStorage,
       "cli-mcp": renderCliMcp
     };
-    document.getElementById("viewMount").innerHTML = (map[state.screen] || map["projects"])();
+    document.getElementById("viewMount").innerHTML = (map[state.screen] || map.projects)();
     bindEvents();
   }
 
-  document.getElementById("openImportBtn").addEventListener("click", () => setScreen("new-system"));
-  document.getElementById("ghStatusBtn").addEventListener("click", () => setScreen("projects"));
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".nav-drop") && state.openMenu) { state.openMenu = null; renderTopBar(); }
+  });
   document.getElementById("themePicker").addEventListener("change", (e) => {
-    state.theme = e.target.value;
-    document.documentElement.setAttribute("data-theme", state.theme);
-    render();
+    state.theme = e.target.value; document.documentElement.setAttribute("data-theme", state.theme); render();
   });
   window.addEventListener("keydown", (e) => {
     if (["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName)) return;
@@ -1329,7 +1407,10 @@
     if (match) setScreen(match.id);
   });
 
-  applyQuery();
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("embed") === "1") document.body.classList.add("embed");
+  if (params.get("screen") && SCREENS.some((x) => x.id === params.get("screen"))) state.screen = params.get("screen");
+  if (params.get("theme")) { state.theme = params.get("theme"); document.documentElement.setAttribute("data-theme", state.theme); document.getElementById("themePicker").value = state.theme; }
   render();
 })();
 </script>
