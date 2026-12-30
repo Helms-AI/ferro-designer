@@ -7,22 +7,43 @@ enum FerroDesignerCLI {
     static var mcpTools: [[String: Any]] { [
         tool("designer_status", "Emit runtime version, 7 contracts, execution modes, and targets"),
         tool("designer_tck", "Run all 7 zero-vtable contract TCK suites"),
-        tool("ds_get", "Inspect default 5-section design system bundle and SHA-256 lock"),
-        tool("export_bundle", "Compile design system to one of 8 targets (ferro-ui, dtcg-json, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, gen-ui-catalog)"),
-        tool("router_get", "List detected harnesses alphabetically with latest models first"),
+        tool("ds_get", "Inspect a persisted design system bundle and SHA-256 lock", props: [
+            "system": ["type": "string", "description": "Design system slug ID"],
+            "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
+        ]),
+        tool("export_bundle", "Compile a design system to a target format", props: [
+            "system": ["type": "string", "description": "Design system slug ID (or omit with template='ferro-core')"],
+            "target": ["type": "string", "description": "ferro-ui, dtcg-json, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog"],
+            "template": ["type": "string", "description": "Optional template name (ferro-core)"],
+            "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
+        ]),
+        tool("router_get", "List actually detected local AI harnesses alphabetically"),
         tool("gate_audit_wcag", "Audit all 6 official palettes against WCAG 2.1 AA/AAA"),
-        tool("project_list", "List linked GitHub Projects and per-repo sync plans"),
-        tool("storage_sync", "Sync design system bundle to configured storage provider (requires --allow-storage-sync)"),
-        tool("connector_connect", "Start PKCE OAuth flow for Claude Design, Figma, or Mobbin (requires --allow-connector-network)"),
-        tool("forge_object_3d", "Describe a 4-stage live-streaming 3D object forge job"),
-        tool("gen_ui_export_catalog", "Export safe token-bound adaptive widget catalog")
+        tool("project_list", "List persisted GitHub Projects from projects.json", props: [
+            "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
+        ]),
+        tool("storage_sync", "Sync design system bundle to configured storage provider (requires --allow-storage-sync)", props: [
+            "system": ["type": "string", "description": "Design system slug ID"],
+            "provider": ["type": "string", "description": "Storage provider ID (default: local-vault)"]
+        ]),
+        tool("connector_connect", "Start PKCE OAuth flow for a connector (requires --allow-connector-network)", props: [
+            "connector": ["type": "string", "description": "claude-design, figma, or mobbin"]
+        ]),
+        tool("forge_object_3d", "Generate a live 2D/3D asset using an installed local harness (requires --allow-local-3d-tools)", props: [
+            "prompt": ["type": "string", "description": "Object description"],
+            "model_id": ["type": "string", "description": "Optional model ID from router_get"]
+        ]),
+        tool("widget_catalog_export", "Export constrained token-bound adaptive widget catalog", props: [
+            "system": ["type": "string", "description": "Design system slug ID"],
+            "data_dir": ["type": "string", "description": "Optional Ferro Designer data directory"]
+        ])
     ] }
 
-    private static func tool(_ name: String, _ description: String) -> [String: Any] {
+    private static func tool(_ name: String, _ description: String, props: [String: [String: String]] = [:]) -> [String: Any] {
         [
             "name": name,
             "description": description,
-            "inputSchema": ["type": "object", "properties": [:] as [String: Any]]
+            "inputSchema": ["type": "object", "properties": props]
         ]
     }
 
@@ -32,8 +53,17 @@ enum FerroDesignerCLI {
         let jsonMode = args.contains("--json")
         let allowStorage = args.contains("--allow-storage-sync")
         let allowConnector = args.contains("--allow-connector-network")
-        let targetIdx = args.firstIndex(of: "--target")
-        let target = (targetIdx != nil && targetIdx! + 1 < args.count) ? args[targetIdx! + 1] : "ferro-ui"
+        let allowLocal3d = args.contains("--allow-local-3d-tools")
+
+        func flagValue(_ name: String) -> String? {
+            guard let idx = args.firstIndex(of: name), idx + 1 < args.count else { return nil }
+            return args[idx + 1]
+        }
+
+        let target = flagValue("--target") ?? "ferro-ui"
+        let dataDir = flagValue("--data-dir")
+        let systemID = flagValue("--system")
+        let templateName = flagValue("--template")
 
         if cmd == "--version" || cmd == "-V" {
             print("ferro-designer \(version)")
@@ -41,7 +71,7 @@ enum FerroDesignerCLI {
         }
 
         if cmd == "mcp" {
-            runMcpStdioLoop(allowStorage: allowStorage, allowConnector: allowConnector)
+            runMcpStdioLoop(allowStorage: allowStorage, allowConnector: allowConnector, allowLocal3d: allowLocal3d)
             return 0
         }
 
@@ -56,11 +86,21 @@ enum FerroDesignerCLI {
         case "gate-audit":
             return emitCore(bridge, args: ["gate-audit", "--json"])
         case "projects":
-            return emitCore(bridge, args: ["projects", "--json"])
+            var coreArgs = ["projects", "--json"]
+            if let dataDir { coreArgs.append(contentsOf: ["--data-dir", dataDir]) }
+            return emitCore(bridge, args: coreArgs)
         case "ds-inspect":
-            return emitCore(bridge, args: ["ds-inspect", "--json"])
+            var coreArgs = ["ds-inspect", "--json"]
+            if let dataDir { coreArgs.append(contentsOf: ["--data-dir", dataDir]) }
+            if let systemID { coreArgs.append(contentsOf: ["--system", systemID]) }
+            if let templateName { coreArgs.append(contentsOf: ["--template", templateName]) }
+            return emitCore(bridge, args: coreArgs)
         case "ds-export":
-            return emitCore(bridge, args: ["ds-export", "--target", target])
+            var coreArgs = ["ds-export", "--target", target]
+            if let dataDir { coreArgs.append(contentsOf: ["--data-dir", dataDir]) }
+            if let systemID { coreArgs.append(contentsOf: ["--system", systemID]) }
+            if let templateName { coreArgs.append(contentsOf: ["--template", templateName]) }
+            return emitCore(bridge, args: coreArgs)
         case "storage-sync":
             var coreArgs = ["storage-sync"]
             if jsonMode { coreArgs.append("--json") }
@@ -90,7 +130,13 @@ enum FerroDesignerCLI {
         return res.exitCode
     }
 
-    public static func handleMcpRequest(_ line: String, bridge: FerroCoreBridge, allowStorage: Bool, allowConnector: Bool) -> String? {
+    public static func handleMcpRequest(
+        _ line: String,
+        bridge: FerroCoreBridge,
+        allowStorage: Bool,
+        allowConnector: Bool,
+        allowLocal3d: Bool = false
+    ) -> String? {
         guard let data = line.data(using: .utf8),
               let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let method = req["method"] as? String else {
@@ -120,7 +166,15 @@ enum FerroDesignerCLI {
         case "tools/call":
             let params = req["params"] as? [String: Any] ?? [:]
             let name = params["name"] as? String ?? ""
-            let (isErr, text) = dispatchTool(name: name, bridge: bridge, allowStorage: allowStorage, allowConnector: allowConnector)
+            let toolArgs = params["arguments"] as? [String: Any] ?? [:]
+            let (isErr, text) = dispatchTool(
+                name: name,
+                arguments: toolArgs,
+                bridge: bridge,
+                allowStorage: allowStorage,
+                allowConnector: allowConnector,
+                allowLocal3d: allowLocal3d
+            )
             response = [
                 "jsonrpc": "2.0",
                 "id": id,
@@ -142,26 +196,72 @@ enum FerroDesignerCLI {
         return String(decoding: outData, as: UTF8.self)
     }
 
-    private static func dispatchTool(name: String, bridge: FerroCoreBridge, allowStorage: Bool, allowConnector: Bool) -> (Bool, String) {
+    private static func dispatchTool(
+        name: String,
+        arguments: [String: Any],
+        bridge: FerroCoreBridge,
+        allowStorage: Bool,
+        allowConnector: Bool,
+        allowLocal3d: Bool
+    ) -> (Bool, String) {
+        let dataDir = arguments["data_dir"] as? String
+        let systemID = arguments["system"] as? String
+        let target = (arguments["target"] as? String) ?? "ferro-ui"
+        let templateName = arguments["template"] as? String
+
         switch name {
         case "designer_status":
             let r = bridge.run(args: ["status", "--json"]); return (r.exitCode != 0, r.stdout)
         case "designer_tck":
             let r = bridge.run(args: ["tck", "--json"]); return (r.exitCode != 0, r.stdout)
         case "ds_get":
-            let r = bridge.run(args: ["ds-inspect", "--json"]); return (r.exitCode != 0, r.stdout)
+            var args = ["ds-inspect", "--json"]
+            if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
+            if let systemID { args.append(contentsOf: ["--system", systemID]) }
+            if let templateName { args.append(contentsOf: ["--template", templateName]) }
+            let r = bridge.run(args: args); return (r.exitCode != 0, r.stdout)
         case "export_bundle":
-            let r = bridge.run(args: ["ds-export", "--target", "ferro-ui"]); return (r.exitCode != 0, r.stdout)
-        case "gen_ui_export_catalog":
-            let r = bridge.run(args: ["ds-export", "--target", "gen-ui-catalog"]); return (r.exitCode != 0, r.stdout)
+            let mappedTarget = (target == "widget-catalog") ? "gen-ui-catalog" : target
+            var args = ["ds-export", "--target", mappedTarget]
+            if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
+            if let systemID { args.append(contentsOf: ["--system", systemID]) }
+            if let templateName { args.append(contentsOf: ["--template", templateName]) }
+            let r = bridge.run(args: args); return (r.exitCode != 0, r.stdout)
+        case "widget_catalog_export":
+            var args = ["ds-export", "--target", "gen-ui-catalog"]
+            if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
+            if let systemID { args.append(contentsOf: ["--system", systemID]) }
+            let r = bridge.run(args: args); return (r.exitCode != 0, r.stdout)
         case "router_get":
             let r = bridge.run(args: ["router", "--json"]); return (r.exitCode != 0, r.stdout)
         case "gate_audit_wcag":
             let r = bridge.run(args: ["gate-audit", "--json"]); return (r.exitCode != 0, r.stdout)
         case "project_list":
-            let r = bridge.run(args: ["projects", "--json"]); return (r.exitCode != 0, r.stdout)
+            var args = ["projects", "--json"]
+            if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
+            let r = bridge.run(args: args); return (r.exitCode != 0, r.stdout)
         case "forge_object_3d":
-            return (false, #"{"schema_version":1,"ok":true,"stages":["spatial_scaffold","live_geometry","palette_locked_pbr","parametric_binding"]}"#)
+            if !allowLocal3d {
+                return (true, #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-local-3d-tools to invoke live asset generation"}"#)
+            }
+            guard let prompt = arguments["prompt"] as? String, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return (true, #"{"schema_version":1,"ok":false,"error":"missing required argument: prompt"}"#)
+            }
+            let modelID = (arguments["model_id"] as? String) ?? "claude-sonnet"
+            final class AssetBox: @unchecked Sendable { var asset: ForgeAsset? }
+            let box = AssetBox()
+            let sem = DispatchSemaphore(value: 0)
+            Task {
+                box.asset = await LiveHarnessAssetGenerator().generate(
+                    prompt: prompt, modelID: modelID, providerLabel: modelID, palette: .resolve(.ferro), currentAsset: nil
+                )
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 50)
+            if let asset = box.asset, let encoded = try? JSONEncoder().encode(asset) {
+                return (false, String(decoding: encoded, as: UTF8.self))
+            }
+            return (true, #"{"schema_version":1,"ok":false,"error":"asset generation timed out"}"#)
         case "storage_sync":
             if !allowStorage {
                 return (true, #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-storage-sync to enable remote sync"}"#)
@@ -179,11 +279,11 @@ enum FerroDesignerCLI {
         }
     }
 
-    private static func runMcpStdioLoop(allowStorage: Bool, allowConnector: Bool) {
+    private static func runMcpStdioLoop(allowStorage: Bool, allowConnector: Bool, allowLocal3d: Bool) {
         let bridge = FerroCoreBridge()
         while let line = readLine(strippingNewline: true) {
             if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
-            if let resp = handleMcpRequest(line, bridge: bridge, allowStorage: allowStorage, allowConnector: allowConnector) {
+            if let resp = handleMcpRequest(line, bridge: bridge, allowStorage: allowStorage, allowConnector: allowConnector, allowLocal3d: allowLocal3d) {
                 FileHandle.standardOutput.write(Data((resp + "\n").utf8))
             }
         }

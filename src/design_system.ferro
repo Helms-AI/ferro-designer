@@ -464,19 +464,74 @@ pub fn diff_design_systems(base: DesignSystemBundle, updated: DesignSystemBundle
     let i: u64 = 0u64
     while i < base.tokens.len() {
         let bt: DesignToken = base.tokens[i]
+        let found: bool = false
         let j: u64 = 0u64
         while j < updated.tokens.len() {
             let ut: DesignToken = updated.tokens[j]
-            if ut.name == bt.name && ut.value != bt.value {
-                out.push(TokenDelta {
-                    token_name: bt.name,
-                    before_value: bt.value,
-                    after_value: ut.value,
-                })
+            if ut.name == bt.name {
+                found = true
+                if ut.value != bt.value {
+                    out.push(TokenDelta {
+                        token_name: bt.name,
+                        before_value: bt.value,
+                        after_value: ut.value,
+                    })
+                }
             }
             j = j + 1u64
         }
+        if !found {
+            out.push(TokenDelta { token_name: bt.name, before_value: bt.value, after_value: "" })
+        }
         i = i + 1u64
     }
+    let k: u64 = 0u64
+    while k < updated.tokens.len() {
+        let ut2: DesignToken = updated.tokens[k]
+        let seen: bool = false
+        let m: u64 = 0u64
+        while m < base.tokens.len() {
+            if base.tokens[m].name == ut2.name { seen = true }
+            m = m + 1u64
+        }
+        if !seen {
+            out.push(TokenDelta { token_name: ut2.name, before_value: "", after_value: ut2.value })
+        }
+        k = k + 1u64
+    }
     out
+}
+
+@noinline
+pub fn default_data_dir() -> str {
+    let env_dir: str = std.sys.Env.var("FERRO_DESIGNER_DATA_DIR")
+    if env_dir.len() > 0u64 { return env_dir }
+    let home: str = std.sys.Env.var("HOME")
+    if home.len() > 0u64 {
+        return "${home}/Library/Application Support/FerroDesigner"
+    }
+    "."
+}
+
+@noinline
+pub fn load_bundle_from_dir(data_dir: str, sys_id: str) -> Result<DesignSystemBundle, str> {
+    let path: str = "${data_dir}/systems/${sys_id}.ferro-ds/design-system.json"
+    if !std.sys.Fs.exists(path) {
+        return Result<DesignSystemBundle, str>.Err("design system not found: ${sys_id}")
+    }
+    let txt: str = std.sys.Fs.read_str(path)
+    if txt.len() == 0u64 {
+        return Result<DesignSystemBundle, str>.Err("empty design-system.json for ${sys_id}")
+    }
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let pid: str = json_extract_str(txt, "id")
+    if pid.len() > 0u64 { b.id = pid } else { b.id = sys_id }
+    let pname: str = json_extract_str(txt, "name")
+    if pname.len() > 0u64 { b.name = pname }
+    let pver: str = json_extract_str(txt, "version")
+    if pver.len() > 0u64 { b.version = pver }
+    let pth: str = json_extract_str(txt, "defaultTheme")
+    if pth.len() == 0u64 { pth = json_extract_str(txt, "default_theme") }
+    if pth.len() > 0u64 { b.default_theme = pth }
+    Result<DesignSystemBundle, str>.Ok(b)
 }

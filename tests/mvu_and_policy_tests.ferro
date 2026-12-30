@@ -6,6 +6,8 @@ test "mvu_01_state_transitions_and_undo_redo_memento" {
     let hist: HistoryStack = HistoryStack.new()
     assert st.screen == "asset-forge"
     assert st.theme_id == "ferro"
+    assert st.active_project_id == ""
+    assert st.active_system_id == ""
     assert !st.ai_drawer_open
 
     let f1: str = reduce(mut st, mut hist, DesignerAction.SwitchScreen { screen: "design-system" })
@@ -31,7 +33,7 @@ test "mvu_01_state_transitions_and_undo_redo_memento" {
     assert st.forge_pass == "split"
 
     let _fu1: str = reduce(mut st, mut hist, DesignerAction.Undo)
-    assert st.forge_pass == "pbr"
+    assert st.forge_pass == ""
 
     let _fr1: str = reduce(mut st, mut hist, DesignerAction.Redo)
     assert st.forge_pass == "split"
@@ -52,7 +54,7 @@ test "mvu_02_stdio_ndjson_protocol_and_envelope_digest" {
     assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"forge_stage\",\"stage\":\"live_geometry\"}")
     assert st.forge_stage == "live_geometry"
     assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"undo\"}")
-    assert st.forge_stage == "spatial_scaffold"
+    assert st.forge_stage == ""
     assert handle_ndjson_line(mut st, mut hist, "{\"op\":\"redo\"}")
     assert st.forge_stage == "live_geometry"
     assert !handle_ndjson_line(mut st, mut hist, "{\"op\":\"quit\"}")
