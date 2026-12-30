@@ -746,6 +746,34 @@ public struct DesignGuidelineCard: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public struct DesignReferenceAttachment: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let source: String
+    public let title: String
+    public let urlOrPath: String
+    public let notes: String
+    public let targetScope: String
+    public let attachedAt: String
+
+    public init(
+        id: String = UUID().uuidString,
+        source: String,
+        title: String,
+        urlOrPath: String,
+        notes: String = "",
+        targetScope: String = "system",
+        attachedAt: String = ISO8601DateFormatter().string(from: Date())
+    ) {
+        self.id = id
+        self.source = source
+        self.title = title
+        self.urlOrPath = urlOrPath
+        self.notes = notes
+        self.targetScope = targetScope
+        self.attachedAt = attachedAt
+    }
+}
+
 public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
     public var id: String
@@ -772,6 +800,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var coverArtRelativePath: String?
     public var exportTargets: [String]
     public var origin: DesignSystemOrigin?
+    public var references: [DesignReferenceAttachment]
 
     public init(
         schemaVersion: Int = 1,
@@ -798,7 +827,8 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         guidelineCards: [DesignGuidelineCard] = [],
         coverArtRelativePath: String? = nil,
         exportTargets: [String] = ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"],
-        origin: DesignSystemOrigin? = nil
+        origin: DesignSystemOrigin? = nil,
+        references: [DesignReferenceAttachment] = []
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -825,6 +855,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.coverArtRelativePath = coverArtRelativePath
         self.exportTargets = exportTargets
         self.origin = origin
+        self.references = references
     }
 
     public init(from decoder: Decoder) throws {
@@ -854,6 +885,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.coverArtRelativePath = try? c.decodeIfPresent(String.self, forKey: .coverArtRelativePath)
         self.exportTargets = (try? c.decodeIfPresent([String].self, forKey: .exportTargets)) ?? ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"]
         self.origin = try? c.decodeIfPresent(DesignSystemOrigin.self, forKey: .origin)
+        self.references = (try? c.decodeIfPresent([DesignReferenceAttachment].self, forKey: .references)) ?? []
     }
 
     public var isDefaultLight: Bool {

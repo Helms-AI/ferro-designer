@@ -43,6 +43,10 @@ struct DesignSystemStudioView: View {
     @State private var selectedFile: BundleFileEntry? = nil
     @State private var inspectedAsset: DesignAssetEntry? = nil
     @State private var showMultiRepoBatchSheet = false
+    @State private var showCutReleaseSheet = false
+    @State private var showUpstreamDriftSheet = false
+    @State private var referenceTarget: ReferenceSheetTarget? = nil
+    @State private var scaffoldComponentSpec: ComponentSpec? = nil
     @State private var motionReplayToken = 0
     @State private var easingPlayToken = 0
     @State private var copiedTokenName: String? = nil
@@ -201,6 +205,21 @@ struct DesignSystemStudioView: View {
                                     showMultiRepoBatchSheet = true
                                 }
                             }
+                            if ds.origin?.inheritanceMode == .linkedBase {
+                                FerroSecondaryButton(title: "Upstream Drift", palette: p) {
+                                    showUpstreamDriftSheet = true
+                                }
+                            }
+                            let sysRefCount = ds.references.filter { $0.targetScope == "system" }.count
+                            FerroSecondaryButton(
+                                title: sysRefCount > 0 ? "References (\(sysRefCount))" : "References",
+                                palette: p
+                            ) {
+                                referenceTarget = ReferenceSheetTarget(scope: "system", title: ds.name)
+                            }
+                            FerroSecondaryButton(title: "Cut Release…", palette: p) {
+                                showCutReleaseSheet = true
+                            }
                             StatusTag(
                                 tokens.contrastGrade,
                                 tone: tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning),
@@ -242,9 +261,30 @@ struct DesignSystemStudioView: View {
             .sheet(isPresented: $showMultiRepoBatchSheet) {
                 MultiRepoDiffBatchSheet(store: store)
             }
+            .sheet(isPresented: $showCutReleaseSheet) {
+                CutReleaseSheet(store: store)
+            }
+            .sheet(isPresented: $showUpstreamDriftSheet) {
+                UpstreamDriftSheet(store: store)
+            }
+            .sheet(item: $referenceTarget) { target in
+                DesignReferencesSheet(store: store, targetScope: target.scope, title: target.title)
+            }
+            .sheet(item: $scaffoldComponentSpec) { spec in
+                ComponentScaffoldSheet(store: store, spec: spec)
+            }
+            .onAppear {
+                if !(store.activeProject?.repos.isEmpty ?? true) {
+                    store.refreshComponentParity()
+                }
+            }
+            .onChange(of: store.activeProjectID) { _, _ in
+                store.refreshComponentParity()
+            }
             .onChange(of: ds.id) { _, _ in
                 lastDispatchLog = "Click any control below to test live dispatch."
                 selectedFile = nil
+                store.refreshComponentParity()
             }
         } else {
             emptyState(palette: p)
@@ -1024,6 +1064,8 @@ struct DesignSystemStudioView: View {
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 14)], spacing: 14) {
                         ForEach(section.items) { comp in
+                            let parityText = componentParitySummary(for: comp)
+                            let refCount = ds.references.filter { $0.targetScope == "component:\(comp.name)" }.count
                             FerroUIControlCard(
                                 spec: comp,
                                 tokens: t,
@@ -1033,6 +1075,14 @@ struct DesignSystemStudioView: View {
                                 },
                                 onDelete: {
                                     store.updateActiveDesignSystem { $0.components.removeAll { $0.name == comp.name } }
+                                },
+                                parityText: parityText,
+                                referenceCount: refCount,
+                                onScaffold: {
+                                    scaffoldComponentSpec = comp
+                                },
+                                onManageReferences: {
+                                    referenceTarget = ReferenceSheetTarget(scope: "component:\(comp.name)", title: comp.name)
                                 }
                             )
                         }
@@ -1081,6 +1131,20 @@ struct DesignSystemStudioView: View {
                 }
             }
         }
+    }
+
+    private func componentParitySummary(for comp: ComponentSpec) -> String? {
+        guard let row = store.componentParityRows.first(where: {
+            $0.componentName.lowercased() == comp.name.lowercased()
+                || (!comp.ferroUIControlId.isEmpty && $0.ferroUIControlId == comp.ferroUIControlId)
+        }), !row.matches.isEmpty else {
+            return nil
+        }
+        return row.matches.map { match in
+            match.status == .implemented
+                ? "\(match.platformLabel) ✓"
+                : "\(match.platformLabel) missing"
+        }.joined(separator: " · ")
     }
 
     private func groupComponents(_ items: [ComponentSpec]) -> [(title: String, items: [ComponentSpec])] {
@@ -2111,6 +2175,687 @@ private struct MultiRepoDiffBatchSheet: View {
             selectedRepoNames = Set(affected.map(\.fullName))
             focusedRepoName = affected.first?.fullName
         }
+    }
+}
+
+private struct ReferenceSheetTarget: Identifiable {
+    let scope: String
+    let title: String
+    var id: String { scope }
+}
+
+private struct ComponentScaffoldSheet: View {
+    @Bindable var store: StudioStore
+    let spec: ComponentSpec
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedRepoFullName: String = ""
+    @State private var statusMessage: (text: String, isError: Bool)? = nil
+
+    private var clonedRepos: [LinkedRepo] {
+        (store.activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let preview = selectedRepoFullName.isEmpty
+            ? nil
+            : store.previewComponentScaffold(spec: spec, repoFullName: selectedRepoFullName)
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Scaffold \(spec.name)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Generate token-bound starter component code inside a linked repository.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            if clonedRepos.isEmpty {
+                Text("No locally cloned repositories linked to the active project. Clone or link a repo in Projects first.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Target Repository")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    StudioMenuPicker(
+                        selection: $selectedRepoFullName,
+                        options: clonedRepos.map(\.fullName),
+                        label: { $0 },
+                        palette: p
+                    )
+                    .frame(maxWidth: 360)
+                }
+
+                if let preview {
+                    HStack(spacing: 8) {
+                        Text(preview.relativePath)
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Text(preview.language)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        if preview.fileAlreadyExists {
+                            StatusTag("Exists", tone: Color(rgb: p.warning), cornerRadius: p.radiusSm)
+                        }
+                    }
+
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(preview.content)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                            .textSelection(.enabled)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
+                    }
+                    .frame(height: 280, alignment: .topLeading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                }
+            }
+
+            if let msg = statusMessage {
+                Text(msg.text)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(Color(rgb: msg.isError ? p.danger : p.success))
+            }
+
+            HStack {
+                if let preview, preview.fileAlreadyExists {
+                    Text("Target file already exists — writing is blocked until renamed or removed.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
+                FerroPrimaryButton(
+                    title: "Write Scaffold",
+                    palette: p,
+                    isDisabled: preview == nil || (preview?.fileAlreadyExists == true)
+                ) {
+                    guard let preview else { return }
+                    switch store.writeComponentScaffold(preview) {
+                    case .success(let url):
+                        statusMessage = ("Wrote \(url.lastPathComponent)", false)
+                        store.refreshComponentParity()
+                    case .failure(let err):
+                        statusMessage = (err.localizedDescription, true)
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 680)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            if selectedRepoFullName.isEmpty {
+                selectedRepoFullName = clonedRepos.first?.fullName ?? ""
+            }
+        }
+    }
+}
+
+private struct UpstreamDriftSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var upstreamPath: String = ""
+    @State private var tokenChoices: [String: DriftResolution] = [:]
+    @State private var componentChoices: [String: DriftResolution] = [:]
+    @State private var errorMessage: String? = nil
+    @State private var statusMessage: String? = nil
+
+    var body: some View {
+        let p = store.activePalette
+        let report = store.latestUpstreamDriftReport
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Upstream Drift")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("3-way comparison (base vs. local vs. upstream) for linked design systems.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            HStack(spacing: 8) {
+                TextField(
+                    "",
+                    text: $upstreamPath,
+                    prompt: Text("Select upstream handoff JSON/MD/folder…").foregroundStyle(Color(rgb: p.textSecondary))
+                )
+                .textFieldStyle(.roundedBorder)
+                FerroSecondaryButton(title: "Choose…", palette: p) {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = true
+                    panel.allowsMultipleSelection = false
+                    if panel.runModal() == .OK, let url = panel.url {
+                        upstreamPath = url.path
+                        checkDrift(url: url)
+                    }
+                }
+                FerroSecondaryButton(
+                    title: "Re-check",
+                    palette: p,
+                    isDisabled: upstreamPath.trimmingCharacters(in: .whitespaces).isEmpty
+                ) {
+                    checkDrift(url: URL(fileURLWithPath: upstreamPath.trimmingCharacters(in: .whitespaces)))
+                }
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.danger))
+            }
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.success))
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let report {
+                        if !report.hasDrift {
+                            Text("No upstream drift detected against \(report.sourceLabel).")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color(rgb: p.success))
+                                .padding(12)
+                        } else {
+                            if !report.tokenDiffs.isEmpty {
+                                Text("TOKEN DRIFT (\(report.tokenDiffs.count))")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                                ForEach(report.tokenDiffs) { item in
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.tokenName)
+                                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                            Text("base \(item.baseValue ?? "—") · local \(item.localValue ?? "—") → upstream \(item.upstreamValue ?? "—")")
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                        Spacer()
+                                        Picker("Resolution", selection: Binding(
+                                            get: { tokenChoices[item.id] ?? item.resolution },
+                                            set: { tokenChoices[item.id] = $0 }
+                                        )) {
+                                            Text("Keep Local").tag(DriftResolution.keepLocal)
+                                            Text("Take Upstream").tag(DriftResolution.takeUpstream)
+                                        }
+                                        .pickerStyle(.segmented)
+                                        .labelsHidden()
+                                        .frame(width: 210)
+                                    }
+                                    .padding(10)
+                                    .background(Color(rgb: p.bgCanvas))
+                                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                                }
+                            }
+                            if !report.componentDiffs.isEmpty {
+                                Text("COMPONENT DRIFT (\(report.componentDiffs.count))")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                                ForEach(report.componentDiffs) { item in
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.componentName)
+                                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                            Text(item.changeSummary)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                        }
+                                        Spacer()
+                                        Picker("Resolution", selection: Binding(
+                                            get: { componentChoices[item.id] ?? item.resolution },
+                                            set: { componentChoices[item.id] = $0 }
+                                        )) {
+                                            Text("Keep Local").tag(DriftResolution.keepLocal)
+                                            Text("Take Upstream").tag(DriftResolution.takeUpstream)
+                                        }
+                                        .pickerStyle(.segmented)
+                                        .labelsHidden()
+                                        .frame(width: 210)
+                                    }
+                                    .padding(10)
+                                    .background(Color(rgb: p.bgCanvas))
+                                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Choose an upstream JSON handoff, DESIGN.md, CSS token file, or folder to compare.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .padding(14)
+                    }
+                }
+            }
+            .frame(minHeight: 220, maxHeight: 340)
+
+            HStack {
+                Spacer()
+                FerroPrimaryButton(
+                    title: "Apply Selected",
+                    palette: p,
+                    isDisabled: report?.hasDrift != true
+                ) {
+                    guard var resolved = store.latestUpstreamDriftReport else { return }
+                    for idx in resolved.tokenDiffs.indices {
+                        let id = resolved.tokenDiffs[idx].id
+                        if let choice = tokenChoices[id] {
+                            resolved.tokenDiffs[idx].resolution = choice
+                        }
+                    }
+                    for idx in resolved.componentDiffs.indices {
+                        let id = resolved.componentDiffs[idx].id
+                        if let choice = componentChoices[id] {
+                            resolved.componentDiffs[idx].resolution = choice
+                        }
+                    }
+                    store.applyUpstreamDriftResolutions(resolved)
+                    statusMessage = "Applied selected upstream drift resolutions."
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 700)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            if upstreamPath.isEmpty,
+               let root = store.activeDesignSystem?.origin?.sourceId,
+               FileManager.default.fileExists(atPath: root) {
+                upstreamPath = root
+            }
+            if let existing = store.latestUpstreamDriftReport {
+                syncChoices(from: existing)
+            }
+        }
+    }
+
+    private func checkDrift(url: URL) {
+        errorMessage = nil
+        statusMessage = nil
+        switch store.checkUpstreamDrift(upstreamURL: url) {
+        case .success(let report):
+            syncChoices(from: report)
+        case .failure(let err):
+            errorMessage = err.localizedDescription
+        }
+    }
+
+    private func syncChoices(from report: UpstreamDriftReport) {
+        var nextTokens: [String: DriftResolution] = [:]
+        for item in report.tokenDiffs { nextTokens[item.id] = item.resolution }
+        tokenChoices = nextTokens
+        var nextComps: [String: DriftResolution] = [:]
+        for item in report.componentDiffs { nextComps[item.id] = item.resolution }
+        componentChoices = nextComps
+    }
+}
+
+private struct DesignReferencesSheet: View {
+    @Bindable var store: StudioStore
+    let targetScope: String
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var source: String = "mobbin"
+    @State private var refTitle: String = ""
+    @State private var urlOrPath: String = ""
+    @State private var notes: String = ""
+
+    private var scopedRefs: [DesignReferenceAttachment] {
+        (store.activeDesignSystem?.references ?? []).filter { $0.targetScope == targetScope }
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let canAdd = !refTitle.trimmingCharacters(in: .whitespaces).isEmpty
+            && !urlOrPath.trimmingCharacters(in: .whitespaces).isEmpty
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("References — \(title)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Attach Mobbin, Figma, or local references injected into AI assistant context.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Done", palette: p) { dismiss() }
+            }
+
+            if scopedRefs.isEmpty {
+                Text("No references attached to \(title) yet.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(scopedRefs) { ref in
+                            HStack(alignment: .top, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 8) {
+                                        Text(ref.title)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(Color(rgb: p.textPrimary))
+                                        StatusTag(ref.source, tone: Color(rgb: p.textSecondary), isStatus: false, cornerRadius: p.radiusSm)
+                                    }
+                                    Text(ref.urlOrPath)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    if !ref.notes.isEmpty {
+                                        Text(ref.notes)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Color(rgb: p.textMuted))
+                                    }
+                                }
+                                Spacer()
+                                Button {
+                                    store.removeReference(id: ref.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color(rgb: p.textMuted))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove reference")
+                            }
+                            .padding(10)
+                            .background(Color(rgb: p.bgCanvas))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                        }
+                    }
+                }
+                .frame(maxHeight: 200)
+            }
+
+            Divider().overlay(Color(rgb: p.borderSubtle))
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("ADD REFERENCE")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Source")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        StudioMenuPicker(
+                            selection: $source,
+                            options: ["mobbin", "figma", "local"],
+                            label: { id in
+                                switch id {
+                                case "mobbin": return "Mobbin"
+                                case "figma": return "Figma"
+                                default: return "Local File"
+                                }
+                            },
+                            palette: p
+                        )
+                        .frame(width: 130)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Title")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        TextField("", text: $refTitle, prompt: Text("e.g. Onboarding Flow").foregroundStyle(Color(rgb: p.textSecondary)))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("URL or Path")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("", text: $urlOrPath, prompt: Text("https://… or /path/to/ref").foregroundStyle(Color(rgb: p.textSecondary)))
+                        .textFieldStyle(.roundedBorder)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Notes (optional)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("", text: $notes, prompt: Text("Spacing or hierarchy takeaway").foregroundStyle(Color(rgb: p.textSecondary)))
+                        .textFieldStyle(.roundedBorder)
+                }
+                HStack {
+                    Spacer()
+                    FerroPrimaryButton(title: "Attach Reference", palette: p, isDisabled: !canAdd) {
+                        store.attachReference(DesignReferenceAttachment(
+                            id: UUID().uuidString,
+                            source: source,
+                            title: refTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+                            urlOrPath: urlOrPath.trimmingCharacters(in: .whitespacesAndNewlines),
+                            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+                            targetScope: targetScope,
+                            attachedAt: ISO8601DateFormatter().string(from: Date())
+                        ))
+                        refTitle = ""
+                        urlOrPath = ""
+                        notes = ""
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 580)
+        .background(Color(rgb: p.bgSurface))
+    }
+}
+
+private struct CutReleaseSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var bump: SemVerBump = .patch
+    @State private var syncLinkedRepos: Bool = false
+    @State private var isCutting: Bool = false
+    @State private var lastRelease: DesignSystemRelease? = nil
+    @State private var errorMessage: String? = nil
+
+    private var canSyncPR: Bool {
+        !store.policy.readOnlyDefault && store.policy.allowStorageSync
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let preview = store.previewRelease(bump: bump)
+        let activeProviders = store.storageProviders.filter(\.isConnected)
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cut Release")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    if let ds = store.activeDesignSystem {
+                        Text("\(ds.name) · current v\(ds.version)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    }
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            HStack(spacing: 12) {
+                Picker("Version Bump", selection: $bump) {
+                    ForEach(SemVerBump.allCases) { b in
+                        Text(b.label).tag(b)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+                if let preview {
+                    Text("v\(preview.previousVersion) → v\(preview.version)")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.accent))
+                }
+                Spacer()
+            }
+
+            if let preview {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("LOCK.SHA256")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    Text(preview.lockSha256)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("CHANGELOG PREVIEW")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 3) {
+                            if preview.changelogLines.isEmpty {
+                                Text("No token or component changes since v\(preview.previousVersion).")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                            } else {
+                                ForEach(Array(preview.changelogLines.enumerated()), id: \.offset) { _, line in
+                                    Text("• \(line)")
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(minHeight: 32, maxHeight: 110)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("STORAGE TARGETS (\(activeProviders.count) CONNECTED)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                Text(activeProviders.isEmpty ? "Local Vault only" : activeProviders.map(\.name).joined(separator: " · "))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+            }
+
+            Toggle("Open Sync PRs for linked repositories", isOn: $syncLinkedRepos)
+                .font(.system(size: 12))
+                .disabled(!canSyncPR)
+            if !canSyncPR {
+                Text("Read-only policy is active — enable Storage Sync to open remote PRs.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+            }
+
+            if let release = lastRelease {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Released v\(release.version) · \(release.storageResults.count) storage result(s)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.success))
+                    ForEach(release.storageResults) { out in
+                        HStack(spacing: 6) {
+                            Image(systemName: out.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(rgb: out.succeeded ? p.success : p.warning))
+                            Text("\(out.providerName): \(out.message)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.danger))
+            }
+
+            HStack {
+                if !store.releasesForActiveSystem.isEmpty {
+                    Text("\(store.releasesForActiveSystem.count) recorded release\(store.releasesForActiveSystem.count == 1 ? "" : "s")")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+                Spacer()
+                FerroPrimaryButton(
+                    title: isCutting ? "Cutting Release…" : "Cut Release",
+                    palette: p,
+                    isDisabled: store.activeDesignSystem == nil,
+                    isLoading: isCutting
+                ) {
+                    Task {
+                        isCutting = true
+                        errorMessage = nil
+                        let res = await store.cutRelease(bump: bump, syncRepos: syncLinkedRepos && canSyncPR)
+                        isCutting = false
+                        switch res {
+                        case .success(let rel):
+                            lastRelease = rel
+                        case .failure(let err):
+                            errorMessage = err.localizedDescription
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
+        .background(Color(rgb: p.bgSurface))
     }
 }
 

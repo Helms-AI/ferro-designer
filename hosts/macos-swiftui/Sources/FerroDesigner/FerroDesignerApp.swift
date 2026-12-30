@@ -65,10 +65,12 @@ struct FerroDesignerApp: App {
                 .onAppear {
                     let capturedStore = store
                     appDelegate.onWillTerminate = { [weak capturedStore] in
+                        capturedStore?.stopWorkspaceWatcher()
                         capturedStore?.stopLiveRepoPreviewSync()
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    store.stopWorkspaceWatcher()
                     store.stopLiveRepoPreviewSync()
                 }
                 .task {

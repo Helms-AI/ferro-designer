@@ -758,6 +758,7 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         let add = await processRunner.run(executable: git, args: ["add", "--", repo.syncPath], cwd: repoURL, timeoutSeconds: 15)
         guard add.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(add.stderr))) }
 
+        let lockSha = designSystem.computeLockSha256()
         let commitMsg = "feat(design): sync \(designSystem.name) v\(designSystem.version)"
         let commit = await processRunner.run(executable: git, args: ["commit", "-m", commitMsg], cwd: repoURL, timeoutSeconds: 15)
         guard commit.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(commit.stderr))) }
@@ -773,7 +774,7 @@ public struct LiveGitHubService: GitHubServing, Sendable {
                 "--base", baseBranch,
                 "--head", branch,
                 "--title", commitMsg,
-                "--body", "Automated design system sync from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`, lock `\(designSystem.computeLockSha256().prefix(12))`)."
+                "--body", "Automated design system sync from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`, lock `\(lockSha)`)."
             ],
             cwd: repoURL,
             timeoutSeconds: 30

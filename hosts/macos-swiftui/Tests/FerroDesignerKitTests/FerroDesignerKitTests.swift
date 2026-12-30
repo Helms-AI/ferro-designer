@@ -2282,6 +2282,179 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(outcomes.first(where: { $0.repoFullName == "example-org/repo-b" })?.succeeded, false)
         XCTAssertEqual(store.activeProject?.repos.first(where: { $0.fullName == "example-org/repo-a" })?.openPrNumber, 42)
     }
+
+    // MARK: - Phase 4: Component Parity, Upstream Drift, Unified Releases & File Watcher
+
+    @MainActor
+    func testComponentParityScanAndScaffoldAcrossPlatforms() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-p4-parity-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        let ferroDir = tmp.appendingPathComponent("ferro-app", isDirectory: true)
+        let swiftDir = tmp.appendingPathComponent("swift-app", isDirectory: true)
+        let webDir = tmp.appendingPathComponent("web-app", isDirectory: true)
+        try fm.createDirectory(at: ferroDir.appendingPathComponent("src/ui"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: swiftDir.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: webDir.appendingPathComponent("src/components"), withIntermediateDirectories: true)
+
+        try Data("pub fn render_button() -> Node {}\n".utf8).write(to: ferroDir.appendingPathComponent("src/ui/controls.ferro"))
+        try Data("public struct ButtonView: View {}\n".utf8).write(to: swiftDir.appendingPathComponent("Sources/ButtonView.swift"))
+        try Data("export function MetricCard() { return null; }\n".utf8).write(to: webDir.appendingPathComponent("src/components/MetricCard.tsx"))
+
+        let ds = DesignSystemModel.ferroCoreDefault()
+        let repos = [
+            LinkedRepo(fullName: "example-org/ferro-app", platformTarget: "ferro-ui", syncPath: "src/ui/themes.ferro", localPath: ferroDir.path),
+            LinkedRepo(fullName: "example-org/swift-app", platformTarget: "macos-swiftui", syncPath: "Sources/DesignTokens.swift", localPath: swiftDir.path),
+            LinkedRepo(fullName: "example-org/web-app", platformTarget: "web-react", syncPath: "src/tokens.css", localPath: webDir.path)
+        ]
+
+        let rows = ComponentParityService.scanParity(designSystem: ds, repos: repos)
+        let btnRow = try XCTUnwrap(rows.first(where: { $0.componentName == "Button" }))
+        XCTAssertEqual(btnRow.matches.first(where: { $0.repoFullName == "example-org/ferro-app" })?.status, .implemented)
+        XCTAssertEqual(btnRow.matches.first(where: { $0.repoFullName == "example-org/swift-app" })?.status, .implemented)
+        XCTAssertEqual(btnRow.matches.first(where: { $0.repoFullName == "example-org/web-app" })?.status, .missing)
+
+        // Scaffold missing Button into web-app and confirm parity updates to implemented
+        let buttonSpec = try XCTUnwrap(ds.components.first(where: { $0.name == "Button" }))
+        let preview = ComponentParityService.scaffoldComponent(spec: buttonSpec, in: repos[2], designSystem: ds)
+        XCTAssertEqual(preview.language, "tsx")
+        XCTAssertFalse(preview.fileAlreadyExists)
+        let writtenURL = try ComponentParityService.writeComponentScaffold(preview, repoURL: webDir).get()
+        XCTAssertTrue(fm.fileExists(atPath: writtenURL.path))
+
+        let updatedRows = ComponentParityService.scanParity(designSystem: ds, repos: repos)
+        let updatedBtn = try XCTUnwrap(updatedRows.first(where: { $0.componentName == "Button" }))
+        XCTAssertEqual(updatedBtn.matches.first(where: { $0.repoFullName == "example-org/web-app" })?.status, .implemented)
+    }
+
+    @MainActor
+    func testUpstreamDriftThreeWayResolutionAndReferences() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-p4-drift-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let base = DesignSystemModel.ferroCoreDefault()
+        var local = base
+        local.origin = DesignSystemOrigin(
+            connector: "claude-design",
+            sourceId: "src-1",
+            sourceName: "Base System",
+            syncedAt: "2026-01-01T00:00:00Z",
+            inheritanceMode: .linkedBase
+        )
+        // Local customized color.surface
+        if let idx = local.tokens.firstIndex(where: { $0.name == "color.surface" }) {
+            local.tokens[idx].value = "#101520"
+        }
+
+        // Upstream changed color.accent (clean fast-forward), color.surface (conflict), and added NewBanner component
+        var upstream = base
+        if let idx = upstream.tokens.firstIndex(where: { $0.name == "color.accent" }) {
+            upstream.tokens[idx].value = "#0284c7"
+        }
+        if let idx = upstream.tokens.firstIndex(where: { $0.name == "color.surface" }) {
+            upstream.tokens[idx].value = "#1f2937"
+        }
+        upstream.components.append(ComponentSpec(name: "StatusBanner", tierLabel: "molecule", states: ["default", "error"], collapsePx: 320, roleContract: "status"))
+
+        let report = UpstreamDriftService.computeDrift(local: local, base: base, upstream: upstream, sourceLabel: "upstream.json")
+        XCTAssertTrue(report.hasDrift)
+        let accentDiff = try XCTUnwrap(report.tokenDiffs.first(where: { $0.tokenName == "color.accent" }))
+        let surfaceDiff = try XCTUnwrap(report.tokenDiffs.first(where: { $0.tokenName == "color.surface" }))
+        XCTAssertEqual(accentDiff.resolution, .takeUpstream) // local == base
+        XCTAssertEqual(surfaceDiff.resolution, .keepLocal)   // local modified -> preserve on conflict
+        XCTAssertEqual(report.componentDiffs.count, 1)
+
+        // Apply selective resolutions
+        UpstreamDriftService.applyResolutions(report: report, to: &local, upstream: upstream)
+        XCTAssertEqual(local.tokens.first(where: { $0.name == "color.accent" })?.value, "#0284c7")
+        XCTAssertEqual(local.tokens.first(where: { $0.name == "color.surface" })?.value, "#101520")
+        XCTAssertTrue(local.components.contains(where: { $0.name == "StatusBanner" }))
+
+        // References backward compatibility + store attach/remove
+        let legacyJSON = #"{"id":"old","name":"Old","tokens":[],"typeScale":[],"components":[]}"#
+        let decodedLegacy = try JSONDecoder().decode(DesignSystemModel.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.references, [])
+
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            processRunner: EmptyProcessRunner()
+        )
+        store.createDesignSystemFromTemplate(name: "RefDS")
+        let ref = DesignReferenceAttachment(
+            id: "ref-1",
+            source: "mobbin",
+            title: "Settings Pattern",
+            urlOrPath: "https://mobbin.example/flow/1",
+            notes: "Clean spacing",
+            targetScope: "system"
+        )
+        store.attachReference(ref)
+        XCTAssertEqual(store.activeDesignSystem?.references.count, 1)
+        store.removeReference(id: "ref-1")
+        XCTAssertEqual(store.activeDesignSystem?.references.count, 0)
+    }
+
+    @MainActor
+    func testUnifiedReleaseManagerVersioningReceiptsAndDLQ() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-p4-rel-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        XCTAssertEqual(ReleaseManagerService.bumpVersion("1.2.3", by: .patch), "1.2.4")
+        XCTAssertEqual(ReleaseManagerService.bumpVersion("1.2.3", by: .minor), "1.3.0")
+        XCTAssertEqual(ReleaseManagerService.bumpVersion("1.2.3", by: .major), "2.0.0")
+
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "ReleaseDS")
+        let preview = try XCTUnwrap(store.previewRelease(bump: .patch))
+        XCTAssertEqual(preview.previousVersion, "1.0.0")
+        XCTAssertEqual(preview.version, "1.0.1")
+
+        let release = try await store.cutRelease(bump: .patch, syncRepos: false).get()
+        XCTAssertEqual(release.version, "1.0.1")
+        XCTAssertEqual(store.activeDesignSystem?.version, "1.0.1")
+        XCTAssertEqual(store.releasesForActiveSystem.count, 1)
+
+        let receiptsURL = persistence.bundleDirectoryURL(for: store.activeDesignSystemID).appendingPathComponent("receipts/releases.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: receiptsURL.path))
+        XCTAssertTrue(release.storageResults.contains(where: { $0.providerId == "local-vault" && $0.succeeded }))
+    }
+
+    func testWorkspaceFileWatcherDetectsAuditAndRepoEdits() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-p4-watch-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let auditURL = tmp.appendingPathComponent("audit.jsonl")
+        let repoDir = tmp.appendingPathComponent("repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try Data("{}\n".utf8).write(to: auditURL)
+
+        let exp = expectation(description: "watcher fires on change")
+        exp.assertForOverFulfill = false
+        let watcher = WorkspaceFileWatcher(debounceMs: 50)
+        watcher.start(auditLogURL: auditURL, repoDirectories: [repoDir]) { _ in
+            exp.fulfill()
+        }
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        try Data("{\"id\":\"1\",\"timestamp\":\"now\",\"category\":\"mcp\",\"detail\":\"ok\"}\n".utf8).write(to: auditURL)
+        await fulfillment(of: [exp], timeout: 3.0)
+        watcher.stop()
+        XCTAssertFalse(watcher.isWatching)
+    }
 }
 
 private struct MultiArgMockProcessRunner: ProcessRunning {

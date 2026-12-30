@@ -329,23 +329,36 @@ struct FerroUIControlCard: View {
     let chrome: ThemePalette
     let onDispatch: (String) -> Void
     let onDelete: (() -> Void)?
+    let parityText: String?
+    let referenceCount: Int
+    let onScaffold: (() -> Void)?
+    let onManageReferences: (() -> Void)?
 
     init(
         spec: ComponentSpec,
         tokens: ResolvedDesignTokens,
         chrome: ThemePalette,
         onDispatch: @escaping (String) -> Void,
-        onDelete: (() -> Void)? = nil
+        onDelete: (() -> Void)? = nil,
+        parityText: String? = nil,
+        referenceCount: Int = 0,
+        onScaffold: (() -> Void)? = nil,
+        onManageReferences: (() -> Void)? = nil
     ) {
         self.spec = spec
         self.tokens = tokens
         self.chrome = chrome
         self.onDispatch = onDispatch
         self.onDelete = onDelete
+        self.parityText = parityText
+        self.referenceCount = referenceCount
+        self.onScaffold = onScaffold
+        self.onManageReferences = onManageReferences
     }
 
     var body: some View {
         let controlId = resolvedControlId(for: spec)
+        let showFooter = parityText != nil || onScaffold != nil || onManageReferences != nil
         VStack(alignment: .leading, spacing: 0) {
             // Quiet metadata header (max 2 badges: tier + ferro-ui contract)
             HStack(spacing: 8) {
@@ -400,6 +413,41 @@ struct FerroUIControlCard: View {
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(tokens.canvas)
+
+            if showFooter {
+                HStack(spacing: 10) {
+                    if let parityText, !parityText.isEmpty {
+                        Text(parityText)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: chrome.textSecondary))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 6)
+                    if let onManageReferences {
+                        Button(referenceCount > 0 ? "Refs (\(referenceCount))" : "Refs") {
+                            onManageReferences()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(rgb: chrome.textSecondary))
+                    }
+                    if let onScaffold {
+                        Button("Scaffold…") {
+                            onScaffold()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(rgb: chrome.accent))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Color(rgb: chrome.bgSurface))
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Color(rgb: chrome.borderSubtle)).frame(height: 1)
+                }
+            }
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .overlay(
@@ -1265,7 +1313,7 @@ private struct DSSiteHeaderSpecimen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: tokens.prefersSquareGeometry ? 0 : 4)
                         .fill(tokens.accent)
@@ -1275,30 +1323,36 @@ private struct DSSiteHeaderSpecimen: View {
                     Text(tokens.systemName)
                         .font(tokens.displayFont(size: 14, weight: .semibold))
                         .foregroundStyle(tokens.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .onHover { markHovered = $0 }
 
-                Spacer(minLength: 10)
+                Spacer(minLength: 8)
 
-                HStack(spacing: 12) {
-                    ForEach(Array(links.enumerated()), id: \.offset) { idx, link in
-                        Button {
-                            withAnimation(.easeOut(duration: tokens.durationBase)) { activeTab = idx }
-                            onDispatch("header.nav:\(link.lowercased())")
-                        } label: {
-                            Text(link)
-                                .font(tokens.bodyFont(size: 12, weight: activeTab == idx ? .semibold : .regular))
-                                .foregroundStyle(activeTab == idx ? tokens.textPrimary : tokens.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(links.enumerated()), id: \.offset) { idx, link in
+                            Button {
+                                withAnimation(.easeOut(duration: tokens.durationBase)) { activeTab = idx }
+                                onDispatch("header.nav:\(link.lowercased())")
+                            } label: {
+                                Text(link)
+                                    .font(tokens.bodyFont(size: 12, weight: activeTab == idx ? .semibold : .regular))
+                                    .foregroundStyle(activeTab == idx ? tokens.textPrimary : tokens.textSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-
-                Spacer(minLength: 10)
 
                 Text(tokens.lightMode ? "Light" : "Dark")
                     .font(tokens.monoFont(size: 10.5))
                     .foregroundStyle(tokens.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .overlay(RoundedRectangle(cornerRadius: tokens.radiusControl).stroke(tokens.border, lineWidth: 1))

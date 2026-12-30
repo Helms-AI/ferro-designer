@@ -112,6 +112,15 @@ public final class StudioStore {
     public var isRecomputingRipple: Bool = false
     private var rippleTask: Task<Void, Never>?
 
+    // Phase 4: Component Parity, Upstream Drift, Unified Releases & File Watcher
+    public var componentParityRows: [ComponentParityRow] = []
+    public var latestUpstreamDriftReport: UpstreamDriftReport? = nil
+    private var latestUpstreamModel: DesignSystemModel? = nil
+    public var releasesForActiveSystem: [DesignSystemRelease] = []
+    public var workspaceWatcherStatus: String = "Idle"
+    public var isWatchingWorkspace: Bool = false
+    private let workspaceWatcher = WorkspaceFileWatcher()
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -297,6 +306,9 @@ public final class StudioStore {
         await refreshConnectorsAndStorageAsync()
         refreshDiscoveredClaudeSystems()
         await refreshGitHub()
+        refreshComponentParity()
+        loadReleasesForActiveSystem()
+        startWorkspaceWatcher()
 
         let ev = auditLogger.append(category: "session", detail: "Studio loaded (\(projects.count) projects, \(designSystems.count) systems, \(detectedHarnessIDs.count) harnesses)")
         auditEvents.insert(ev, at: 0)
@@ -889,6 +901,9 @@ public final class StudioStore {
         activeDesignSystemID = id
         restoreLightModeForActiveDesignSystem()
         persistSettings()
+        refreshComponentParity()
+        loadReleasesForActiveSystem()
+        latestUpstreamDriftReport = nil
         scheduleMultiRepoRippleRecompute()
     }
 
@@ -1370,7 +1385,12 @@ public final class StudioStore {
                 driftFindings.append("\(repoName): \(report.violationCount) adherence violations (\(sample))")
             }
             let currentRoutes = routes
-            let references = discoveredClaudeSystems.map(\.name)
+            var references = discoveredClaudeSystems.map(\.name)
+            if let ds = currentDS {
+                for ref in ds.references {
+                    references.append("\(ref.title) [\(ref.source)] (\(ref.targetScope)): \(ref.urlOrPath)")
+                }
+            }
             let currentPalette = activePalette
             let currentScreen = screen
             let mode = executionMode
@@ -1862,6 +1882,236 @@ public final class StudioStore {
         return outcomes
     }
 
+    // MARK: - Phase 4: Component Parity, Upstream Drift, Unified Releases & File Watcher
+
+    public func refreshComponentParity() {
+        guard let ds = activeDesignSystem, let proj = activeProject else {
+            componentParityRows = []
+            return
+        }
+        componentParityRows = ComponentParityService.scanParity(designSystem: ds, repos: proj.repos)
+    }
+
+    public func previewComponentScaffold(spec: ComponentSpec, repoFullName: String) -> ComponentScaffoldPreview? {
+        guard let ds = activeDesignSystem,
+              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == repoFullName.lowercased() }) else {
+            return nil
+        }
+        return ComponentParityService.scaffoldComponent(spec: spec, in: repo, designSystem: ds)
+    }
+
+    @discardableResult
+    public func writeComponentScaffold(_ preview: ComponentScaffoldPreview) -> Result<URL, Error> {
+        guard let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == preview.repoFullName.lowercased() }),
+              let localPath = repo.localPath, !localPath.isEmpty else {
+            return .failure(ValidationError.invalidBundle("Repository '\(preview.repoFullName)' is not cloned locally."))
+        }
+        let res = ComponentParityService.writeComponentScaffold(preview, repoURL: URL(fileURLWithPath: localPath, isDirectory: true))
+        switch res {
+        case .success(let url):
+            refreshComponentParity()
+            log("parity", "Scaffolded \(preview.relativePath) in \(preview.repoFullName)")
+            return .success(url)
+        case .failure(let err):
+            log("parity_error", err.localizedDescription)
+            return .failure(err)
+        }
+    }
+
+    @discardableResult
+    public func checkUpstreamDrift(upstreamURL: URL) -> Result<UpstreamDriftReport, Error> {
+        guard let local = activeDesignSystem else {
+            return .failure(ValidationError.invalidBundle("No active design system selected."))
+        }
+        do {
+            let upstream = try UpstreamDriftService.parseUpstream(from: upstreamURL)
+            let bundleURL = persistence.bundleDirectoryURL(for: local.id)
+            let base = UpstreamDriftService.loadBaseline(bundleURL: bundleURL)
+            let report = UpstreamDriftService.computeDrift(
+                local: local,
+                base: base,
+                upstream: upstream,
+                sourceLabel: upstreamURL.lastPathComponent
+            )
+            latestUpstreamDriftReport = report
+            latestUpstreamModel = upstream
+            log("upstream_drift", "Checked \(upstreamURL.lastPathComponent): \(report.tokenDiffs.count) token diff(s), \(report.componentDiffs.count) component diff(s)")
+            return .success(report)
+        } catch {
+            log("upstream_drift_error", error.localizedDescription)
+            return .failure(error)
+        }
+    }
+
+    public func applyUpstreamDriftResolutions(_ report: UpstreamDriftReport) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        UpstreamDriftService.applyResolutions(report: report, to: &designSystems[idx], upstream: latestUpstreamModel)
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        if let upstream = latestUpstreamModel {
+            try? UpstreamDriftService.saveBaseline(upstream, bundleURL: persistence.bundleDirectoryURL(for: designSystems[idx].id))
+        }
+        latestUpstreamDriftReport = nil
+        refreshComponentParity()
+        scheduleMultiRepoRippleRecompute()
+        log("upstream_drift", "Applied upstream drift resolutions for \(designSystems[idx].name)")
+    }
+
+    public func attachReference(_ ref: DesignReferenceAttachment) {
+        updateActiveDesignSystem { ds in
+            ds.references.removeAll { $0.id == ref.id }
+            ds.references.append(ref)
+        }
+        log("reference", "Attached \(ref.source) reference '\(ref.title)' to \(ref.targetScope)")
+    }
+
+    public func removeReference(id: String) {
+        updateActiveDesignSystem { ds in
+            ds.references.removeAll { $0.id == id }
+        }
+        log("reference", "Removed reference \(id)")
+    }
+
+    public func loadReleasesForActiveSystem() {
+        guard let ds = activeDesignSystem else {
+            releasesForActiveSystem = []
+            return
+        }
+        releasesForActiveSystem = ReleaseManagerService.loadReleases(bundleURL: persistence.bundleDirectoryURL(for: ds.id))
+    }
+
+    public func previewRelease(bump: SemVerBump) -> DesignSystemRelease? {
+        guard let ds = activeDesignSystem else { return nil }
+        let nextVersion = ReleaseManagerService.bumpVersion(ds.version, by: bump)
+        var previewDS = ds
+        previewDS.version = nextVersion
+        let prevBundle = try? DesignSystemModel.loadBundle(from: persistence.bundleDirectoryURL(for: ds.id), verifyLock: false)
+        let changelog = ReleaseManagerService.computeChangelog(previous: prevBundle, current: previewDS)
+        let lock = previewDS.computeLockSha256()
+        return DesignSystemRelease(
+            version: nextVersion,
+            previousVersion: ds.version,
+            lockSha256: lock,
+            changelogLines: changelog,
+            storageResults: [],
+            syncedRepos: []
+        )
+    }
+
+    public func cutRelease(bump: SemVerBump, syncRepos: Bool) async -> Result<DesignSystemRelease, Error> {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else {
+            return .failure(ValidationError.invalidBundle("No active design system selected."))
+        }
+        let previousVersion = designSystems[idx].version
+        let bundleURL = persistence.bundleDirectoryURL(for: designSystems[idx].id)
+        let prevBundle = try? DesignSystemModel.loadBundle(from: bundleURL, verifyLock: false)
+
+        let nextVersion = ReleaseManagerService.bumpVersion(previousVersion, by: bump)
+        designSystems[idx].version = nextVersion
+        let updatedDS = designSystems[idx]
+        let lockSha: String
+        do {
+            lockSha = try persistence.saveDesignSystem(updatedDS)
+        } catch {
+            designSystems[idx].version = previousVersion
+            return .failure(error)
+        }
+
+        let changelog = ReleaseManagerService.computeChangelog(previous: prevBundle, current: updatedDS)
+
+        var storageResults: [StorageReleaseOutcome] = []
+        let activeProviders = storageProviders.filter { $0.isConnected }
+        for provider in activeProviders {
+            let syncRes = await storageSyncService.sync(
+                system: updatedDS,
+                providerId: provider.id,
+                config: storageConfigs[provider.id],
+                persistence: persistence,
+                policy: policy
+            )
+            switch syncRes {
+            case .success(let msg):
+                storageResults.append(StorageReleaseOutcome(providerId: provider.id, providerName: provider.name, succeeded: true, message: msg))
+            case .failure(let err):
+                let msg = err.errorDescription ?? "Storage sync failed."
+                storageResults.append(StorageReleaseOutcome(providerId: provider.id, providerName: provider.name, succeeded: false, message: msg))
+                deadLetterQueue.append(DeadLetterRecord(
+                    id: UUID().uuidString,
+                    providerId: provider.id,
+                    designSystemId: updatedDS.id,
+                    reason: msg,
+                    attemptCount: 1,
+                    lastError: msg
+                ))
+                try? persistence.saveDeadLetters(deadLetterQueue)
+            }
+        }
+
+        var syncedRepos: [String] = []
+        if syncRepos, let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) {
+            let repoNames = projects[pIdx].repos.map(\.fullName)
+            let outcomes = await openBatchSyncPRs(repoFullNames: repoNames)
+            for outcome in outcomes where outcome.succeeded {
+                syncedRepos.append(outcome.repoFullName)
+                if let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName == outcome.repoFullName }) {
+                    projects[pIdx].repos[rIdx].lastSyncedSha = lockSha
+                }
+            }
+            if !syncedRepos.isEmpty {
+                try? persistence.saveProjects(projects)
+            }
+        }
+
+        let release = DesignSystemRelease(
+            version: nextVersion,
+            previousVersion: previousVersion,
+            lockSha256: lockSha,
+            changelogLines: changelog,
+            storageResults: storageResults,
+            syncedRepos: syncedRepos
+        )
+        var history = ReleaseManagerService.loadReleases(bundleURL: bundleURL)
+        history.insert(release, at: 0)
+        try? ReleaseManagerService.saveReleases(history, bundleURL: bundleURL)
+        releasesForActiveSystem = history
+        log("release", "Cut release \(updatedDS.name) v\(nextVersion) (lock \(lockSha.prefix(12))…)")
+        return .success(release)
+    }
+
+    public func startWorkspaceWatcher() {
+        let clonedRepoURLs: [URL] = (activeProject?.repos ?? []).compactMap { repo in
+            guard let path = repo.localPath, !path.isEmpty else { return nil }
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        workspaceWatcher.start(auditLogURL: auditLogger.fileURL, repoDirectories: clonedRepoURLs) { [weak self] changed in
+            Task { @MainActor in
+                guard let self else { return }
+                if changed.contains("audit") || changed.contains("audit-dir") {
+                    self.auditEvents = self.auditLogger.loadRecent(limit: 60)
+                }
+                let hasRepoChange = changed.contains { $0 != "audit" && $0 != "audit-dir" }
+                if hasRepoChange {
+                    self.recomputeMultiRepoRippleNow()
+                    self.refreshComponentParity()
+                    if let activePreview = self.selectedPreviewRepoFullName {
+                        _ = self.scanRepoAdherence(fullName: activePreview)
+                    }
+                }
+            }
+        }
+        isWatchingWorkspace = workspaceWatcher.isWatching
+        let count = clonedRepoURLs.count
+        workspaceWatcherStatus = isWatchingWorkspace
+            ? "Watching \(count) repo\(count == 1 ? "" : "s") + audit.jsonl"
+            : "Idle"
+    }
+
+    public func stopWorkspaceWatcher() {
+        workspaceWatcher.stop()
+        isWatchingWorkspace = false
+        workspaceWatcherStatus = "Idle"
+    }
+
     // MARK: - Projects & Design Systems
 
     public func createProject(name: String, designSystemId: String) {
@@ -1945,6 +2195,8 @@ public final class StudioStore {
         }
         try? persistence.saveProjects(projects)
         inspectRepoDiffs()
+        refreshComponentParity()
+        startWorkspaceWatcher()
         log("github", "Linked \(validated) (\(resolvedTarget)) to \(projects[idx].id)")
     }
 
@@ -1953,6 +2205,8 @@ public final class StudioStore {
         projects[idx].repos.removeAll { $0.fullName.lowercased() == fullName.lowercased() }
         try? persistence.saveProjects(projects)
         scheduleMultiRepoRippleRecompute()
+        refreshComponentParity()
+        startWorkspaceWatcher()
         log("github", "Unlinked \(fullName) from \(projects[idx].id)")
     }
 
