@@ -113,14 +113,54 @@ struct StudioShellView: View {
 
                 Spacer()
 
-                // GitHub identity + Settings menu
+                // GitHub identity menu (zero orgs listed here) + Settings menu
                 HStack(spacing: 8) {
-                    StatusTag(
-                        store.githubUser.isEmpty ? "GitHub: signed out" : "@\(store.githubUser)",
-                        tone: Color(rgb: p.textSecondary),
-                        isStatus: false,
-                        cornerRadius: p.radiusSm
-                    )
+                    Menu {
+                        if store.githubUser.isEmpty {
+                            Text("Not signed in to GitHub")
+                        } else {
+                            Text("Signed in as @\(store.githubUser)")
+                        }
+                        if store.githubAccounts.count > 1 {
+                            Menu("Switch Account") {
+                                ForEach(store.githubAccounts) { acct in
+                                    Button {
+                                        Task { await store.switchGitHubAccount(login: acct.login) }
+                                    } label: {
+                                        if acct.login.lowercased() == store.githubUser.lowercased() {
+                                            Label("@\(acct.login)", systemImage: "checkmark")
+                                        } else {
+                                            Text("@\(acct.login)")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Refresh GitHub") {
+                            Task { await store.refreshGitHub() }
+                        }
+                        Button("Open Projects") {
+                            store.navigate(to: .projects)
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: store.githubUser.isEmpty ? "person.crop.circle.badge.exclamationmark" : "person.crop.circle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color(rgb: store.githubUser.isEmpty ? p.warning : p.textSecondary))
+                            Text(store.githubUser.isEmpty ? "GitHub: signed out" : "@\(store.githubUser)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(rgb: p.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+
                     Menu {
                         Button("Capability Router") { store.navigate(to: .router) }
                         Button("Connectors") { store.navigate(to: .connectors) }
@@ -432,69 +472,319 @@ private struct NewProjectSheet: View {
 private struct LinkGitHubRepoSheet: View {
     @Bindable var store: StudioStore
     @Environment(\.dismiss) private var dismiss
-    @State private var repoFullName = ""
-    @State private var platformTarget = "web-react"
-    @State private var needsClone = false
-    @State private var clonePath = ""
-    @State private var isCloning = false
+
+    @State private var tab: Int = 0
+    @State private var selectedOwnerFilter: String = "__all__"
+    @State private var searchQuery: String = ""
+    @State private var repoFullName: String = ""
+    @State private var showManualEntry: Bool = false
+    @State private var platformTarget: String = "web-react"
+    @State private var needsClone: Bool = false
+    @State private var clonePath: String = ""
+    @State private var detectedLocalPath: String? = nil
+
+    // Create New Repo fields
+    @State private var createOwner: String = ""
+    @State private var createName: String = ""
+    @State private var createDescription: String = ""
+    @State private var createPrivate: Bool = true
+    @State private var createCloneLocally: Bool = true
+    @State private var createCloneParent: String = ""
+
+    @State private var isSubmitting: Bool = false
     @State private var errorText: String? = nil
+
+    private let platformTargets = ["macos-swiftui", "ferro-ui", "windows-winui3", "linux-gtk4", "web-react", "ios-android"]
+
+    private var ownerFilterOptions: [String] {
+        ["__all__"] + store.availableRepoOwners.map(\.login)
+    }
+
+    private func ownerFilterLabel(_ id: String) -> String {
+        if id == "__all__" {
+            return "All Owners (\(store.availableRepos.count))"
+        }
+        if let entry = store.availableRepoOwners.first(where: { $0.login == id }) {
+            let prefix = entry.isPersonal ? "@\(entry.login)" : entry.login
+            return "\(prefix) (\(entry.count))"
+        }
+        return id
+    }
+
+    private var filteredRepos: [GitHubRepoSummary] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return store.availableRepos.filter { repo in
+            if selectedOwnerFilter != "__all__" && repo.owner.lowercased() != selectedOwnerFilter.lowercased() {
+                return false
+            }
+            if !q.isEmpty {
+                return repo.nameWithOwner.lowercased().contains(q)
+                    || repo.description.lowercased().contains(q)
+            }
+            return true
+        }
+    }
+
+    private var canCreateRemotely: Bool {
+        !store.policy.readOnlyDefault && store.policy.allowStorageSync
+    }
 
     var body: some View {
         let p = store.activePalette
-        let validRepo = (try? PathValidator.validateRepoFullName(repoFullName)) != nil
         VStack(alignment: .leading, spacing: 14) {
-            Text("Link GitHub Repository")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(Color(rgb: p.textPrimary))
+            HStack {
+                Text("Link GitHub Repository")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                Spacer()
+                if store.isLoadingRepos {
+                    ProgressView().controlSize(.small)
+                }
+            }
 
-            if !store.availableRepos.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Detected GitHub Repositories")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                    Picker("Repository", selection: $repoFullName) {
-                        Text("Select or type below…").tag("")
-                        ForEach(store.availableRepos) { repo in
-                            Text(repo.nameWithOwner).tag(repo.nameWithOwner)
+            Picker("Mode", selection: $tab) {
+                Text("Link Existing").tag(0)
+                Text("Create New Repo").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            if tab == 0 {
+                linkExistingTab(palette: p)
+            } else {
+                createRepoTab(palette: p)
+            }
+
+            if let errorText {
+                Text(errorText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.danger))
+            }
+
+            HStack(spacing: 10) {
+                if tab == 1 && !canCreateRemotely {
+                    Button("Open Policy Settings") {
+                        dismiss()
+                        store.navigate(to: .cliMcp)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.accent))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
+                if tab == 0 {
+                    let validRepo = (try? PathValidator.validateRepoFullName(repoFullName)) != nil
+                    let cloneMissing = detectedLocalPath == nil && needsClone && clonePath.trimmingCharacters(in: .whitespaces).isEmpty
+                    FerroPrimaryButton(
+                        title: isSubmitting ? (needsClone ? "Cloning…" : "Linking…") : "Link Repo",
+                        palette: p,
+                        isDisabled: !validRepo || cloneMissing,
+                        isLoading: isSubmitting
+                    ) {
+                        submitLinkExisting()
+                    }
+                } else {
+                    let owner = createOwner.isEmpty ? (store.orgs.first?.login ?? store.githubUser) : createOwner
+                    let validNew = (try? PathValidator.validateRepoFullName("\(owner)/\(createName)")) != nil
+                    let cloneMissing = createCloneLocally && createCloneParent.trimmingCharacters(in: .whitespaces).isEmpty
+                    FerroPrimaryButton(
+                        title: isSubmitting ? "Creating…" : "Create & Link",
+                        palette: p,
+                        isDisabled: !canCreateRemotely || !validNew || cloneMissing,
+                        isLoading: isSubmitting
+                    ) {
+                        submitCreateRepo(owner: owner)
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 600)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            if createOwner.isEmpty {
+                createOwner = store.githubUser.isEmpty ? (store.orgs.first?.login ?? "") : store.githubUser
+            }
+            if createCloneParent.isEmpty && !createOwner.isEmpty {
+                createCloneParent = defaultCloneParent(for: createOwner)
+            }
+        }
+    }
+
+    private func linkExistingTab(palette p: ThemePalette) -> some View {
+        let matches = filteredRepos
+        return VStack(alignment: .leading, spacing: 12) {
+            // Owner / Organization filter lives strictly inside this resource selector.
+            HStack(spacing: 8) {
+                StudioMenuPicker(
+                    selection: $selectedOwnerFilter,
+                    options: ownerFilterOptions,
+                    label: ownerFilterLabel,
+                    palette: p
+                )
+                .frame(width: 210)
+                .onChange(of: selectedOwnerFilter) { _, newOwner in
+                    if newOwner != "__all__" && !store.availableRepos.contains(where: { $0.owner.lowercased() == newOwner.lowercased() }) {
+                        Task { await store.loadRepos(owner: newOwner) }
+                    }
+                }
+
+                TextField("Filter repositories…", text: $searchQuery)
+                    .textFieldStyle(.roundedBorder)
+
+                FerroSecondaryButton(title: "Refresh", palette: p, isDisabled: store.isLoadingRepos) {
+                    Task {
+                        if selectedOwnerFilter == "__all__" {
+                            await store.refreshGitHub()
+                        } else {
+                            await store.loadRepos(owner: selectedOwnerFilter)
                         }
                     }
-                    .labelsHidden()
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Repository (owner/name)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
+            // Whole-row repository browser
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if matches.isEmpty {
+                        Text(store.githubUser.isEmpty
+                             ? "Sign in with `gh auth login` to browse all accessible repositories."
+                             : "No repositories match the selected owner and filter.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .padding(14)
+                    } else {
+                        ForEach(matches.prefix(200)) { repo in
+                            let isSelected = repoFullName.lowercased() == repo.nameWithOwner.lowercased()
+                            let localURL = store.githubService.detectLocalCheckout(for: repo.nameWithOwner)
+                            Button {
+                                selectRepo(repo, localURL: localURL)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: isSelected ? "checkmark" : (repo.isPrivate ? "lock" : "book.closed"))
+                                        .font(.system(size: 11.5, weight: isSelected ? .bold : .regular))
+                                        .foregroundStyle(Color(rgb: isSelected ? p.accent : p.textMuted))
+                                        .frame(width: 14)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(repo.nameWithOwner)
+                                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium, design: .monospaced))
+                                            .foregroundStyle(Color(rgb: p.textPrimary))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        if !repo.description.isEmpty {
+                                            Text(repo.description)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(Color(rgb: p.textMuted))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                    if localURL != nil {
+                                        Text("Local")
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .foregroundStyle(Color(rgb: p.success))
+                                    }
+                                    if repo.isArchived {
+                                        Text("Archived")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(Color(rgb: p.textMuted))
+                                    } else {
+                                        Text(repo.defaultBranch)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(Color(rgb: p.textMuted))
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(isSelected ? Color(rgb: p.bgElevated) : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if matches.count > 200 {
+                            Text("Showing first 200 of \(matches.count). Narrow with the owner filter or search box.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                        }
+                    }
+                }
+                .padding(6)
+            }
+            .frame(height: 244)
+            .background(Color(rgb: p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
+            DisclosureGroup("Enter owner/repo manually", isExpanded: $showManualEntry) {
                 TextField("owner/repo", text: $repoFullName)
                     .textFieldStyle(.roundedBorder)
-                if !repoFullName.isEmpty && !validRepo {
-                    Text("Expected owner/repo without traversal segments.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(rgb: p.danger))
-                }
+                    .padding(.top, 4)
+                    .onChange(of: repoFullName) { _, newVal in
+                        let found = store.githubService.detectLocalCheckout(for: newVal)
+                        detectedLocalPath = found?.path
+                        if let found, let detectedTarget = store.githubService.detectPlatformTarget(at: found) {
+                            platformTarget = detectedTarget
+                        }
+                    }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Platform Target")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                Picker("Target", selection: $platformTarget) {
-                    Text("macOS · SwiftUI").tag("macos-swiftui")
-                    Text("Ferro UI").tag("ferro-ui")
-                    Text("Windows · WinUI 3").tag("windows-winui3")
-                    Text("Linux · GTK4").tag("linux-gtk4")
-                    Text("Web · React").tag("web-react")
-                    Text("iOS / Android").tag("ios-android")
-                }
-                .labelsHidden()
-            }
-            Toggle("Clone locally into a folder", isOn: $needsClone)
-                .font(.system(size: 12))
-            if needsClone {
+            .font(.system(size: 11.5))
+            .foregroundStyle(Color(rgb: p.textSecondary))
+
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Clone Parent Folder")
+                    Text("Platform Target")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textSecondary))
+                    StudioMenuPicker(
+                        selection: $platformTarget,
+                        options: platformTargets,
+                        label: { GitHubPlatformLabel.display($0) },
+                        palette: p
+                    )
+                    .frame(width: 190)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Sync Path")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    Text(store.defaultSyncPath(for: platformTarget))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(rgb: p.bgCanvas))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                }
+            }
+
+            if let local = detectedLocalPath {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .foregroundStyle(Color(rgb: p.success))
+                    Text("Local checkout found: \(local)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    FerroSecondaryButton(title: "Change…", palette: p) {
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = true
+                        panel.canChooseFiles = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            detectedLocalPath = url.path
+                        }
+                    }
+                }
+            } else {
+                Toggle("Clone locally into a folder", isOn: $needsClone)
+                    .font(.system(size: 12))
+                if needsClone {
                     HStack(spacing: 8) {
                         TextField("/path/to/parent", text: $clonePath)
                             .textFieldStyle(.roundedBorder)
@@ -510,40 +800,181 @@ private struct LinkGitHubRepoSheet: View {
                     }
                 }
             }
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color(rgb: p.danger))
+        }
+    }
+
+    private func createRepoTab(palette p: ThemePalette) -> some View {
+        let owners = store.orgs.map(\.login)
+        let ownerOptions = owners.isEmpty ? (store.githubUser.isEmpty ? [] : [store.githubUser]) : owners
+        return VStack(alignment: .leading, spacing: 12) {
+            if !canCreateRemotely {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.shield")
+                        .foregroundStyle(Color(rgb: p.warning))
+                    Text("Read-only policy is active. Enable Storage Sync in Settings → CLI / MCP & Audit to create remote repositories.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
             }
-            HStack {
-                Spacer()
-                FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
-                FerroPrimaryButton(
-                    title: isCloning ? "Cloning…" : "Link Repo",
-                    palette: p,
-                    isDisabled: !validRepo || (needsClone && clonePath.trimmingCharacters(in: .whitespaces).isEmpty),
-                    isLoading: isCloning
-                ) {
-                    Task {
-                        isCloning = true
-                        errorText = nil
-                        let parentURL = (needsClone && !clonePath.trimmingCharacters(in: .whitespaces).isEmpty)
-                            ? URL(fileURLWithPath: clonePath, isDirectory: true) : nil
-                        let res = await store.cloneAndLinkRepo(fullName: repoFullName, platformTarget: platformTarget, cloneParent: parentURL)
-                        isCloning = false
-                        switch res {
-                        case .success:
-                            dismiss()
-                        case .failure(let err):
-                            errorText = err.errorDescription
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Owner / Organization")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    if ownerOptions.isEmpty {
+                        TextField("owner", text: $createOwner)
+                            .textFieldStyle(.roundedBorder)
+                    } else {
+                        StudioMenuPicker(
+                            selection: $createOwner,
+                            options: ownerOptions,
+                            label: { $0 == store.githubUser ? "@\($0) (Personal)" : $0 },
+                            palette: p
+                        )
+                        .onChange(of: createOwner) { _, newOwner in
+                            createCloneParent = defaultCloneParent(for: newOwner)
+                        }
+                    }
+                }
+                .frame(width: 220)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Repository Name")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("my-design-app", text: $createName)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Description")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                TextField("Optional short description", text: $createDescription)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Visibility")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    Picker("Visibility", selection: $createPrivate) {
+                        Text("Private").tag(true)
+                        Text("Public").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Platform Target")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    StudioMenuPicker(
+                        selection: $platformTarget,
+                        options: platformTargets,
+                        label: { GitHubPlatformLabel.display($0) },
+                        palette: p
+                    )
+                }
+            }
+
+            Toggle("Clone locally after creating", isOn: $createCloneLocally)
+                .font(.system(size: 12))
+            if createCloneLocally {
+                HStack(spacing: 8) {
+                    TextField("/path/to/parent", text: $createCloneParent)
+                        .textFieldStyle(.roundedBorder)
+                    FerroSecondaryButton(title: "Choose…", palette: p) {
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = true
+                        panel.canChooseFiles = false
+                        panel.canCreateDirectories = true
+                        if panel.runModal() == .OK, let url = panel.url {
+                            createCloneParent = url.path
                         }
                     }
                 }
             }
         }
-        .padding(20)
-        .frame(width: 460)
-        .background(Color(rgb: p.bgSurface))
+    }
+
+    private func selectRepo(_ repo: GitHubRepoSummary, localURL: URL?) {
+        repoFullName = repo.nameWithOwner
+        errorText = nil
+        if let localURL {
+            detectedLocalPath = localURL.path
+            needsClone = false
+            if let detectedTarget = store.githubService.detectPlatformTarget(at: localURL) {
+                platformTarget = detectedTarget
+            }
+        } else {
+            detectedLocalPath = nil
+            if clonePath.isEmpty {
+                clonePath = defaultCloneParent(for: repo.owner)
+            }
+        }
+    }
+
+    private func defaultCloneParent(for owner: String) -> String {
+        let base = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent("GitHub", isDirectory: true)
+        return owner.isEmpty ? base.path : base.appendingPathComponent(owner.lowercased(), isDirectory: true).path
+    }
+
+    private func submitLinkExisting() {
+        Task {
+            isSubmitting = true
+            errorText = nil
+            if let local = detectedLocalPath {
+                store.linkGitHubRepo(fullName: repoFullName, platformTarget: platformTarget, cloneDestination: local)
+                isSubmitting = false
+                dismiss()
+                return
+            }
+            let parentURL = (needsClone && !clonePath.trimmingCharacters(in: .whitespaces).isEmpty)
+                ? URL(fileURLWithPath: clonePath, isDirectory: true) : nil
+            let res = await store.cloneAndLinkRepo(fullName: repoFullName, platformTarget: platformTarget, cloneParent: parentURL)
+            isSubmitting = false
+            switch res {
+            case .success:
+                dismiss()
+            case .failure(let err):
+                errorText = err.errorDescription
+            }
+        }
+    }
+
+    private func submitCreateRepo(owner: String) {
+        Task {
+            isSubmitting = true
+            errorText = nil
+            let parentURL = (createCloneLocally && !createCloneParent.trimmingCharacters(in: .whitespaces).isEmpty)
+                ? URL(fileURLWithPath: createCloneParent, isDirectory: true) : nil
+            let res = await store.createAndLinkGitHubRepo(
+                owner: owner,
+                name: createName.trimmingCharacters(in: .whitespacesAndNewlines),
+                description: createDescription,
+                isPrivate: createPrivate,
+                platformTarget: platformTarget,
+                cloneParent: parentURL
+            )
+            isSubmitting = false
+            switch res {
+            case .success:
+                dismiss()
+            case .failure(let err):
+                errorText = err.errorDescription
+            }
+        }
     }
 }
 

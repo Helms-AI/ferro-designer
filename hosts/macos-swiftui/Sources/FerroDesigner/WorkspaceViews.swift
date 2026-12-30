@@ -8,12 +8,15 @@ import FerroDesignerKit
 
 struct ProjectsView: View {
     @Bindable var store: StudioStore
+    @State private var diffSheetRepo: LinkedRepo? = nil
+    @State private var editingRepo: LinkedRepo? = nil
+    @State private var repoActionError: String? = nil
 
     var body: some View {
         let p = store.activePalette
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .center) {
+                HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(store.activeProject?.name ?? "Projects")
                             .font(.system(size: 22, weight: .bold))
@@ -23,7 +26,11 @@ struct ProjectsView: View {
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
                     Spacer()
-                    FerroSecondaryButton(title: store.isRefreshingGitHub ? "Refreshing…" : "Refresh GitHub", palette: p, isDisabled: store.isRefreshingGitHub) {
+                    FerroSecondaryButton(
+                        title: store.isRefreshingGitHub ? "Refreshing…" : "Refresh GitHub",
+                        palette: p,
+                        isDisabled: store.isRefreshingGitHub
+                    ) {
                         Task { await store.refreshGitHub() }
                     }
                     if store.activeProject == nil {
@@ -31,7 +38,7 @@ struct ProjectsView: View {
                             store.showNewProjectSheet = true
                         }
                     } else {
-                        FerroSecondaryButton(title: "Link GitHub Repo…", palette: p) {
+                        FerroSecondaryButton(title: "Link Repo…", palette: p) {
                             store.showLinkRepoSheet = true
                         }
                         FerroPrimaryButton(
@@ -41,22 +48,64 @@ struct ProjectsView: View {
                         ) {
                             Task { await store.syncActiveProjectToRepos() }
                         }
+                        Menu {
+                            Button("New Project…") { store.showNewProjectSheet = true }
+                            Divider()
+                            Button("Delete Project", role: .destructive) {
+                                if let id = store.activeProject?.id {
+                                    store.deleteProject(id: id)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .frame(width: 28, height: 28)
+                                .background(Color(rgb: p.bgElevated))
+                                .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+                }
+
+                // Bound design system selector for active project
+                if let project = store.activeProject, !store.designSystems.isEmpty {
+                    HStack(spacing: 10) {
+                        Text("Design System")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        StudioMenuPicker(
+                            selection: Binding(
+                                get: { project.designSystemId.isEmpty ? store.activeDesignSystemID : project.designSystemId },
+                                set: { store.bindDesignSystem($0, toProject: project.id) }
+                            ),
+                            options: store.designSystems.map(\.id),
+                            label: { id in store.designSystems.first(where: { $0.id == id })?.name ?? id },
+                            palette: p
+                        )
+                        .frame(maxWidth: 280)
+                        Spacer()
+                        if store.githubUser.isEmpty && !store.isRefreshingGitHub {
+                            Text("Sign in via gh auth login to browse remote repositories.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                        } else if !store.availableRepos.isEmpty {
+                            Text("\(store.availableRepos.count) repositories available")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                        }
                     }
                 }
 
                 if let ghError = store.githubError {
-                    HStack(spacing: 10) {
-                        Image(systemName: "info.circle")
-                            .foregroundStyle(Color(rgb: p.warning))
-                        Text(ghError)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color(rgb: p.textPrimary))
-                        Spacer()
-                    }
-                    .padding(12)
-                    .background(Color(rgb: p.bgSurface))
-                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                    noticeRow(ghError, tone: Color(rgb: p.warning), palette: p)
+                }
+
+                if let repoActionError {
+                    noticeRow(repoActionError, tone: Color(rgb: p.danger), palette: p)
                 }
 
                 if !store.lastSyncMessage.isEmpty {
@@ -65,93 +114,54 @@ struct ProjectsView: View {
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }
 
-                // Accessible Organizations (adaptive grid, never clips)
+                // Linked Repositories (orgs are intentionally excluded from app surfaces and used strictly as picker filters)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("ACCESSIBLE ORGANIZATIONS")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(Color(rgb: p.textMuted))
-                    if store.orgs.isEmpty {
-                        Text("Sign in with `gh auth login` to load your GitHub organizations and repositories.")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                    } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
-                            ForEach(store.orgs) { org in
-                                HStack(spacing: 10) {
-                                    Image(systemName: org.role == "Personal" ? "person.crop.circle" : "building.2")
-                                        .foregroundStyle(Color(rgb: p.accent))
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(org.login)
-                                            .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(Color(rgb: p.textPrimary))
-                                        Text(org.role)
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(Color(rgb: p.textSecondary))
-                                    }
-                                    Spacer()
-                                }
-                                .padding(12)
-                                .background(Color(rgb: p.bgSurface))
-                                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
-                            }
+                    HStack {
+                        Text("LINKED REPOSITORIES")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        Spacer()
+                        if let proj = store.activeProject, !proj.repos.isEmpty {
+                            Text("\(proj.repos.count) linked")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textMuted))
                         }
                     }
-                }
 
-                // Linked Repositories
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("LINKED REPOSITORIES")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(Color(rgb: p.textMuted))
                     if store.activeProject == nil {
-                        Text("Create a project to link repositories and synchronize design tokens.")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Create a project to link repositories and synchronize design tokens across them.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                            if store.githubUser.isEmpty && !store.isRefreshingGitHub {
+                                Text("Run `gh auth login` in Terminal or switch account from the top bar to browse your repositories.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                            }
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(rgb: p.bgSurface))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
                     } else if (store.activeProject?.repos ?? []).isEmpty {
-                        Text("No repositories linked yet. Click Link GitHub Repo… to attach a repo and optionally clone it locally.")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("No repositories linked yet.")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                            Text("Click Link Repo… to filter by owner or organization, clone locally, or create a new repository.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(rgb: p.bgSurface))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
                     } else {
                         ForEach(store.activeProject?.repos ?? []) { repo in
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(repo.fullName)
-                                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textPrimary))
-                                    Text(repo.localPath ?? "Not cloned locally yet · \(repo.syncPath)")
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textMuted))
-                                }
-                                Spacer()
-                                StatusTag(repo.platformTarget, tone: Color(rgb: p.textSecondary), isStatus: false, cornerRadius: p.radiusSm)
-                                StatusTag(
-                                    repo.syncStatus,
-                                    tone: repo.syncStatus == "In Sync" ? Color(rgb: p.success) : Color(rgb: p.warning),
-                                    cornerRadius: p.radiusSm
-                                )
-                                FerroSecondaryButton(title: "Sync PR", palette: p, isDisabled: store.activeDesignSystem == nil) {
-                                    Task { await store.syncRepo(repo.fullName) }
-                                }
-                            }
-                            .padding(12)
-                            .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
+                            linkedRepoRow(repo, palette: p)
                         }
                     }
                 }
@@ -159,12 +169,291 @@ struct ProjectsView: View {
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
+        .sheet(item: $diffSheetRepo) { repo in
+            RepoDiffPreviewSheet(store: store, repo: repo)
+        }
+        .sheet(item: $editingRepo) { repo in
+            EditLinkedRepoSheet(store: store, repo: repo)
+        }
+    }
+
+    private func linkedRepoRow(_ repo: LinkedRepo, palette p: ThemePalette) -> some View {
+        let isCloned = repo.localPath.map { !$0.isEmpty } ?? false
+        let statusTone: Color = {
+            if repo.syncStatus == "In Sync" { return Color(rgb: p.success) }
+            if repo.syncStatus.hasPrefix("PR #") { return Color(rgb: p.accent) }
+            if repo.syncStatus.lowercased().contains("blocked") || repo.syncStatus.lowercased().contains("invalid") {
+                return Color(rgb: p.danger)
+            }
+            return Color(rgb: p.warning)
+        }()
+
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(repo.fullName)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: 6) {
+                    Text(isCloned ? (repo.localPath ?? "") : "Not cloned locally")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("· \(repo.syncPath)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(1)
+                    if let branch = repo.defaultBranch, !branch.isEmpty {
+                        Text("· \(branch)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            // Strict badge cap: <= 2 tags per row
+            StatusTag(repo.platformTarget, tone: Color(rgb: p.textSecondary), isStatus: false, cornerRadius: p.radiusSm)
+            StatusTag(repo.syncStatus, tone: statusTone, cornerRadius: p.radiusSm)
+
+            if isCloned {
+                FerroSecondaryButton(title: "Diff", palette: p, isDisabled: store.activeDesignSystem == nil) {
+                    diffSheetRepo = repo
+                }
+            } else {
+                FerroSecondaryButton(title: "Clone…", palette: p) {
+                    let panel = NSOpenPanel()
+                    panel.prompt = "Clone Into"
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.canCreateDirectories = true
+                    if panel.runModal() == .OK, let parent = panel.url {
+                        Task {
+                            repoActionError = nil
+                            let res = await store.attachOrCloneExistingLinkedRepo(fullName: repo.fullName, folder: parent, shouldClone: true)
+                            if case .failure(let err) = res {
+                                repoActionError = err.errorDescription
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let prURLStr = repo.openPrUrl, let prURL = URL(string: prURLStr), let num = repo.openPrNumber {
+                FerroSecondaryButton(title: "PR #\(num)", palette: p) {
+                    _ = store.urlOpener.open(prURL)
+                }
+            } else {
+                FerroSecondaryButton(title: "Sync PR", palette: p, isDisabled: store.activeDesignSystem == nil || !isCloned) {
+                    Task { await store.syncRepo(repo.fullName) }
+                }
+            }
+
+            Menu {
+                if let url = URL(string: "https://github.com/\(repo.fullName)") {
+                    Button("Open on GitHub") { _ = store.urlOpener.open(url) }
+                }
+                if let local = repo.localPath, !local.isEmpty {
+                    Button("Reveal in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: local)])
+                    }
+                } else {
+                    Button("Locate Existing Clone…") {
+                        let panel = NSOpenPanel()
+                        panel.prompt = "Attach Folder"
+                        panel.canChooseDirectories = true
+                        panel.canChooseFiles = false
+                        if panel.runModal() == .OK, let folder = panel.url {
+                            Task {
+                                _ = await store.attachOrCloneExistingLinkedRepo(fullName: repo.fullName, folder: folder, shouldClone: false)
+                            }
+                        }
+                    }
+                }
+                Button("Edit Target & Sync Path…") { editingRepo = repo }
+                Divider()
+                Button("Unlink Repository", role: .destructive) {
+                    store.unlinkGitHubRepo(fullName: repo.fullName)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .frame(width: 26, height: 26)
+                    .background(Color(rgb: p.bgElevated))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .padding(12)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
+    }
+
+    private func noticeRow(_ text: String, tone: Color, palette p: ThemePalette) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(tone)
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+            Spacer()
+        }
+        .padding(12)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
     }
 
     private var subtitleText: String {
-        let dsPart = store.activeDesignSystem.map { "\($0.name) v\($0.version)" } ?? "No design system"
-        let ghPart = store.githubUser.isEmpty ? "GitHub signed out" : "GitHub @\(store.githubUser)"
-        return "Bound design system: \(dsPart) · \(ghPart)"
+        let count = store.activeProject?.repos.count ?? 0
+        let repoPart = store.activeProject == nil ? "Multi-repo design synchronization" : "\(count) linked repositor\(count == 1 ? "y" : "ies")"
+        let ghPart = store.githubUser.isEmpty ? "GitHub signed out" : "@\(store.githubUser)"
+        return "\(repoPart) · \(ghPart)"
+    }
+}
+
+private struct RepoDiffPreviewSheet: View {
+    @Bindable var store: StudioStore
+    let repo: LinkedRepo
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let p = store.activePalette
+        let diff = store.previewDiff(for: repo.fullName)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Token Diff — \(repo.fullName)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("\(repo.syncPath) · \(diff?.summary ?? "Unavailable")")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+            ScrollView([.vertical, .horizontal]) {
+                Text(diff?.hasChanges == true ? (diff?.diffPreview ?? "") : "Repository file matches the active design system export.")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                    .textSelection(.enabled)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .frame(minHeight: 280, maxHeight: 420)
+            .background(Color(rgb: p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            HStack {
+                Spacer()
+                if diff?.hasChanges == true {
+                    FerroPrimaryButton(title: "Open Sync PR", palette: p) {
+                        Task {
+                            await store.syncRepo(repo.fullName)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 660)
+        .background(Color(rgb: p.bgSurface))
+    }
+}
+
+private struct EditLinkedRepoSheet: View {
+    @Bindable var store: StudioStore
+    let repo: LinkedRepo
+    @Environment(\.dismiss) private var dismiss
+    @State private var target: String
+    @State private var syncPath: String
+    @State private var localPath: String
+
+    private let targets = ["macos-swiftui", "ferro-ui", "windows-winui3", "linux-gtk4", "web-react", "ios-android"]
+
+    init(store: StudioStore, repo: LinkedRepo) {
+        self.store = store
+        self.repo = repo
+        self._target = State(initialValue: repo.platformTarget)
+        self._syncPath = State(initialValue: repo.syncPath)
+        self._localPath = State(initialValue: repo.localPath ?? "")
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Edit \(repo.fullName)")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Platform Target")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                StudioMenuPicker(
+                    selection: $target,
+                    options: targets,
+                    label: { GitHubPlatformLabel.display($0) },
+                    palette: p
+                )
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Sync File Path")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                TextField("src/theme/tokens.css", text: $syncPath)
+                    .textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Local Checkout Folder")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                HStack(spacing: 8) {
+                    TextField("Not cloned locally", text: $localPath)
+                        .textFieldStyle(.roundedBorder)
+                    FerroSecondaryButton(title: "Choose…", palette: p) {
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = true
+                        panel.canChooseFiles = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            localPath = url.path
+                        }
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
+                FerroPrimaryButton(title: "Save", palette: p, isDisabled: syncPath.trimmingCharacters(in: .whitespaces).isEmpty) {
+                    store.updateLinkedRepo(fullName: repo.fullName, platformTarget: target, syncPath: syncPath, localPath: localPath)
+                    dismiss()
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .background(Color(rgb: p.bgSurface))
+    }
+}
+
+enum GitHubPlatformLabel {
+    static func display(_ id: String) -> String {
+        switch id {
+        case "macos-swiftui": return "macOS · SwiftUI"
+        case "ferro-ui": return "Ferro UI"
+        case "windows-winui3": return "Windows · WinUI 3"
+        case "linux-gtk4": return "Linux · GTK4"
+        case "web-react": return "Web · React"
+        case "ios-android": return "iOS / Android"
+        default: return id
+        }
     }
 }
 

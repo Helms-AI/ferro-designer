@@ -390,16 +390,39 @@ final class FerroDesignerKitTests: XCTestCase {
 
         let fakeRunner = FakeGitHubProcessRunner(responses: [
             "api user": ProcessResult(exitCode: 0, stdout: #"{"login":"octocat"}"#, stderr: ""),
-            "api user/orgs": ProcessResult(exitCode: 0, stdout: #"[{"login":"acme-org","role":"admin"}]"#, stderr: ""),
-            "repo list": ProcessResult(exitCode: 0, stdout: #"[{"nameWithOwner":"acme-org/web","defaultBranchRef":{"name":"main"},"isPrivate":false}]"#, stderr: "")
+            "api --paginate": ProcessResult(exitCode: 0, stdout: #"{"login":"acme-org"}"# + "\n" + #"{"login":"beta-org"}"#, stderr: ""),
         ])
         let svc = LiveGitHubService(processRunner: fakeRunner)
         let user = await svc.currentUser()
         XCTAssertEqual(user, .success("octocat"))
         let orgs = await svc.listOrgs()
-        XCTAssertEqual(try orgs.get().first?.login, "acme-org")
-        let repos = await svc.listRepos(owner: "acme-org")
-        XCTAssertEqual(try repos.get().first?.nameWithOwner, "acme-org/web")
+        XCTAssertEqual(try orgs.get().map(\.login), ["acme-org", "beta-org"])
+
+        let ndjsonRunner = MultiArgMockProcessRunner(handler: { _, args in
+            if args.contains("user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated") {
+                let out = [
+                    #"{"nameWithOwner":"octocat/personal","owner":"octocat","defaultBranch":"main","isPrivate":false,"isArchived":false,"description":"Personal","htmlUrl":"https://github.com/octocat/personal","canPush":true}"#,
+                    #"{"nameWithOwner":"acme-org/web","owner":"acme-org","defaultBranch":"develop","isPrivate":true,"isArchived":false,"description":"Web app","htmlUrl":"https://github.com/acme-org/web","canPush":true}"#,
+                    #"{"nameWithOwner":"ACME-ORG/web","owner":"acme-org","defaultBranch":"develop","isPrivate":true,"isArchived":false,"description":"Duplicate","htmlUrl":"https://github.com/acme-org/web","canPush":true}"#,
+                    #"{"nameWithOwner":"partner/shared","owner":"partner","defaultBranch":"main","isPrivate":true,"isArchived":false,"description":"Collab","htmlUrl":"https://github.com/partner/shared","canPush":false}"#
+                ].joined(separator: "\n")
+                return ProcessResult(exitCode: 0, stdout: out, stderr: "")
+            }
+            if args.contains("orgs/octocat/repos?per_page=100&sort=updated") {
+                return ProcessResult(exitCode: 1, stdout: "", stderr: "Not Found")
+            }
+            if args.contains("users/octocat/repos?per_page=100&sort=updated") {
+                return ProcessResult(exitCode: 0, stdout: #"{"nameWithOwner":"octocat/personal","owner":"octocat","defaultBranch":"main","isPrivate":false}"#, stderr: "")
+            }
+            return ProcessResult(exitCode: 0, stdout: "[]", stderr: "")
+        })
+        let multiSvc = LiveGitHubService(processRunner: ndjsonRunner)
+        let allRepos = try await multiSvc.listRepos(owner: nil).get()
+        XCTAssertEqual(allRepos.count, 3)
+        XCTAssertEqual(Set(allRepos.map(\.owner)), Set(["octocat", "acme-org", "partner"]))
+        XCTAssertEqual(allRepos.first(where: { $0.nameWithOwner == "acme-org/web" })?.defaultBranch, "develop")
+        let fallbackRepos = try await multiSvc.listRepos(owner: "octocat").get()
+        XCTAssertEqual(fallbackRepos.first?.nameWithOwner, "octocat/personal")
 
         let ds = DesignSystemModel.blank(id: "live-ds", name: "Live DS", paletteID: .ferro)
         let css = ds.exportTarget("web-react")
@@ -410,6 +433,7 @@ final class FerroDesignerKitTests: XCTestCase {
         let repo = LinkedRepo(fullName: "acme-org/web", platformTarget: "web-react", syncPath: "tokens.css", localPath: tmp.path)
         let diffNew = svc.inspectRepoDiff(repo: repo, exportedContent: css)
         XCTAssertTrue(diffNew.hasChanges)
+        XCTAssertTrue(diffNew.diffPreview.contains("--- /dev/null"))
         try Data(css.utf8).write(to: tmp.appendingPathComponent("tokens.css"))
         let diffClean = svc.inspectRepoDiff(repo: repo, exportedContent: css)
         XCTAssertFalse(diffClean.hasChanges)
@@ -1173,5 +1197,137 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertFalse(app2.designSystemPreviewLightMode)
         app2.selectDesignSystem(id: "dark-sys")
         XCTAssertTrue(app2.designSystemPreviewLightMode)
+    }
+
+    @MainActor
+    func testGitHubAccountsCloneCreateLocalDetectAndStoreDedup() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-gh2-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        // 1. Parse multi-account `gh auth status` strictly skipping token lines
+        let authOut = """
+        github.com
+          ✓ Logged in to github.com account alice (keyring)
+          - Active account: true
+          - Token: gho_SECRET_MUST_NOT_LEAK
+
+          ✓ Logged in to github.com account alice_work (/tmp/hosts.yml)
+          - Active account: false
+          - Token: gho_ANOTHER_SECRET
+        """
+        let accounts = LiveGitHubService.parseAuthStatusAccounts(from: authOut)
+        XCTAssertEqual(accounts, [
+            GitHubAuthAccount(login: "alice", isActive: true),
+            GitHubAuthAccount(login: "alice_work", isActive: false)
+        ])
+
+        // 2. Local checkout & platform target detection
+        let checkout = tmp.appendingPathComponent("acme-org/ferro-app", isDirectory: true)
+        try fm.createDirectory(at: checkout.appendingPathComponent(".git", isDirectory: true), withIntermediateDirectories: true)
+        try Data("[remote \"origin\"]\n\turl = https://github.com/Acme-Org/ferro-app.git\n".utf8)
+            .write(to: checkout.appendingPathComponent(".git/config"))
+        try Data("workspace {}\n".utf8).write(to: checkout.appendingPathComponent("workspace.ferro"))
+
+        let nonGitDir = tmp.appendingPathComponent("acme-org/plain-dir", isDirectory: true)
+        try fm.createDirectory(at: nonGitDir, withIntermediateDirectories: true)
+
+        let ghRunner = MultiArgMockProcessRunner(handler: { _, args in
+            if args == ["api", "user"] {
+                return ProcessResult(exitCode: 0, stdout: #"{"login":"alice"}"#, stderr: "")
+            }
+            if args.first == "auth" && args.dropFirst().first == "status" {
+                return ProcessResult(exitCode: 0, stdout: authOut, stderr: "")
+            }
+            if args.contains("user/orgs?per_page=100") {
+                return ProcessResult(exitCode: 0, stdout: #"{"login":"Acme-Org"}"#, stderr: "")
+            }
+            if args.contains("user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated") {
+                let out = [
+                    #"{"nameWithOwner":"Acme-Org/ferro-app","owner":"Acme-Org","defaultBranch":"develop","isPrivate":true}"#,
+                    #"{"nameWithOwner":"partner/ui-kit","owner":"partner","defaultBranch":"main","isPrivate":false}"#
+                ].joined(separator: "\n")
+                return ProcessResult(exitCode: 0, stdout: out, stderr: "")
+            }
+            if args.first == "repo" && args.dropFirst().first == "clone" {
+                return ProcessResult(exitCode: 0, stdout: "", stderr: "")
+            }
+            if args.first == "repo" && args.dropFirst().first == "create" {
+                return ProcessResult(exitCode: 0, stdout: "https://github.com/Acme-Org/new-app", stderr: "")
+            }
+            return ProcessResult(exitCode: 0, stdout: "[]", stderr: "")
+        })
+        let svc = LiveGitHubService(processRunner: ghRunner, searchRoots: [tmp])
+        let found = svc.detectLocalCheckout(for: "Acme-Org/ferro-app")
+        XCTAssertEqual(found?.path, checkout.standardizedFileURL.path)
+        XCTAssertEqual(svc.detectPlatformTarget(at: checkout), "ferro-ui")
+
+        // 3. Reject cloning into existing non-git directory
+        let cloneFail = await svc.cloneRepo(fullName: "Acme-Org/plain-dir", destinationParent: tmp.appendingPathComponent("acme-org", isDirectory: true))
+        if case .failure(.invalidInput) = cloneFail {
+            // Expected
+        } else {
+            XCTFail("Expected invalidInput for existing non-git dir, got \(cloneFail)")
+        }
+
+        // 4. Policy-gated createRepo
+        let createDenied = await svc.createRepo(owner: "Acme-Org", name: "new-app", description: "", isPrivate: true, cloneParent: nil, policy: ProcessPolicy())
+        if case .failure(.policyDenied) = createDenied {
+            // Expected
+        } else {
+            XCTFail("Expected policyDenied for read-only createRepo")
+        }
+        let writePolicy = ProcessPolicy(readOnlyDefault: false, allowStorageSync: true, allowConnectorNetwork: false, allowLocal3dTools: false)
+        let created = try await svc.createRepo(owner: "Acme-Org", name: "new-app", description: "New", isPrivate: true, cloneParent: nil, policy: writePolicy).get()
+        XCTAssertEqual(created.repo.nameWithOwner, "Acme-Org/new-app")
+
+        // 5. No-diff guard on createSyncPR
+        let ds = DesignSystemModel.blank(id: "ds-1", name: "DS 1", paletteID: .ferro)
+        let syncContent = ds.exportTarget("ferro-ui")
+        let syncFile = checkout.appendingPathComponent("src/ui/themes.ferro")
+        try fm.createDirectory(at: syncFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(syncContent.utf8).write(to: syncFile)
+        let linked = LinkedRepo(fullName: "Acme-Org/ferro-app", platformTarget: "ferro-ui", syncPath: "src/ui/themes.ferro", localPath: checkout.path, defaultBranch: "develop")
+        let noDiff = await svc.createSyncPR(repo: linked, designSystem: ds, exportedContent: syncContent, policy: writePolicy)
+        if case .failure(.invalidInput) = noDiff {
+            // Expected
+        } else {
+            XCTFail("Expected invalidInput when already in sync, got \(noDiff)")
+        }
+
+        // 6. StudioStore owner filters, dedup link, auto-local attach, rebind, unlink, delete project
+        let storeRoot = tmp.appendingPathComponent("store", isDirectory: true)
+        let app = StudioStore(
+            persistence: DiskPersistenceStore(rootURL: storeRoot),
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: [], configuredMcpServerNames: [], providerGroups: [], ollamaReachable: false)),
+            githubService: svc,
+            processRunner: ghRunner
+        )
+        await app.refreshGitHub()
+        XCTAssertEqual(app.githubAccounts.count, 2)
+        XCTAssertEqual(app.availableRepos.count, 2)
+        XCTAssertEqual(app.availableRepoOwners.map(\.login), ["alice", "Acme-Org", "partner"])
+
+        app.createBlankDesignSystem(name: "DS 1")
+        app.createProject(name: "Suite", designSystemId: app.activeDesignSystemID)
+        app.linkGitHubRepo(fullName: "Acme-Org/ferro-app", platformTarget: "ferro-ui", cloneDestination: nil)
+        app.linkGitHubRepo(fullName: "acme-org/ferro-app", platformTarget: "ferro-ui", cloneDestination: nil)
+        XCTAssertEqual(app.activeProject?.repos.count, 1)
+        XCTAssertEqual(app.activeProject?.repos.first?.localPath, checkout.standardizedFileURL.path)
+        XCTAssertEqual(app.activeProject?.repos.first?.defaultBranch, "develop")
+        XCTAssertEqual(app.activeProject?.repos.first?.syncStatus, "In Sync")
+
+        app.unlinkGitHubRepo(fullName: "acme-org/ferro-app")
+        XCTAssertEqual(app.activeProject?.repos.count, 0)
+        app.deleteProject(id: "suite")
+        XCTAssertNil(app.activeProject)
+    }
+}
+
+private struct MultiArgMockProcessRunner: ProcessRunning {
+    let handler: @Sendable (String, [String]) -> ProcessResult
+    func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
+    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        handler(executable, args)
     }
 }
