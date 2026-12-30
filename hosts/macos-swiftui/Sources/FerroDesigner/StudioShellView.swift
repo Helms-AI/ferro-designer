@@ -223,7 +223,7 @@ private struct BottomAssistantDock: View {
                 }
                 .buttonStyle(.plain)
 
-                TextField("Ask anything…", text: $store.aiInput)
+                TextField(store.screen == .assetForge ? "Describe an object to generate…" : "Ask anything…", text: $store.aiInput)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color(rgb: p.textPrimary))
@@ -255,21 +255,19 @@ private struct BottomAssistantDock: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
 
-                Menu {
-                    ForEach(ExecutionMode.allCases) { md in
-                        Button(md.label) { store.executionMode = md }
+                if store.screen != .assetForge {
+                    Menu {
+                        ForEach(ExecutionMode.allCases) { md in
+                            Button(md.label) { store.executionMode = md }
+                        }
+                    } label: {
+                        Text("Mode: \(store.executionMode.label) ▾")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
                     }
-                } label: {
-                    Text("Mode: \(store.executionMode.label) ▾")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-
-                Text("82% ctx")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(rgb: p.textMuted))
 
                 Button {
                     store.submitAssistantPrompt()

@@ -36,26 +36,17 @@ public final class StudioStore {
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var lastExportStatus: String = ""
 
-    // Asset Forge (Progressive 4-stage live 3D)
-    public var forgePreset: AssetForgePreset = .ssd
-    public var forgePass: ForgeRenderPass = .pbr
-    public var forgeCamera: ForgeCameraPreset = .iso
-    public var forgeStage: ForgeStage = .parametricBinding
+    // Asset Forge (Clean Full-Bleed Viewer + Live Harness Generation)
+    public var currentForgeAsset: ForgeAsset = ForgeAsset.starterShowcase(palette: .resolve(.ferro))
+    public var activeForgePrompt: String = ""
     public var isForging: Bool = false
-    public var forgeHeight: Double = 1.0
-    public var forgeChamfer: Double = 0.35
-    public var forgeSeamGlow: Double = 0.85
-    public var forgeExplode: Double = 0.0
-    public var forgeMetalness: Double = 0.78
-    public var splitWipePosition: Double = 0.48
-    public var turntableEnabled: Bool = false
 
     // Global Workshop-Style Bottom AI Assistant
-    public var aiDrawerOpen: Bool = false
+    public var aiDrawerOpen: Bool = true
     public var aiInput: String = ""
     public var providerGroups: [DetectedProviderGroup] = HarnessDetectorClient.defaultProviderGroups()
     public var detectedHarnessIDs: [String] = HarnessDetectorClient.detectInstalledHarnessIDs()
-    public var selectedModelID: String = "gpt-6.3-astra"
+    public var selectedModelID: String = "claude-opus"
     public var aiEffort: String = "Persistent"
     public var messages: [AssistantMessage] = [
         AssistantMessage(
@@ -63,14 +54,8 @@ public final class StudioStore {
             isUser: false,
             author: "Claude Opus",
             modelLabel: "Anthropic · CLI login",
-            text: "Ferro Core passes WCAG 2.1 AA across all 6 official palettes. I can tighten contrast, adjust type rhythm, or stream a 3D asset directly into Asset Forge.",
-            proposal: DesignProposal(
-                id: "prop-obsidian",
-                title: "Preview Obsidian steel palette",
-                detail: "Swap active canvas to #0b0f17 with #38bdf8 sky accent seam",
-                targetPalette: .obsidian,
-                applied: false
-            )
+            text: "Describe any 3D object, hardware device, architecture, or 2D visual below and it will generate straight into the viewer.",
+            proposal: nil
         )
     ]
 
@@ -113,9 +98,7 @@ public final class StudioStore {
     private struct Snapshot: Equatable {
         let screen: StudioScreen
         let paletteID: ThemePaletteID
-        let forgePreset: AssetForgePreset
-        let forgePass: ForgeRenderPass
-        let forgeStage: ForgeStage
+        let forgeAsset: ForgeAsset
     }
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
@@ -123,16 +106,19 @@ public final class StudioStore {
     public let coreBridge: FerroCoreBridge
     public let secretStore: any SecretStoring
     public let auditLogger: AuditLogger
+    public let assetGenerator: any AssetGenerating
     private var forgeTask: Task<Void, Never>?
 
     public init(
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
         secretStore: any SecretStoring = KeychainSecretStore(),
-        auditLogger: AuditLogger = AuditLogger()
+        auditLogger: AuditLogger = AuditLogger(),
+        assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator()
     ) {
         self.coreBridge = coreBridge
         self.secretStore = secretStore
         self.auditLogger = auditLogger
+        self.assetGenerator = assetGenerator
         let ev = auditLogger.append(category: "session", detail: "FerroDesigner studio initialized (read_only_default=true)")
         self.auditEvents = [ev]
     }
@@ -156,7 +142,7 @@ public final class StudioStore {
     public var canRedo: Bool { !redoStack.isEmpty }
 
     private func recordSnapshot() {
-        undoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgePreset: forgePreset, forgePass: forgePass, forgeStage: forgeStage))
+        undoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgeAsset: currentForgeAsset))
         redoStack.removeAll()
     }
 
@@ -180,42 +166,54 @@ public final class StudioStore {
 
     public func undo() {
         guard let prev = undoStack.popLast() else { return }
-        redoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgePreset: forgePreset, forgePass: forgePass, forgeStage: forgeStage))
+        redoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgeAsset: currentForgeAsset))
         screen = prev.screen
         paletteID = prev.paletteID
-        forgePreset = prev.forgePreset
-        forgePass = prev.forgePass
-        forgeStage = prev.forgeStage
+        currentForgeAsset = prev.forgeAsset
     }
 
     public func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgePreset: forgePreset, forgePass: forgePass, forgeStage: forgeStage))
+        undoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgeAsset: currentForgeAsset))
         screen = next.screen
         paletteID = next.paletteID
-        forgePreset = next.forgePreset
-        forgePass = next.forgePass
-        forgeStage = next.forgeStage
+        currentForgeAsset = next.forgeAsset
     }
 
-    public func simulateLiveForge(stepDelayMs: UInt64 = 550) {
+    public func generateForgeAsset(prompt: String) {
         forgeTask?.cancel()
+        let modelID = selectedModelID
+        let modelLabel = selectedModelDisplay
+        let palette = activePalette
+        let existing = currentForgeAsset
+        let generator = assetGenerator
         isForging = true
-        forgeStage = .spatialScaffold
-        log("asset_forge", "Started 4-stage live forge for \(forgePreset.title)")
+        activeForgePrompt = prompt
+        log("asset_forge", "Generating '\(prompt)' with \(modelID)")
+
         forgeTask = Task { [weak self] in
-            for stage in [ForgeStage.liveGeometry, .paletteLockedPBR, .parametricBinding] {
-                if stepDelayMs > 0 {
-                    try? await Task.sleep(nanoseconds: stepDelayMs * 1_000_000)
-                }
-                if Task.isCancelled { return }
-                await MainActor.run {
-                    self?.forgeStage = stage
-                }
-            }
+            let generated = await generator.generate(
+                prompt: prompt,
+                modelID: modelID,
+                providerLabel: modelLabel,
+                palette: palette,
+                currentAsset: existing
+            )
+            if Task.isCancelled { return }
             await MainActor.run {
-                self?.isForging = false
-                self?.log("asset_forge", "Completed parametric binding for \(self?.forgePreset.title ?? "")")
+                guard let self else { return }
+                self.recordSnapshot()
+                self.currentForgeAsset = generated
+                self.isForging = false
+                self.messages.append(AssistantMessage(
+                    id: UUID().uuidString,
+                    isUser: false,
+                    author: modelLabel,
+                    modelLabel: generated.providerLabel,
+                    text: "\(generated.title) — \(generated.summary)",
+                    proposal: nil
+                ))
+                self.log("asset_forge", "Displayed '\(generated.title)' (\(generated.kind.rawValue))")
             }
         }
     }
@@ -236,15 +234,7 @@ public final class StudioStore {
         log("assistant", "Prompt via \(selectedModelID) (\(executionMode.rawValue)): \(prompt)")
 
         if screen == .assetForge {
-            simulateLiveForge()
-            messages.append(AssistantMessage(
-                id: UUID().uuidString,
-                isUser: false,
-                author: selectedModelDisplay,
-                modelLabel: "Asset Forge · 4-stage live stream",
-                text: "Streaming \(forgePreset.title) into the 3D viewport: scaffold → solid geometry → palette-locked PBR maps → parametric sliders bound to \(activePalette.name).",
-                proposal: nil
-            ))
+            generateForgeAsset(prompt: prompt)
         } else {
             let suggestion = prompt.lowercased().contains("light") ? ThemePaletteID.ferroLight : .helms
             messages.append(AssistantMessage(
