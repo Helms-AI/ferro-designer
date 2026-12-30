@@ -319,16 +319,55 @@ public enum BundleLoadError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
+public struct DesignAssetEntry: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var relativePath: String
+    public var mimeType: String
+    public var category: String
+
+    public init(id: String, name: String, relativePath: String, mimeType: String, category: String) {
+        self.id = id
+        self.name = name
+        self.relativePath = relativePath
+        self.mimeType = mimeType
+        self.category = category
+    }
+}
+
+public struct DesignGuidelineCard: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var subtitle: String
+    public var group: String
+    public var relativePath: String?
+
+    public init(id: String, name: String, subtitle: String, group: String, relativePath: String? = nil) {
+        self.id = id
+        self.name = name
+        self.subtitle = subtitle
+        self.group = group
+        self.relativePath = relativePath
+    }
+}
+
 public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
     public var id: String
     public var name: String
     public var version: String
     public var defaultTheme: String
+    public var tagline: String
+    public var overview: String
+    public var themesNotes: [String]
+    public var voiceGuidelines: [String]
     public var principles: [String]
     public var tokens: [DesignToken]
+    public var lightTokenOverrides: [String: String]
     public var typeScale: [TypeScaleEntry]
     public var components: [ComponentSpec]
+    public var assets: [DesignAssetEntry]
+    public var guidelineCards: [DesignGuidelineCard]
     public var exportTargets: [String]
     public var origin: DesignSystemOrigin?
 
@@ -338,10 +377,17 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         name: String,
         version: String,
         defaultTheme: String,
+        tagline: String = "",
+        overview: String = "",
+        themesNotes: [String] = [],
+        voiceGuidelines: [String] = [],
         principles: [String],
         tokens: [DesignToken],
+        lightTokenOverrides: [String: String] = [:],
         typeScale: [TypeScaleEntry],
         components: [ComponentSpec],
+        assets: [DesignAssetEntry] = [],
+        guidelineCards: [DesignGuidelineCard] = [],
         exportTargets: [String] = ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"],
         origin: DesignSystemOrigin? = nil
     ) {
@@ -350,12 +396,41 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.name = name
         self.version = version
         self.defaultTheme = defaultTheme
+        self.tagline = tagline
+        self.overview = overview
+        self.themesNotes = themesNotes
+        self.voiceGuidelines = voiceGuidelines
         self.principles = principles
         self.tokens = tokens
+        self.lightTokenOverrides = lightTokenOverrides
         self.typeScale = typeScale
         self.components = components
+        self.assets = assets
+        self.guidelineCards = guidelineCards
         self.exportTargets = exportTargets
         self.origin = origin
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
+        self.id = try c.decode(String.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? "0.1.0"
+        self.defaultTheme = (try? c.decodeIfPresent(String.self, forKey: .defaultTheme)) ?? "ferro"
+        self.tagline = (try? c.decodeIfPresent(String.self, forKey: .tagline)) ?? ""
+        self.overview = (try? c.decodeIfPresent(String.self, forKey: .overview)) ?? ""
+        self.themesNotes = (try? c.decodeIfPresent([String].self, forKey: .themesNotes)) ?? []
+        self.voiceGuidelines = (try? c.decodeIfPresent([String].self, forKey: .voiceGuidelines)) ?? []
+        self.principles = (try? c.decodeIfPresent([String].self, forKey: .principles)) ?? []
+        self.tokens = (try? c.decodeIfPresent([DesignToken].self, forKey: .tokens)) ?? []
+        self.lightTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightTokenOverrides)) ?? [:]
+        self.typeScale = (try? c.decodeIfPresent([TypeScaleEntry].self, forKey: .typeScale)) ?? []
+        self.components = (try? c.decodeIfPresent([ComponentSpec].self, forKey: .components)) ?? []
+        self.assets = (try? c.decodeIfPresent([DesignAssetEntry].self, forKey: .assets)) ?? []
+        self.guidelineCards = (try? c.decodeIfPresent([DesignGuidelineCard].self, forKey: .guidelineCards)) ?? []
+        self.exportTargets = (try? c.decodeIfPresent([String].self, forKey: .exportTargets)) ?? ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"]
+        self.origin = try? c.decodeIfPresent(DesignSystemOrigin.self, forKey: .origin)
     }
 
     public static func blank(id: String, name: String, paletteID: ThemePaletteID = .ferro) -> DesignSystemModel {
@@ -365,12 +440,22 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
             name: name,
             version: "0.1.0",
             defaultTheme: paletteID.rawValue,
+            tagline: "Custom cross-platform design system.",
             principles: [],
             tokens: [
                 DesignToken(tier: .semantic, name: "color.canvas", dtcgType: "color", value: p.bgCanvas.hexString),
                 DesignToken(tier: .semantic, name: "color.surface", dtcgType: "color", value: p.bgSurface.hexString),
                 DesignToken(tier: .semantic, name: "color.text.primary", dtcgType: "color", value: p.textPrimary.hexString),
-                DesignToken(tier: .semantic, name: "color.accent", dtcgType: "color", value: p.accent.hexString)
+                DesignToken(tier: .semantic, name: "color.accent", dtcgType: "color", value: p.accent.hexString),
+                DesignToken(tier: .primitive, name: "space.1", dtcgType: "spacing", value: "4px"),
+                DesignToken(tier: .primitive, name: "space.2", dtcgType: "spacing", value: "8px"),
+                DesignToken(tier: .primitive, name: "space.3", dtcgType: "spacing", value: "12px"),
+                DesignToken(tier: .primitive, name: "space.4", dtcgType: "spacing", value: "16px"),
+                DesignToken(tier: .primitive, name: "space.5", dtcgType: "spacing", value: "24px"),
+                DesignToken(tier: .primitive, name: "radius.sm", dtcgType: "radius", value: "4px"),
+                DesignToken(tier: .primitive, name: "radius.md", dtcgType: "radius", value: "8px"),
+                DesignToken(tier: .primitive, name: "duration.fast", dtcgType: "duration", value: "120ms"),
+                DesignToken(tier: .primitive, name: "ease.standard", dtcgType: "cubicBezier", value: "cubic-bezier(0.4, 0, 0.2, 1)")
             ],
             typeScale: [
                 TypeScaleEntry(role: "Body", family: "System UI", sizePx: 14, weight: 400, lineHeightPct: 150)
@@ -387,6 +472,16 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
             name: "Ferro Core",
             version: "1.0.0",
             defaultTheme: "ferro",
+            tagline: "Dark, dense and precision-aligned. Built for native developer tools.",
+            overview: "Ferro Core pairs a deep steel canvas with high-contrast ink, crisp 1px hairlines, and a single forge-red primary accent reserved for one meaningful action per surface.",
+            themesNotes: [
+                "Dark is the default studio theme; Light is its daylight twin with deepened status and accent contrast.",
+                "Every semantic color token keeps its name and role in both themes."
+            ],
+            voiceGuidelines: [
+                "Write concise, literal, present-tense UI copy without exclamation marks.",
+                "Preserve exact technical casing for identifiers, paths, and CLI flags."
+            ],
             principles: [
                 "At most 1 status badge and 1 category tag per row.",
                 "Reserve solid primary accent fill for one CTA per surface.",
@@ -396,15 +491,52 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
             tokens: [
                 DesignToken(tier: .primitive, name: "palette.steel.950", dtcgType: "color", value: "#0b0d12"),
                 DesignToken(tier: .primitive, name: "palette.steel.900", dtcgType: "color", value: "#131720"),
+                DesignToken(tier: .primitive, name: "palette.steel.800", dtcgType: "color", value: "#1c212e"),
                 DesignToken(tier: .primitive, name: "palette.forge.600", dtcgType: "color", value: "#dc2626"),
-                DesignToken(tier: .primitive, name: "scale.space.4", dtcgType: "dimension", value: "16px"),
+                DesignToken(tier: .primitive, name: "space.1", dtcgType: "spacing", value: "4px"),
+                DesignToken(tier: .primitive, name: "space.2", dtcgType: "spacing", value: "8px"),
+                DesignToken(tier: .primitive, name: "space.3", dtcgType: "spacing", value: "12px"),
+                DesignToken(tier: .primitive, name: "space.4", dtcgType: "spacing", value: "16px"),
+                DesignToken(tier: .primitive, name: "space.5", dtcgType: "spacing", value: "24px"),
+                DesignToken(tier: .primitive, name: "space.6", dtcgType: "spacing", value: "32px"),
+                DesignToken(tier: .primitive, name: "space.7", dtcgType: "spacing", value: "48px"),
+                DesignToken(tier: .primitive, name: "space.8", dtcgType: "spacing", value: "64px"),
+                DesignToken(tier: .primitive, name: "radius.none", dtcgType: "radius", value: "0px"),
+                DesignToken(tier: .primitive, name: "radius.xs", dtcgType: "radius", value: "2px"),
+                DesignToken(tier: .primitive, name: "radius.sm", dtcgType: "radius", value: "4px"),
+                DesignToken(tier: .primitive, name: "radius.md", dtcgType: "radius", value: "8px"),
+                DesignToken(tier: .primitive, name: "radius.lg", dtcgType: "radius", value: "16px"),
+                DesignToken(tier: .primitive, name: "radius.pill", dtcgType: "radius", value: "999px"),
+                DesignToken(tier: .primitive, name: "shadow.control", dtcgType: "shadow", value: "0 1px 2px rgba(0,0,0,0.28)"),
+                DesignToken(tier: .primitive, name: "shadow.card", dtcgType: "shadow", value: "0 8px 24px rgba(0,0,0,0.36)"),
+                DesignToken(tier: .primitive, name: "shadow.overlay", dtcgType: "shadow", value: "0 20px 48px rgba(0,0,0,0.48)"),
+                DesignToken(tier: .primitive, name: "duration.micro", dtcgType: "duration", value: "90ms"),
+                DesignToken(tier: .primitive, name: "duration.fast", dtcgType: "duration", value: "120ms"),
+                DesignToken(tier: .primitive, name: "duration.base", dtcgType: "duration", value: "200ms"),
+                DesignToken(tier: .primitive, name: "duration.slow", dtcgType: "duration", value: "400ms"),
+                DesignToken(tier: .primitive, name: "duration.reveal", dtcgType: "duration", value: "600ms"),
+                DesignToken(tier: .primitive, name: "ease.standard", dtcgType: "cubicBezier", value: "cubic-bezier(0.4, 0, 0.2, 1)"),
+                DesignToken(tier: .primitive, name: "ease.out", dtcgType: "cubicBezier", value: "cubic-bezier(0, 0, 0.2, 1)"),
+                DesignToken(tier: .primitive, name: "ease.exit", dtcgType: "cubicBezier", value: "cubic-bezier(0.4, 0, 1, 1)"),
                 DesignToken(tier: .semantic, name: "color.canvas", dtcgType: "color", value: "#0b0d12"),
                 DesignToken(tier: .semantic, name: "color.surface", dtcgType: "color", value: "#131720"),
+                DesignToken(tier: .semantic, name: "color.elevated", dtcgType: "color", value: "#1c212e"),
+                DesignToken(tier: .semantic, name: "color.border", dtcgType: "color", value: "#272e3f"),
                 DesignToken(tier: .semantic, name: "color.text.primary", dtcgType: "color", value: "#f1f5f9"),
+                DesignToken(tier: .semantic, name: "color.text.secondary", dtcgType: "color", value: "#a1adbf"),
                 DesignToken(tier: .semantic, name: "color.accent", dtcgType: "color", value: "#dc2626"),
                 DesignToken(tier: .component, name: "button.primary.bg", dtcgType: "color", value: "{color.accent}"),
                 DesignToken(tier: .component, name: "input.border", dtcgType: "color", value: "#272e3f"),
-                DesignToken(tier: .component, name: "card.radius", dtcgType: "dimension", value: "8px")
+                DesignToken(tier: .component, name: "card.radius", dtcgType: "radius", value: "8px")
+            ],
+            lightTokenOverrides: [
+                "color.canvas": "#f8fafc",
+                "color.surface": "#ffffff",
+                "color.elevated": "#f1f5f9",
+                "color.border": "#e2e8f0",
+                "color.text.primary": "#0f172a",
+                "color.text.secondary": "#475569",
+                "color.accent": "#b91c1c"
             ],
             typeScale: [
                 TypeScaleEntry(role: "Display", family: "Syne", sizePx: 32, weight: 700, lineHeightPct: 115),
@@ -416,6 +548,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
             components: [
                 ComponentSpec(name: "Button", tierLabel: "atom", states: ["default", "hover", "focus", "disabled"], collapsePx: 260, roleContract: "button"),
                 ComponentSpec(name: "Input", tierLabel: "atom", states: ["default", "hover", "focus", "disabled", "error"], collapsePx: 260, roleContract: "textbox"),
+                ComponentSpec(name: "Badge", tierLabel: "atom", states: ["default", "active"], collapsePx: 200, roleContract: "status"),
                 ComponentSpec(name: "MetricCard", tierLabel: "molecule", states: ["default", "hover", "focus"], collapsePx: 360, roleContract: "region"),
                 ComponentSpec(name: "NavBar", tierLabel: "organism", states: ["default", "active", "focus"], collapsePx: 480, roleContract: "navigation")
             ],
@@ -447,12 +580,15 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    public func resolvedColorHex(named tokenName: String, fallback: String) -> String {
+    public func resolvedColorHex(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
+        if lightMode, let ov = lightTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), ov.hasPrefix("#") {
+            return ov
+        }
         guard let tok = tokens.first(where: { $0.name == tokenName }) else { return fallback }
         let val = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
         if val.hasPrefix("{"), val.hasSuffix("}") {
             let ref = String(val.dropFirst().dropLast())
-            return resolvedColorHex(named: ref, fallback: fallback)
+            return resolvedColorHex(named: ref, lightMode: lightMode, fallback: fallback)
         }
         return val.hasPrefix("#") ? val : fallback
     }

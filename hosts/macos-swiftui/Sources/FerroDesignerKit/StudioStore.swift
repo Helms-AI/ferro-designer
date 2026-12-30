@@ -23,6 +23,7 @@ public final class StudioStore {
     public var designSystems: [DesignSystemModel] = []
     public var activeDesignSystemID: String = ""
     public var designSystemSection: Int = 0
+    public var designSystemPreviewLightMode: Bool = false
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var lastExportStatus: String = ""
 
@@ -280,8 +281,8 @@ public final class StudioStore {
     ) -> Bool {
         claudeImportError = nil
         do {
-            let model = try claudeDiscovery.importDiscoveredSystem(item, customName: customName, mode: mode)
-            applyImportedDesignSystem(model, sourceSummary: item.sourceLabel)
+            let payload = try claudeDiscovery.importDiscoveredPayload(item, customName: customName, mode: mode)
+            applyImportedDesignSystem(payload.model, bundledFiles: payload.bundledFiles, temporaryCleanupDir: payload.temporaryDirectoryToCleanup, sourceSummary: item.sourceLabel)
             return true
         } catch {
             claudeImportError = error.localizedDescription
@@ -299,8 +300,8 @@ public final class StudioStore {
         claudeImportError = nil
         defer { isImportingClaudeSystem = false }
         do {
-            let model = try await claudeDiscovery.importHandoffFileOrArchive(from: url, customName: customName, mode: mode)
-            applyImportedDesignSystem(model, sourceSummary: url.lastPathComponent)
+            let payload = try await claudeDiscovery.importHandoffPayload(from: url, customName: customName, mode: mode)
+            applyImportedDesignSystem(payload.model, bundledFiles: payload.bundledFiles, temporaryCleanupDir: payload.temporaryDirectoryToCleanup, sourceSummary: url.lastPathComponent)
             return true
         } catch {
             claudeImportError = error.localizedDescription
@@ -320,7 +321,7 @@ public final class StudioStore {
         let res = await claudeDiscovery.extractFromPastedContent(content, name: name, mode: mode)
         switch res {
         case .success(let model):
-            applyImportedDesignSystem(model, sourceSummary: "pasted handoff")
+            applyImportedDesignSystem(model, bundledFiles: [], temporaryCleanupDir: nil, sourceSummary: "pasted handoff")
             return true
         case .failure(let err):
             claudeImportError = err.errorDescription ?? "Failed to parse pasted content."
@@ -329,17 +330,58 @@ public final class StudioStore {
         }
     }
 
-    private func applyImportedDesignSystem(_ model: DesignSystemModel, sourceSummary: String) {
+    private func applyImportedDesignSystem(
+        _ model: DesignSystemModel,
+        bundledFiles: [BundleResourceCopy],
+        temporaryCleanupDir: URL?,
+        sourceSummary: String
+    ) {
+        defer {
+            if let temporaryCleanupDir {
+                try? FileManager.default.removeItem(at: temporaryCleanupDir)
+            }
+        }
         designSystems.removeAll { $0.id == model.id }
         designSystems.append(model)
         activeDesignSystemID = model.id
+        designSystemSection = 0
         if let tid = ThemePaletteID(rawValue: model.defaultTheme) {
             paletteID = tid
+            designSystemPreviewLightMode = !ThemePalette.resolve(tid).isDark
         }
         _ = try? persistence.saveDesignSystem(model)
+        if !bundledFiles.isEmpty {
+            let pairs = bundledFiles.map { (sourceURL: $0.sourceURL, relativeDestPath: $0.relativeDestPath) }
+            try? persistence.copyDirectoryResources(from: pairs, intoBundle: model.id)
+        }
         persistSettings()
-        lastConnectorStatus = "Imported '\(model.name)' (\(model.tokens.count) tokens) from \(sourceSummary)."
+        lastConnectorStatus = "Imported '\(model.name)' (\(model.tokens.count) tokens, \(model.components.count) components, \(model.assets.count) assets) from \(sourceSummary)."
         log("connector", lastConnectorStatus)
+    }
+
+    public func bundleFiles(for systemId: String) -> [BundleFileEntry] {
+        persistence.listBundleFiles(for: systemId)
+    }
+
+    public func addAssetToActiveDesignSystem(from url: URL) {
+        guard let ds = activeDesignSystem else { return }
+        let name = url.lastPathComponent
+        let rel = "assets/\(name)"
+        let ext = url.pathExtension.lowercased()
+        let mime = ext == "svg" ? "image/svg+xml" : (ext == "png" ? "image/png" : (ext == "webp" ? "image/webp" : "image/jpeg"))
+        let entry = DesignAssetEntry(
+            id: PathValidator.slugify(name).isEmpty ? UUID().uuidString : PathValidator.slugify(name),
+            name: name,
+            relativePath: rel,
+            mimeType: mime,
+            category: "asset"
+        )
+        try? persistence.copyDirectoryResources(from: [(sourceURL: url, relativeDestPath: rel)], intoBundle: ds.id)
+        updateActiveDesignSystem { model in
+            model.assets.removeAll { $0.relativePath == rel }
+            model.assets.append(entry)
+        }
+        log("design_system", "Added asset '\(name)' to \(ds.id)")
     }
 
     public func configureConnector(id: String, config: ConnectorOAuthConfig) {
