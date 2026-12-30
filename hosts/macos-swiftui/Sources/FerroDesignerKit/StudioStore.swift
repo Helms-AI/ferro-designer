@@ -11,13 +11,51 @@ public final class StudioStore {
 
     // Projects & GitHub (populated dynamically via bootstrap & GitHubService)
     public var githubUser: String = ""
+    public var githubAccounts: [GitHubAuthAccount] = []
     public var githubError: String? = nil
     public var isRefreshingGitHub: Bool = false
+    public var isLoadingRepos: Bool = false
     public var availableRepos: [GitHubRepoSummary] = []
     public var orgs: [GitHubOrg] = []
     public var projects: [GitHubProject] = []
     public var activeProjectID: String = ""
     public var lastSyncMessage: String = ""
+
+    /// Owner/org filters strictly for repository pickers & creation (never displayed as standalone UI lists).
+    public var availableRepoOwners: [GitHubOwnerFilter] {
+        var counts: [String: (display: String, count: Int)] = [:]
+        for repo in availableRepos {
+            let o = repo.owner.isEmpty
+                ? (repo.nameWithOwner.split(separator: "/").first.map(String.init) ?? "")
+                : repo.owner
+            guard !o.isEmpty else { continue }
+            let key = o.lowercased()
+            let cur = counts[key]
+            counts[key] = (display: cur?.display ?? o, count: (cur?.count ?? 0) + 1)
+        }
+        // Include orgs with 0 returned repos so users can still filter or create inside them.
+        for org in orgs {
+            let key = org.login.lowercased()
+            if counts[key] == nil {
+                counts[key] = (display: org.login, count: 0)
+            }
+        }
+        let userLower = githubUser.lowercased()
+        if !githubUser.isEmpty && counts[userLower] == nil {
+            counts[userLower] = (display: githubUser, count: 0)
+        }
+        return counts.values.map { entry in
+            GitHubOwnerFilter(
+                login: entry.display,
+                count: entry.count,
+                isPersonal: !githubUser.isEmpty && entry.display.lowercased() == userLower
+            )
+        }.sorted { a, b in
+            if a.isPersonal != b.isPersonal { return a.isPersonal }
+            if a.count != b.count { return a.count > b.count }
+            return a.login.localizedCaseInsensitiveCompare(b.login) == .orderedAscending
+        }
+    }
 
     // Design System (Claude 5-section model; loaded from disk or explicitly created)
     public var designSystems: [DesignSystemModel] = []
@@ -548,36 +586,95 @@ public final class StudioStore {
 
     public func refreshGitHub() async {
         isRefreshingGitHub = true
+        isLoadingRepos = true
         githubError = nil
+        async let accountsTask = githubService.listAuthAccounts()
         let userRes = await githubService.currentUser()
+        self.githubAccounts = await accountsTask
         switch userRes {
         case .success(let login):
             self.githubUser = login
-            let orgsRes = await githubService.listOrgs()
+            async let orgsTask = githubService.listOrgs()
+            async let reposTask = githubService.listRepos(owner: nil)
+            let orgsRes = await orgsTask
             var loadedOrgs: [GitHubOrg] = [GitHubOrg(login: login, canCreateRepos: true, role: "Personal")]
             if case .success(let remoteOrgs) = orgsRes {
-                for org in remoteOrgs where !loadedOrgs.contains(where: { $0.login == org.login }) {
+                for org in remoteOrgs where !loadedOrgs.contains(where: { $0.login.lowercased() == org.login.lowercased() }) {
                     loadedOrgs.append(org)
                 }
             }
             self.orgs = loadedOrgs
-            if case .success(let repos) = await githubService.listRepos(owner: nil) {
+            switch await reposTask {
+            case .success(let repos):
                 self.availableRepos = repos
+            case .failure(let err):
+                self.githubError = err.errorDescription
             }
             inspectRepoDiffs()
-            log("github", "Authenticated as @\(login) (\(orgs.count) orgs, \(availableRepos.count) repos)")
+            await refreshOpenPRs()
+            log("github", "Authenticated as @\(login) (\(availableRepos.count) repos across \(availableRepoOwners.count) owners)")
         case .failure(let err):
             self.githubUser = ""
             self.orgs = []
             self.availableRepos = []
             self.githubError = err.errorDescription
         }
+        isLoadingRepos = false
         isRefreshingGitHub = false
     }
 
+    public func switchGitHubAccount(login: String) async {
+        isRefreshingGitHub = true
+        githubError = nil
+        switch await githubService.switchAuthAccount(login: login) {
+        case .success:
+            log("github", "Switched active GitHub account to @\(login)")
+            await refreshGitHub()
+        case .failure(let err):
+            githubError = err.errorDescription
+            isRefreshingGitHub = false
+        }
+    }
+
     public func loadRepos(owner: String?) async {
-        if case .success(let repos) = await githubService.listRepos(owner: owner) {
-            self.availableRepos = repos
+        isLoadingRepos = true
+        defer { isLoadingRepos = false }
+        switch await githubService.listRepos(owner: owner) {
+        case .success(let repos):
+            if let owner, !owner.isEmpty {
+                var merged = availableRepos
+                var seen = Set(merged.map { $0.nameWithOwner.lowercased() })
+                for repo in repos where !seen.contains(repo.nameWithOwner.lowercased()) {
+                    seen.insert(repo.nameWithOwner.lowercased())
+                    merged.append(repo)
+                }
+                self.availableRepos = merged
+            } else {
+                self.availableRepos = repos
+            }
+        case .failure(let err):
+            self.githubError = err.errorDescription
+        }
+    }
+
+    public func refreshOpenPRs() async {
+        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+        let repos = projects[pIdx].repos
+        var changed = false
+        for repo in repos {
+            if case .success(let prs) = await githubService.listOpenPRs(fullName: repo.fullName),
+               let currentIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+               let rIdx = projects[currentIdx].repos.firstIndex(where: { $0.fullName.lowercased() == repo.fullName.lowercased() }) {
+                let designPR = prs.first(where: { $0.title.lowercased().contains("design") }) ?? prs.first
+                if let pr = designPR {
+                    projects[currentIdx].repos[rIdx].openPrNumber = pr.number
+                    projects[currentIdx].repos[rIdx].openPrUrl = pr.url
+                    changed = true
+                }
+            }
+        }
+        if changed {
+            try? persistence.saveProjects(projects)
         }
     }
 
@@ -592,10 +689,18 @@ public final class StudioStore {
         }
     }
 
+    public func previewDiff(for fullName: String) -> RepoDiffResult? {
+        guard let ds = activeDesignSystem,
+              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+            return nil
+        }
+        let content = ds.exportTarget(repo.platformTarget)
+        return githubService.inspectRepoDiff(repo: repo, exportedContent: content)
+    }
+
     public func cloneAndLinkRepo(fullName: String, platformTarget: String, cloneParent: URL?) async -> Result<Void, GitHubServiceError> {
-        let trimmedParent = cloneParent
         var localPath: String? = nil
-        if let parent = trimmedParent {
+        if let parent = cloneParent {
             let res = await githubService.cloneRepo(fullName: fullName, destinationParent: parent)
             switch res {
             case .success(let clonedURL):
@@ -605,6 +710,62 @@ public final class StudioStore {
             }
         }
         linkGitHubRepo(fullName: fullName, platformTarget: platformTarget, cloneDestination: localPath)
+        inspectRepoDiffs()
+        return .success(())
+    }
+
+    public func createAndLinkGitHubRepo(
+        owner: String,
+        name: String,
+        description: String,
+        isPrivate: Bool,
+        platformTarget: String,
+        cloneParent: URL?
+    ) async -> Result<Void, GitHubServiceError> {
+        let res = await githubService.createRepo(
+            owner: owner,
+            name: name,
+            description: description,
+            isPrivate: isPrivate,
+            cloneParent: cloneParent,
+            policy: policy
+        )
+        switch res {
+        case .success(let created):
+            if !availableRepos.contains(where: { $0.nameWithOwner.lowercased() == created.repo.nameWithOwner.lowercased() }) {
+                availableRepos.insert(created.repo, at: 0)
+            }
+            linkGitHubRepo(
+                fullName: created.repo.nameWithOwner,
+                platformTarget: platformTarget,
+                cloneDestination: created.localURL?.path
+            )
+            inspectRepoDiffs()
+            log("github", "Created and linked \(created.repo.nameWithOwner)")
+            return .success(())
+        case .failure(let err):
+            log("github_error", err.errorDescription ?? "Repo creation failed.")
+            return .failure(err)
+        }
+    }
+
+    public func attachOrCloneExistingLinkedRepo(
+        fullName: String,
+        folder: URL,
+        shouldClone: Bool
+    ) async -> Result<Void, GitHubServiceError> {
+        let finalURL: URL
+        if shouldClone {
+            switch await githubService.cloneRepo(fullName: fullName, destinationParent: folder) {
+            case .success(let url):
+                finalURL = url
+            case .failure(let err):
+                return .failure(err)
+            }
+        } else {
+            finalURL = folder
+        }
+        updateLinkedRepo(fullName: fullName, platformTarget: nil, syncPath: nil, localPath: finalURL.path)
         inspectRepoDiffs()
         return .success(())
     }
@@ -954,19 +1115,86 @@ public final class StudioStore {
         log("project", "Created project '\(trimmed)' bound to \(designSystemId.isEmpty ? "none" : designSystemId)")
     }
 
+    public func bindDesignSystem(_ designSystemId: String, toProject projectId: String) {
+        guard let idx = projects.firstIndex(where: { $0.id == projectId }) else { return }
+        projects[idx].designSystemId = designSystemId
+        if !designSystemId.isEmpty {
+            selectDesignSystem(id: designSystemId)
+        }
+        try? persistence.saveProjects(projects)
+        inspectRepoDiffs()
+        log("project", "Bound \(designSystemId.isEmpty ? "none" : designSystemId) to project '\(projects[idx].name)'")
+    }
+
+    public func deleteProject(id: String) {
+        projects.removeAll { $0.id == id }
+        if activeProjectID == id {
+            activeProjectID = projects.first?.id ?? ""
+        }
+        try? persistence.saveProjects(projects)
+        persistSettings()
+        log("project", "Deleted project '\(id)'")
+    }
+
     public func linkGitHubRepo(fullName: String, platformTarget: String, cloneDestination: String?) {
         guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
         guard let validated = try? PathValidator.validateRepoFullName(fullName) else { return }
-        let path = cloneDestination?.trimmingCharacters(in: .whitespacesAndNewlines)
-        projects[idx].repos.append(LinkedRepo(
-            fullName: validated,
-            platformTarget: platformTarget,
-            syncPath: defaultSyncPath(for: platformTarget),
-            localPath: (path?.isEmpty == false) ? path : nil,
-            syncStatus: "Pending sync"
-        ))
+        let trimmedPath = cloneDestination?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLocalPath: String? = (trimmedPath?.isEmpty == false)
+            ? trimmedPath
+            : githubService.detectLocalCheckout(for: validated)?.path
+        let defaultBranch = availableRepos.first(where: { $0.nameWithOwner.lowercased() == validated.lowercased() })?.defaultBranch
+        let resolvedSyncPath = defaultSyncPath(for: platformTarget)
+
+        if let existingIdx = projects[idx].repos.firstIndex(where: { $0.fullName.lowercased() == validated.lowercased() }) {
+            projects[idx].repos[existingIdx].platformTarget = platformTarget
+            projects[idx].repos[existingIdx].syncPath = resolvedSyncPath
+            if let resolvedLocalPath {
+                projects[idx].repos[existingIdx].localPath = resolvedLocalPath
+            }
+            if let defaultBranch {
+                projects[idx].repos[existingIdx].defaultBranch = defaultBranch
+            }
+        } else {
+            projects[idx].repos.append(LinkedRepo(
+                fullName: validated,
+                platformTarget: platformTarget,
+                syncPath: resolvedSyncPath,
+                localPath: resolvedLocalPath,
+                syncStatus: resolvedLocalPath == nil ? "Not cloned" : "Pending check",
+                defaultBranch: defaultBranch
+            ))
+        }
         try? persistence.saveProjects(projects)
+        inspectRepoDiffs()
         log("github", "Linked \(validated) (\(platformTarget)) to \(projects[idx].id)")
+    }
+
+    public func unlinkGitHubRepo(fullName: String) {
+        guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+        projects[idx].repos.removeAll { $0.fullName.lowercased() == fullName.lowercased() }
+        try? persistence.saveProjects(projects)
+        log("github", "Unlinked \(fullName) from \(projects[idx].id)")
+    }
+
+    public func updateLinkedRepo(fullName: String, platformTarget: String?, syncPath: String?, localPath: String?) {
+        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+              let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == fullName.lowercased() }) else { return }
+        if let platformTarget, !platformTarget.isEmpty {
+            projects[pIdx].repos[rIdx].platformTarget = platformTarget
+            if syncPath == nil {
+                projects[pIdx].repos[rIdx].syncPath = defaultSyncPath(for: platformTarget)
+            }
+        }
+        if let syncPath, !syncPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            projects[pIdx].repos[rIdx].syncPath = syncPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let localPath {
+            let trimmed = localPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            projects[pIdx].repos[rIdx].localPath = trimmed.isEmpty ? nil : trimmed
+        }
+        try? persistence.saveProjects(projects)
+        inspectRepoDiffs()
     }
 
     public func createBlankDesignSystem(name: String, palette: ThemePaletteID? = nil) {
@@ -1094,7 +1322,7 @@ public final class StudioStore {
         }
     }
 
-    private func defaultSyncPath(for target: String) -> String {
+    public func defaultSyncPath(for target: String) -> String {
         switch target {
         case "macos-swiftui": return "Sources/DesignTokens.swift"
         case "ferro-ui": return "src/ui/themes.ferro"
