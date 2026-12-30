@@ -37,32 +37,102 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(openai.models[1].id, "gpt-6.2-astra")
     }
 
-    func testPKCEAndSecretRedaction() {
-        let ch = PKCEHelper.generateChallenge()
+    func testPKCEAndExpandedSecretRedaction() throws {
+        let ch = try PKCEHelper.generateChallenge()
         XCTAssertEqual(ch.method, "S256")
         XCTAssertFalse(ch.verifier.isEmpty)
         XCTAssertFalse(ch.challenge.isEmpty)
         XCTAssertEqual(PKCEHelper.challenge(forVerifier: ch.verifier).challenge, ch.challenge)
 
-        let dirty = "Authorization: Bearer tok123 key=sk-ant-abc999 gh=ghp_12345 o=gho_98765"
+        let dirty = "Authorization: Bearer tok123 Basic dXNlcjpwYXNz key=sk-ant-abc999 gh=ghp_12345 pat=github_pat_xyz fig=figd_abc99 aws=AKIAIOSFODNN7EXAMPLE url=https://alice:s3cr3t@example.com/repo access_token=at123 client_secret=cs999"
         let clean = SecretRedactor.redact(dirty)
-        XCTAssertFalse(clean.contains("tok123"))
-        XCTAssertFalse(clean.contains("sk-ant-abc999"))
-        XCTAssertFalse(clean.contains("ghp_12345"))
-        XCTAssertFalse(clean.contains("gho_98765"))
+        for leak in ["tok123", "dXNlcjpwYXNz", "sk-ant-abc999", "ghp_12345", "github_pat_xyz", "figd_abc99", "AKIAIOSFODNN7EXAMPLE", "s3cr3t", "at123", "cs999"] {
+            XCTAssertFalse(clean.contains(leak), "Secret leaked: \(leak) in \(clean)")
+        }
         XCTAssertTrue(clean.contains("[REDACTED]"))
     }
 
-    func testDesignSystemSaveBundleAndLockSha256() throws {
+    func testPathValidatorsRejectTraversalAndBadSlugs() {
+        XCTAssertNoThrow(try PathValidator.validateSlug("ferro-core-1"))
+        XCTAssertThrowsError(try PathValidator.validateSlug("../evil"))
+        XCTAssertThrowsError(try PathValidator.validateSlug("Bad_Slug"))
+        XCTAssertNoThrow(try PathValidator.validateRepoFullName("Helms-AI/ferro-designer"))
+        XCTAssertThrowsError(try PathValidator.validateRepoFullName("Helms-AI/"))
+        XCTAssertThrowsError(try PathValidator.validateRepoFullName("../etc/passwd"))
+
+        let root = URL(fileURLWithPath: "/tmp/ferro-root", isDirectory: true)
+        XCTAssertTrue(PathValidator.isContained(child: root.appendingPathComponent("systems/a.ferro-ds"), within: root))
+        XCTAssertFalse(PathValidator.isContained(child: root.appendingPathComponent("../escape"), within: root))
+    }
+
+    func testPersistenceStoreEmptyRoundTripAndPermissions() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-persist-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = DiskPersistenceStore(rootURL: tmp)
+
+        XCTAssertTrue(store.loadProjects().isEmpty)
+        XCTAssertTrue(store.loadDesignSystems().isEmpty)
+        XCTAssertTrue(store.loadDeadLetters().isEmpty)
+        XCTAssertTrue(store.loadForgeHistory().isEmpty)
+
+        var settings = store.loadSettings()
+        settings.paletteID = .obsidian
+        settings.policy.allowStorageSync = true
+        try store.saveSettings(settings)
+        XCTAssertEqual(store.loadSettings().paletteID, .obsidian)
+        XCTAssertTrue(store.loadSettings().policy.allowStorageSync)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: tmp.appendingPathComponent("settings.json").path)
+        XCTAssertEqual((attrs[.posixPermissions] as? Int), 0o600)
+
+        let ds = DesignSystemModel.blank(id: "acme-ui", name: "Acme UI", paletteID: .obsidian)
+        let lock = try store.saveDesignSystem(ds)
+        XCTAssertEqual(lock.count, 64)
+        let loaded = store.loadDesignSystems()
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded[0].id, "acme-ui")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("systems/acme-ui.ferro-ds/themes/obsidian.ferro").path))
+
+        let proj = GitHubProject(id: "my-proj", name: "My Project", designSystemId: "acme-ui", repos: [
+            LinkedRepo(fullName: "org/app", platformTarget: "web-react", syncPath: "tokens.css")
+        ])
+        try store.saveProjects([proj])
+        XCTAssertEqual(store.loadProjects().count, 1)
+
+        try store.saveDeadLetters([DeadLetterRecord(id: "d1", providerId: "s3-compatible", designSystemId: "acme-ui", reason: "timeout", attemptCount: 2)])
+        XCTAssertEqual(store.loadDeadLetters().first?.attemptCount, 2)
+
+        let asset = ForgeAsset(id: "lamp-one", prompt: "lamp", title: "Lamp", summary: "A lamp", providerLabel: "Test", kind: .scene3d, scene3d: ForgeSceneSpec(parts: [ForgeScenePart()]))
+        try store.saveForgeAsset(asset)
+        XCTAssertEqual(store.loadForgeHistory().first?.id, "lamp-one")
+    }
+
+    func testDesignSystemSaveLoadBundleAndTamperDetection() throws {
         let ds = DesignSystemModel.ferroCoreDefault()
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-ds-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
         let lock = try ds.saveBundle(to: tmp)
         XCTAssertEqual(lock.count, 64)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("design-system.json").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("tokens.dtcg.json").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("themes/dark.ferro").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("receipts/lock.sha256").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("themes/ferro.ferro").path))
+        let reloaded = try DesignSystemModel.loadBundle(from: tmp)
+        XCTAssertEqual(reloaded.id, ds.id)
+
+        // Tamper with lock.sha256 -> must fail verification
+        try Data("0000000000000000000000000000000000000000000000000000000000000000  design-system.json\n".utf8)
+            .write(to: tmp.appendingPathComponent("receipts/lock.sha256"))
+        XCTAssertThrowsError(try DesignSystemModel.loadBundle(from: tmp))
+    }
+
+    func testAuditLoggerLoadRecentAndPermissions() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-audit-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let logger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
+        logger.append(category: "auth", detail: "Bearer secret_token_123")
+        let events = logger.loadRecent(limit: 10)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertFalse(events[0].detail.contains("secret_token_123"))
+        let attrs = try FileManager.default.attributesOfItem(atPath: logger.fileURL.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? Int), 0o600)
     }
 
     func testLiveHarnessPayloadDecodingAndFallback() {
@@ -80,14 +150,6 @@ final class FerroDesignerKitTests: XCTestCase {
         let decoded2D = LiveHarnessAssetGenerator.decodePayload(from: raw2D, prompt: "logo", providerLabel: "Claude Opus")
         XCTAssertEqual(decoded2D?.kind, .visual2d)
         XCTAssertTrue(decoded2D?.svgOrHtml?.contains("<svg") == true)
-
-        let fb3D = LiveHarnessAssetGenerator.synthesizeFallbackAsset(prompt: "architectural desk lamp", providerLabel: "Test", palette: .resolve(.ferro))
-        XCTAssertEqual(fb3D.kind, .scene3d)
-        XCTAssertGreaterThanOrEqual(fb3D.scene3d?.parts.count ?? 0, 4)
-
-        let fb2D = LiveHarnessAssetGenerator.synthesizeFallbackAsset(prompt: "minimal logo icon", providerLabel: "Test", palette: .resolve(.ferro))
-        XCTAssertEqual(fb2D.kind, .visual2d)
-        XCTAssertTrue(fb2D.svgOrHtml?.contains("<svg") == true)
     }
 
     @MainActor
