@@ -303,37 +303,35 @@ public enum HarnessDetectorClient {
         snapshot: HarnessDiscoverySnapshot,
         overrides: [String: String] = [:]
     ) -> [CapabilityRoute] {
-        let detected = Set(snapshot.detectedHarnessIDs)
-        let mcp = Set(snapshot.configuredMcpServerNames.map { $0.lowercased() })
-
-        func status(primary: String, fallbacks: [String]) -> String {
-            if detected.contains(primary) || mcp.contains(primary.lowercased()) {
-                return "Ready"
-            }
-            if fallbacks.contains(where: { detected.contains($0) || mcp.contains($0.lowercased()) }) {
-                return "Fallback"
-            }
-            return "Unavailable"
-        }
-
-        let specs: [(String, String, String, [String])] = [
-            ("ui_design_eye", "UI Design Eye", "claude", ["codex", "ollama"]),
-            ("token_architecture", "Token Architecture", "claude", ["codex", "ollama"]),
-            ("frontend_codegen", "Frontend Codegen", "claude", ["codex", "antigravity"]),
-            ("mockup_2d_image", "2D Mockups & PBR", "antigravity", ["claude", "codex", "ollama"]),
-            ("model_3d_spatial", "3D Objects & Shaders", "codex", ["claude", "ollama"]),
-            ("pattern_reference", "Pattern Reference", "mobbin", ["claude"]),
-            ("offline_fast_edit", "Offline Fast Edit", "ollama", ["claude", "codex"])
-        ]
-
-        return specs.map { (specialty, title, defaultProvider, fallbacks) in
-            let chosen = overrides[specialty].flatMap { $0.isEmpty ? nil : $0 } ?? defaultProvider
-            return CapabilityRoute(
-                specialty: specialty,
-                title: title,
+        CapabilitySpecialty.allCases.map { spec in
+            let chosen = overrides[spec.rawValue].flatMap { $0.isEmpty ? nil : $0 } ?? spec.defaultProviderId
+            let draft = CapabilityRoute(
+                specialty: spec.rawValue,
+                title: spec.title,
                 providerId: chosen,
-                fallbackChain: fallbacks,
-                availability: status(primary: chosen, fallbacks: fallbacks)
+                fallbackChain: spec.defaultFallbackChain,
+                availability: "Unavailable"
+            )
+            let target = CapabilityDispatchResolver.resolveTarget(
+                for: spec,
+                routes: [draft],
+                providerGroups: snapshot.providerGroups,
+                selectedModelID: ""
+            )
+            let availability: String
+            if target.model != nil && !target.usedFallback {
+                availability = "Ready"
+            } else if target.model != nil && target.usedFallback {
+                availability = "Fallback"
+            } else {
+                availability = "Unavailable"
+            }
+            return CapabilityRoute(
+                specialty: spec.rawValue,
+                title: spec.title,
+                providerId: chosen,
+                fallbackChain: spec.defaultFallbackChain,
+                availability: availability
             )
         }
     }

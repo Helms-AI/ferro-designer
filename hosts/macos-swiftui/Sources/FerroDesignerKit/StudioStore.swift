@@ -93,6 +93,8 @@ public final class StudioStore {
     public var aiEffort: String = ""
     public var isAssisting: Bool = false
     public var messages: [AssistantMessage] = []
+    public var stagedRepoPatches: [StagedRepoPatch] = []
+    public var pendingAdherenceScanRepo: String? = nil
 
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
@@ -137,6 +139,11 @@ public final class StudioStore {
         let screen: StudioScreen
         let paletteID: ThemePaletteID
         let forgeAsset: ForgeAsset?
+        let activeDesignSystem: DesignSystemModel?
+        let stagedRepoPatches: [StagedRepoPatch]
+        let proposalAppliedStates: [String: Bool]
+        let pendingAdherenceScanRepo: String?
+        let appliedProposalID: String?
     }
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
@@ -906,9 +913,85 @@ public final class StudioStore {
         try? persistence.saveSettings(settings)
     }
 
-    private func recordSnapshot() {
-        undoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgeAsset: currentForgeAsset))
+    private func captureSnapshot(appliedProposalID: String? = nil) -> Snapshot {
+        var appliedStates: [String: Bool] = [:]
+        for msg in messages {
+            if let prop = msg.proposal {
+                appliedStates[prop.id] = prop.applied
+            }
+        }
+        return Snapshot(
+            screen: screen,
+            paletteID: paletteID,
+            forgeAsset: currentForgeAsset,
+            activeDesignSystem: activeDesignSystem,
+            stagedRepoPatches: stagedRepoPatches,
+            proposalAppliedStates: appliedStates,
+            pendingAdherenceScanRepo: pendingAdherenceScanRepo,
+            appliedProposalID: appliedProposalID
+        )
+    }
+
+    private func recordSnapshot(appliedProposalID: String? = nil) {
+        undoStack.append(captureSnapshot(appliedProposalID: appliedProposalID))
         redoStack.removeAll()
+    }
+
+    private func restoreSnapshot(_ snap: Snapshot) {
+        screen = snap.screen
+        paletteID = snap.paletteID
+        currentForgeAsset = snap.forgeAsset
+        stagedRepoPatches = snap.stagedRepoPatches
+        pendingAdherenceScanRepo = snap.pendingAdherenceScanRepo
+
+        if let savedDS = snap.activeDesignSystem {
+            if let idx = designSystems.firstIndex(where: { $0.id == savedDS.id }) {
+                designSystems[idx] = savedDS
+                activeDesignSystemID = savedDS.id
+                _ = try? persistence.saveDesignSystem(savedDS)
+            } else {
+                designSystems.append(savedDS)
+                activeDesignSystemID = savedDS.id
+                _ = try? persistence.saveDesignSystem(savedDS)
+            }
+        }
+
+        for idx in messages.indices {
+            if let propID = messages[idx].proposal?.id, let wasApplied = snap.proposalAppliedStates[propID] {
+                messages[idx].proposal?.applied = wasApplied
+            }
+        }
+        persistSettings()
+    }
+
+    public func resolvedDispatchTarget(for specialty: CapabilitySpecialty) -> ResolvedDispatchTarget {
+        CapabilityDispatchResolver.resolveTarget(
+            for: specialty,
+            routes: routes,
+            providerGroups: providerGroups,
+            selectedModelID: selectedModelID
+        )
+    }
+
+    public func designSystemSectionTitle(for index: Int) -> String {
+        switch index {
+        case 0: return "Overview"
+        case 1: return "Colors & Tokens"
+        case 2: return "Typography"
+        case 3: return "Components"
+        case 4: return "Assets & Guidelines"
+        default: return "Overview"
+        }
+    }
+
+    private func applyPaletteSilently(_ id: ThemePaletteID) {
+        paletteID = id
+        if let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
+            designSystems[idx].defaultTheme = id.rawValue
+            _ = try? persistence.saveDesignSystem(designSystems[idx])
+        }
+        persistSettings()
+        _ = coreBridge.sendStdioCommand(["op": "theme", "theme_id": id.rawValue])
     }
 
     public func navigate(to target: StudioScreen) {
@@ -922,13 +1005,7 @@ public final class StudioStore {
     public func setPalette(_ id: ThemePaletteID) {
         guard id != paletteID else { return }
         recordSnapshot()
-        paletteID = id
-        if let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
-            designSystems[idx].defaultTheme = id.rawValue
-            _ = try? persistence.saveDesignSystem(designSystems[idx])
-        }
-        persistSettings()
-        _ = coreBridge.sendStdioCommand(["op": "theme", "theme_id": id.rawValue])
+        applyPaletteSilently(id)
         log("theme", "Switched palette to \(id.rawValue)")
     }
 
@@ -940,39 +1017,64 @@ public final class StudioStore {
 
     public func undo() {
         guard let prev = undoStack.popLast() else { return }
-        redoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgeAsset: currentForgeAsset))
-        screen = prev.screen
-        paletteID = prev.paletteID
-        currentForgeAsset = prev.forgeAsset
+        redoStack.append(captureSnapshot(appliedProposalID: prev.appliedProposalID))
+        restoreSnapshot(prev)
     }
 
     public func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgeAsset: currentForgeAsset))
-        screen = next.screen
-        paletteID = next.paletteID
-        currentForgeAsset = next.forgeAsset
+        undoStack.append(captureSnapshot(appliedProposalID: next.appliedProposalID))
+        restoreSnapshot(next)
+    }
+
+    public func undoProposal(_ proposalID: String) {
+        guard let msgIdx = messages.firstIndex(where: { $0.proposal?.id == proposalID }),
+              messages[msgIdx].proposal?.applied == true else { return }
+        if undoStack.last?.appliedProposalID == proposalID {
+            undo()
+            log("proposal", "Undid proposal \(proposalID)")
+            return
+        }
+        if let snapIdx = undoStack.lastIndex(where: { $0.appliedProposalID == proposalID }) {
+            let target = undoStack.remove(at: snapIdx)
+            redoStack.append(captureSnapshot(appliedProposalID: proposalID))
+            restoreSnapshot(target)
+            log("proposal", "Undid proposal \(proposalID)")
+        } else {
+            recordSnapshot(appliedProposalID: proposalID)
+            stagedRepoPatches.removeAll { $0.proposalID == proposalID }
+            messages[msgIdx].proposal?.applied = false
+            log("proposal", "Reverted proposal \(proposalID)")
+        }
     }
 
     // MARK: - Asset Forge Generation
 
     public func generateForgeAsset(prompt: String) {
+        performForgeAssetGeneration(prompt: prompt, recordUndoSnapshot: true)
+    }
+
+    private func performForgeAssetGeneration(prompt: String, recordUndoSnapshot: Bool) {
         forgeTask?.cancel()
-        let modelID = selectedModelID
-        let modelLabel = selectedModelDisplay
+        let classified = CapabilityDispatchResolver.classify(prompt: prompt, screen: .assetForge)
+        let specialty = classified.first(where: { $0 == .model3dSpatial || $0 == .mockup2dImage }) ?? .model3dSpatial
+        let target = resolvedDispatchTarget(for: specialty)
+        let modelID = target.modelID
+        let modelLabel = target.modelLabel
+        let attributionLabel = "\(modelLabel) · \(specialty.title)\(target.usedFallback ? " (fallback)" : "")"
         let palette = activePalette
         let existing = currentForgeAsset
         let generator = assetGenerator
         isForging = true
         forgeError = nil
         activeForgePrompt = prompt
-        log("asset_forge", "Generating '\(prompt)' with \(modelID.isEmpty ? "default" : modelID)")
+        log("asset_forge", "Generating '\(prompt)' via \(specialty.rawValue) -> \(modelID.isEmpty ? "default" : modelID)")
 
         forgeTask = Task { [weak self] in
             let result = await generator.generate(
                 prompt: prompt,
                 modelID: modelID,
-                providerLabel: modelLabel,
+                providerLabel: attributionLabel,
                 palette: palette,
                 currentAsset: existing
             )
@@ -982,7 +1084,9 @@ public final class StudioStore {
                 self.isForging = false
                 switch result {
                 case .success(let generated):
-                    self.recordSnapshot()
+                    if recordUndoSnapshot {
+                        self.recordSnapshot()
+                    }
                     self.currentForgeAsset = generated
                     self.forgeHistory.removeAll { $0.id == generated.id }
                     self.forgeHistory.insert(generated, at: 0)
@@ -1065,42 +1169,155 @@ public final class StudioStore {
             assistantTask?.cancel()
             isAssisting = true
             let engine = assistantEngine
-            let modelID = selectedModelID
-            let modelLabel = selectedModelDisplay
-            let ctx = AssistantContext(
-                screen: screen,
-                executionMode: executionMode,
-                palette: activePalette,
-                project: activeProject,
-                designSystem: activeDesignSystem
-            )
+            let specialties = CapabilityDispatchResolver.classify(prompt: prompt, screen: screen)
+            let targets = specialties.map { resolvedDispatchTarget(for: $0) }
+            let primaryTarget = targets.first ?? resolvedDispatchTarget(for: .uiDesignEye)
+            let currentProject = activeProject
+            let currentDS = activeDesignSystem
+            let sectionTitle = designSystemSectionTitle(for: designSystemSection)
+            let lightMode = designSystemPreviewLightMode
+            let selectedRepo = currentProject?.repos.first
+            let driftFindings = (currentProject?.repos ?? []).compactMap { repo -> String? in
+                let lower = repo.syncStatus.lowercased()
+                if lower.contains("diff") || lower.contains("drift") || lower.contains("new file")
+                    || lower.contains("changed") || lower.contains("undetected") || lower.contains("blocked") {
+                    return "\(repo.fullName): \(repo.syncStatus)"
+                }
+                return nil
+            }
+            let currentRoutes = routes
+            let references = discoveredClaudeSystems.map(\.name)
+            let currentPalette = activePalette
+            let currentScreen = screen
+            let mode = executionMode
+
             assistantTask = Task { [weak self] in
-                let result = await engine.respond(prompt: prompt, modelID: modelID, modelLabel: modelLabel, context: ctx)
-                if Task.isCancelled { return }
-                await MainActor.run {
-                    guard let self else { return }
-                    self.isAssisting = false
-                    switch result {
-                    case .success(let reply):
-                        self.messages.append(AssistantMessage(
-                            id: UUID().uuidString,
-                            isUser: false,
-                            author: modelLabel,
-                            modelLabel: reply.modelLabel,
-                            text: reply.text,
-                            proposal: reply.proposal
-                        ))
-                    case .failure(let err):
-                        let msg = err.errorDescription ?? "Assistant request failed."
-                        self.messages.append(AssistantMessage(
-                            id: UUID().uuidString,
-                            isUser: false,
-                            author: modelLabel,
-                            modelLabel: "Error",
-                            text: msg,
-                            proposal: nil
-                        ))
-                        self.log("assistant_error", msg)
+                if mode == .autoParallel && targets.count > 1 {
+                    let orderedResults = await withTaskGroup(
+                        of: (Int, ResolvedDispatchTarget, Result<AssistantReply, AssistantError>).self,
+                        returning: [(Int, ResolvedDispatchTarget, Result<AssistantReply, AssistantError>)].self
+                    ) { group in
+                        for (index, target) in targets.enumerated() {
+                            let ctx = AssistantContext(
+                                screen: currentScreen,
+                                executionMode: mode,
+                                palette: currentPalette,
+                                project: currentProject,
+                                designSystem: currentDS,
+                                designSystemSectionTitle: sectionTitle,
+                                designSystemLightMode: lightMode,
+                                selectedRepo: selectedRepo,
+                                driftFindings: driftFindings,
+                                routes: currentRoutes,
+                                routedSpecialty: target.specialty,
+                                references: references
+                            )
+                            group.addTask {
+                                let res = await engine.respond(
+                                    prompt: prompt,
+                                    modelID: target.modelID,
+                                    modelLabel: target.modelLabel,
+                                    context: ctx
+                                )
+                                return (index, target, res)
+                            }
+                        }
+                        var collected: [(Int, ResolvedDispatchTarget, Result<AssistantReply, AssistantError>)] = []
+                        for await item in group {
+                            collected.append(item)
+                        }
+                        return collected.sorted { $0.0 < $1.0 }
+                    }
+                    if Task.isCancelled { return }
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.isAssisting = false
+                        for (_, target, result) in orderedResults {
+                            let tag = target.specialty.title
+                            let fallbackSuffix = target.usedFallback ? " (fallback)" : ""
+                            switch result {
+                            case .success(let reply):
+                                var prop = reply.proposal
+                                if prop != nil && (prop?.capabilityTag == nil || prop?.capabilityTag?.isEmpty == true) {
+                                    prop?.capabilityTag = tag
+                                }
+                                let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)"
+                                self.messages.append(AssistantMessage(
+                                    id: UUID().uuidString,
+                                    isUser: false,
+                                    author: target.modelLabel,
+                                    modelLabel: attributedLabel,
+                                    text: reply.text,
+                                    proposal: prop
+                                ))
+                            case .failure(let err):
+                                let msg = err.errorDescription ?? "Assistant request failed."
+                                self.messages.append(AssistantMessage(
+                                    id: UUID().uuidString,
+                                    isUser: false,
+                                    author: target.modelLabel,
+                                    modelLabel: "Error · \(tag)",
+                                    text: msg,
+                                    proposal: nil
+                                ))
+                                self.log("assistant_error", "[\(tag)] \(msg)")
+                            }
+                        }
+                    }
+                } else {
+                    let ctx = AssistantContext(
+                        screen: currentScreen,
+                        executionMode: mode,
+                        palette: currentPalette,
+                        project: currentProject,
+                        designSystem: currentDS,
+                        designSystemSectionTitle: sectionTitle,
+                        designSystemLightMode: lightMode,
+                        selectedRepo: selectedRepo,
+                        driftFindings: driftFindings,
+                        routes: currentRoutes,
+                        routedSpecialty: primaryTarget.specialty,
+                        references: references
+                    )
+                    let result = await engine.respond(
+                        prompt: prompt,
+                        modelID: primaryTarget.modelID,
+                        modelLabel: primaryTarget.modelLabel,
+                        context: ctx
+                    )
+                    if Task.isCancelled { return }
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.isAssisting = false
+                        let tag = primaryTarget.specialty.title
+                        let fallbackSuffix = primaryTarget.usedFallback ? " (fallback)" : ""
+                        switch result {
+                        case .success(let reply):
+                            var prop = reply.proposal
+                            if prop != nil && (prop?.capabilityTag == nil || prop?.capabilityTag?.isEmpty == true) {
+                                prop?.capabilityTag = mode == .director ? "Director · \(tag)" : tag
+                            }
+                            let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)"
+                            self.messages.append(AssistantMessage(
+                                id: UUID().uuidString,
+                                isUser: false,
+                                author: primaryTarget.modelLabel,
+                                modelLabel: attributedLabel,
+                                text: reply.text,
+                                proposal: prop
+                            ))
+                        case .failure(let err):
+                            let msg = err.errorDescription ?? "Assistant request failed."
+                            self.messages.append(AssistantMessage(
+                                id: UUID().uuidString,
+                                isUser: false,
+                                author: primaryTarget.modelLabel,
+                                modelLabel: "Error · \(tag)",
+                                text: msg,
+                                proposal: nil
+                            ))
+                            self.log("assistant_error", msg)
+                        }
                     }
                 }
             }
@@ -1121,20 +1338,88 @@ public final class StudioStore {
 
     public func applyProposal(_ proposalID: String) {
         guard let idx = messages.firstIndex(where: { $0.proposal?.id == proposalID }),
-              var prop = messages[idx].proposal else { return }
-        if let target = prop.targetPalette {
-            setPalette(target)
-        }
-        if !prop.tokenUpdates.isEmpty, let dsIdx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
-            for (name, val) in prop.tokenUpdates {
-                if let tIdx = designSystems[dsIdx].tokens.firstIndex(where: { $0.name == name }) {
-                    designSystems[dsIdx].tokens[tIdx].value = val
+              var prop = messages[idx].proposal,
+              !prop.applied else { return }
+
+        recordSnapshot(appliedProposalID: proposalID)
+
+        if !prop.actions.isEmpty {
+            var forgePromptToRun: String? = nil
+            for action in prop.actions {
+                switch action {
+                case .setPalette(let target):
+                    applyPaletteSilently(target)
+                case .updateToken(let name, let darkValue, let lightValue):
+                    applyTokenUpdate(name: name, darkValue: darkValue, lightValue: lightValue)
+                case .upsertComponent(let spec):
+                    upsertComponent(spec)
+                case .triggerAssetForge(let prompt):
+                    forgePromptToRun = prompt
+                case .runAdherenceScan(let repoFullName):
+                    pendingAdherenceScanRepo = repoFullName ?? activeProject?.repos.first?.fullName ?? "all"
+                    log("adherence_scan", "Queued adherence scan for \(pendingAdherenceScanRepo ?? "all")")
+                case .stageRepoPatch(let repoFullName, let relativePath, let summary, let patchContent):
+                    let patch = StagedRepoPatch(
+                        proposalID: proposalID,
+                        repoFullName: repoFullName,
+                        relativePath: relativePath,
+                        summary: summary,
+                        patchContent: patchContent
+                    )
+                    stagedRepoPatches.append(patch)
+                    log("repo_patch", "Staged patch for \(repoFullName):\(relativePath)")
                 }
             }
-            _ = try? persistence.saveDesignSystem(designSystems[dsIdx])
+            if let forgePromptToRun {
+                performForgeAssetGeneration(prompt: forgePromptToRun, recordUndoSnapshot: false)
+            }
+        } else {
+            if let target = prop.targetPalette {
+                applyPaletteSilently(target)
+            }
+            if !prop.tokenUpdates.isEmpty {
+                for (name, val) in prop.tokenUpdates {
+                    applyTokenUpdate(name: name, darkValue: val, lightValue: nil)
+                }
+            }
         }
+
         prop.applied = true
         messages[idx].proposal = prop
+        log("proposal", "Applied proposal '\(prop.title)'")
+    }
+
+    private func applyTokenUpdate(name: String, darkValue: String?, lightValue: String?) {
+        guard let dsIdx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        if let darkValue {
+            if let tIdx = designSystems[dsIdx].tokens.firstIndex(where: { $0.name == name }) {
+                designSystems[dsIdx].tokens[tIdx].value = darkValue
+            } else {
+                designSystems[dsIdx].tokens.append(DesignToken(
+                    tier: .semantic,
+                    name: name,
+                    dtcgType: darkValue.hasPrefix("#") ? "color" : "dimension",
+                    value: darkValue
+                ))
+            }
+            if designSystems[dsIdx].darkTokenOverrides[name] != nil {
+                designSystems[dsIdx].darkTokenOverrides[name] = darkValue
+            }
+        }
+        if let lightValue {
+            designSystems[dsIdx].lightTokenOverrides[name] = lightValue
+        }
+        _ = try? persistence.saveDesignSystem(designSystems[dsIdx])
+    }
+
+    private func upsertComponent(_ spec: ComponentSpec) {
+        guard let dsIdx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        if let cIdx = designSystems[dsIdx].components.firstIndex(where: { $0.name.lowercased() == spec.name.lowercased() }) {
+            designSystems[dsIdx].components[cIdx] = spec
+        } else {
+            designSystems[dsIdx].components.append(spec)
+        }
+        _ = try? persistence.saveDesignSystem(designSystems[dsIdx])
     }
 
     // MARK: - Projects & Design Systems

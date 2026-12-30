@@ -1573,13 +1573,163 @@ public struct CapabilityRoute: Identifiable, Codable, Equatable, Sendable {
 
 // MARK: - Bottom AI Assistant & Proposals
 
+public enum ProposalAction: Codable, Equatable, Sendable {
+    case setPalette(ThemePaletteID)
+    case updateToken(name: String, darkValue: String?, lightValue: String?)
+    case upsertComponent(ComponentSpec)
+    case triggerAssetForge(prompt: String)
+    case runAdherenceScan(repoFullName: String?)
+    case stageRepoPatch(repoFullName: String, relativePath: String, summary: String, patchContent: String)
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case palette
+        case name
+        case darkValue
+        case lightValue
+        case component
+        case prompt
+        case repoFullName
+        case relativePath
+        case summary
+        case patchContent
+    }
+
+    public var displaySummary: String {
+        switch self {
+        case .setPalette(let paletteID):
+            return "Set palette → \(ThemePalette.resolve(paletteID).name)"
+        case .updateToken(let name, let darkValue, let lightValue):
+            switch (darkValue, lightValue) {
+            case (let dark?, let light?):
+                return "Token \(name): dark \(dark) / light \(light)"
+            case (let dark?, nil):
+                return "Token \(name) (dark) → \(dark)"
+            case (nil, let light?):
+                return "Token \(name) (light) → \(light)"
+            case (nil, nil):
+                return "Token \(name)"
+            }
+        case .upsertComponent(let spec):
+            return "Upsert component \(spec.name) (\(spec.tierLabel))"
+        case .triggerAssetForge(let prompt):
+            return "Forge asset: \(prompt)"
+        case .runAdherenceScan(let repoFullName):
+            if let repoFullName, !repoFullName.isEmpty {
+                return "Adherence scan: \(repoFullName)"
+            }
+            return "Adherence scan: all linked repos"
+        case .stageRepoPatch(let repoFullName, let relativePath, let summary, _):
+            return "Stage patch \(repoFullName): \(relativePath) — \(summary)"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type).lowercased()
+        switch type {
+        case "set_palette":
+            let raw = try c.decode(String.self, forKey: .palette)
+            guard let id = ThemePaletteID(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(forKey: .palette, in: c, debugDescription: "Unknown palette '\(raw)'")
+            }
+            self = .setPalette(id)
+        case "update_token":
+            let name = try c.decode(String.self, forKey: .name)
+            let dark = try c.decodeIfPresent(String.self, forKey: .darkValue)
+            let light = try c.decodeIfPresent(String.self, forKey: .lightValue)
+            self = .updateToken(name: name, darkValue: dark, lightValue: light)
+        case "upsert_component":
+            let component = try c.decode(ComponentSpec.self, forKey: .component)
+            self = .upsertComponent(component)
+        case "trigger_asset_forge":
+            let prompt = try c.decode(String.self, forKey: .prompt)
+            self = .triggerAssetForge(prompt: prompt)
+        case "run_adherence_scan":
+            let repo = try c.decodeIfPresent(String.self, forKey: .repoFullName)
+            self = .runAdherenceScan(repoFullName: repo)
+        case "stage_repo_patch":
+            let repo = try c.decode(String.self, forKey: .repoFullName)
+            let path = try c.decode(String.self, forKey: .relativePath)
+            let summary = (try c.decodeIfPresent(String.self, forKey: .summary)) ?? "Staged design sync patch"
+            let patch = (try c.decodeIfPresent(String.self, forKey: .patchContent)) ?? ""
+            self = .stageRepoPatch(repoFullName: repo, relativePath: path, summary: summary, patchContent: patch)
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown ProposalAction type '\(type)'")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .setPalette(let paletteID):
+            try c.encode("set_palette", forKey: .type)
+            try c.encode(paletteID.rawValue, forKey: .palette)
+        case .updateToken(let name, let darkValue, let lightValue):
+            try c.encode("update_token", forKey: .type)
+            try c.encode(name, forKey: .name)
+            try c.encodeIfPresent(darkValue, forKey: .darkValue)
+            try c.encodeIfPresent(lightValue, forKey: .lightValue)
+        case .upsertComponent(let spec):
+            try c.encode("upsert_component", forKey: .type)
+            try c.encode(spec, forKey: .component)
+        case .triggerAssetForge(let prompt):
+            try c.encode("trigger_asset_forge", forKey: .type)
+            try c.encode(prompt, forKey: .prompt)
+        case .runAdherenceScan(let repoFullName):
+            try c.encode("run_adherence_scan", forKey: .type)
+            try c.encodeIfPresent(repoFullName, forKey: .repoFullName)
+        case .stageRepoPatch(let repoFullName, let relativePath, let summary, let patchContent):
+            try c.encode("stage_repo_patch", forKey: .type)
+            try c.encode(repoFullName, forKey: .repoFullName)
+            try c.encode(relativePath, forKey: .relativePath)
+            try c.encode(summary, forKey: .summary)
+            try c.encode(patchContent, forKey: .patchContent)
+        }
+    }
+}
+
+public struct StagedRepoPatch: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let proposalID: String
+    public let repoFullName: String
+    public let relativePath: String
+    public let summary: String
+    public let patchContent: String
+    public let createdAt: String
+
+    public init(
+        id: String = UUID().uuidString,
+        proposalID: String,
+        repoFullName: String,
+        relativePath: String,
+        summary: String,
+        patchContent: String,
+        createdAt: String = ISO8601DateFormatter().string(from: Date())
+    ) {
+        self.id = id
+        self.proposalID = proposalID
+        self.repoFullName = repoFullName
+        self.relativePath = relativePath
+        self.summary = summary
+        self.patchContent = patchContent
+        self.createdAt = createdAt
+    }
+}
+
 public struct DesignProposal: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let detail: String
     public let targetPalette: ThemePaletteID?
     public let tokenUpdates: [String: String]
+    public let actions: [ProposalAction]
+    public var capabilityTag: String?
     public var applied: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, detail, targetPalette, tokenUpdates, actions, capabilityTag, applied
+    }
 
     public init(
         id: String,
@@ -1587,6 +1737,8 @@ public struct DesignProposal: Identifiable, Codable, Equatable, Sendable {
         detail: String,
         targetPalette: ThemePaletteID? = nil,
         tokenUpdates: [String: String] = [:],
+        actions: [ProposalAction] = [],
+        capabilityTag: String? = nil,
         applied: Bool = false
     ) {
         self.id = id
@@ -1594,7 +1746,41 @@ public struct DesignProposal: Identifiable, Codable, Equatable, Sendable {
         self.detail = detail
         self.targetPalette = targetPalette
         self.tokenUpdates = tokenUpdates
+        self.actions = actions
+        self.capabilityTag = capabilityTag
         self.applied = applied
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.detail = (try? c.decodeIfPresent(String.self, forKey: .detail)) ?? ""
+        self.targetPalette = try? c.decodeIfPresent(ThemePaletteID.self, forKey: .targetPalette)
+        self.tokenUpdates = (try? c.decodeIfPresent([String: String].self, forKey: .tokenUpdates)) ?? [:]
+        self.actions = (try? c.decodeIfPresent([ProposalAction].self, forKey: .actions)) ?? []
+        self.capabilityTag = try? c.decodeIfPresent(String.self, forKey: .capabilityTag)
+        self.applied = (try? c.decodeIfPresent(Bool.self, forKey: .applied)) ?? false
+    }
+
+    public var effectiveActions: [ProposalAction] {
+        if !actions.isEmpty { return actions }
+        var derived: [ProposalAction] = []
+        if let targetPalette {
+            derived.append(.setPalette(targetPalette))
+        }
+        for key in tokenUpdates.keys.sorted() {
+            if let value = tokenUpdates[key] {
+                derived.append(.updateToken(name: key, darkValue: value, lightValue: nil))
+            }
+        }
+        return derived
+    }
+
+    public var displaySummary: String {
+        let list = effectiveActions
+        guard !list.isEmpty else { return detail }
+        return list.map(\.displaySummary).joined(separator: " · ")
     }
 }
 

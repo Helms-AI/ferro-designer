@@ -901,22 +901,19 @@ private struct DSPickerSpecimen: View {
                     }
                 }
             } label: {
-                HStack(spacing: 8) {
-                    Text(selection)
-                        .font(tokens.bodyFont(size: 12.5))
-                        .foregroundStyle(tokens.textPrimary)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(tokens.textMuted)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(tokens.surface)
-                .overlay(RoundedRectangle(cornerRadius: tokens.radiusControl).stroke(tokens.borderStrong, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: tokens.radiusControl))
+                Text(selection)
+                    .font(tokens.bodyFont(size: 12.5))
+                    .foregroundStyle(tokens.textPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(tokens.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: tokens.radiusControl)
+                            .stroke(tokens.borderStrong, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: tokens.radiusControl))
             }
             .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
         }
     }
@@ -1537,7 +1534,11 @@ private struct DSPromptComposerSpecimen: View {
             .overlay(RoundedRectangle(cornerRadius: tokens.radiusControl).stroke(tokens.borderSubtle, lineWidth: 1))
 
             HStack(spacing: 8) {
-                TextField("Send a message…", text: $draft)
+                TextField(
+                    "",
+                    text: $draft,
+                    prompt: Text("Send a message…").foregroundStyle(tokens.textSecondary)
+                )
                     .textFieldStyle(.plain)
                     .font(tokens.bodyFont(size: 12.5))
                     .foregroundStyle(tokens.textPrimary)
@@ -1548,7 +1549,7 @@ private struct DSPromptComposerSpecimen: View {
                     .onSubmit(send)
                 DSActionButton(
                     title: "Send",
-                    variant: .primary,
+                    variant: .secondary,
                     tokens: tokens,
                     disabled: draft.trimmingCharacters(in: .whitespaces).isEmpty,
                     compact: true,
