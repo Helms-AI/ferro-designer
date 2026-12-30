@@ -96,6 +96,17 @@ public final class StudioStore {
     public var stagedRepoPatches: [StagedRepoPatch] = []
     public var pendingAdherenceScanRepo: String? = nil
 
+    // Adherence Scanner & Live Repo Preview
+    public var adherenceReportsByRepo: [String: RepoAdherenceReport] = [:]
+    public var isScanningAdherence: Bool = false
+    public var selectedPreviewRepoFullName: String? = nil
+    public var liveRepoState: LiveRepoSessionState = .idle
+    public var liveRepoLogs: [String] = []
+    public var liveRepoURL: URL? = nil
+    public var activeDetectedRunCommand: DetectedRunCommand? = nil
+    private let liveRepoManager = LiveRepoSessionManager()
+    private var liveRepoTask: Task<Void, Never>?
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -997,6 +1008,9 @@ public final class StudioStore {
     public func navigate(to target: StudioScreen) {
         guard target != screen else { return }
         recordSnapshot()
+        if screen == .appDesigner && target != .appDesigner {
+            stopLiveRepoPreview()
+        }
         screen = target
         persistSettings()
         _ = coreBridge.sendStdioCommand(["op": "nav", "screen": target.coreSlug])
@@ -1176,14 +1190,24 @@ public final class StudioStore {
             let currentDS = activeDesignSystem
             let sectionTitle = designSystemSectionTitle(for: designSystemSection)
             let lightMode = designSystemPreviewLightMode
-            let selectedRepo = currentProject?.repos.first
-            let driftFindings = (currentProject?.repos ?? []).compactMap { repo -> String? in
+            let selectedRepo: LinkedRepo? = {
+                if let previewName = selectedPreviewRepoFullName,
+                   let matched = currentProject?.repos.first(where: { $0.fullName.lowercased() == previewName.lowercased() }) {
+                    return matched
+                }
+                return currentProject?.repos.first
+            }()
+            var driftFindings = (currentProject?.repos ?? []).compactMap { repo -> String? in
                 let lower = repo.syncStatus.lowercased()
                 if lower.contains("diff") || lower.contains("drift") || lower.contains("new file")
                     || lower.contains("changed") || lower.contains("undetected") || lower.contains("blocked") {
                     return "\(repo.fullName): \(repo.syncStatus)"
                 }
                 return nil
+            }
+            for (repoName, report) in adherenceReportsByRepo.sorted(by: { $0.key < $1.key }) where report.violationCount > 0 {
+                let sample = report.violations.prefix(5).map { "\($0.location) \($0.category.rawValue)=\($0.foundValue)" }.joined(separator: ", ")
+                driftFindings.append("\(repoName): \(report.violationCount) adherence violations (\(sample))")
             }
             let currentRoutes = routes
             let references = discoveredClaudeSystems.map(\.name)
@@ -1356,8 +1380,14 @@ public final class StudioStore {
                 case .triggerAssetForge(let prompt):
                     forgePromptToRun = prompt
                 case .runAdherenceScan(let repoFullName):
-                    pendingAdherenceScanRepo = repoFullName ?? activeProject?.repos.first?.fullName ?? "all"
-                    log("adherence_scan", "Queued adherence scan for \(pendingAdherenceScanRepo ?? "all")")
+                    let targetName = repoFullName ?? activeProject?.repos.first?.fullName
+                    pendingAdherenceScanRepo = targetName ?? "all"
+                    if let targetName, !targetName.isEmpty, targetName != "all" {
+                        _ = scanRepoAdherence(fullName: targetName)
+                    } else {
+                        _ = scanAllProjectReposAdherence()
+                    }
+                    log("adherence_scan", "Scanned adherence for \(pendingAdherenceScanRepo ?? "all")")
                 case .stageRepoPatch(let repoFullName, let relativePath, let summary, let patchContent):
                     let patch = StagedRepoPatch(
                         proposalID: proposalID,
@@ -1420,6 +1450,163 @@ public final class StudioStore {
             designSystems[dsIdx].components.append(spec)
         }
         _ = try? persistence.saveDesignSystem(designSystems[dsIdx])
+    }
+
+    // MARK: - Design Adherence Scanner & Live Repo Preview
+
+    @discardableResult
+    public func scanRepoAdherence(fullName: String) -> RepoAdherenceReport? {
+        guard let ds = activeDesignSystem,
+              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }),
+              let localPath = repo.localPath, !localPath.isEmpty else {
+            return nil
+        }
+        isScanningAdherence = true
+        defer { isScanningAdherence = false }
+
+        var baselines = persistence.loadAdherenceBaselines()
+        let key = repo.fullName.lowercased()
+        let prevBaseline = baselines[key]
+        let expected = repo.syncPath.isEmpty
+            ? nil
+            : ds.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
+        let report = DesignAdherenceScanner.scan(
+            repo: repo,
+            designSystem: ds,
+            expectedSyncedContent: expected,
+            previousBaseline: prevBaseline
+        )
+        adherenceReportsByRepo[repo.fullName] = report
+        // Monotonic ratchet: persist downward improvements only.
+        let tightened = prevBaseline.map { min($0, report.violationCount) } ?? report.violationCount
+        if baselines[key] != tightened {
+            baselines[key] = tightened
+            try? persistence.saveAdherenceBaselines(baselines)
+        }
+        log("adherence", "Scanned \(repo.fullName): \(report.violationCount) violations across \(report.scannedFiles) files (baseline \(report.baselineCount), delta \(report.delta))")
+        return report
+    }
+
+    @discardableResult
+    public func scanAllProjectReposAdherence() -> [RepoAdherenceReport] {
+        guard let proj = activeProject else { return [] }
+        var out: [RepoAdherenceReport] = []
+        for repo in proj.repos where repo.localPath != nil && !(repo.localPath?.isEmpty ?? true) {
+            if let report = scanRepoAdherence(fullName: repo.fullName) {
+                out.append(report)
+            }
+        }
+        return out
+    }
+
+    public func previewDriftPatch(for fullName: String) -> RepoDriftPatch? {
+        guard let ds = activeDesignSystem,
+              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+            return nil
+        }
+        let report = adherenceReportsByRepo[repo.fullName] ?? scanRepoAdherence(fullName: repo.fullName)
+        guard let report else { return nil }
+        return RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
+    }
+
+    public func startLiveRepoPreview(fullName: String) {
+        guard let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }),
+              let localPath = repo.localPath, !localPath.isEmpty else {
+            liveRepoState = .failed("Repository is not cloned locally.")
+            return
+        }
+        liveRepoTask?.cancel()
+        selectedPreviewRepoFullName = repo.fullName
+        liveRepoLogs.removeAll()
+        liveRepoURL = nil
+
+        let repoURL = URL(fileURLWithPath: localPath, isDirectory: true)
+        let detected = LiveRepoCommandDetector.detect(repoURL: repoURL, platformTarget: repo.platformTarget)
+        activeDetectedRunCommand = detected
+        liveRepoState = .starting(command: detected.displayCommand)
+        log("live_preview", "Starting \(repo.fullName): \(detected.displayCommand)")
+
+        let manager = liveRepoManager
+        liveRepoTask = Task { [weak self] in
+            do {
+                let pgid = try await manager.start(
+                    command: detected,
+                    onLog: { [weak self] line in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            self.liveRepoLogs.append(line)
+                            if self.liveRepoLogs.count > 400 {
+                                self.liveRepoLogs.removeFirst(self.liveRepoLogs.count - 400)
+                            }
+                        }
+                    },
+                    onURLDetected: { [weak self] url in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            self.liveRepoURL = url
+                            let pid: Int32? = self.pgidPlaceholder()
+                            self.liveRepoState = .running(url: url, pid: pid, command: detected.displayCommand)
+                        }
+                    },
+                    onExit: { [weak self] exitCode in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            if case .stopped = self.liveRepoState { return }
+                            if exitCode == 0 {
+                                self.liveRepoState = .stopped
+                            } else {
+                                self.liveRepoState = .failed("Exited with status \(exitCode)")
+                            }
+                        }
+                    }
+                )
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if detected.kind == .localHTML, let entry = detected.entryFileURL {
+                        self.liveRepoURL = entry
+                        self.liveRepoState = .running(url: entry, pid: nil, command: detected.displayCommand)
+                    } else if detected.kind == .sourceOnly {
+                        self.liveRepoState = .running(url: nil, pid: nil, command: detected.displayCommand)
+                    } else if case .starting = self.liveRepoState {
+                        self.liveRepoState = .running(url: self.liveRepoURL, pid: pgid > 0 ? pgid : nil, command: detected.displayCommand)
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.liveRepoState = .failed(error.localizedDescription)
+                    self.log("live_preview_error", error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    public func stopLiveRepoPreview() {
+        liveRepoTask?.cancel()
+        liveRepoTask = nil
+        liveRepoURL = nil
+        liveRepoState = .stopped
+        let manager = liveRepoManager
+        Task {
+            await manager.stop()
+        }
+        if let name = selectedPreviewRepoFullName {
+            log("live_preview", "Stopped preview for \(name)")
+        }
+    }
+
+    public func stopLiveRepoPreviewSync() {
+        liveRepoTask?.cancel()
+        liveRepoTask = nil
+        liveRepoURL = nil
+        liveRepoState = .stopped
+        liveRepoManager.stopSync()
+        LiveRepoSessionManager.terminateAllRegisteredSync()
+    }
+
+    private func pgidPlaceholder() -> Int32? {
+        if case .running(_, let pid, _) = liveRepoState { return pid }
+        return nil
     }
 
     // MARK: - Projects & Design Systems

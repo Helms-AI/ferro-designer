@@ -1805,6 +1805,282 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertTrue(store.stagedRepoPatches.isEmpty)
         XCTAssertEqual(store.messages.first?.proposal?.applied, false)
     }
+
+    // MARK: - Phase 2: Design Adherence Scanner & Live Repo Preview
+
+    func testDesignAdherenceScannerCategoriesExclusionsAndMonotonicBaseline() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-adherence-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: tmp.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: tmp.appendingPathComponent("node_modules/pkg"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: tmp.appendingPathComponent(".build"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: tmp.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: tmp.appendingPathComponent("dist"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: tmp.appendingPathComponent("DerivedData"), withIntermediateDirectories: true)
+
+        // Deliberate violations: hardcoded hex, off-scale spacing, off-scale radius, low contrast pair
+        let css = """
+        .card {
+          color: #111111;
+          background-color: #222222;
+          padding: 9px 15px;
+          border-radius: 7px;
+        }
+        """
+        try Data(css.utf8).write(to: tmp.appendingPathComponent("src/card.css"))
+
+        // Excluded directories must be ignored
+        let ignored = ".bad { color: #abcdef; padding: 17px; }\n"
+        for dir in ["node_modules/pkg", ".build", "target", "dist", "DerivedData"] {
+            try Data(ignored.utf8).write(to: tmp.appendingPathComponent("\(dir)/ignored.css"))
+        }
+
+        // Files > 512 KB must be ignored
+        let huge = String(repeating: "/* pad */\n", count: 60_000) + ".x { color: #123456; }\n"
+        try Data(huge.utf8).write(to: tmp.appendingPathComponent("src/huge.css"))
+
+        // Drifted generated token file
+        try Data(":root { --stale: #000000; }\n".utf8).write(to: tmp.appendingPathComponent("src/tokens.css"))
+
+        // Square-geometry design system flags any non-zero border-radius as error
+        var ds = DesignSystemModel.ferroCoreDefault()
+        ds.tokens.append(DesignToken(tier: .semantic, name: "radius.control", dtcgType: "radius", value: "0px"))
+        XCTAssertTrue(ds.prefersSquareGeometry)
+
+        let expectedTokens = ds.exportTarget("tailwind-v4")
+        let repo = LinkedRepo(fullName: "example-org/web", platformTarget: "tailwind-v4", syncPath: "src/tokens.css", localPath: tmp.path)
+
+        let report1 = DesignAdherenceScanner.scan(
+            repo: repo,
+            designSystem: ds,
+            expectedSyncedContent: expectedTokens,
+            previousBaseline: nil
+        )
+        XCTAssertEqual(report1.scannedFiles, 1) // only src/card.css (syncPath checked for drift, excluded from literal scan)
+        XCTAssertTrue(report1.violations.contains(where: { $0.category == .hardcodedColor && $0.suggestedToken != nil }))
+        XCTAssertTrue(report1.violations.contains(where: { $0.category == .offScaleSpacing && $0.foundValue == "9px" }))
+        XCTAssertTrue(report1.violations.contains(where: { $0.category == .offScaleSpacing && $0.foundValue == "15px" }))
+        XCTAssertTrue(report1.violations.contains(where: { $0.category == .offScaleRadius && $0.severity == .error }))
+        XCTAssertTrue(report1.violations.contains(where: { $0.category == .contrastFailure }))
+        XCTAssertTrue(report1.violations.contains(where: { $0.category == .tokenFileDrift && $0.filePath == "src/tokens.css" }))
+
+        // Patching a .css syncPath must emit CSS custom properties even when platformTarget is unknown/undetected
+        let cssRepo = LinkedRepo(fullName: "example-org/web", platformTarget: "undetected", syncPath: "src/tokens.css", localPath: tmp.path)
+        let cssPatch = RepoDriftPatchBuilder.buildPatch(repo: cssRepo, report: report1, designSystem: ds)
+        let patchedTokens = try XCTUnwrap(cssPatch.fileReplacements["src/tokens.css"])
+        XCTAssertTrue(patchedTokens.contains(":root {"))
+        XCTAssertFalse(patchedTokens.contains("\"component\":"))
+        XCTAssertEqual(report1.delta, 0)
+        XCTAssertEqual(report1.baselineCount, report1.violationCount)
+
+        // Monotonic baseline persistence in DiskPersistenceStore
+        let store = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let base1 = min(report1.baselineCount, report1.violationCount)
+        try store.saveAdherenceBaselines(["example-org/web": base1])
+        XCTAssertEqual(store.loadAdherenceBaselines()["example-org/web"], report1.violationCount)
+
+        // Fix most violations -> delta is negative, baseline tightens downward
+        let cleanerCSS = ".card { color: #f1f5f9; background-color: #0b0d12; padding: 16px; border-radius: 0px; }\n"
+        try Data(cleanerCSS.utf8).write(to: tmp.appendingPathComponent("src/card.css"))
+        try Data(expectedTokens.utf8).write(to: tmp.appendingPathComponent("src/tokens.css"))
+
+        let report2 = DesignAdherenceScanner.scan(
+            repo: repo,
+            designSystem: ds,
+            expectedSyncedContent: expectedTokens,
+            previousBaseline: store.loadAdherenceBaselines()["example-org/web"]
+        )
+        XCTAssertEqual(report2.violationCount, 0)
+        XCTAssertLessThan(report2.delta, 0)
+        let tightened = min(report2.baselineCount, report2.violationCount)
+        try store.saveAdherenceBaselines(["example-org/web": tightened])
+        XCTAssertEqual(store.loadAdherenceBaselines()["example-org/web"], 0)
+
+        // Regress -> delta is positive against tightened monotonic baseline
+        try Data(css.utf8).write(to: tmp.appendingPathComponent("src/card.css"))
+        let report3 = DesignAdherenceScanner.scan(
+            repo: repo,
+            designSystem: ds,
+            expectedSyncedContent: expectedTokens,
+            previousBaseline: store.loadAdherenceBaselines()["example-org/web"]
+        )
+        XCTAssertEqual(report3.baselineCount, 0)
+        XCTAssertGreaterThan(report3.delta, 0)
+    }
+
+    func testLiveRepoCommandDetectorAndNoOrphanProcessGroupTeardown() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-runner-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        func makeDir(_ name: String, files: [String: String]) throws -> URL {
+            let dir = tmp.appendingPathComponent(name, isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for (rel, content) in files {
+                let target = dir.appendingPathComponent(rel)
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(content.utf8).write(to: target)
+            }
+            return dir
+        }
+
+        let viteDir = try makeDir("vite", files: ["package.json": #"{"scripts":{"dev":"vite"}}"#])
+        let viteCmd = LiveRepoCommandDetector.detect(repoURL: viteDir, platformTarget: "web-react")
+        XCTAssertEqual(viteCmd.kind, .webDevServer)
+        XCTAssertEqual(viteCmd.args, ["run", "dev"])
+
+        let htmlDir = try makeDir("html", files: ["index.html": "<html></html>"])
+        let htmlCmd = LiveRepoCommandDetector.detect(repoURL: htmlDir, platformTarget: "web-react")
+        XCTAssertEqual(htmlCmd.kind, .localHTML)
+        XCTAssertNotNil(htmlCmd.entryFileURL)
+
+        let swiftDir = try makeDir("swift", files: ["Package.swift": ".executableTarget(name: \"App\")"])
+        XCTAssertEqual(LiveRepoCommandDetector.detect(repoURL: swiftDir, platformTarget: "macos-swiftui").kind, .swiftExecutable)
+
+        let ferroDir = try makeDir("ferro", files: ["workspace.ferro": "name = \"app\""])
+        XCTAssertEqual(LiveRepoCommandDetector.detect(repoURL: ferroDir, platformTarget: "ferro-ui").kind, .ferroExecutable)
+
+        let docsDir = try makeDir("docs", files: ["README.md": "# docs"])
+        XCTAssertEqual(LiveRepoCommandDetector.detect(repoURL: docsDir, platformTarget: "undetected").kind, .sourceOnly)
+
+        XCTAssertEqual(
+            LiveRepoCommandDetector.extractLocalURL(from: "  ➜  Local:   http://0.0.0.0:4173/app")?.absoluteString,
+            "http://127.0.0.1:4173/app"
+        )
+
+        // Verify process-group spawn + URL detection + clean child teardown (zero orphans)
+        final class CaptureBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var detectedURL: URL?
+            var childPID: Int32?
+            func setURL(_ url: URL) { lock.withLock { detectedURL = url } }
+            func setChild(_ pid: Int32) { lock.withLock { childPID = pid } }
+            func snapshot() -> (URL?, Int32?) { lock.withLock { (detectedURL, childPID) } }
+        }
+        let box = CaptureBox()
+        let manager = LiveRepoSessionManager()
+        let cmd = DetectedRunCommand(
+            kind: .webDevServer,
+            executable: "/bin/sh",
+            args: ["-c", "echo 'Local: http://127.0.0.1:4999/'; sleep 30 & echo CHILD:$!; wait"],
+            displayCommand: "sh test server",
+            workingDirectory: tmp,
+            entryFileURL: nil
+        )
+        let pgid = try await manager.start(
+            command: cmd,
+            onLog: { line in
+                if line.hasPrefix("CHILD:"), let pid = Int32(line.dropFirst(6).trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    box.setChild(pid)
+                }
+            },
+            onURLDetected: { url in box.setURL(url) },
+            onExit: { _ in }
+        )
+        XCTAssertGreaterThan(pgid, 0)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        let (foundURL, childPID) = box.snapshot()
+        XCTAssertEqual(foundURL?.absoluteString, "http://127.0.0.1:4999/")
+        let spawnedChild = try XCTUnwrap(childPID)
+        XCTAssertEqual(kill(spawnedChild, 0), 0)
+
+        await manager.stop()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertNotEqual(kill(pgid, 0), 0, "Process group leader should be terminated")
+        XCTAssertNotEqual(kill(spawnedChild, 0), 0, "Spawned child process should be terminated without orphans")
+
+        // Verify synchronous stopSync() immediately terminates PGID + child (for willTerminate / SIGTERM)
+        let syncBox = CaptureBox()
+        let syncPGID = try await manager.start(
+            command: cmd,
+            onLog: { line in
+                if line.hasPrefix("CHILD:"), let pid = Int32(line.dropFirst(6).trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    syncBox.setChild(pid)
+                }
+            },
+            onURLDetected: { url in syncBox.setURL(url) },
+            onExit: { _ in }
+        )
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let syncChild = try XCTUnwrap(syncBox.snapshot().1)
+        XCTAssertEqual(kill(syncChild, 0), 0)
+        manager.stopSync()
+        usleep(120_000)
+        XCTAssertNotEqual(kill(syncPGID, 0), 0, "stopSync must terminate PGID immediately")
+        XCTAssertNotEqual(kill(syncChild, 0), 0, "stopSync must terminate child process immediately")
+    }
+
+    @MainActor
+    func testStudioStoreAdherencePatchAndAssistantDriftContext() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-p2-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let repoDir = tmp.appendingPathComponent("sample-web", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try Data("<html><style>.btn { background: #e11d48; border-radius: 7px; }</style></html>".utf8)
+            .write(to: repoDir.appendingPathComponent("index.html"))
+
+        final class CapturingAssistant: AssistantServing, @unchecked Sendable {
+            private let lock = NSLock()
+            var lastContext: AssistantContext?
+            func respond(prompt: String, modelID: String, modelLabel: String, context: AssistantContext) async -> Result<AssistantReply, AssistantError> {
+                lock.withLock { lastContext = context }
+                return .success(AssistantReply(text: "Reviewed drift.", modelLabel: modelLabel))
+            }
+        }
+
+        let assistant = CapturingAssistant()
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true)),
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: assistant,
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "DriftDS")
+        store.createProject(name: "Demo", designSystemId: store.activeDesignSystemID)
+        store.linkGitHubRepo(fullName: "example-org/sample-web", platformTarget: "tailwind-v4", cloneDestination: repoDir.path)
+
+        let report = try XCTUnwrap(store.scanRepoAdherence(fullName: "example-org/sample-web"))
+        XCTAssertGreaterThan(report.violationCount, 0)
+        XCTAssertNotNil(store.adherenceReportsByRepo["example-org/sample-web"])
+
+        let patch = try XCTUnwrap(store.previewDriftPatch(for: "example-org/sample-web"))
+        XCTAssertFalse(patch.diffPreview.isEmpty)
+        XCTAssertFalse(patch.patchedFiles.isEmpty)
+
+        // Live localHTML preview launches cleanly and tears down on stop
+        store.startLiveRepoPreview(fullName: "example-org/sample-web")
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        XCTAssertEqual(store.selectedPreviewRepoFullName, "example-org/sample-web")
+        XCTAssertEqual(store.liveRepoURL?.lastPathComponent, "index.html")
+
+        // Assistant sees real drift findings + active App Designer preview repo
+        store.navigate(to: .appDesigner)
+        store.aiInput = "How should I fix the drift?"
+        store.submitAssistantPrompt()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(assistant.lastContext?.selectedRepo?.fullName, "example-org/sample-web")
+        XCTAssertFalse(assistant.lastContext?.driftFindings.isEmpty ?? true)
+
+        // Proposal action .runAdherenceScan executes live scan
+        let scanProposal = DesignProposal(
+            id: "scan-p1",
+            title: "Scan repo",
+            detail: "Run adherence scan",
+            actions: [.runAdherenceScan(repoFullName: "example-org/sample-web")]
+        )
+        store.messages.append(AssistantMessage(id: "msg-scan", isUser: false, author: "AI", modelLabel: "Mock", text: "Scan?", proposal: scanProposal))
+        store.applyProposal("scan-p1")
+        XCTAssertNotNil(store.adherenceReportsByRepo["example-org/sample-web"])
+
+        store.stopLiveRepoPreview()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(store.liveRepoState, .stopped)
+    }
 }
 
 private struct MultiArgMockProcessRunner: ProcessRunning {

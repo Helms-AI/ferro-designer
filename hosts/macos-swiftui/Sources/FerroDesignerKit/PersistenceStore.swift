@@ -221,6 +221,14 @@ public protocol PersistenceStoring: Sendable {
     func loadForgeHistory() -> [ForgeAsset]
     func saveForgeAsset(_ asset: ForgeAsset) throws
     func deleteForgeAsset(id: String) throws
+
+    func loadAdherenceBaselines() -> [String: Int]
+    func saveAdherenceBaselines(_ baselines: [String: Int]) throws
+}
+
+public extension PersistenceStoring {
+    func loadAdherenceBaselines() -> [String: Int] { [:] }
+    func saveAdherenceBaselines(_ baselines: [String: Int]) throws {}
 }
 
 public final class DiskPersistenceStore: PersistenceStoring, Sendable {
@@ -238,6 +246,7 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
     private var projectsURL: URL { rootURL.appendingPathComponent("projects.json") }
     private var dlqURL: URL { rootURL.appendingPathComponent("dlq.json") }
     private var forgeHistoryURL: URL { rootURL.appendingPathComponent("forge-history.json") }
+    private var adherenceBaselinesURL: URL { rootURL.appendingPathComponent("adherence-baselines.json") }
 
     public init(rootURL: URL? = nil) {
         if let rootURL {
@@ -480,5 +489,20 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
         var ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
         ids.removeAll { $0 == safeID }
         try atomicWrite(encodeJSON(ForgeHistoryEnvelope(assetIds: ids)), to: forgeHistoryURL)
+    }
+
+    // MARK: - Adherence Ratchet Baselines
+
+    private struct AdherenceBaselinesEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var baselines: [String: Int]
+    }
+
+    public func loadAdherenceBaselines() -> [String: Int] {
+        decodeJSON(AdherenceBaselinesEnvelope.self, from: adherenceBaselinesURL)?.baselines ?? [:]
+    }
+
+    public func saveAdherenceBaselines(_ baselines: [String: Int]) throws {
+        try atomicWrite(encodeJSON(AdherenceBaselinesEnvelope(baselines: baselines)), to: adherenceBaselinesURL)
     }
 }
