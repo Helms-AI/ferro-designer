@@ -24,15 +24,15 @@ extension NSColor {
 }
 
 struct BezierBrandMark: View {
-    let accent: Color
+    let palette: ThemePalette
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 6)
-                .fill(Color(rgb: PaletteRGB(hex: "#181d28")))
+                .fill(Color(rgb: palette.bgElevated))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                        .stroke(Color(rgb: palette.borderStrong), lineWidth: 1)
                 )
             Path { path in
                 path.move(to: CGPoint(x: 6, y: 18))
@@ -41,9 +41,9 @@ struct BezierBrandMark: View {
                 path.addLine(to: CGPoint(x: 7, y: 6))
                 path.addLine(to: CGPoint(x: 15, y: 6))
             }
-            .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+            .stroke(Color(rgb: palette.textPrimary), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
             Circle()
-                .fill(accent)
+                .fill(Color(rgb: palette.accent))
                 .frame(width: 5, height: 5)
                 .offset(x: 5, y: -5)
         }
@@ -55,11 +55,13 @@ struct StatusTag: View {
     let text: String
     let tone: Color
     let isStatus: Bool
+    var cornerRadius: CGFloat = 4
 
-    init(_ text: String, tone: Color, isStatus: Bool = true) {
+    init(_ text: String, tone: Color, isStatus: Bool = true, cornerRadius: CGFloat = 4) {
         self.text = text
         self.tone = tone
         self.isStatus = isStatus
+        self.cornerRadius = cornerRadius
     }
 
     var body: some View {
@@ -76,26 +78,35 @@ struct StatusTag: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(tone.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
     }
 }
 
 struct FerroPrimaryButton: View {
     let title: String
     let palette: ThemePalette
+    var isDisabled: Bool = false
+    var isLoading: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(rgb: palette.accentFg))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Color(rgb: palette.accent))
-                .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm))
+            HStack(spacing: 6) {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(Color(rgb: palette.accentFg).opacity(isDisabled ? 0.6 : 1.0))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color(rgb: palette.accent).opacity(isDisabled || isLoading ? 0.55 : 1.0))
+            .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm))
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled || isLoading)
     }
 }
 
@@ -103,13 +114,14 @@ struct FerroSecondaryButton: View {
     let title: String
     let palette: ThemePalette
     var isActive: Bool = false
+    var isDisabled: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isActive ? Color(rgb: palette.textPrimary) : Color(rgb: palette.textSecondary))
+                .foregroundStyle((isActive ? Color(rgb: palette.textPrimary) : Color(rgb: palette.textSecondary)).opacity(isDisabled ? 0.5 : 1.0))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(isActive ? Color(rgb: palette.bgElevated) : Color.clear)
@@ -120,5 +132,6 @@ struct FerroSecondaryButton: View {
                 .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm))
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
     }
 }

@@ -9,85 +9,62 @@ public final class StudioStore {
     public var executionMode: ExecutionMode = .autoParallel
     public var policy = ProcessPolicy()
 
-    // Projects & GitHub
-    public var githubUser: String = "ryanhelms"
-    public var orgs: [GitHubOrg] = [
-        GitHubOrg(login: "Helms-AI", canCreateRepos: true, role: "Owner"),
-        GitHubOrg(login: "ryanhelms", canCreateRepos: true, role: "Personal")
-    ]
-    public var projects: [GitHubProject] = [
-        GitHubProject(
-            id: "ferro-suite",
-            name: "Ferro Suite",
-            designSystemId: "ferro-core",
-            repos: [
-                LinkedRepo(fullName: "Helms-AI/ferro-capture", platformTarget: "macos-swiftui", syncPath: "hosts/macos-swiftui/Sources/DesignTokens.swift", localPath: "/Users/ryan/GitHub/helms-ai/ferro-capture", syncStatus: "In Sync"),
-                LinkedRepo(fullName: "Helms-AI/ferro-ui", platformTarget: "ferro-ui", syncPath: "src/ui/themes.ferro", localPath: "/Users/ryan/GitHub/helms-ai/ferro-ui", syncStatus: "2 diffs"),
-                LinkedRepo(fullName: "Helms-AI/ferro-desktop", platformTarget: "web-react", syncPath: "src/theme/tokens.css", localPath: "/Users/ryan/GitHub/helms-ai/ferro-desktop", syncStatus: "PR #12")
-            ]
-        )
-    ]
-    public var activeProjectID: String = "ferro-suite"
+    // Projects & GitHub (populated dynamically via bootstrap & GitHubService)
+    public var githubUser: String = ""
+    public var orgs: [GitHubOrg] = []
+    public var projects: [GitHubProject] = []
+    public var activeProjectID: String = ""
 
-    // Design System (Claude 5-section model)
-    public var designSystems: [DesignSystemModel] = [.ferroCoreDefault()]
-    public var activeDesignSystemID: String = "ferro-core"
+    // Design System (Claude 5-section model; loaded from disk or explicitly created)
+    public var designSystems: [DesignSystemModel] = []
+    public var activeDesignSystemID: String = ""
     public var designSystemSection: Int = 0
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var lastExportStatus: String = ""
 
     // Asset Forge (Clean Full-Bleed Viewer + Live Harness Generation)
-    public var currentForgeAsset: ForgeAsset = ForgeAsset.starterShowcase(palette: .resolve(.ferro))
+    public var currentForgeAsset: ForgeAsset? = nil
+    public var forgeHistory: [ForgeAsset] = []
     public var activeForgePrompt: String = ""
     public var isForging: Bool = false
+    public var forgeError: String? = nil
 
     // Global Workshop-Style Bottom AI Assistant
     public var aiDrawerOpen: Bool = true
     public var aiInput: String = ""
-    public var providerGroups: [DetectedProviderGroup] = HarnessDetectorClient.defaultProviderGroups()
-    public var detectedHarnessIDs: [String] = HarnessDetectorClient.detectInstalledHarnessIDs()
-    public var selectedModelID: String = "claude-opus"
-    public var aiEffort: String = "Persistent"
-    public var messages: [AssistantMessage] = [
-        AssistantMessage(
-            id: "seed-1",
-            isUser: false,
-            author: "Claude Opus",
-            modelLabel: "Anthropic · CLI login",
-            text: "Describe any 3D object, hardware device, architecture, or 2D visual below and it will generate straight into the viewer.",
-            proposal: nil
-        )
-    ]
+    public var providerGroups: [DetectedProviderGroup] = []
+    public var detectedHarnessIDs: [String] = []
+    public var configuredMcpServerNames: [String] = []
+    public var ollamaReachable: Bool = false
+    public var selectedModelID: String = ""
+    public var aiEffort: String = ""
+    public var isAssisting: Bool = false
+    public var messages: [AssistantMessage] = []
 
     // Router, Connectors, Storage & Audit
-    public var routes: [CapabilityRoute] = [
-        CapabilityRoute(specialty: "ui_design_eye", title: "UI Design Eye", providerId: "claude", fallbackChain: ["ollama", "static-rules"], availability: "Ready"),
-        CapabilityRoute(specialty: "token_architecture", title: "Token Architecture", providerId: "claude", fallbackChain: ["codex", "ollama"], availability: "Ready"),
-        CapabilityRoute(specialty: "frontend_codegen", title: "Frontend Codegen", providerId: "claude", fallbackChain: ["codex", "antigravity"], availability: "Ready"),
-        CapabilityRoute(specialty: "mockup_2d_image", title: "2D Mockups & PBR", providerId: "nano-banana", fallbackChain: ["local-poster"], availability: "Ready"),
-        CapabilityRoute(specialty: "model_3d_spatial", title: "3D Objects & Shaders", providerId: "astra-6.3", fallbackChain: ["procedural-scenekit"], availability: "Ready"),
-        CapabilityRoute(specialty: "pattern_reference", title: "Pattern Reference", providerId: "mobbin", fallbackChain: ["ferro-ui-library"], availability: "Ready"),
-        CapabilityRoute(specialty: "offline_fast_edit", title: "Offline Fast Edit", providerId: "ollama", fallbackChain: ["local-transform"], availability: "Ready")
-    ]
+    public var routeOverrides: [String: String] = [:]
+    public var storageConfigs: [String: StorageProviderConfig] = [:]
+    public var routes: [CapabilityRoute] = []
     public var connectors: [ConnectorRecord] = [
-        ConnectorRecord(id: "claude-design", name: "Claude Design", authLabel: "OAuth PKCE / CLI fallback", status: "Protected · Keychain", isConnected: true, resourcesSummary: "Import Claude design systems (fork or linked base)"),
-        ConnectorRecord(id: "figma", name: "Figma", authLabel: "OAuth PKCE / Local MCP", status: "Ready", isConnected: false, resourcesSummary: "Variables, Styles, frames & components"),
-        ConnectorRecord(id: "mobbin", name: "Mobbin", authLabel: "OAuth PKCE / Local MCP", status: "Protected · MCP", isConnected: true, resourcesSummary: "Saved flows, screens & real-app references")
+        ConnectorRecord(id: "claude-design", name: "Claude Design", authLabel: "OAuth PKCE / Local Import", status: "Not connected", isConnected: false, resourcesSummary: "Import Claude design systems (fork or linked base)"),
+        ConnectorRecord(id: "figma", name: "Figma", authLabel: "OAuth PKCE / Local MCP", status: "Not connected", isConnected: false, resourcesSummary: "Variables, Styles, frames & components"),
+        ConnectorRecord(id: "mobbin", name: "Mobbin", authLabel: "OAuth PKCE / Local MCP", status: "Not connected", isConnected: false, resourcesSummary: "Saved flows, screens & real-app references")
     ]
     public var storageProviders: [StorageProviderRecord] = [
         StorageProviderRecord(id: "local-vault", name: "Local Vault", protocolLabel: "Filesystem", status: "Connected", isConnected: true, requiresNetwork: false, platformNote: "Zero network default"),
-        StorageProviderRecord(id: "git", name: "Git / GitHub", protocolLabel: "Git HTTPS", status: "Connected", isConnected: true, requiresNetwork: true, platformNote: "Helms-AI/design-tokens"),
-        StorageProviderRecord(id: "icloud", name: "iCloud Drive", protocolLabel: "Container", status: "Ready", isConnected: false, requiresNetwork: true, platformNote: "macOS native"),
-        StorageProviderRecord(id: "google-drive", name: "Google Drive", protocolLabel: "OAuth PKCE", status: "Ready", isConnected: false, requiresNetwork: true, platformNote: "drive.file scope"),
-        StorageProviderRecord(id: "onedrive", name: "OneDrive", protocolLabel: "OAuth PKCE", status: "Ready", isConnected: false, requiresNetwork: true, platformNote: "App folder"),
-        StorageProviderRecord(id: "dropbox", name: "Dropbox", protocolLabel: "OAuth PKCE", status: "Ready", isConnected: false, requiresNetwork: true, platformNote: "Scoped access"),
-        StorageProviderRecord(id: "box", name: "Box", protocolLabel: "OAuth PKCE", status: "Ready", isConnected: false, requiresNetwork: true, platformNote: "Versioned"),
-        StorageProviderRecord(id: "nextcloud-webdav", name: "Nextcloud / WebDAV", protocolLabel: "HTTPS", status: "Ready", isConnected: false, requiresNetwork: true, platformNote: "Self-hosted"),
-        StorageProviderRecord(id: "s3-compatible", name: "S3-Compatible", protocolLabel: "S3 API", status: "Ready", isConnected: false, requiresNetwork: true, platformNote: "R2 · MinIO · AWS")
+        StorageProviderRecord(id: "git", name: "Git / GitHub", protocolLabel: "Git HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Configure repository"),
+        StorageProviderRecord(id: "icloud", name: "iCloud Drive", protocolLabel: "Container", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "macOS native"),
+        StorageProviderRecord(id: "google-drive", name: "Google Drive", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "drive.file scope"),
+        StorageProviderRecord(id: "onedrive", name: "OneDrive", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "App folder"),
+        StorageProviderRecord(id: "dropbox", name: "Dropbox", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Scoped access"),
+        StorageProviderRecord(id: "box", name: "Box", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Versioned"),
+        StorageProviderRecord(id: "nextcloud-webdav", name: "Nextcloud / WebDAV", protocolLabel: "HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Self-hosted"),
+        StorageProviderRecord(id: "s3-compatible", name: "S3-Compatible", protocolLabel: "S3 API", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "R2 · MinIO · AWS")
     ]
     public var deadLetterQueue: [DeadLetterRecord] = []
     public var auditEvents: [AuditEvent] = []
     public var lastTckSummary: String = "Not run yet"
+    public var hasBootstrapped: Bool = false
 
     // Sheets & Modals
     public var showNewProjectSheet: Bool = false
@@ -98,7 +75,7 @@ public final class StudioStore {
     private struct Snapshot: Equatable {
         let screen: StudioScreen
         let paletteID: ThemePaletteID
-        let forgeAsset: ForgeAsset
+        let forgeAsset: ForgeAsset?
     }
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
@@ -106,40 +83,159 @@ public final class StudioStore {
     public let coreBridge: FerroCoreBridge
     public let secretStore: any SecretStoring
     public let auditLogger: AuditLogger
+    public let persistence: any PersistenceStoring
+    public let harnessDiscovery: any HarnessDiscovering
     public let assetGenerator: any AssetGenerating
+    public let assistantEngine: any AssistantServing
+    public let processRunner: any ProcessRunning
     private var forgeTask: Task<Void, Never>?
+    private var assistantTask: Task<Void, Never>?
 
     public init(
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
         secretStore: any SecretStoring = KeychainSecretStore(),
         auditLogger: AuditLogger = AuditLogger(),
-        assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator()
+        persistence: any PersistenceStoring = DiskPersistenceStore(),
+        harnessDiscovery: any HarnessDiscovering = LiveHarnessDiscoveryService(),
+        assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(),
+        assistantEngine: any AssistantServing = LiveAssistantEngine(),
+        processRunner: any ProcessRunning = LiveProcessRunner()
     ) {
         self.coreBridge = coreBridge
         self.secretStore = secretStore
         self.auditLogger = auditLogger
+        self.persistence = persistence
+        self.harnessDiscovery = harnessDiscovery
         self.assetGenerator = assetGenerator
-        let ev = auditLogger.append(category: "session", detail: "FerroDesigner studio initialized (read_only_default=true)")
-        self.auditEvents = [ev]
+        self.assistantEngine = assistantEngine
+        self.processRunner = processRunner
+        self.auditEvents = auditLogger.loadRecent(limit: 60)
     }
 
+    // MARK: - Computed State (Safe Optionals)
+
     public var activePalette: ThemePalette { ThemePalette.resolve(paletteID) }
-    public var activeProject: GitHubProject {
-        projects.first(where: { $0.id == activeProjectID }) ?? projects[0]
+
+    public var activeProject: GitHubProject? {
+        if let found = projects.first(where: { $0.id == activeProjectID }) {
+            return found
+        }
+        return projects.first
     }
-    public var activeDesignSystem: DesignSystemModel {
-        designSystems.first(where: { $0.id == activeDesignSystemID }) ?? designSystems[0]
+
+    public var activeDesignSystem: DesignSystemModel? {
+        if let found = designSystems.first(where: { $0.id == activeDesignSystemID }) {
+            return found
+        }
+        return designSystems.first
     }
-    public var selectedModelDisplay: String {
+
+    public var selectedModel: DetectedModel? {
         for group in providerGroups {
             if let m = group.models.first(where: { $0.id == selectedModelID }) {
-                return m.label
+                return m
             }
         }
-        return selectedModelID
+        return nil
     }
+
+    public var selectedModelDisplay: String {
+        if let m = selectedModel { return m.label }
+        if !selectedModelID.isEmpty { return selectedModelID }
+        return "No harness"
+    }
+
+    public var selectedModelEffortOptions: [String] {
+        selectedModel?.effortValues ?? []
+    }
+
+    public var isBusy: Bool { isForging || isAssisting }
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+
+    // MARK: - Live Bootstrap & Refresh
+
+    public func bootstrap() async {
+        let settings = persistence.loadSettings()
+        self.screen = settings.activeScreen
+        self.paletteID = settings.paletteID
+        self.executionMode = settings.executionMode
+        self.policy = settings.policy
+        self.routeOverrides = settings.routeOverrides
+        self.storageConfigs = settings.storageConfigs
+        self.activePreviewTarget = settings.activePreviewTarget
+
+        self.projects = persistence.loadProjects()
+        if let savedProj = settings.activeProjectID, projects.contains(where: { $0.id == savedProj }) {
+            self.activeProjectID = savedProj
+        } else {
+            self.activeProjectID = projects.first?.id ?? ""
+        }
+
+        self.designSystems = persistence.loadDesignSystems()
+        if let savedDS = settings.activeDesignSystemID, designSystems.contains(where: { $0.id == savedDS }) {
+            self.activeDesignSystemID = savedDS
+        } else {
+            self.activeDesignSystemID = designSystems.first?.id ?? ""
+        }
+
+        self.deadLetterQueue = persistence.loadDeadLetters()
+        self.forgeHistory = persistence.loadForgeHistory()
+        self.currentForgeAsset = forgeHistory.first
+
+        if let savedModel = settings.selectedModelID {
+            self.selectedModelID = savedModel
+        }
+        if let savedEffort = settings.aiEffort {
+            self.aiEffort = savedEffort
+        }
+
+        await refreshHarnesses()
+
+        let ev = auditLogger.append(category: "session", detail: "Studio loaded (\(projects.count) projects, \(designSystems.count) systems, \(detectedHarnessIDs.count) harnesses)")
+        auditEvents.insert(ev, at: 0)
+        hasBootstrapped = true
+    }
+
+    public func refreshHarnesses() async {
+        let snapshot = await harnessDiscovery.discover()
+        self.detectedHarnessIDs = snapshot.detectedHarnessIDs
+        self.configuredMcpServerNames = snapshot.configuredMcpServerNames
+        self.providerGroups = snapshot.providerGroups
+        self.ollamaReachable = snapshot.ollamaReachable
+        self.routes = HarnessDetectorClient.computeRoutes(snapshot: snapshot, overrides: routeOverrides)
+
+        if selectedModel == nil {
+            if let firstModel = snapshot.providerGroups.first?.models.first {
+                selectedModelID = firstModel.id
+                aiEffort = firstModel.defaultEffort ?? firstModel.effortValues.first ?? ""
+            } else {
+                selectedModelID = ""
+                aiEffort = ""
+            }
+        } else if aiEffort.isEmpty, let m = selectedModel {
+            aiEffort = m.defaultEffort ?? m.effortValues.first ?? ""
+        }
+
+        log("harnesses", "Detected \(detectedHarnessIDs.count) harnesses, \(providerGroups.reduce(0) { $0 + $1.models.count }) models")
+    }
+
+    public func persistSettings() {
+        let settings = AppSettings(
+            activeScreen: screen,
+            paletteID: paletteID,
+            activeProjectID: activeProjectID.isEmpty ? nil : activeProjectID,
+            activeDesignSystemID: activeDesignSystemID.isEmpty ? nil : activeDesignSystemID,
+            selectedModelID: selectedModelID.isEmpty ? nil : selectedModelID,
+            aiEffort: aiEffort.isEmpty ? nil : aiEffort,
+            executionMode: executionMode,
+            policy: policy,
+            routeOverrides: routeOverrides,
+            storageConfigs: storageConfigs,
+            activePreviewTarget: activePreviewTarget
+        )
+        try? persistence.saveSettings(settings)
+    }
 
     private func recordSnapshot() {
         undoStack.append(Snapshot(screen: screen, paletteID: paletteID, forgeAsset: currentForgeAsset))
@@ -150,6 +246,7 @@ public final class StudioStore {
         guard target != screen else { return }
         recordSnapshot()
         screen = target
+        persistSettings()
         _ = coreBridge.sendStdioCommand(["op": "nav", "screen": target.coreSlug])
     }
 
@@ -159,9 +256,17 @@ public final class StudioStore {
         paletteID = id
         if let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
             designSystems[idx].defaultTheme = id.rawValue
+            _ = try? persistence.saveDesignSystem(designSystems[idx])
         }
+        persistSettings()
         _ = coreBridge.sendStdioCommand(["op": "theme", "theme_id": id.rawValue])
         log("theme", "Switched palette to \(id.rawValue)")
+    }
+
+    public func selectModel(_ model: DetectedModel) {
+        selectedModelID = model.id
+        aiEffort = model.defaultEffort ?? model.effortValues.first ?? ""
+        persistSettings()
     }
 
     public func undo() {
@@ -180,6 +285,8 @@ public final class StudioStore {
         currentForgeAsset = next.forgeAsset
     }
 
+    // MARK: - Asset Forge Generation
+
     public func generateForgeAsset(prompt: String) {
         forgeTask?.cancel()
         let modelID = selectedModelID
@@ -188,11 +295,12 @@ public final class StudioStore {
         let existing = currentForgeAsset
         let generator = assetGenerator
         isForging = true
+        forgeError = nil
         activeForgePrompt = prompt
-        log("asset_forge", "Generating '\(prompt)' with \(modelID)")
+        log("asset_forge", "Generating '\(prompt)' with \(modelID.isEmpty ? "default" : modelID)")
 
         forgeTask = Task { [weak self] in
-            let generated = await generator.generate(
+            let result = await generator.generate(
                 prompt: prompt,
                 modelID: modelID,
                 providerLabel: modelLabel,
@@ -202,21 +310,70 @@ public final class StudioStore {
             if Task.isCancelled { return }
             await MainActor.run {
                 guard let self else { return }
-                self.recordSnapshot()
-                self.currentForgeAsset = generated
                 self.isForging = false
-                self.messages.append(AssistantMessage(
-                    id: UUID().uuidString,
-                    isUser: false,
-                    author: modelLabel,
-                    modelLabel: generated.providerLabel,
-                    text: "\(generated.title) — \(generated.summary)",
-                    proposal: nil
-                ))
-                self.log("asset_forge", "Displayed '\(generated.title)' (\(generated.kind.rawValue))")
+                switch result {
+                case .success(let generated):
+                    self.recordSnapshot()
+                    self.currentForgeAsset = generated
+                    self.forgeHistory.removeAll { $0.id == generated.id }
+                    self.forgeHistory.insert(generated, at: 0)
+                    try? self.persistence.saveForgeAsset(generated)
+                    self.messages.append(AssistantMessage(
+                        id: UUID().uuidString,
+                        isUser: false,
+                        author: modelLabel,
+                        modelLabel: generated.providerLabel,
+                        text: "\(generated.title) — \(generated.summary)",
+                        proposal: nil
+                    ))
+                    self.log("asset_forge", "Displayed '\(generated.title)' (\(generated.kind.rawValue))")
+                case .failure(let error):
+                    let message = error.errorDescription ?? "Generation failed."
+                    self.forgeError = message
+                    self.messages.append(AssistantMessage(
+                        id: UUID().uuidString,
+                        isUser: false,
+                        author: modelLabel,
+                        modelLabel: "Error",
+                        text: message,
+                        proposal: nil
+                    ))
+                    self.log("asset_forge_error", message)
+                }
             }
         }
     }
+
+    public func cancelForge() {
+        forgeTask?.cancel()
+        forgeTask = nil
+        if isForging {
+            isForging = false
+            forgeError = "Generation cancelled."
+            log("asset_forge", "Cancelled generation")
+        }
+    }
+
+    public func selectForgeHistoryItem(_ asset: ForgeAsset) {
+        recordSnapshot()
+        currentForgeAsset = asset
+        forgeError = nil
+    }
+
+    public func exportCurrentForgeAsset(to url: URL) throws {
+        guard let asset = currentForgeAsset else { return }
+        if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
+            try Data(svg.utf8).write(to: url, options: .atomic)
+        } else {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(asset)
+            try data.write(to: url, options: .atomic)
+        }
+        log("asset_forge", "Exported '\(asset.title)' to \(url.lastPathComponent)")
+    }
+
+    // MARK: - Bottom AI Assistant (All Screens)
 
     public func submitAssistantPrompt() {
         let prompt = aiInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -236,22 +393,61 @@ public final class StudioStore {
         if screen == .assetForge {
             generateForgeAsset(prompt: prompt)
         } else {
-            let suggestion = prompt.lowercased().contains("light") ? ThemePaletteID.ferroLight : .helms
-            messages.append(AssistantMessage(
-                id: UUID().uuidString,
-                isUser: false,
-                author: selectedModelDisplay,
-                modelLabel: "\(executionMode.label) · Reviewable Proposal",
-                text: "Drafted a contrast-verified adjustment targeting \(activeDesignSystem.name) (\(ThemePalette.resolve(suggestion).name)).",
-                proposal: DesignProposal(
-                    id: UUID().uuidString,
-                    title: "Apply \(ThemePalette.resolve(suggestion).name) tokens",
-                    detail: "Updates primary canvas and accent tokens while maintaining WCAG AA.",
-                    targetPalette: suggestion,
-                    applied: false
-                )
-            ))
+            assistantTask?.cancel()
+            isAssisting = true
+            let engine = assistantEngine
+            let modelID = selectedModelID
+            let modelLabel = selectedModelDisplay
+            let ctx = AssistantContext(
+                screen: screen,
+                executionMode: executionMode,
+                palette: activePalette,
+                project: activeProject,
+                designSystem: activeDesignSystem
+            )
+            assistantTask = Task { [weak self] in
+                let result = await engine.respond(prompt: prompt, modelID: modelID, modelLabel: modelLabel, context: ctx)
+                if Task.isCancelled { return }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.isAssisting = false
+                    switch result {
+                    case .success(let reply):
+                        self.messages.append(AssistantMessage(
+                            id: UUID().uuidString,
+                            isUser: false,
+                            author: modelLabel,
+                            modelLabel: reply.modelLabel,
+                            text: reply.text,
+                            proposal: reply.proposal
+                        ))
+                    case .failure(let err):
+                        let msg = err.errorDescription ?? "Assistant request failed."
+                        self.messages.append(AssistantMessage(
+                            id: UUID().uuidString,
+                            isUser: false,
+                            author: modelLabel,
+                            modelLabel: "Error",
+                            text: msg,
+                            proposal: nil
+                        ))
+                        self.log("assistant_error", msg)
+                    }
+                }
+            }
         }
+    }
+
+    public func cancelAssistant() {
+        cancelForge()
+        assistantTask?.cancel()
+        assistantTask = nil
+        isAssisting = false
+    }
+
+    public func clearAssistantThread() {
+        messages.removeAll()
+        forgeError = nil
     }
 
     public func applyProposal(_ proposalID: String) {
@@ -260,39 +456,79 @@ public final class StudioStore {
         if let target = prop.targetPalette {
             setPalette(target)
         }
+        if !prop.tokenUpdates.isEmpty, let dsIdx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
+            for (name, val) in prop.tokenUpdates {
+                if let tIdx = designSystems[dsIdx].tokens.firstIndex(where: { $0.name == name }) {
+                    designSystems[dsIdx].tokens[tIdx].value = val
+                }
+            }
+            _ = try? persistence.saveDesignSystem(designSystems[dsIdx])
+        }
         prop.applied = true
         messages[idx].proposal = prop
     }
 
+    // MARK: - Projects & Design Systems
+
     public func createProject(name: String, designSystemId: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let slug = trimmed.lowercased().replacingOccurrences(of: " ", with: "-")
+        let slug = PathValidator.slugify(trimmed)
+        guard !slug.isEmpty else { return }
         let proj = GitHubProject(id: slug, name: trimmed, designSystemId: designSystemId, repos: [])
         projects.append(proj)
         activeProjectID = slug
-        log("project", "Created project '\(trimmed)' bound to \(designSystemId)")
+        try? persistence.saveProjects(projects)
+        persistSettings()
+        log("project", "Created project '\(trimmed)' bound to \(designSystemId.isEmpty ? "none" : designSystemId)")
     }
 
     public func linkGitHubRepo(fullName: String, platformTarget: String, cloneDestination: String?) {
         guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
-        let cleaned = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return }
+        guard let validated = try? PathValidator.validateRepoFullName(fullName) else { return }
         let path = cloneDestination?.trimmingCharacters(in: .whitespacesAndNewlines)
         projects[idx].repos.append(LinkedRepo(
-            fullName: cleaned,
+            fullName: validated,
             platformTarget: platformTarget,
             syncPath: defaultSyncPath(for: platformTarget),
             localPath: (path?.isEmpty == false) ? path : nil,
             syncStatus: "Pending sync"
         ))
-        log("github", "Linked \(cleaned) (\(platformTarget)) to \(projects[idx].id)")
+        try? persistence.saveProjects(projects)
+        log("github", "Linked \(validated) (\(platformTarget)) to \(projects[idx].id)")
+    }
+
+    public func createBlankDesignSystem(name: String, palette: ThemePaletteID? = nil) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = PathValidator.slugify(trimmed)
+        guard !slug.isEmpty else { return }
+        let ds = DesignSystemModel.blank(id: slug, name: trimmed, paletteID: palette ?? paletteID)
+        designSystems.append(ds)
+        activeDesignSystemID = slug
+        _ = try? persistence.saveDesignSystem(ds)
+        persistSettings()
+        log("design_system", "Created design system '\(trimmed)'")
+    }
+
+    public func createDesignSystemFromTemplate(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = PathValidator.slugify(trimmed)
+        guard !slug.isEmpty else { return }
+        var ds = DesignSystemModel.ferroCoreDefault()
+        ds.id = slug
+        ds.name = trimmed
+        designSystems.append(ds)
+        activeDesignSystemID = slug
+        _ = try? persistence.saveDesignSystem(ds)
+        persistSettings()
+        log("design_system", "Created '\(trimmed)' from Ferro Core template")
     }
 
     public func importClaudeDesignBase(name: String, sourceId: String, mode: InheritanceMode) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let slug = trimmed.lowercased().replacingOccurrences(of: " ", with: "-")
+        let slug = PathValidator.slugify(trimmed)
+        guard !slug.isEmpty else { return }
         var ds = DesignSystemModel.ferroCoreDefault()
         ds.id = slug
         ds.name = trimmed
@@ -305,46 +541,52 @@ public final class StudioStore {
         )
         designSystems.append(ds)
         activeDesignSystemID = slug
+        _ = try? persistence.saveDesignSystem(ds)
+        persistSettings()
         log("connector", "Imported Claude Design base '\(sourceId)' as \(mode.rawValue)")
     }
 
     public func retryDeadLetters() -> Int {
+        // Real per-item retry wired in Phase 5 StorageSyncService; preserve failed items here.
         let count = deadLetterQueue.count
-        deadLetterQueue.removeAll()
         if count > 0 {
-            log("storage", "Retried \(count) queued sync items")
+            log("storage", "DLQ retry queued for \(count) item(s) — configure provider endpoint to drain")
         }
-        return count
+        return 0
     }
 
     public func saveActiveDesignSystemToDisk() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        let bundleURL = appSupport
-            .appendingPathComponent("FerroDesigner/Systems", isDirectory: true)
-            .appendingPathComponent("\(activeDesignSystem.id).ferro-ds", isDirectory: true)
+        guard let ds = activeDesignSystem else {
+            lastExportStatus = "No active design system to save."
+            return
+        }
         do {
-            let lock = try activeDesignSystem.saveBundle(to: bundleURL)
-            lastExportStatus = "Saved \(activeDesignSystem.id).ferro-ds (\(lock.prefix(12))…)"
-            log("design_system", "Saved bundle \(bundleURL.lastPathComponent) lock=\(lock.prefix(16))")
+            let lock = try persistence.saveDesignSystem(ds)
+            lastExportStatus = "Saved \(ds.id).ferro-ds (\(lock.prefix(12))…)"
+            log("design_system", "Saved bundle \(ds.id).ferro-ds lock=\(lock.prefix(16))")
         } catch {
             lastExportStatus = "Save failed: \(error.localizedDescription)"
         }
     }
 
     public func runCoreTCK() {
-        let res = coreBridge.run(args: ["tck", "--json"])
-        if res.exitCode == 0,
-           let data = res.stdout.data(using: .utf8),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let ok = json["all_passed"] as? Bool,
-           let count = json["contracts_verified"] as? Int,
-           let checks = json["checks_passed"] as? Int {
-            lastTckSummary = ok ? "Passed: \(count)/7 contracts (\(checks) checks)" : "Failed verification"
-        } else {
-            lastTckSummary = "Core binary unavailable (check path)"
+        Task { [weak self] in
+            guard let self else { return }
+            let res = await self.coreBridge.runAsync(args: ["tck", "--json"])
+            await MainActor.run {
+                if res.exitCode == 0,
+                   let data = res.stdout.data(using: .utf8),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let ok = json["all_passed"] as? Bool,
+                   let count = json["contracts_verified"] as? Int,
+                   let checks = json["checks_passed"] as? Int {
+                    self.lastTckSummary = ok ? "Passed: \(count)/7 contracts (\(checks) checks)" : "Failed verification"
+                } else {
+                    self.lastTckSummary = "Core binary unavailable (check path)"
+                }
+                self.log("tck", self.lastTckSummary)
+            }
         }
-        log("tck", lastTckSummary)
     }
 
     private func defaultSyncPath(for target: String) -> String {
@@ -358,7 +600,7 @@ public final class StudioStore {
         }
     }
 
-    private func log(_ category: String, _ detail: String) {
+    public func log(_ category: String, _ detail: String) {
         let ev = auditLogger.append(category: category, detail: detail)
         auditEvents.insert(ev, at: 0)
         if auditEvents.count > 60 {

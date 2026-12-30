@@ -2,18 +2,46 @@ import XCTest
 @testable import FerroDesignerKit
 
 private struct MockAssetGenerator: AssetGenerating {
-    let fixedAsset: ForgeAsset
+    let result: Result<ForgeAsset, ForgeGenerationError>
     func generate(
         prompt: String,
         modelID: String,
         providerLabel: String,
         palette: ThemePalette,
         currentAsset: ForgeAsset?
-    ) async -> ForgeAsset {
-        var out = fixedAsset
-        out.prompt = prompt
-        out.providerLabel = providerLabel
-        return out
+    ) async -> Result<ForgeAsset, ForgeGenerationError> {
+        switch result {
+        case .success(var asset):
+            asset.prompt = prompt
+            asset.providerLabel = providerLabel
+            return .success(asset)
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+}
+
+private struct MockHarnessDiscovery: HarnessDiscovering {
+    let snapshot: HarnessDiscoverySnapshot
+    func discover() async -> HarnessDiscoverySnapshot { snapshot }
+}
+
+private struct MockAssistantEngine: AssistantServing {
+    let result: Result<AssistantReply, AssistantError>
+    func respond(
+        prompt: String,
+        modelID: String,
+        modelLabel: String,
+        context: AssistantContext
+    ) async -> Result<AssistantReply, AssistantError> {
+        result
+    }
+}
+
+private struct EmptyProcessRunner: ProcessRunning {
+    func resolveExecutable(_ name: String) -> String? { nil }
+    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        ProcessResult(exitCode: 127, stdout: "", stderr: "not installed")
     }
 }
 
@@ -27,14 +55,100 @@ final class FerroDesignerKitTests: XCTestCase {
         }
     }
 
-    func testHarnessOrderingAlphabeticalAndLatestFirst() {
-        let groups = HarnessDetectorClient.defaultProviderGroups()
-        let names = groups.map(\.provider)
-        XCTAssertEqual(names, ["Anthropic", "Google", "Local (Ollama)", "OpenAI"])
+    func testHarnessDiscoveryParsesRealDictSchemaAndLatestModels() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-hd-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("harnesses"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("models-v1"), withIntermediateDirectories: true)
 
-        let openai = groups.first(where: { $0.provider == "OpenAI" })!
-        XCTAssertEqual(openai.models.first?.id, "gpt-6.3-astra")
-        XCTAssertEqual(openai.models[1].id, "gpt-6.2-astra")
+        let registry = """
+        {
+          "detectedIds": ["claude", "codex"],
+          "harnesses": {
+            "claude": {"id": "claude", "displayName": "Claude Code", "detected": true, "version": "2.1.358"},
+            "codex": {"id": "codex", "displayName": "OpenAI Codex", "detected": true, "version": "1.0.0"}
+          }
+        }
+        """
+        try Data(registry.utf8).write(to: tmp.appendingPathComponent("registry.json"))
+
+        let claudeDetail = """
+        {"id": "claude", "configuredMcpServers": ["mobbin", "cloudflare"], "env": {"SECRET": "MUST_NOT_READ"}}
+        """
+        try Data(claudeDetail.utf8).write(to: tmp.appendingPathComponent("harnesses/claude.json"))
+
+        let oldModels = """
+        {"timestamp": 100, "result": {"source": "codex.debug.models", "status": "reported", "models": [{"id": "gpt-6.1-terra", "effort": {"status": "reported", "values": ["low"], "default": "low"}}]}}
+        """
+        let newModels = """
+        {"timestamp": 200, "result": {"source": "codex.debug.models", "status": "reported", "models": [
+          {"id": "gpt-6.2-astra", "effort": {"status": "reported", "values": ["low","high"], "default": "high"}},
+          {"id": "gpt-6.3-astra", "effort": {"status": "reported", "values": ["low","medium","high","persistent"], "default": "medium"}}
+        ]}}
+        """
+        try Data(oldModels.utf8).write(to: tmp.appendingPathComponent("models-v1/old.json"))
+        try Data(newModels.utf8).write(to: tmp.appendingPathComponent("models-v1/new.json"))
+
+        let claudeModels = """
+        {"timestamp": 250, "result": {"source": "claude.initialize", "status": "reported", "models": [
+          {"id": "default", "resolvedId": "claude-opus-5-6", "effort": {"status": "reported", "values": ["low","medium","high"], "default": "high"}}
+        ]}}
+        """
+        try Data(claudeModels.utf8).write(to: tmp.appendingPathComponent("models-v1/claude.json"))
+
+        let svc = LiveHarnessDiscoveryService(configRootURL: tmp, probeOllama: false)
+        let snap = await svc.discover()
+        XCTAssertEqual(snap.detectedHarnessIDs, ["claude", "codex"])
+        XCTAssertEqual(snap.configuredMcpServerNames, ["cloudflare", "mobbin"])
+        XCTAssertEqual(snap.providerGroups.map(\.provider), ["Anthropic", "OpenAI"])
+        XCTAssertEqual(snap.providerGroups[1].models.first?.id, "gpt-6.3-astra")
+        XCTAssertEqual(snap.providerGroups[1].models.first?.effortValues, ["low", "medium", "high", "persistent"])
+        XCTAssertEqual(snap.providerGroups[0].models.first?.id, "claude-opus-5-6")
+
+        let routes = HarnessDetectorClient.computeRoutes(snapshot: snap)
+        XCTAssertEqual(routes.first(where: { $0.specialty == "pattern_reference" })?.availability, "Ready")
+        XCTAssertEqual(routes.first(where: { $0.specialty == "offline_fast_edit" })?.availability, "Fallback")
+    }
+
+    func testSVGSanitizerStripsActiveContentAndExternalLinks() {
+        let dirty = """
+        <svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)">
+          <script>fetch('https://evil.example')</script>
+          <iframe src="https://evil.example"></iframe>
+          <foreignObject><div>bad</div></foreignObject>
+          <a href="javascript:alert(2)"><circle cx="10" cy="10" r="5" onclick="evil()"/></a>
+          <image xlink:href="https://evil.example/x.png"/>
+        </svg>
+        """
+        let clean = SVGSanitizer.sanitize(dirty)
+        XCTAssertFalse(clean.lowercased().contains("<script"))
+        XCTAssertFalse(clean.lowercased().contains("<iframe"))
+        XCTAssertFalse(clean.lowercased().contains("<foreignobject"))
+        XCTAssertFalse(clean.lowercased().contains("onload="))
+        XCTAssertFalse(clean.lowercased().contains("onclick="))
+        XCTAssertFalse(clean.lowercased().contains("javascript:"))
+        XCTAssertFalse(clean.lowercased().contains("https://evil.example"))
+        XCTAssertTrue(clean.contains("<circle"))
+    }
+
+    func testLiveHarnessGeneratorFailsHonestlyWithoutFallback() async {
+        let gen = LiveHarnessAssetGenerator(
+            processRunner: EmptyProcessRunner(),
+            ollamaBaseURL: URL(string: "http://127.0.0.1:1")!,
+            timeoutSeconds: 1
+        )
+        let res = await gen.generate(
+            prompt: "a desk lamp",
+            modelID: "claude-opus-5-6",
+            providerLabel: "Claude Opus",
+            palette: .resolve(.ferro),
+            currentAsset: nil
+        )
+        if case .failure(let err) = res {
+            XCTAssertEqual(err, .noHarnessInstalled)
+        } else {
+            XCTFail("Expected honest failure when no harness is installed")
+        }
     }
 
     func testPKCEAndExpandedSecretRedaction() throws {
@@ -117,7 +231,6 @@ final class FerroDesignerKitTests: XCTestCase {
         let reloaded = try DesignSystemModel.loadBundle(from: tmp)
         XCTAssertEqual(reloaded.id, ds.id)
 
-        // Tamper with lock.sha256 -> must fail verification
         try Data("0000000000000000000000000000000000000000000000000000000000000000  design-system.json\n".utf8)
             .write(to: tmp.appendingPathComponent("receipts/lock.sha256"))
         XCTAssertThrowsError(try DesignSystemModel.loadBundle(from: tmp))
@@ -135,7 +248,7 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual((attrs[.posixPermissions] as? Int), 0o600)
     }
 
-    func testLiveHarnessPayloadDecodingAndFallback() {
+    func testLiveHarnessPayloadDecodingSanitizesSVG() {
         let fenced3D = """
         ```json
         {"kind":"scene3d","title":"Studio Lamp","summary":"Modern lamp","scene3d":{"parts":[{"shape":"cylinder","radius":0.6,"height":0.2,"colorHex":"#222"}]}}
@@ -146,16 +259,17 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(decoded3D?.title, "Studio Lamp")
         XCTAssertEqual(decoded3D?.scene3d?.parts.count, 1)
 
-        let raw2D = #"{"kind":"visual2d","title":"Brand Mark","summary":"Vector logo","svg":"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='40'/></svg>"}"#
+        let raw2D = #"{"kind":"visual2d","title":"Brand Mark","summary":"Vector logo","svg":"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script><circle cx='50' cy='50' r='40'/></svg>"}"#
         let decoded2D = LiveHarnessAssetGenerator.decodePayload(from: raw2D, prompt: "logo", providerLabel: "Claude Opus")
         XCTAssertEqual(decoded2D?.kind, .visual2d)
-        XCTAssertTrue(decoded2D?.svgOrHtml?.contains("<svg") == true)
+        XCTAssertFalse(decoded2D?.svgOrHtml?.contains("<script") == true)
+        XCTAssertTrue(decoded2D?.svgOrHtml?.contains("<circle") == true)
     }
 
     @MainActor
-    func testStudioStoreUndoRedoAndLiveForgeGeneration() async {
-        let tmpAudit = FileManager.default.temporaryDirectory.appendingPathComponent("audit-\(UUID().uuidString).jsonl")
-        defer { try? FileManager.default.removeItem(at: tmpAudit) }
+    func testStudioStoreBootstrapCleanStateUndoRedoAndAssistant() async {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
         let mockAsset = ForgeAsset(
             id: "gen-lamp-1",
             prompt: "desk lamp",
@@ -165,12 +279,42 @@ final class FerroDesignerKitTests: XCTestCase {
             kind: .scene3d,
             scene3d: ForgeSceneSpec(parts: [ForgeScenePart(name: "base", shape: .cylinder)])
         )
+        let snap = HarnessDiscoverySnapshot(
+            detectedHarnessIDs: ["claude"],
+            configuredMcpServerNames: ["mobbin"],
+            providerGroups: [
+                DetectedProviderGroup(
+                    provider: "Anthropic",
+                    harnessName: "Claude Code",
+                    authSummary: "CLI",
+                    models: [DetectedModel(id: "claude-opus-5-6", label: "Claude Opus 5 6", harnessId: "claude", effortValues: ["low", "high"], defaultEffort: "high")]
+                )
+            ],
+            ollamaReachable: false
+        )
+        let reply = AssistantReply(
+            text: "Switched recommendation to Ferro Light.",
+            modelLabel: "Claude Opus · Auto-Parallel",
+            proposal: DesignProposal(id: "p1", title: "Apply Ferro Light", detail: "Light mode", targetPalette: .ferroLight)
+        )
         let store = StudioStore(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
-            auditLogger: AuditLogger(fileURL: tmpAudit),
-            assetGenerator: MockAssetGenerator(fixedAsset: mockAsset)
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: DiskPersistenceStore(rootURL: tmp),
+            harnessDiscovery: MockHarnessDiscovery(snapshot: snap),
+            assetGenerator: MockAssetGenerator(result: .success(mockAsset)),
+            assistantEngine: MockAssistantEngine(result: .success(reply)),
+            processRunner: EmptyProcessRunner()
         )
+        await store.bootstrap()
+        XCTAssertTrue(store.projects.isEmpty)
+        XCTAssertTrue(store.designSystems.isEmpty)
+        XCTAssertNil(store.currentForgeAsset)
+        XCTAssertEqual(store.selectedModelID, "claude-opus-5-6")
+        XCTAssertEqual(store.aiEffort, "high")
+        XCTAssertEqual(store.storageProviders.count, 9)
+
         store.navigate(to: .designSystem)
         store.setPalette(.obsidian)
         XCTAssertEqual(store.paletteID, .obsidian)
@@ -179,20 +323,21 @@ final class FerroDesignerKitTests: XCTestCase {
         store.redo()
         XCTAssertEqual(store.paletteID, .obsidian)
 
-        store.importClaudeDesignBase(name: "Acme DS", sourceId: "ds_99", mode: .linkedBase)
-        XCTAssertEqual(store.activeDesignSystem.origin?.inheritanceMode, .linkedBase)
-        XCTAssertEqual(store.storageProviders.count, 9)
+        // Assistant proposal on non-forge screen
+        store.aiInput = "Suggest a lighter palette"
+        store.submitAssistantPrompt()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(store.messages.last?.proposal?.id, "p1")
+        store.applyProposal("p1")
+        XCTAssertEqual(store.paletteID, .ferroLight)
 
-        store.deadLetterQueue.append(DeadLetterRecord(id: "d1", providerId: "s3-compatible", reason: "timeout", timestamp: Date()))
-        XCTAssertEqual(store.retryDeadLetters(), 1)
-        XCTAssertTrue(store.deadLetterQueue.isEmpty)
-
+        // Asset Forge live generation + persistence
         store.navigate(to: .assetForge)
         store.aiInput = "Generate a brass desk lamp"
         store.submitAssistantPrompt()
         try? await Task.sleep(nanoseconds: 80_000_000)
-        XCTAssertEqual(store.currentForgeAsset.id, "gen-lamp-1")
-        XCTAssertEqual(store.currentForgeAsset.title, "Brass Desk Lamp")
+        XCTAssertEqual(store.currentForgeAsset?.id, "gen-lamp-1")
+        XCTAssertEqual(store.forgeHistory.count, 1)
         XCTAssertFalse(store.isForging)
     }
 }

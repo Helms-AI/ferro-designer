@@ -248,20 +248,29 @@ enum FerroDesignerCLI {
                 return (true, #"{"schema_version":1,"ok":false,"error":"missing required argument: prompt"}"#)
             }
             let modelID = (arguments["model_id"] as? String) ?? "claude-sonnet"
-            final class AssetBox: @unchecked Sendable { var asset: ForgeAsset? }
-            let box = AssetBox()
+            final class ResultBox: @unchecked Sendable { var result: Result<ForgeAsset, ForgeGenerationError>? }
+            let box = ResultBox()
             let sem = DispatchSemaphore(value: 0)
             Task {
-                box.asset = await LiveHarnessAssetGenerator().generate(
+                box.result = await LiveHarnessAssetGenerator().generate(
                     prompt: prompt, modelID: modelID, providerLabel: modelID, palette: .resolve(.ferro), currentAsset: nil
                 )
                 sem.signal()
             }
-            _ = sem.wait(timeout: .now() + 50)
-            if let asset = box.asset, let encoded = try? JSONEncoder().encode(asset) {
-                return (false, String(decoding: encoded, as: UTF8.self))
+            _ = sem.wait(timeout: .now() + 55)
+            guard let res = box.result else {
+                return (true, #"{"schema_version":1,"ok":false,"error":"asset generation timed out"}"#)
             }
-            return (true, #"{"schema_version":1,"ok":false,"error":"asset generation timed out"}"#)
+            switch res {
+            case .success(let asset):
+                if let encoded = try? JSONEncoder().encode(asset) {
+                    return (false, String(decoding: encoded, as: UTF8.self))
+                }
+                return (true, #"{"schema_version":1,"ok":false,"error":"failed to encode generated asset"}"#)
+            case .failure(let err):
+                let msg = (err.errorDescription ?? "generation failed").replacingOccurrences(of: "\"", with: "\\\"")
+                return (true, #"{"schema_version":1,"ok":false,"error":"\#(msg)"}"#)
+            }
         case "storage_sync":
             if !allowStorage {
                 return (true, #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-storage-sync to enable remote sync"}"#)
