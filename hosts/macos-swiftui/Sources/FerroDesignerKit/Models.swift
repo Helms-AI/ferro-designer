@@ -122,6 +122,44 @@ public struct ThemePalette: Equatable, Sendable, Identifiable {
     public let danger: PaletteRGB
     public let radiusSm: CGFloat
 
+    public init(
+        id: ThemePaletteID,
+        name: String,
+        isDark: Bool,
+        bgCanvas: PaletteRGB,
+        bgSurface: PaletteRGB,
+        bgElevated: PaletteRGB,
+        borderSubtle: PaletteRGB,
+        borderStrong: PaletteRGB,
+        textPrimary: PaletteRGB,
+        textSecondary: PaletteRGB,
+        textMuted: PaletteRGB,
+        accent: PaletteRGB,
+        accentFg: PaletteRGB,
+        success: PaletteRGB,
+        warning: PaletteRGB,
+        danger: PaletteRGB,
+        radiusSm: CGFloat
+    ) {
+        self.id = id
+        self.name = name
+        self.isDark = isDark
+        self.bgCanvas = bgCanvas
+        self.bgSurface = bgSurface
+        self.bgElevated = bgElevated
+        self.borderSubtle = borderSubtle
+        self.borderStrong = borderStrong
+        self.textPrimary = textPrimary
+        self.textSecondary = textSecondary
+        self.textMuted = textMuted
+        self.accent = accent
+        self.accentFg = accentFg
+        self.success = success
+        self.warning = warning
+        self.danger = danger
+        self.radiusSm = radiusSm
+    }
+
     public var minimumContrastRequired: Double {
         id == .highContrast ? 7.0 : 4.5
     }
@@ -232,12 +270,37 @@ public struct DesignToken: Identifiable, Codable, Equatable, Sendable {
     public var name: String
     public var dtcgType: String
     public var value: String
+    public var usage: String
+    public var cssVar: String
+    public var group: String
 
-    public init(tier: TokenTier, name: String, dtcgType: String, value: String) {
+    public init(
+        tier: TokenTier,
+        name: String,
+        dtcgType: String,
+        value: String,
+        usage: String = "",
+        cssVar: String = "",
+        group: String = ""
+    ) {
         self.tier = tier
         self.name = name
         self.dtcgType = dtcgType
         self.value = value
+        self.usage = usage
+        self.cssVar = cssVar
+        self.group = group
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.tier = (try? c.decodeIfPresent(TokenTier.self, forKey: .tier)) ?? .semantic
+        self.name = try c.decode(String.self, forKey: .name)
+        self.dtcgType = (try? c.decodeIfPresent(String.self, forKey: .dtcgType)) ?? "dimension"
+        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
+        self.usage = (try? c.decodeIfPresent(String.self, forKey: .usage)) ?? ""
+        self.cssVar = (try? c.decodeIfPresent(String.self, forKey: .cssVar)) ?? ""
+        self.group = (try? c.decodeIfPresent(String.self, forKey: .group)) ?? ""
     }
 }
 
@@ -248,13 +311,48 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
     public var sizePx: Int
     public var weight: Int
     public var lineHeightPct: Int
+    public var cssVar: String
+    public var tracking: String
+    public var usage: String
+    public var isUppercase: Bool
+    public var fontCategory: String
 
-    public init(role: String, family: String, sizePx: Int, weight: Int, lineHeightPct: Int) {
+    public init(
+        role: String,
+        family: String,
+        sizePx: Int,
+        weight: Int,
+        lineHeightPct: Int,
+        cssVar: String = "",
+        tracking: String = "",
+        usage: String = "",
+        isUppercase: Bool = false,
+        fontCategory: String = "sans"
+    ) {
         self.role = role
         self.family = family
         self.sizePx = sizePx
         self.weight = weight
         self.lineHeightPct = lineHeightPct
+        self.cssVar = cssVar
+        self.tracking = tracking
+        self.usage = usage
+        self.isUppercase = isUppercase
+        self.fontCategory = fontCategory
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.role = try c.decode(String.self, forKey: .role)
+        self.family = (try? c.decodeIfPresent(String.self, forKey: .family)) ?? "System UI"
+        self.sizePx = (try? c.decodeIfPresent(Int.self, forKey: .sizePx)) ?? 14
+        self.weight = (try? c.decodeIfPresent(Int.self, forKey: .weight)) ?? 400
+        self.lineHeightPct = (try? c.decodeIfPresent(Int.self, forKey: .lineHeightPct)) ?? 145
+        self.cssVar = (try? c.decodeIfPresent(String.self, forKey: .cssVar)) ?? ""
+        self.tracking = (try? c.decodeIfPresent(String.self, forKey: .tracking)) ?? ""
+        self.usage = (try? c.decodeIfPresent(String.self, forKey: .usage)) ?? ""
+        self.isUppercase = (try? c.decodeIfPresent(Bool.self, forKey: .isUppercase)) ?? false
+        self.fontCategory = (try? c.decodeIfPresent(String.self, forKey: .fontCategory)) ?? "sans"
     }
 }
 
@@ -265,13 +363,310 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
     public var states: [String]
     public var collapsePx: Int
     public var roleContract: String
+    public var group: String
+    public var summary: String
+    public var ferroUIControlId: String
+    public var previewRelativePath: String?
+    public var cardHeight: Int?
+    public var cardWidth: Int?
 
-    public init(name: String, tierLabel: String, states: [String], collapsePx: Int, roleContract: String) {
+    public init(
+        name: String,
+        tierLabel: String,
+        states: [String],
+        collapsePx: Int,
+        roleContract: String,
+        group: String = "Core",
+        summary: String = "",
+        ferroUIControlId: String = "",
+        previewRelativePath: String? = nil,
+        cardHeight: Int? = nil,
+        cardWidth: Int? = nil
+    ) {
         self.name = name
         self.tierLabel = tierLabel
         self.states = states
         self.collapsePx = collapsePx
         self.roleContract = roleContract
+        self.group = group
+        self.summary = summary
+        self.ferroUIControlId = ferroUIControlId
+        self.previewRelativePath = previewRelativePath
+        self.cardHeight = cardHeight
+        self.cardWidth = cardWidth
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.tierLabel = (try? c.decodeIfPresent(String.self, forKey: .tierLabel)) ?? "molecule"
+        self.states = (try? c.decodeIfPresent([String].self, forKey: .states)) ?? ["default", "hover", "focus", "disabled"]
+        self.collapsePx = (try? c.decodeIfPresent(Int.self, forKey: .collapsePx)) ?? 320
+        self.roleContract = (try? c.decodeIfPresent(String.self, forKey: .roleContract)) ?? self.name.lowercased()
+        self.group = (try? c.decodeIfPresent(String.self, forKey: .group)) ?? "Core"
+        self.summary = (try? c.decodeIfPresent(String.self, forKey: .summary)) ?? ""
+        self.ferroUIControlId = (try? c.decodeIfPresent(String.self, forKey: .ferroUIControlId)) ?? ""
+        self.previewRelativePath = try? c.decodeIfPresent(String.self, forKey: .previewRelativePath)
+        self.cardHeight = try? c.decodeIfPresent(Int.self, forKey: .cardHeight)
+        self.cardWidth = try? c.decodeIfPresent(Int.self, forKey: .cardWidth)
+    }
+}
+
+public struct DesignMotionEffect: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var whereLabel: String
+    public var whenTrigger: String
+    public var whatHappens: String
+    public var category: String
+
+    public init(
+        id: String,
+        whereLabel: String,
+        whenTrigger: String,
+        whatHappens: String,
+        category: String = "Effects"
+    ) {
+        self.id = id
+        self.whereLabel = whereLabel
+        self.whenTrigger = whenTrigger
+        self.whatHappens = whatHappens
+        self.category = category
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.whereLabel = (try? c.decodeIfPresent(String.self, forKey: .whereLabel)) ?? ""
+        self.whenTrigger = (try? c.decodeIfPresent(String.self, forKey: .whenTrigger)) ?? ""
+        self.whatHappens = (try? c.decodeIfPresent(String.self, forKey: .whatHappens)) ?? ""
+        self.category = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? "Effects"
+    }
+}
+
+public struct DesignAtAGlanceRow: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var label: String
+    public var detail: String
+
+    public init(id: String, label: String, detail: String) {
+        self.id = id
+        self.label = label
+        self.detail = detail
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
+        self.detail = (try? c.decodeIfPresent(String.self, forKey: .detail)) ?? ""
+    }
+}
+
+// MARK: - Generic Component -> Canonical ferro-ui Control Mapper
+
+public enum FerroUIControlMapper {
+    public static func controlId(for spec: ComponentSpec) -> String {
+        if !spec.ferroUIControlId.isEmpty { return spec.ferroUIControlId }
+        return controlId(forName: spec.name, group: spec.group, roleContract: spec.roleContract)
+    }
+
+    public static func controlId(
+        forName rawName: String,
+        group rawGroup: String = "",
+        roleContract rawRole: String = "",
+        path rawPath: String = ""
+    ) -> String {
+        let normalized = rawName.lowercased()
+            .replacingOccurrences(of: "-", with: "")
+            .replacingOccurrences(of: "_", with: "")
+            .replacingOccurrences(of: " ", with: "")
+        let group = rawGroup.lowercased()
+        let role = rawRole.lowercased()
+        let path = rawPath.lowercased()
+
+        // Exact canonical matches
+        let exactMap: [String: String] = [
+            "button": "UiButton",
+            "uibutton": "UiButton",
+            "iconbutton": "UiButton",
+            "linkbutton": "UiButton",
+            "segmentedcontrol": "SegmentedControl",
+            "filtertabs": "SegmentedControl",
+            "tabrail": "SegmentedControl",
+            "tabrailcontainer": "SegmentedControl",
+            "verticaltabs": "SegmentedControl",
+            "installcommand": "InstallCommand",
+            "inlineconfirm": "InlineConfirm",
+            "toggle": "UiToggle",
+            "switch": "UiToggle",
+            "uitoggle": "UiToggle",
+            "select": "UiPicker",
+            "picker": "UiPicker",
+            "uipicker": "UiPicker",
+            "dropdown": "UiPicker",
+            "popovermenu": "UiPicker",
+            "statuslight": "StatusLight",
+            "statedot": "StatusLight",
+            "statusnote": "StatusBanner",
+            "statusbanner": "StatusBanner",
+            "noticebar": "StatusBanner",
+            "gapnotice": "StatusBanner",
+            "emptystate": "StatusBanner",
+            "tag": "UiBadge",
+            "badge": "UiBadge",
+            "uibadge": "UiBadge",
+            "statepill": "UiBadge",
+            "kind": "KindChip",
+            "kindchip": "KindChip",
+            "chip": "KindChip",
+            "toast": "ToastItem",
+            "toastitem": "ToastItem",
+            "noticebell": "ToastItem",
+            "skeleton": "Skeleton",
+            "node": "SignalNode",
+            "signalnode": "SignalNode",
+            "marker": "RouteMarker",
+            "routemarker": "RouteMarker",
+            "siteheader": "SiteHeader",
+            "header": "SiteHeader",
+            "appshell": "SiteHeader",
+            "sitefooter": "SiteFooter",
+            "footer": "SiteFooter",
+            "breadcrumbs": "Breadcrumbs",
+            "breadcrumb": "Breadcrumbs",
+            "statusbar": "StatusBar",
+            "label": "SectionLabel",
+            "sectionlabel": "SectionLabel",
+            "sectionheading": "SectionLabel",
+            "sectiontitle": "SectionLabel",
+            "eyebrow": "SectionLabel",
+            "pagehead": "SectionLabel",
+            "field": "FormField",
+            "formfield": "FormField",
+            "input": "FormField",
+            "textfield": "FormField",
+            "linkfield": "FormField",
+            "textarea": "TextArea",
+            "composer": "PromptComposer",
+            "promptcomposer": "PromptComposer",
+            "panel": "UiCard",
+            "card": "UiCard",
+            "uicard": "UiCard",
+            "surface": "UiCard",
+            "suggestioncard": "UiCard",
+            "pillarcard": "ProjectCard",
+            "servicecard": "ProjectCard",
+            "newscard": "ProjectCard",
+            "teamcard": "ProjectCard",
+            "featurecard": "ProjectCard",
+            "connectiontile": "UiCard",
+            "widgetsurface": "UiCard",
+            "widgetframe": "UiCard",
+            "projectcard": "ProjectCard",
+            "datatable": "DataTable",
+            "table": "DataTable",
+            "repolist": "DataTable",
+            "sourcelist": "DataTable",
+            "factlist": "DataTable",
+            "recordrow": "DataTable",
+            "recordviews": "DataTable",
+            "statusgrid": "DataTable",
+            "facts": "SplitMetricStripFrame",
+            "statcounter": "SplitMetricStripFrame",
+            "kpitile": "SplitMetricStripFrame",
+            "figure": "SplitMetricStripFrame",
+            "accordion": "Accordion",
+            "disclosure": "Accordion",
+            "attentionlist": "SplitAlertStackFrame",
+            "alertstack": "SplitAlertStackFrame",
+            "brandmark": "BrandMark",
+            "logo": "BrandMark",
+            "productmark": "ProductMark",
+            "avatar": "AvatarItem",
+            "avataritem": "AvatarItem",
+            "fingerprint": "FingerprintBadge",
+            "fingerprintbadge": "FingerprintBadge",
+            "console": "Console",
+            "terminal": "Console",
+            "envelope": "EnvelopeCard",
+            "envelopecard": "EnvelopeCard",
+            "agentstage": "AgentStage",
+            "reveal": "RevealBlock",
+            "revealblock": "RevealBlock"
+        ]
+        if let mapped = exactMap[normalized] {
+            return mapped
+        }
+
+        // Suffix / keyword patterns across arbitrary design systems
+        if normalized.contains("skeleton") { return "Skeleton" }
+        if normalized.contains("button") || normalized.hasSuffix("btn") || role == "button" { return "UiButton" }
+        if normalized.contains("segmented") || normalized.contains("tab") || role == "tablist" { return "SegmentedControl" }
+        if normalized.contains("install") || normalized.contains("copycommand") { return "InstallCommand" }
+        if normalized.contains("confirm") { return "InlineConfirm" }
+        if normalized.contains("toggle") || normalized.contains("switch") || role == "switch" { return "UiToggle" }
+        if normalized.contains("select") || normalized.contains("picker") || normalized.contains("dropdown") || normalized.contains("combobox") || normalized.contains("menu") { return "UiPicker" }
+        if normalized.contains("statuslight") || normalized.contains("statedot") || normalized.contains("led") { return "StatusLight" }
+        if normalized.contains("banner") || normalized.contains("notice") || normalized.contains("callout") || normalized.contains("alert") { return "StatusBanner" }
+        if normalized.contains("toast") || normalized.contains("snackbar") { return "ToastItem" }
+        if normalized.contains("kind") || normalized.contains("chip") { return "KindChip" }
+        if normalized.contains("badge") || normalized.contains("pill") || normalized.contains("tag") { return "UiBadge" }
+        if normalized.contains("breadcrumb") { return "Breadcrumbs" }
+        if normalized.contains("statusbar") { return "StatusBar" }
+        if normalized.contains("header") || normalized.contains("navbar") || normalized.contains("topbar") || role == "navigation" { return "SiteHeader" }
+        if normalized.contains("footer") { return "SiteFooter" }
+        if normalized.contains("textarea") || normalized.contains("multiline") { return "TextArea" }
+        if normalized.contains("composer") || normalized.contains("prompt") { return "PromptComposer" }
+        if normalized.contains("input") || normalized.contains("field") || role == "textbox" { return "FormField" }
+        if normalized.contains("projectcard") { return "ProjectCard" }
+        if normalized.contains("table") || normalized.contains("datagrid") || normalized.contains("list") { return "DataTable" }
+        if normalized.contains("stat") || normalized.contains("kpi") || normalized.contains("metric") || normalized.contains("fact") { return "SplitMetricStripFrame" }
+        if normalized.contains("accordion") || normalized.contains("disclosure") || normalized.contains("collapse") { return "Accordion" }
+        if normalized.contains("attention") { return "SplitAlertStackFrame" }
+        if normalized.contains("productmark") { return "ProductMark" }
+        if normalized.contains("logo") || normalized.contains("brandmark") { return "BrandMark" }
+        if normalized.contains("avatar") { return "AvatarItem" }
+        if normalized.contains("fingerprint") { return "FingerprintBadge" }
+        if normalized.contains("console") || normalized.contains("terminal") { return "Console" }
+        if normalized.contains("envelope") { return "EnvelopeCard" }
+        if normalized.contains("agentstage") || normalized.contains("stage") { return "AgentStage" }
+        if normalized.contains("reveal") || group == "motion" { return "RevealBlock" }
+        if normalized.contains("heading") || normalized.contains("eyebrow") || normalized.contains("label") || normalized.contains("title") { return "SectionLabel" }
+        if normalized.contains("panel") || normalized.contains("card") || normalized.contains("tile") || path.contains("/cards/") { return "UiCard" }
+        if normalized.contains("node") { return "SignalNode" }
+        if normalized.contains("marker") { return "RouteMarker" }
+
+        return "GenericCard"
+    }
+
+    /// Maps a canonical `ferro-ui` control ID (or `ComponentSpec`) to the exact snake_case
+    /// ID in `Helms-AI/ferro-ui` `ds_catalog_ids()` (PR #68), or `nil` for built-in core controls.
+    public static func dsCatalogId(for spec: ComponentSpec) -> String? {
+        dsCatalogId(forControlId: controlId(for: spec))
+    }
+
+    public static func dsCatalogId(forControlId controlId: String) -> String? {
+        switch controlId {
+        case "SegmentedControl": return "segmented_control"
+        case "StatusLight": return "status_light"
+        case "InstallCommand": return "install_command"
+        case "InlineConfirm": return "inline_confirm"
+        case "SiteHeader": return "site_header"
+        case "SiteFooter": return "site_footer"
+        case "ProjectCard": return "project_card"
+        case "KindChip": return "kind_chip"
+        case "SectionLabel": return "section_label"
+        case "SignalNode": return "signal_node"
+        case "RouteMarker": return "route_marker"
+        case "BrandMark": return "brand_mark"
+        case "ProductMark": return "product_mark"
+        case "FingerprintBadge": return "fingerprint_badge"
+        case "EnvelopeCard": return "envelope_card"
+        case "AgentStage": return "agent_stage"
+        case "RevealBlock": return "reveal_block"
+        case "SplitMetricStripFrame": return "stat_counter"
+        default: return nil
+        }
     }
 }
 
@@ -359,15 +754,22 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var defaultTheme: String
     public var tagline: String
     public var overview: String
+    public var atAGlance: [DesignAtAGlanceRow]
     public var themesNotes: [String]
     public var voiceGuidelines: [String]
     public var principles: [String]
+    public var motionRules: [String]
+    public var motionEffects: [DesignMotionEffect]
+    public var fontFamilies: [String: String]
     public var tokens: [DesignToken]
     public var lightTokenOverrides: [String: String]
+    public var lightShadowOverrides: [String: String]
+    public var darkTokenOverrides: [String: String]
     public var typeScale: [TypeScaleEntry]
     public var components: [ComponentSpec]
     public var assets: [DesignAssetEntry]
     public var guidelineCards: [DesignGuidelineCard]
+    public var coverArtRelativePath: String?
     public var exportTargets: [String]
     public var origin: DesignSystemOrigin?
 
@@ -379,15 +781,22 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         defaultTheme: String,
         tagline: String = "",
         overview: String = "",
+        atAGlance: [DesignAtAGlanceRow] = [],
         themesNotes: [String] = [],
         voiceGuidelines: [String] = [],
         principles: [String],
+        motionRules: [String] = [],
+        motionEffects: [DesignMotionEffect] = [],
+        fontFamilies: [String: String] = [:],
         tokens: [DesignToken],
         lightTokenOverrides: [String: String] = [:],
+        lightShadowOverrides: [String: String] = [:],
+        darkTokenOverrides: [String: String] = [:],
         typeScale: [TypeScaleEntry],
         components: [ComponentSpec],
         assets: [DesignAssetEntry] = [],
         guidelineCards: [DesignGuidelineCard] = [],
+        coverArtRelativePath: String? = nil,
         exportTargets: [String] = ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"],
         origin: DesignSystemOrigin? = nil
     ) {
@@ -398,15 +807,22 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.defaultTheme = defaultTheme
         self.tagline = tagline
         self.overview = overview
+        self.atAGlance = atAGlance
         self.themesNotes = themesNotes
         self.voiceGuidelines = voiceGuidelines
         self.principles = principles
+        self.motionRules = motionRules
+        self.motionEffects = motionEffects
+        self.fontFamilies = fontFamilies
         self.tokens = tokens
         self.lightTokenOverrides = lightTokenOverrides
+        self.lightShadowOverrides = lightShadowOverrides
+        self.darkTokenOverrides = darkTokenOverrides
         self.typeScale = typeScale
         self.components = components
         self.assets = assets
         self.guidelineCards = guidelineCards
+        self.coverArtRelativePath = coverArtRelativePath
         self.exportTargets = exportTargets
         self.origin = origin
     }
@@ -420,17 +836,60 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.defaultTheme = (try? c.decodeIfPresent(String.self, forKey: .defaultTheme)) ?? "ferro"
         self.tagline = (try? c.decodeIfPresent(String.self, forKey: .tagline)) ?? ""
         self.overview = (try? c.decodeIfPresent(String.self, forKey: .overview)) ?? ""
+        self.atAGlance = (try? c.decodeIfPresent([DesignAtAGlanceRow].self, forKey: .atAGlance)) ?? []
         self.themesNotes = (try? c.decodeIfPresent([String].self, forKey: .themesNotes)) ?? []
         self.voiceGuidelines = (try? c.decodeIfPresent([String].self, forKey: .voiceGuidelines)) ?? []
         self.principles = (try? c.decodeIfPresent([String].self, forKey: .principles)) ?? []
+        self.motionRules = (try? c.decodeIfPresent([String].self, forKey: .motionRules)) ?? []
+        self.motionEffects = (try? c.decodeIfPresent([DesignMotionEffect].self, forKey: .motionEffects)) ?? []
+        self.fontFamilies = (try? c.decodeIfPresent([String: String].self, forKey: .fontFamilies)) ?? [:]
         self.tokens = (try? c.decodeIfPresent([DesignToken].self, forKey: .tokens)) ?? []
         self.lightTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightTokenOverrides)) ?? [:]
+        self.lightShadowOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightShadowOverrides)) ?? [:]
+        self.darkTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .darkTokenOverrides)) ?? [:]
         self.typeScale = (try? c.decodeIfPresent([TypeScaleEntry].self, forKey: .typeScale)) ?? []
         self.components = (try? c.decodeIfPresent([ComponentSpec].self, forKey: .components)) ?? []
         self.assets = (try? c.decodeIfPresent([DesignAssetEntry].self, forKey: .assets)) ?? []
         self.guidelineCards = (try? c.decodeIfPresent([DesignGuidelineCard].self, forKey: .guidelineCards)) ?? []
+        self.coverArtRelativePath = try? c.decodeIfPresent(String.self, forKey: .coverArtRelativePath)
         self.exportTargets = (try? c.decodeIfPresent([String].self, forKey: .exportTargets)) ?? ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"]
         self.origin = try? c.decodeIfPresent(DesignSystemOrigin.self, forKey: .origin)
+    }
+
+    public var isDefaultLight: Bool {
+        if let canvasTok = tokens.first(where: { $0.name == "color.canvas" }),
+           canvasTok.value.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#") {
+            return PaletteRGB(hex: canvasTok.value).relativeLuminance > 0.5
+        }
+        if let pid = ThemePaletteID(rawValue: defaultTheme) {
+            return !ThemePalette.resolve(pid).isDark
+        }
+        return false
+    }
+
+    /// Strictly derived from imported radius tokens (e.g. `radius.control == 0px` or `radius.panel == 0px`).
+    public var prefersSquareGeometry: Bool {
+        let structuralKeys = [
+            "radius.control",
+            "radius.panel",
+            "radius.card",
+            "button.radius",
+            "card.radius",
+            "input.radius"
+        ]
+        var foundAny = false
+        for key in structuralKeys {
+            let val = resolvedTokenValue(named: key, lightMode: false, fallback: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if val.isEmpty { continue }
+            foundAny = true
+            if val == "0" || val == "0px" || val == "0rem" || val == "0em" || val == "none" {
+                return true
+            }
+        }
+        if foundAny { return false }
+        return false
     }
 
     public static func blank(id: String, name: String, paletteID: ThemePaletteID = .ferro) -> DesignSystemModel {
@@ -580,17 +1039,255 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    public func resolvedColorHex(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
-        if lightMode, let ov = lightTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), ov.hasPrefix("#") {
-            return ov
+    public func resolvedTokenValue(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
+        resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: fallback, depth: 0)
+    }
+
+    private func resolvedTokenValue(named tokenName: String, lightMode: Bool, fallback: String, depth: Int) -> String {
+        guard depth < 8 else { return fallback }
+        if lightMode {
+            if let ov = lightTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !ov.isEmpty {
+                return dereferenceIfNeeded(ov, lightMode: true, fallback: fallback, depth: depth + 1)
+            }
+            if let sov = lightShadowOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !sov.isEmpty {
+                return dereferenceIfNeeded(sov, lightMode: true, fallback: fallback, depth: depth + 1)
+            }
+        } else {
+            if let dov = darkTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !dov.isEmpty {
+                return dereferenceIfNeeded(dov, lightMode: false, fallback: fallback, depth: depth + 1)
+            }
         }
-        guard let tok = tokens.first(where: { $0.name == tokenName }) else { return fallback }
+        guard let tok = tokens.first(where: { $0.name == tokenName || (!tokenName.isEmpty && $0.cssVar == tokenName) }) else {
+            return fallback
+        }
         let val = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if val.hasPrefix("{"), val.hasSuffix("}") {
-            let ref = String(val.dropFirst().dropLast())
-            return resolvedColorHex(named: ref, lightMode: lightMode, fallback: fallback)
+        guard !val.isEmpty else { return fallback }
+        return dereferenceIfNeeded(val, lightMode: lightMode, fallback: fallback, depth: depth + 1)
+    }
+
+    private func dereferenceIfNeeded(_ value: String, lightMode: Bool, fallback: String, depth: Int) -> String {
+        if value.hasPrefix("{"), value.hasSuffix("}") {
+            let ref = String(value.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            return resolvedTokenValue(named: ref, lightMode: lightMode, fallback: fallback, depth: depth)
         }
-        return val.hasPrefix("#") ? val : fallback
+        return value
+    }
+
+    public func resolvedColorHex(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
+        let val = resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if val.hasPrefix("#") {
+            return Self.normalizeHexColor(val) ?? fallback
+        }
+        return fallback
+    }
+
+    private static func normalizeHexColor(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.hasPrefix("#") else { return nil }
+        let hex = String(trimmed.dropFirst())
+        if hex.count == 6 || hex.count == 8 { return "#\(hex)" }
+        if hex.count == 3 {
+            let expanded = hex.map { "\($0)\($0)" }.joined()
+            return "#\(expanded)"
+        }
+        return nil
+    }
+
+    public func ferroUIThemeSource() -> String {
+        let paletteID = ThemePaletteID(rawValue: defaultTheme) ?? (isDefaultLight ? .ferroLight : .ferro)
+        let fb = ThemePalette.resolve(paletteID)
+        let fnSlug = PathValidator.slugify(id).replacingOccurrences(of: "-", with: "_")
+        let safeSlug = fnSlug.isEmpty ? "imported_theme" : fnSlug
+        let lightMode = isDefaultLight
+
+        func rgbLiteral(_ hex: String) -> String {
+            let c = PaletteRGB(hex: hex)
+            return "Rgb { r: \(c.r)u8, g: \(c.g)u8, b: \(c.b)u8 }"
+        }
+
+        func resolvePx(_ candidates: [String], defaultValue: Int) -> Int {
+            for key in candidates {
+                let raw = resolvedTokenValue(named: key, lightMode: lightMode, fallback: "")
+                    .lowercased()
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if raw.isEmpty { continue }
+                if raw == "none" || raw == "0" || raw == "0px" || raw == "0rem" { return 0 }
+                let digits = raw.prefix(while: { $0.isNumber || $0 == "." })
+                if let val = Double(digits) {
+                    if raw.hasSuffix("rem") || raw.hasSuffix("em") { return max(0, Int((val * 16.0).rounded())) }
+                    return max(0, Int(val.rounded()))
+                }
+            }
+            return defaultValue
+        }
+
+        func resolveMs(_ candidates: [String], defaultValue: Int) -> Int {
+            for key in candidates {
+                let raw = resolvedTokenValue(named: key, lightMode: lightMode, fallback: "")
+                    .lowercased()
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if raw.isEmpty { continue }
+                if raw.hasSuffix("ms"), let val = Double(raw.dropLast(2).trimmingCharacters(in: .whitespaces)) {
+                    return max(0, Int(val.rounded()))
+                }
+                if raw.hasSuffix("s"), let val = Double(raw.dropLast(1).trimmingCharacters(in: .whitespaces)) {
+                    return max(0, Int((val * 1000.0).rounded()))
+                }
+            }
+            return defaultValue
+        }
+
+        func escapeFerroStr(_ s: String) -> String {
+            s.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+        }
+
+        func primaryFont(category: String, fallbackRole: String, fallback: String) -> String {
+            if let stack = fontFamilies[category], !stack.isEmpty {
+                let first = stack.split(separator: ",").first.map {
+                    String($0).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                } ?? stack
+                if !first.isEmpty { return first }
+            }
+            if let entry = typeScale.first(where: { $0.fontCategory.lowercased() == category || $0.role.lowercased().contains(fallbackRole) }) {
+                let first = entry.family.split(separator: ",").first.map {
+                    String($0).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                } ?? entry.family
+                if !first.isEmpty { return first }
+            }
+            return fallback
+        }
+
+        let canvas = resolvedColorHex(named: "color.canvas", lightMode: lightMode, fallback: fb.bgCanvas.hexString)
+        let surface = resolvedColorHex(named: "color.surface", lightMode: lightMode, fallback: fb.bgSurface.hexString)
+        let elevated = resolvedColorHex(named: "color.elevated", lightMode: lightMode, fallback: fb.bgElevated.hexString)
+        let borderSubtle = resolvedColorHex(named: "color.border.subtle", lightMode: lightMode, fallback: resolvedColorHex(named: "color.border", lightMode: lightMode, fallback: fb.borderSubtle.hexString))
+        let borderStrong = resolvedColorHex(named: "color.border.strong", lightMode: lightMode, fallback: resolvedColorHex(named: "color.border", lightMode: lightMode, fallback: fb.borderStrong.hexString))
+        let textPrimary = resolvedColorHex(named: "color.text.primary", lightMode: lightMode, fallback: fb.textPrimary.hexString)
+        let textSecondary = resolvedColorHex(named: "color.text.secondary", lightMode: lightMode, fallback: fb.textSecondary.hexString)
+        let textMuted = resolvedColorHex(named: "color.text.muted", lightMode: lightMode, fallback: fb.textMuted.hexString)
+        let accent = resolvedColorHex(named: "color.accent", lightMode: lightMode, fallback: fb.accent.hexString)
+        let accentFg = resolvedColorHex(named: "color.on.accent", lightMode: lightMode, fallback: fb.accentFg.hexString)
+        let success = resolvedColorHex(named: "color.success", lightMode: lightMode, fallback: fb.success.hexString)
+        let warning = resolvedColorHex(named: "color.warning", lightMode: lightMode, fallback: fb.warning.hexString)
+        let danger = resolvedColorHex(named: "color.danger", lightMode: lightMode, fallback: fb.danger.hexString)
+        let info = resolvedColorHex(named: "color.info", lightMode: lightMode, fallback: accent)
+        let signal = resolvedColorHex(named: "color.signal", lightMode: lightMode, fallback: accent)
+        let signalNode = resolvedColorHex(named: "color.signal.node", lightMode: lightMode, fallback: signal)
+        let focusRing = resolvedColorHex(named: "color.focus.ring", lightMode: lightMode, fallback: signal)
+
+        let accentSoft = resolvedColorHex(named: "color.accent.soft", lightMode: lightMode, fallback: resolvedColorHex(named: "accent.soft", lightMode: lightMode, fallback: elevated))
+        let signalSoft = resolvedColorHex(named: "color.signal.soft", lightMode: lightMode, fallback: resolvedColorHex(named: "signal.soft", lightMode: lightMode, fallback: elevated))
+        let successSoft = resolvedColorHex(named: "success.soft", lightMode: lightMode, fallback: elevated)
+        let warningSoft = resolvedColorHex(named: "warning.soft", lightMode: lightMode, fallback: elevated)
+        let dangerSoft = resolvedColorHex(named: "rose.soft", lightMode: lightMode, fallback: resolvedColorHex(named: "danger.soft", lightMode: lightMode, fallback: elevated))
+        let infoSoft = resolvedColorHex(named: "info.soft", lightMode: lightMode, fallback: elevated)
+
+        let radiusSm = prefersSquareGeometry ? 0 : resolvePx(["radius.control", "button.radius", "radius.sm"], defaultValue: Int(fb.radiusSm))
+        let radiusMd = prefersSquareGeometry ? 0 : resolvePx(["radius.card", "card.radius", "radius.md"], defaultValue: max(radiusSm, 8))
+        let radiusLg = prefersSquareGeometry ? 0 : resolvePx(["radius.panel", "radius.lg", "radius.xl"], defaultValue: max(radiusMd, 12))
+
+        let spaceXs = resolvePx(["space.1", "space.xs"], defaultValue: 4)
+        let spaceSm = resolvePx(["space.2", "space.sm"], defaultValue: 8)
+        let spaceMd = resolvePx(["space.3", "space.md"], defaultValue: 12)
+        let spaceLg = resolvePx(["space.4", "space.lg"], defaultValue: 16)
+        let spaceXl = resolvePx(["space.5", "space.xl"], defaultValue: 24)
+
+        let fontDisplay = primaryFont(category: "display", fallbackRole: "display", fallback: "System UI")
+        let fontSans = primaryFont(category: "sans", fallbackRole: "body", fallback: "System UI")
+        let fontMono = primaryFont(category: "mono", fallbackRole: "code", fallback: "IBM Plex Mono")
+
+        let durFastMs = resolveMs(["dur.fast", "duration.fast"], defaultValue: 120)
+        let durMedMs = resolveMs(["dur.base", "duration.base"], defaultValue: 200)
+        let durSlowMs = resolveMs(["dur.slow", "duration.slow"], defaultValue: 400)
+        let easeCurve = resolvedTokenValue(
+            named: "ease.standard",
+            lightMode: lightMode,
+            fallback: resolvedTokenValue(named: "ease", lightMode: lightMode, fallback: "cubic-bezier(0.2, 0, 0, 1)")
+        )
+
+        var lines: [String] = [
+            "// Generated by Ferro Designer for \(name) v\(version)",
+            "// Target: @ferro/theme@1 (Helms-AI/ferro-ui) · Default mode: \(lightMode ? "light" : "dark") · Square geometry: \(prefersSquareGeometry)",
+            "namespace ui;",
+            "",
+            "pub fn resolve_\(safeSlug)_tokens() -> ThemeTokens {",
+            "    ThemeTokens {",
+            "        id: \"\(escapeFerroStr(id))\",",
+            "        name: \"\(escapeFerroStr(name))\",",
+            "        is_dark: \(!lightMode),",
+            "        bg_canvas: \(rgbLiteral(canvas)), // \(canvas)",
+            "        bg_surface: \(rgbLiteral(surface)), // \(surface)",
+            "        bg_elevated: \(rgbLiteral(elevated)), // \(elevated)",
+            "        border_subtle: \(rgbLiteral(borderSubtle)), // \(borderSubtle)",
+            "        border_strong: \(rgbLiteral(borderStrong)), // \(borderStrong)",
+            "        text_primary: \(rgbLiteral(textPrimary)), // \(textPrimary)",
+            "        text_secondary: \(rgbLiteral(textSecondary)), // \(textSecondary)",
+            "        text_muted: \(rgbLiteral(textMuted)), // \(textMuted)",
+            "        accent: \(rgbLiteral(accent)), // \(accent)",
+            "        accent_fg: \(rgbLiteral(accentFg)), // \(accentFg)",
+            "        success: \(rgbLiteral(success)), // \(success)",
+            "        warning: \(rgbLiteral(warning)), // \(warning)",
+            "        danger: \(rgbLiteral(danger)), // \(danger)",
+            "        info: \(rgbLiteral(info)), // \(info)",
+            "        signal: \(rgbLiteral(signal)), // \(signal)",
+            "        signal_node: \(rgbLiteral(signalNode)), // \(signalNode)",
+            "        focus_ring: \(rgbLiteral(focusRing)), // \(focusRing)",
+            "        accent_soft: \(rgbLiteral(accentSoft)), // \(accentSoft)",
+            "        signal_soft: \(rgbLiteral(signalSoft)), // \(signalSoft)",
+            "        success_soft: \(rgbLiteral(successSoft)), // \(successSoft)",
+            "        warning_soft: \(rgbLiteral(warningSoft)), // \(warningSoft)",
+            "        danger_soft: \(rgbLiteral(dangerSoft)), // \(dangerSoft)",
+            "        info_soft: \(rgbLiteral(infoSoft)), // \(infoSoft)",
+            "        radius_sm: \(radiusSm)u32,",
+            "        radius_md: \(radiusMd)u32,",
+            "        radius_lg: \(radiusLg)u32,",
+            "        space_xs: \(spaceXs)u32,",
+            "        space_sm: \(spaceSm)u32,",
+            "        space_md: \(spaceMd)u32,",
+            "        space_lg: \(spaceLg)u32,",
+            "        space_xl: \(spaceXl)u32,",
+            "        font_display: \"\(escapeFerroStr(fontDisplay))\",",
+            "        font_sans: \"\(escapeFerroStr(fontSans))\",",
+            "        font_mono: \"\(escapeFerroStr(fontMono))\",",
+            "        dur_fast_ms: \(durFastMs)u32,",
+            "        dur_med_ms: \(durMedMs)u32,",
+            "        dur_slow_ms: \(durSlowMs)u32,",
+            "        ease_curve: \"\(escapeFerroStr(easeCurve))\",",
+            "    }",
+            "}"
+        ]
+
+        var dsCatalogIDs: [String] = []
+        var seenDS = Set<String>()
+        for comp in components {
+            if let cid = FerroUIControlMapper.dsCatalogId(for: comp), !seenDS.contains(cid) {
+                seenDS.insert(cid)
+                dsCatalogIDs.append(cid)
+            }
+        }
+        if !dsCatalogIDs.isEmpty {
+            lines.append("")
+            lines.append("pub fn render_\(safeSlug)_specimen() -> DsSpecimenBundle {")
+            lines.append("    let ids: Vec<str> = Vec.new()")
+            for cid in dsCatalogIDs {
+                lines.append("    ids.push(\"\(cid)\")")
+            }
+            lines.append("    render_ds_specimen(\"\(escapeFerroStr(name))\", resolve_\(safeSlug)_tokens(), ids)")
+            lines.append("}")
+        }
+
+        if !components.isEmpty {
+            lines.append("")
+            lines.append("// Mapped ferro-ui controls (\(components.count)):")
+            for comp in components.prefix(64) {
+                let ctrl = FerroUIControlMapper.controlId(for: comp)
+                let dsID = FerroUIControlMapper.dsCatalogId(forControlId: ctrl).map { " [\($0)]" } ?? ""
+                lines.append("//   \(comp.name) [\(comp.group)] -> \(ctrl)\(dsID)")
+            }
+        }
+
+        return lines.joined(separator: "\n") + "\n"
     }
 
     public func saveBundle(to directoryURL: URL) throws -> String {
@@ -606,19 +1303,9 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         try encoder.encode(self).write(to: directoryURL.appendingPathComponent("design-system.json"), options: .atomic)
         try Data(dtcgJSON().utf8).write(to: directoryURL.appendingPathComponent("tokens.dtcg.json"), options: .atomic)
 
-        let paletteID = ThemePaletteID(rawValue: defaultTheme) ?? .ferro
-        let palette = ThemePalette.resolve(paletteID)
-        let canvasHex = resolvedColorHex(named: "color.canvas", fallback: palette.bgCanvas.hexString)
-        let accentHex = resolvedColorHex(named: "color.accent", fallback: palette.accent.hexString)
+        let paletteID = ThemePaletteID(rawValue: defaultTheme) ?? (isDefaultLight ? .ferroLight : .ferro)
         let themeFilename = "\(paletteID.rawValue).ferro"
-        let themeSource = """
-        // Generated @ferro/theme@1 provider for "\(paletteID.rawValue)"
-        namespace theme;
-        pub fn resolve_\(paletteID.rawValue.replacingOccurrences(of: "-", with: "_"))_tokens() -> ThemeTokens {
-            // bg_canvas: \(canvasHex) · accent: \(accentHex)
-            resolve_theme_by_id("\(paletteID.rawValue)")
-        }
-        """
+        let themeSource = ferroUIThemeSource()
         try Data(themeSource.utf8).write(to: themesDir.appendingPathComponent(themeFilename), options: .atomic)
 
         let lock = computeLockSha256()

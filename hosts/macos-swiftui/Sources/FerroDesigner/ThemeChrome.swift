@@ -135,3 +135,49 @@ struct FerroSecondaryButton: View {
         .disabled(isDisabled)
     }
 }
+
+/// Token-styled dropdown menu picker with a single disclosure chevron (no macOS double-arrow popup chrome).
+struct StudioMenuPicker<T: Hashable>: View {
+    @Binding var selection: T
+    let options: [T]
+    let label: (T) -> String
+    let palette: ThemePalette
+
+    var body: some View {
+        Menu {
+            ForEach(options, id: \.self) { opt in
+                Button {
+                    selection = opt
+                } label: {
+                    if opt == selection {
+                        Label(label(opt), systemImage: "checkmark")
+                    } else {
+                        Text(label(opt))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(label(selection))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: palette.textPrimary))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: palette.textMuted))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(rgb: palette.bgElevated))
+            .overlay(
+                RoundedRectangle(cornerRadius: palette.radiusSm + 2)
+                    .stroke(Color(rgb: palette.borderSubtle), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+    }
+}

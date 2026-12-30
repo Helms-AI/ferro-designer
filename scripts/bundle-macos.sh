@@ -69,7 +69,41 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "==> [4/4] Ad-hoc signing and smoke-testing..."
-codesign --force --deep --sign - "$APP"
+echo "==> [4/4] Signing inside-out, verifying, and smoke-testing..."
+SIGN_ID="${CODESIGN_IDENTITY:-}"
+if [ -z "$SIGN_ID" ] && command -v security >/dev/null 2>&1; then
+  IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  SIGN_ID="$(printf '%s\n' "$IDENTITIES" | awk '/Developer ID Application:/ { print $2; exit }')"
+  if [ -z "$SIGN_ID" ]; then
+    SIGN_ID="$(printf '%s\n' "$IDENTITIES" | awk '/Apple Development:/ { print $2; exit }')"
+  fi
+fi
+if [ -z "$SIGN_ID" ]; then
+  SIGN_ID="-"
+fi
+
+sign_target() {
+  target="$1"
+  if [ "$SIGN_ID" = "-" ]; then
+    codesign --force --sign - "$target"
+  else
+    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$target"
+  fi
+}
+
+if [ "$SIGN_ID" = "-" ]; then
+  echo "Signing mode: ad-hoc (-)"
+else
+  echo "Signing mode: Apple Developer identity (${SIGN_ID})"
+fi
+
+sign_target "$CONTENTS/Resources/ferro-designer-core"
+sign_target "$ROOT/plugin/runtime/ferro-designer-macos-arm64"
+sign_target "$ROOT/plugin/runtime/ferro-designer-core-macos-arm64"
+sign_target "$CONTENTS/MacOS/FerroDesigner"
+sign_target "$APP"
+
+codesign --verify --deep --strict --verbose=2 "$APP"
+codesign -dvv "$APP" 2>&1 | grep -E 'Authority=|TeamIdentifier=|flags=' || true
 "$ROOT/plugin/runtime/ferro-designer" --version
 echo "Built $APP successfully."

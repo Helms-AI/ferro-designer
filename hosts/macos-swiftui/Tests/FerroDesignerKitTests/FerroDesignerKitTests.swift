@@ -754,7 +754,7 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(payload.model.resolvedColorHex(named: "color.canvas", lightMode: true, fallback: ""), "#fbfdff")
         XCTAssertEqual(payload.model.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), "#347cff")
         XCTAssertEqual(payload.model.resolvedColorHex(named: "color.accent", lightMode: true, fallback: ""), "#1647ac")
-        XCTAssertTrue(payload.model.tagline.contains("hard-lined"))
+        XCTAssertTrue(payload.model.tagline.lowercased().contains("dark, dense interface system"))
         XCTAssertTrue(payload.model.overview.contains("agentic software"))
         XCTAssertFalse(payload.model.themesNotes.isEmpty)
         XCTAssertFalse(payload.model.voiceGuidelines.isEmpty)
@@ -820,5 +820,358 @@ final class FerroDesignerKitTests: XCTestCase {
 
         XCTAssertFalse(fm.fileExists(atPath: tempDir.path))
         XCTAssertTrue(store.listBundleFiles(for: payload.model.id).contains(where: { $0.relativePath == "assets/logo.svg" }))
+    }
+
+    func testFerroUIControlMapperCoversCanonicalAndCustomControls() {
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Button", group: "Actions"), "UiButton")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "SegmentedControl", group: "Actions"), "SegmentedControl")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "InstallCommand", group: "Actions"), "InstallCommand")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "InlineConfirm", group: "Feedback"), "InlineConfirm")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Switch", group: "Forms"), "UiToggle")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Select", group: "Forms"), "UiPicker")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "StatusLight", group: "Status"), "StatusLight")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "StatusNote", group: "Feedback"), "StatusBanner")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Tag", group: "Status"), "UiBadge")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Kind", group: "Status"), "KindChip")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Toast", group: "Feedback"), "ToastItem")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Skeleton", group: "Atoms"), "Skeleton")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Node", group: "Status"), "SignalNode")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Marker", group: "Console"), "RouteMarker")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "SiteHeader", group: "Navigation"), "SiteHeader")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "SiteFooter", group: "Layout"), "SiteFooter")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Breadcrumbs", group: "Molecules"), "Breadcrumbs")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "StatusBar", group: "Navigation"), "StatusBar")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Label", group: "Text"), "SectionLabel")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Field", group: "Forms"), "FormField")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Textarea", group: "Forms"), "TextArea")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Composer", group: "Console"), "PromptComposer")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Panel", group: "Containers"), "UiCard")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "ProjectCard", group: "Containers"), "ProjectCard")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "NewsCard", group: "Cards"), "ProjectCard")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "PillarCard", group: "Cards"), "ProjectCard")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "ServiceCard", group: "Cards"), "ProjectCard")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "TeamCard", group: "Cards"), "ProjectCard")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "FeatureCard", group: "Cards"), "ProjectCard")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "DataTable", group: "Data"), "DataTable")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Facts", group: "Data"), "SplitMetricStripFrame")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "StatCounter", group: "Core"), "SplitMetricStripFrame")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Accordion", group: "Core"), "Accordion")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "AttentionList", group: "Console"), "SplitAlertStackFrame")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "BrandMark", group: "Brand"), "BrandMark")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Logo", group: "Brand"), "BrandMark")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "ProductMark", group: "Brand"), "ProductMark")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Avatar", group: "Console"), "AvatarItem")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Fingerprint", group: "Console"), "FingerprintBadge")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Console", group: "Console"), "Console")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Envelope", group: "Console"), "EnvelopeCard")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "AgentStage", group: "Brand"), "AgentStage")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "Reveal", group: "Motion"), "RevealBlock")
+        XCTAssertEqual(FerroUIControlMapper.controlId(forName: "QuantumWidget", group: "Experimental"), "GenericCard")
+
+        let expectedDSCatalogPairs: [(String, String)] = [
+            ("SegmentedControl", "segmented_control"),
+            ("StatusLight", "status_light"),
+            ("InstallCommand", "install_command"),
+            ("InlineConfirm", "inline_confirm"),
+            ("SiteHeader", "site_header"),
+            ("SiteFooter", "site_footer"),
+            ("ProjectCard", "project_card"),
+            ("KindChip", "kind_chip"),
+            ("SectionLabel", "section_label"),
+            ("SignalNode", "signal_node"),
+            ("RouteMarker", "route_marker"),
+            ("BrandMark", "brand_mark"),
+            ("ProductMark", "product_mark"),
+            ("FingerprintBadge", "fingerprint_badge"),
+            ("EnvelopeCard", "envelope_card"),
+            ("AgentStage", "agent_stage"),
+            ("RevealBlock", "reveal_block"),
+            ("SplitMetricStripFrame", "stat_counter")
+        ]
+        XCTAssertEqual(expectedDSCatalogPairs.count, 18)
+        for (ctrl, dsID) in expectedDSCatalogPairs {
+            XCTAssertEqual(FerroUIControlMapper.dsCatalogId(forControlId: ctrl), dsID)
+        }
+        XCTAssertNil(FerroUIControlMapper.dsCatalogId(forControlId: "GenericCard"))
+    }
+
+    func testBackwardCompatibleDecodeOfLegacyDesignSystemAndAppSettings() throws {
+        let legacyDSJSON = """
+        {
+          "id": "legacy-ds",
+          "name": "Legacy System",
+          "version": "1.0.0",
+          "defaultTheme": "ferro",
+          "principles": ["Keep it simple."],
+          "tokens": [{"tier": "semantic", "name": "color.canvas", "dtcgType": "color", "value": "#0b0d12"}],
+          "typeScale": [{"role": "Body", "family": "System UI", "sizePx": 14, "weight": 400, "lineHeightPct": 150}],
+          "components": [{"name": "Button", "tierLabel": "atom", "states": ["default"], "collapsePx": 240, "roleContract": "button"}]
+        }
+        """
+        let decoded = try JSONDecoder().decode(DesignSystemModel.self, from: Data(legacyDSJSON.utf8))
+        XCTAssertEqual(decoded.tokens.first?.usage, "")
+        XCTAssertEqual(decoded.tokens.first?.cssVar, "")
+        XCTAssertEqual(decoded.typeScale.first?.fontCategory, "sans")
+        XCTAssertEqual(decoded.typeScale.first?.isUppercase, false)
+        XCTAssertEqual(decoded.components.first?.group, "Core")
+        XCTAssertTrue(decoded.atAGlance.isEmpty)
+        XCTAssertTrue(decoded.motionRules.isEmpty)
+        XCTAssertTrue(decoded.motionEffects.isEmpty)
+        XCTAssertTrue(decoded.darkTokenOverrides.isEmpty)
+        XCTAssertTrue(decoded.lightShadowOverrides.isEmpty)
+        XCTAssertNil(decoded.coverArtRelativePath)
+        XCTAssertFalse(decoded.prefersSquareGeometry)
+
+        let legacySettingsJSON = """
+        {"schemaVersion": 1, "activeScreen": "designSystem", "paletteID": "ferro"}
+        """
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(legacySettingsJSON.utf8))
+        XCTAssertTrue(settings.designSystemLightModeByID.isEmpty)
+    }
+
+    func testDownloadsDiscoveryAndRealHelmsDesignSystemExport() async throws {
+        let zipURL = URL(fileURLWithPath: "/Users/ryan/Downloads/helms.ai design system.zip")
+        guard FileManager.default.fileExists(atPath: zipURL.path) else {
+            throw XCTSkip("helms.ai design system.zip not present on machine")
+        }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-helms-real-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let svc = LiveClaudeDesignDiscoveryService(
+            claudeRootURL: tmp,
+            downloadsURL: URL(fileURLWithPath: "/Users/ryan/Downloads", isDirectory: true),
+            processRunner: LiveProcessRunner()
+        )
+        let discovered = svc.discoverAvailableSystems(linkedRepoPaths: [])
+        let helmsItem = try XCTUnwrap(discovered.first(where: { $0.rootPath == zipURL.path && $0.sourceKind == .downloadsArchive }))
+        XCTAssertTrue(helmsItem.name.hasPrefix("helms.ai"), "Expected domain casing preserved, got \(helmsItem.name)")
+        if let spiItem = discovered.first(where: { $0.rootPath.hasSuffix("Harness SPI Example.zip") }) {
+            XCTAssertEqual(spiItem.name, "Harness SPI Example")
+        }
+        if let colorStudiesItem = discovered.first(where: { $0.rootPath.hasSuffix("Helms AI Color Studies.zip") }) {
+            XCTAssertEqual(colorStudiesItem.name, "Helms AI Color Studies")
+        }
+
+        let payload = try await svc.importHandoffPayload(from: zipURL, customName: nil, mode: .fork)
+        defer {
+            if let dir = payload.temporaryDirectoryToCleanup { try? FileManager.default.removeItem(at: dir) }
+        }
+        let ds = payload.model
+        XCTAssertFalse(ds.isDefaultLight)
+        XCTAssertTrue(ds.prefersSquareGeometry)
+        XCTAssertEqual(ds.coverArtRelativePath, "components/Cover/preview.html")
+        XCTAssertEqual(ds.components.count, 30)
+        XCTAssertTrue(ds.tokens.count >= 120, "Expected 120+ tokens from api/tokens.md, got \(ds.tokens.count)")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.canvas", lightMode: false, fallback: ""), "#080f20")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.canvas", lightMode: true, fallback: ""), "#f3f8ff")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), "#347cff")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.accent", lightMode: true, fallback: ""), "#1647ac")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.on.accent", lightMode: false, fallback: ""), "#080f20")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.on.accent", lightMode: true, fallback: ""), "#ffffff")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.signal", lightMode: false, fallback: ""), "#ff6b16")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.signal", lightMode: true, fallback: ""), "#b03e08")
+        XCTAssertEqual(ds.resolvedColorHex(named: "line.200", lightMode: false, fallback: ""), "#1d3360")
+        XCTAssertEqual(ds.resolvedColorHex(named: "line.200", lightMode: true, fallback: ""), "#c9d8ef")
+        XCTAssertFalse(ds.lightShadowOverrides.isEmpty)
+        XCTAssertTrue(ds.typeScale.count >= 14)
+        XCTAssertEqual(ds.fontFamilies["display"]?.contains("Space Grotesk"), true)
+        XCTAssertFalse(ds.atAGlance.isEmpty)
+        XCTAssertFalse(ds.motionRules.isEmpty)
+        XCTAssertTrue(ds.motionEffects.count >= 25)
+        XCTAssertTrue(payload.bundledFiles.count >= 100)
+        XCTAssertFalse(ds.assets.isEmpty)
+        let buttonComp = try XCTUnwrap(ds.components.first(where: { $0.name == "Button" }))
+        XCTAssertEqual(buttonComp.ferroUIControlId, "UiButton")
+        XCTAssertFalse(buttonComp.summary.contains(".."))
+        XCTAssertFalse(buttonComp.summary.contains(". ."))
+        XCTAssertTrue(buttonComp.summary.contains(".primary"))
+        XCTAssertEqual(ds.components.first(where: { $0.name == "AgentStage" })?.ferroUIControlId, "AgentStage")
+        XCTAssertNotNil(ds.components.first(where: { $0.name == "Console" })?.cardWidth)
+
+        let ferroExport = ds.exportTarget("ferro-ui")
+        XCTAssertTrue(ferroExport.contains("ThemeTokens {"))
+        XCTAssertTrue(ferroExport.contains("Rgb { r: 8u8, g: 15u8, b: 32u8 }"))
+        XCTAssertTrue(ferroExport.contains("radius_sm: 0u32"))
+        XCTAssertTrue(ferroExport.contains("radius_md: 0u32"))
+        XCTAssertTrue(ferroExport.contains("info: Rgb {"))
+        XCTAssertTrue(ferroExport.contains("signal: Rgb { r: 255u8, g: 107u8, b: 22u8 }"))
+        XCTAssertTrue(ferroExport.contains("signal_node: Rgb { r: 255u8, g: 107u8, b: 22u8 }"))
+        XCTAssertTrue(ferroExport.contains("focus_ring: Rgb { r: 255u8, g: 107u8, b: 22u8 }"))
+        XCTAssertTrue(ferroExport.contains("accent_soft: Rgb { r: 14u8, g: 36u8, b: 82u8 }"))
+        XCTAssertTrue(ferroExport.contains("signal_soft: Rgb {"))
+        XCTAssertTrue(ferroExport.contains("success_soft: Rgb {"))
+        XCTAssertTrue(ferroExport.contains("warning_soft: Rgb {"))
+        XCTAssertTrue(ferroExport.contains("danger_soft: Rgb {"))
+        XCTAssertTrue(ferroExport.contains("info_soft: Rgb {"))
+        XCTAssertTrue(ferroExport.contains("radius_lg: 0u32"))
+        XCTAssertTrue(ferroExport.contains("space_xs:"))
+        XCTAssertTrue(ferroExport.contains("space_xl:"))
+        XCTAssertTrue(ferroExport.contains("font_display: \"Space Grotesk\""))
+        XCTAssertTrue(ferroExport.contains("font_sans: \"Geist\""))
+        XCTAssertTrue(ferroExport.contains("font_mono: \"Geist Mono\""))
+        XCTAssertTrue(ferroExport.contains("dur_fast_ms: 120u32"))
+        XCTAssertTrue(ferroExport.contains("dur_med_ms: 200u32"))
+        XCTAssertTrue(ferroExport.contains("dur_slow_ms: 400u32"))
+        XCTAssertTrue(ferroExport.contains("ease_curve: \"cubic-bezier(0.4, 0, 0.2, 1)\""))
+        XCTAssertTrue(ferroExport.contains("-> DsSpecimenBundle {"))
+        XCTAssertTrue(ferroExport.contains("render_ds_specimen("))
+        XCTAssertTrue(ferroExport.contains("ids.push(\"agent_stage\")"))
+        XCTAssertTrue(ferroExport.contains("ids.push(\"status_light\")"))
+        XCTAssertTrue(ferroExport.contains("-> UiButton"))
+
+        let catalogJSON = ds.exportTarget("widget-catalog")
+        XCTAssertTrue(catalogJSON.contains("\"ds_catalog_ids\""))
+        XCTAssertTrue(catalogJSON.contains("\"agent_stage\""))
+
+        // Persist + reload round-trip
+        let store = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        _ = try store.saveDesignSystem(ds)
+        try store.copyDirectoryResources(from: payload.bundledFiles.map { ($0.sourceURL, $0.relativeDestPath) }, intoBundle: ds.id)
+        let reloaded = try XCTUnwrap(DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true)).loadDesignSystems().first)
+        XCTAssertEqual(reloaded.components.count, 30)
+        XCTAssertEqual(reloaded.motionEffects.count, ds.motionEffects.count)
+        XCTAssertEqual(reloaded.atAGlance.count, ds.atAGlance.count)
+        XCTAssertTrue(reloaded.prefersSquareGeometry)
+        XCTAssertTrue(store.listBundleFiles(for: reloaded.id).count >= 100)
+    }
+
+    func testRealAdaggroupLightFirstPluginImport() throws {
+        let pluginURL = URL(fileURLWithPath: "/Users/ryan/.claude/plugins/cache/adaggroup/design-system/0.7.0", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: pluginURL.path) else {
+            throw XCTSkip("adaggroup plugin 0.7.0 not present on machine")
+        }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-adag-real-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let svc = LiveClaudeDesignDiscoveryService(claudeRootURL: tmp, processRunner: LiveProcessRunner())
+        let item = DiscoveredDesignSystem(
+            id: "adag-design-system",
+            name: "ADAG Design System",
+            version: "0.7.0",
+            sourceKind: .claudePlugin,
+            sourceLabel: "Plugin · design-system@adaggroup",
+            rootPath: pluginURL.path,
+            summary: "Manifest"
+        )
+        let payload = try svc.importDiscoveredPayload(item, customName: nil, mode: .fork)
+        let ds = payload.model
+
+        XCTAssertTrue(ds.isDefaultLight)
+        XCTAssertFalse(ds.prefersSquareGeometry)
+        XCTAssertEqual(ds.defaultTheme, "ferro-light")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.accent", lightMode: true, fallback: ""), "#008878")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), "#00a898")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.canvas", lightMode: true, fallback: ""), "#ffffff")
+        XCTAssertEqual(ds.resolvedColorHex(named: "color.canvas", lightMode: false, fallback: ""), "#1c1c1c")
+        XCTAssertTrue(ds.components.count > 14, "Expected manifest + app/components discovery, got \(ds.components.count)")
+        XCTAssertTrue(payload.bundledFiles.contains(where: { $0.relativeDestPath == "tokens/app/theme-dark.css" }))
+        XCTAssertTrue(payload.bundledFiles.contains(where: { $0.relativeDestPath.hasPrefix("guidelines/") }))
+        XCTAssertFalse(ds.assets.isEmpty)
+        XCTAssertFalse(ds.overview.contains("1 assets"))
+        XCTAssertTrue(ds.tagline.lowercased().contains("adaggroup.com"), "Expected ADAG tagline from readme.md, got: \(ds.tagline)")
+        XCTAssertEqual(ds.components.first(where: { $0.name == "NewsCard" })?.ferroUIControlId, "ProjectCard")
+        XCTAssertEqual(ds.components.first(where: { $0.name == "PillarCard" })?.ferroUIControlId, "ProjectCard")
+        let voiceOverlap = Set(ds.voiceGuidelines).intersection(Set(ds.principles))
+        XCTAssertTrue(voiceOverlap.isEmpty, "voiceGuidelines must not duplicate principles")
+
+        // Verify generic plugin key disambiguation (design-system@adaggroup)
+        let fakePluginsDir = tmp.appendingPathComponent("plugins", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakePluginsDir, withIntermediateDirectories: true)
+        let installedJSON = """
+        {"plugins":{"design-system@adaggroup":[{"installPath":"\(pluginURL.path)","version":"0.7.0"}]}}
+        """
+        try Data(installedJSON.utf8).write(to: fakePluginsDir.appendingPathComponent("installed_plugins.json"))
+        let adagDiscovered = svc.discoverAvailableSystems(linkedRepoPaths: [])
+        let adagItem = try XCTUnwrap(adagDiscovered.first(where: { $0.sourceLabel.contains("adaggroup") }))
+        XCTAssertNotEqual(adagItem.name, "Design System")
+        XCTAssertTrue(adagItem.name.lowercased().contains("adaggroup"))
+
+        let ferroExport = ds.exportTarget("ferro-ui")
+        XCTAssertTrue(ferroExport.contains("is_dark: false"))
+        XCTAssertTrue(ferroExport.contains("Rgb { r: 0u8, g: 136u8, b: 120u8 }"))
+    }
+
+    func testRealPaletteStudiesAndDesignMDArchives() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-studies-real-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let svc = LiveClaudeDesignDiscoveryService(claudeRootURL: tmp, processRunner: LiveProcessRunner())
+
+        let atlasURL = URL(fileURLWithPath: "/Users/ryan/Downloads/Chromatic Atlas.zip")
+        if FileManager.default.fileExists(atPath: atlasURL.path) {
+            let payload = try await svc.importHandoffPayload(from: atlasURL, customName: nil, mode: .fork)
+            defer { if let d = payload.temporaryDirectoryToCleanup { try? FileManager.default.removeItem(at: d) } }
+            XCTAssertTrue(payload.model.tokens.count >= 40)
+            XCTAssertFalse(payload.model.assets.isEmpty)
+            XCTAssertEqual(payload.model.coverArtRelativePath, "Chromatic Atlas.html")
+            let darkCanvas = payload.model.resolvedColorHex(named: "color.canvas", lightMode: false, fallback: "")
+            let lightCanvas = payload.model.resolvedColorHex(named: "color.canvas", lightMode: true, fallback: "")
+            XCTAssertTrue(darkCanvas.hasPrefix("#"))
+            XCTAssertTrue(lightCanvas.hasPrefix("#"))
+            XCTAssertNotEqual(darkCanvas, lightCanvas, "Chromatic Atlas Dark and Light canvases must differ")
+            XCTAssertTrue(PaletteRGB(hex: lightCanvas).relativeLuminance > PaletteRGB(hex: darkCanvas).relativeLuminance)
+            XCTAssertTrue(payload.model.resolvedColorHex(named: "color.accent", fallback: "").hasPrefix("#"))
+        }
+
+        let studiesURL = URL(fileURLWithPath: "/Users/ryan/Downloads/Helms AI Color Studies.zip")
+        if FileManager.default.fileExists(atPath: studiesURL.path) {
+            let payload = try await svc.importHandoffPayload(from: studiesURL, customName: nil, mode: .fork)
+            defer { if let d = payload.temporaryDirectoryToCleanup { try? FileManager.default.removeItem(at: d) } }
+            XCTAssertTrue(payload.model.tokens.count >= 60)
+            XCTAssertFalse(payload.model.lightTokenOverrides.isEmpty)
+            XCTAssertEqual(payload.model.coverArtRelativePath, "Compare.html")
+            XCTAssertTrue(payload.bundledFiles.contains(where: { $0.relativeDestPath.hasSuffix(".css") }))
+        }
+
+        for designZipName in ["Helms Design Definition.zip", "Harness SPI Example.zip"] {
+            let url = URL(fileURLWithPath: "/Users/ryan/Downloads/\(designZipName)")
+            if FileManager.default.fileExists(atPath: url.path) {
+                let payload = try await svc.importHandoffPayload(from: url, customName: nil, mode: .fork)
+                defer { if let d = payload.temporaryDirectoryToCleanup { try? FileManager.default.removeItem(at: d) } }
+                XCTAssertFalse(payload.model.tagline.isEmpty)
+                XCTAssertEqual(payload.model.resolvedColorHex(named: "color.canvas", lightMode: false, fallback: ""), "#080f20")
+                XCTAssertEqual(payload.model.resolvedColorHex(named: "color.canvas", lightMode: true, fallback: ""), "#f3f8ff")
+                XCTAssertTrue(payload.model.typeScale.count >= 3)
+                XCTAssertFalse(payload.model.assets.isEmpty)
+            }
+        }
+    }
+
+    @MainActor
+    func testStudioStorePersistsLightModePerDesignSystem() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-lightpersist-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store1 = DiskPersistenceStore(rootURL: tmp)
+        let darkDS = DesignSystemModel.blank(id: "dark-sys", name: "Dark Sys", paletteID: .ferro)
+        let lightDS = DesignSystemModel.blank(id: "light-sys", name: "Light Sys", paletteID: .ferroLight)
+        _ = try store1.saveDesignSystem(darkDS)
+        _ = try store1.saveDesignSystem(lightDS)
+
+        let app1 = StudioStore(
+            persistence: store1,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: [], configuredMcpServerNames: [], providerGroups: [], ollamaReachable: false)),
+            processRunner: EmptyProcessRunner()
+        )
+        await app1.bootstrap()
+        app1.selectDesignSystem(id: "dark-sys")
+        XCTAssertFalse(app1.designSystemPreviewLightMode)
+        app1.setDesignSystemPreviewLightMode(true)
+        app1.selectDesignSystem(id: "light-sys")
+        XCTAssertTrue(app1.designSystemPreviewLightMode)
+        app1.setDesignSystemPreviewLightMode(false)
+
+        // Simulate app reopen
+        let app2 = StudioStore(
+            persistence: DiskPersistenceStore(rootURL: tmp),
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: [], configuredMcpServerNames: [], providerGroups: [], ollamaReachable: false)),
+            processRunner: EmptyProcessRunner()
+        )
+        await app2.bootstrap()
+        XCTAssertEqual(app2.activeDesignSystemID, "light-sys")
+        XCTAssertFalse(app2.designSystemPreviewLightMode)
+        app2.selectDesignSystem(id: "dark-sys")
+        XCTAssertTrue(app2.designSystemPreviewLightMode)
     }
 }
