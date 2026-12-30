@@ -45,6 +45,15 @@ private struct EmptyProcessRunner: ProcessRunning {
     }
 }
 
+private struct FakeGitHubProcessRunner: ProcessRunning {
+    let responses: [String: ProcessResult]
+    func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
+    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        let key = args.prefix(2).joined(separator: " ")
+        return responses[key] ?? ProcessResult(exitCode: 0, stdout: "[]", stderr: "")
+    }
+}
+
 final class FerroDesignerKitTests: XCTestCase {
     func testAllSixPalettesPassWCAG() {
         for id in ThemePaletteID.allCases {
@@ -339,5 +348,45 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(store.currentForgeAsset?.id, "gen-lamp-1")
         XCTAssertEqual(store.forgeHistory.count, 1)
         XCTAssertFalse(store.isForging)
+    }
+
+    func testGitHubServiceParsingDiffAndPolicyGate() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-gh-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let fakeRunner = FakeGitHubProcessRunner(responses: [
+            "api user": ProcessResult(exitCode: 0, stdout: #"{"login":"octocat"}"#, stderr: ""),
+            "api user/orgs": ProcessResult(exitCode: 0, stdout: #"[{"login":"acme-org","role":"admin"}]"#, stderr: ""),
+            "repo list": ProcessResult(exitCode: 0, stdout: #"[{"nameWithOwner":"acme-org/web","defaultBranchRef":{"name":"main"},"isPrivate":false}]"#, stderr: "")
+        ])
+        let svc = LiveGitHubService(processRunner: fakeRunner)
+        let user = await svc.currentUser()
+        XCTAssertEqual(user, .success("octocat"))
+        let orgs = await svc.listOrgs()
+        XCTAssertEqual(try orgs.get().first?.login, "acme-org")
+        let repos = await svc.listRepos(owner: "acme-org")
+        XCTAssertEqual(try repos.get().first?.nameWithOwner, "acme-org/web")
+
+        let ds = DesignSystemModel.blank(id: "live-ds", name: "Live DS", paletteID: .ferro)
+        let css = ds.exportTarget("web-react")
+        XCTAssertTrue(css.contains("--color-accent:"))
+        XCTAssertTrue(ds.exportTarget("swiftui").contains("public enum DesignTokens"))
+        XCTAssertTrue(ds.exportTarget("windows-winui3").contains("<ResourceDictionary"))
+
+        let repo = LinkedRepo(fullName: "acme-org/web", platformTarget: "web-react", syncPath: "tokens.css", localPath: tmp.path)
+        let diffNew = svc.inspectRepoDiff(repo: repo, exportedContent: css)
+        XCTAssertTrue(diffNew.hasChanges)
+        try Data(css.utf8).write(to: tmp.appendingPathComponent("tokens.css"))
+        let diffClean = svc.inspectRepoDiff(repo: repo, exportedContent: css)
+        XCTAssertFalse(diffClean.hasChanges)
+        XCTAssertEqual(diffClean.summary, "In Sync")
+
+        let denied = await svc.createSyncPR(repo: repo, designSystem: ds, exportedContent: css, policy: ProcessPolicy())
+        if case .failure(.policyDenied) = denied {
+            // Expected fail-closed behavior.
+        } else {
+            XCTFail("Expected policyDenied when readOnlyDefault=true")
+        }
     }
 }
