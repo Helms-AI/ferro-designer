@@ -585,4 +585,112 @@ final class FerroDesignerKitTests: XCTestCase {
             XCTFail("Expected Claude auth success, got \(claudeRes)")
         }
     }
+
+    func testClaudeDesignDiscoveryAndManifestImport() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-cd-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        let pluginA = tmp.appendingPathComponent("plugin-a", isDirectory: true)
+        let pluginB = tmp.appendingPathComponent("plugin-b/skills/brand/references", isDirectory: true)
+        let pluginsDir = tmp.appendingPathComponent("plugins", isDirectory: true)
+        try fm.createDirectory(at: pluginA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: pluginB, withIntermediateDirectories: true)
+        try fm.createDirectory(at: pluginsDir, withIntermediateDirectories: true)
+
+        let installed = """
+        {
+          "plugins": {
+            "brand-ds@org": [{"installPath": "\(pluginA.path)", "version": "0.7.0"}],
+            "visual-kit@org": [{"installPath": "\(tmp.appendingPathComponent("plugin-b").path)", "version": "1.4.0"}]
+          }
+        }
+        """
+        try Data(installed.utf8).write(to: pluginsDir.appendingPathComponent("installed_plugins.json"))
+
+        let manifest = """
+        {
+          "namespace": "BrandDS",
+          "components": [
+            {"name": "Button", "sourcePath": "components/core/Button.jsx"},
+            {"name": "SiteHeader", "sourcePath": "components/layout/SiteHeader.jsx"}
+          ],
+          "cards": [
+            {"name": "Contrast", "subtitle": "Maintain strong contrast across all controls."}
+          ],
+          "tokens": [
+            {"name": "--teal-500", "value": "#008878", "kind": "color", "definedIn": "tokens/colors.css"},
+            {"name": "--brand-primary", "value": "var(--teal-500)", "kind": "color", "definedIn": "tokens/semantic.css"},
+            {"name": "--surface-page", "value": "#ffffff", "kind": "color", "definedIn": "tokens/semantic.css"},
+            {"name": "--button-radius", "value": "4px", "kind": "radius", "definedIn": "tokens/semantic.css"}
+          ],
+          "brandFonts": [{"family": "Poppins", "tokens": ["--font-display"]}]
+        }
+        """
+        try Data(manifest.utf8).write(to: pluginA.appendingPathComponent("_ds_manifest.json"))
+
+        let designMD = """
+        # Visual Kit
+        - Keep surfaces quiet and edges aligned.
+        | Role | CSS token | Dark | Light |
+        | --- | --- | --- | --- |
+        | Canvas | `--bg-canvas` | `#050a17` | `#fbfdff` |
+        | Accent | `--accent` | `#347cff` | `#1647ac` |
+        """
+        try Data(designMD.utf8).write(to: pluginB.appendingPathComponent("DESIGN.md"))
+
+        let svc = LiveClaudeDesignDiscoveryService(claudeRootURL: tmp, processRunner: EmptyProcessRunner())
+        let discovered = svc.discoverAvailableSystems(linkedRepoPaths: [])
+        XCTAssertEqual(discovered.count, 2)
+        let brandItem = try XCTUnwrap(discovered.first(where: { $0.name == "Brand Ds" }))
+        let visualItem = try XCTUnwrap(discovered.first(where: { $0.name == "Visual Kit" }))
+
+        let importedBrand = try svc.importDiscoveredSystem(brandItem, customName: nil, mode: .linkedBase)
+        XCTAssertEqual(importedBrand.origin?.connector, "claude-design")
+        XCTAssertEqual(importedBrand.resolvedColorHex(named: "color.accent", fallback: ""), "#008878")
+        XCTAssertEqual(importedBrand.defaultTheme, "ferro-light")
+        XCTAssertEqual(importedBrand.components.count, 2)
+        XCTAssertEqual(importedBrand.principles.first, "Maintain strong contrast across all controls.")
+        XCTAssertEqual(importedBrand.typeScale.first?.family, "Poppins")
+
+        let importedVisual = try svc.importDiscoveredSystem(visualItem, customName: "Visual Foundation", mode: .fork)
+        XCTAssertEqual(importedVisual.name, "Visual Foundation")
+        XCTAssertEqual(importedVisual.resolvedColorHex(named: "color.accent", fallback: ""), "#347cff")
+        XCTAssertEqual(importedVisual.principles.first, "Keep surfaces quiet and edges aligned.")
+    }
+
+    func testClaudeHandoffHTMLAndPasteImport() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-handoff-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let html = """
+        <!doctype html>
+        <html><head><style>
+        :root {
+          --bg-canvas: #0f172a;
+          --surface-card: #1e293b;
+          --text-primary: #f8fafc;
+          --brand-primary: #008878;
+        }
+        </style></head><body>Hello</body></html>
+        """
+        let htmlURL = tmp.appendingPathComponent("marketing-handoff.html")
+        try Data(html.utf8).write(to: htmlURL)
+
+        let svc = LiveClaudeDesignDiscoveryService(claudeRootURL: tmp, processRunner: EmptyProcessRunner())
+        let fromHTML = try await svc.importHandoffFileOrArchive(from: htmlURL, customName: nil, mode: .fork)
+        XCTAssertEqual(fromHTML.resolvedColorHex(named: "color.canvas", fallback: ""), "#0f172a")
+        XCTAssertEqual(fromHTML.resolvedColorHex(named: "color.accent", fallback: ""), "#008878")
+        XCTAssertEqual(fromHTML.origin?.connector, "claude-design")
+
+        let pastedRes = await svc.extractFromPastedContent(
+            ":root { --bg-canvas: #111827; --surface-card: #1f2937; --brand-primary: #60a5fa; }",
+            name: "Pasted Theme",
+            mode: .linkedBase
+        )
+        let fromPaste = try pastedRes.get()
+        XCTAssertEqual(fromPaste.name, "Pasted Theme")
+        XCTAssertEqual(fromPaste.resolvedColorHex(named: "color.accent", fallback: ""), "#60a5fa")
+    }
 }

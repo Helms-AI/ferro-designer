@@ -551,34 +551,167 @@ private struct LinkGitHubRepoSheet: View {
 private struct ClaudeDesignImportSheet: View {
     @Bindable var store: StudioStore
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var sourceId = ""
+    @State private var tab: Int = 0
+    @State private var selectedSystem: DiscoveredDesignSystem? = nil
+    @State private var customName = ""
+    @State private var selectedFileURL: URL? = nil
+    @State private var pastedContent = ""
     @State private var mode: InheritanceMode = .linkedBase
 
     var body: some View {
         let p = store.activePalette
-        let canImport = !PathValidator.slugify(name).isEmpty && !sourceId.trimmingCharacters(in: .whitespaces).isEmpty
+        let claudeConn = store.connectors.first(where: { $0.id == "claude-design" })
+        let canImport: Bool = {
+            if store.isImportingClaudeSystem { return false }
+            switch tab {
+            case 0: return selectedSystem != nil
+            case 1: return selectedFileURL != nil
+            default: return !pastedContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !PathValidator.slugify(customName).isEmpty
+            }
+        }()
+
         VStack(alignment: .leading, spacing: 14) {
-            Text("Import from Claude Design")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(Color(rgb: p.textPrimary))
-            Text("Connect via OAuth 2.0 PKCE in Settings → Connectors or specify an upstream identifier.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Color(rgb: p.textSecondary))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("System Name")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                TextField("My Design System", text: $name)
-                    .textFieldStyle(.roundedBorder)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Import from Claude Design")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    if let claudeConn {
+                        StatusTag(
+                            claudeConn.status,
+                            tone: claudeConn.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary),
+                            cornerRadius: p.radiusSm
+                        )
+                    }
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Refresh", palette: p) {
+                    store.refreshDiscoveredClaudeSystems()
+                }
+                FerroSecondaryButton(title: "Open claude.ai/design", palette: p) {
+                    store.openConnectorPortal(id: "claude-design")
+                }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Upstream System ID")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                TextField("System ID", text: $sourceId)
-                    .textFieldStyle(.roundedBorder)
+
+            Picker("Source", selection: $tab) {
+                Text("Available in Claude").tag(0)
+                Text("Handoff File / .zip").tag(1)
+                Text("Paste Handoff").tag(2)
             }
+            .pickerStyle(.segmented)
+
+            if tab == 0 {
+                VStack(alignment: .leading, spacing: 8) {
+                    if store.discoveredClaudeSystems.isEmpty {
+                        Text("No local Claude design-system plugins or repo DESIGN.md files found yet.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(rgb: p.bgCanvas))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 6) {
+                                ForEach(store.discoveredClaudeSystems) { item in
+                                    let isSelected = selectedSystem?.id == item.id && selectedSystem?.rootPath == item.rootPath
+                                    Button {
+                                        selectedSystem = item
+                                        customName = item.name
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(item.name)
+                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                                Text(item.summary)
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                                            }
+                                            Spacer()
+                                            StatusTag(item.sourceLabel, tone: Color(rgb: p.textSecondary), isStatus: false, cornerRadius: p.radiusSm)
+                                        }
+                                        .padding(10)
+                                        .background(isSelected ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: p.radiusSm + 2)
+                                                .stroke(isSelected ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: 1)
+                                        )
+                                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 190)
+                    }
+                    Text("Cloud systems on claude.ai/design have no public list API yet. Open claude.ai/design, export a handoff bundle, and drop it into Handoff File / .zip.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("System Name (optional override)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        TextField("System name", text: $customName)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+            } else if tab == 1 {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Select a downloaded Claude Design handoff (.zip, folder), .ferro-ds bundle, standalone .html, .css, DESIGN.md, or DTCG .json.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    HStack(spacing: 10) {
+                        FerroSecondaryButton(title: "Choose Handoff Bundle / File…", palette: p) {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = true
+                            panel.canChooseDirectories = true
+                            panel.allowsMultipleSelection = false
+                            if panel.runModal() == .OK, let url = panel.url {
+                                selectedFileURL = url
+                                if customName.isEmpty {
+                                    customName = url.deletingPathExtension().lastPathComponent
+                                        .replacingOccurrences(of: "-", with: " ")
+                                        .capitalized
+                                }
+                            }
+                        }
+                        if let selectedFileURL {
+                            Text(selectedFileURL.lastPathComponent)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                .lineLimit(1)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("System Name")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        TextField("System name", text: $customName)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("System Name")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        TextField("Imported System", text: $customName)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Paste DESIGN.md, CSS custom properties, HTML handoff, or DTCG JSON")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        TextEditor(text: $pastedContent)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .frame(height: 150)
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    }
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("Inheritance Mode")
                     .font(.system(size: 12, weight: .medium))
@@ -589,26 +722,55 @@ private struct ClaudeDesignImportSheet: View {
                 }
                 .labelsHidden()
             }
+
+            if let err = store.claudeImportError {
+                Text(err)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.danger))
+            }
+
             HStack {
-                FerroSecondaryButton(title: "Choose Local File…", palette: p) {
-                    let panel = NSOpenPanel()
-                    panel.canChooseFiles = true
-                    panel.canChooseDirectories = true
-                    if panel.runModal() == .OK, let url = panel.url {
-                        store.importLocalDesignBundle(from: url, mode: mode)
-                        dismiss()
-                    }
-                }
                 Spacer()
                 FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
-                FerroPrimaryButton(title: "Import Base", palette: p, isDisabled: !canImport) {
-                    store.importClaudeDesignBase(name: name, sourceId: sourceId, mode: mode)
-                    dismiss()
+                FerroPrimaryButton(
+                    title: store.isImportingClaudeSystem ? "Importing…" : "Import System",
+                    palette: p,
+                    isDisabled: !canImport,
+                    isLoading: store.isImportingClaudeSystem
+                ) {
+                    Task {
+                        let ok: Bool
+                        switch tab {
+                        case 0:
+                            if let item = selectedSystem {
+                                ok = store.importDiscoveredClaudeSystem(item, customName: customName.isEmpty ? nil : customName, mode: mode)
+                            } else { ok = false }
+                        case 1:
+                            if let url = selectedFileURL {
+                                ok = await store.importClaudeHandoffURL(url, customName: customName.isEmpty ? nil : customName, mode: mode)
+                            } else { ok = false }
+                        default:
+                            ok = await store.importPastedClaudeHandoff(pastedContent, name: customName, mode: mode)
+                        }
+                        if ok {
+                            dismiss()
+                        }
+                    }
                 }
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 560)
         .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            store.claudeImportError = nil
+            store.refreshDiscoveredClaudeSystems()
+            if selectedSystem == nil {
+                selectedSystem = store.discoveredClaudeSystems.first
+                if let first = selectedSystem, customName.isEmpty {
+                    customName = first.name
+                }
+            }
+        }
     }
 }
