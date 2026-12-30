@@ -11,9 +11,13 @@ public final class StudioStore {
 
     // Projects & GitHub (populated dynamically via bootstrap & GitHubService)
     public var githubUser: String = ""
+    public var githubError: String? = nil
+    public var isRefreshingGitHub: Bool = false
+    public var availableRepos: [GitHubRepoSummary] = []
     public var orgs: [GitHubOrg] = []
     public var projects: [GitHubProject] = []
     public var activeProjectID: String = ""
+    public var lastSyncMessage: String = ""
 
     // Design System (Claude 5-section model; loaded from disk or explicitly created)
     public var designSystems: [DesignSystemModel] = []
@@ -87,6 +91,7 @@ public final class StudioStore {
     public let harnessDiscovery: any HarnessDiscovering
     public let assetGenerator: any AssetGenerating
     public let assistantEngine: any AssistantServing
+    public let githubService: any GitHubServing
     public let processRunner: any ProcessRunning
     private var forgeTask: Task<Void, Never>?
     private var assistantTask: Task<Void, Never>?
@@ -99,6 +104,7 @@ public final class StudioStore {
         harnessDiscovery: any HarnessDiscovering = LiveHarnessDiscoveryService(),
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(),
         assistantEngine: any AssistantServing = LiveAssistantEngine(),
+        githubService: any GitHubServing = LiveGitHubService(),
         processRunner: any ProcessRunning = LiveProcessRunner()
     ) {
         self.coreBridge = coreBridge
@@ -108,6 +114,7 @@ public final class StudioStore {
         self.harnessDiscovery = harnessDiscovery
         self.assetGenerator = assetGenerator
         self.assistantEngine = assistantEngine
+        self.githubService = githubService
         self.processRunner = processRunner
         self.auditEvents = auditLogger.loadRecent(limit: 60)
     }
@@ -191,10 +198,104 @@ public final class StudioStore {
         }
 
         await refreshHarnesses()
+        await refreshGitHub()
 
         let ev = auditLogger.append(category: "session", detail: "Studio loaded (\(projects.count) projects, \(designSystems.count) systems, \(detectedHarnessIDs.count) harnesses)")
         auditEvents.insert(ev, at: 0)
         hasBootstrapped = true
+    }
+
+    public func refreshGitHub() async {
+        isRefreshingGitHub = true
+        githubError = nil
+        let userRes = await githubService.currentUser()
+        switch userRes {
+        case .success(let login):
+            self.githubUser = login
+            let orgsRes = await githubService.listOrgs()
+            var loadedOrgs: [GitHubOrg] = [GitHubOrg(login: login, canCreateRepos: true, role: "Personal")]
+            if case .success(let remoteOrgs) = orgsRes {
+                for org in remoteOrgs where !loadedOrgs.contains(where: { $0.login == org.login }) {
+                    loadedOrgs.append(org)
+                }
+            }
+            self.orgs = loadedOrgs
+            if case .success(let repos) = await githubService.listRepos(owner: nil) {
+                self.availableRepos = repos
+            }
+            inspectRepoDiffs()
+            log("github", "Authenticated as @\(login) (\(orgs.count) orgs, \(availableRepos.count) repos)")
+        case .failure(let err):
+            self.githubUser = ""
+            self.orgs = []
+            self.availableRepos = []
+            self.githubError = err.errorDescription
+        }
+        isRefreshingGitHub = false
+    }
+
+    public func loadRepos(owner: String?) async {
+        if case .success(let repos) = await githubService.listRepos(owner: owner) {
+            self.availableRepos = repos
+        }
+    }
+
+    public func inspectRepoDiffs() {
+        guard let ds = activeDesignSystem,
+              let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+        for rIdx in projects[pIdx].repos.indices {
+            let repo = projects[pIdx].repos[rIdx]
+            let content = ds.exportTarget(repo.platformTarget)
+            let diff = githubService.inspectRepoDiff(repo: repo, exportedContent: content)
+            projects[pIdx].repos[rIdx].syncStatus = diff.summary
+        }
+    }
+
+    public func cloneAndLinkRepo(fullName: String, platformTarget: String, cloneParent: URL?) async -> Result<Void, GitHubServiceError> {
+        let trimmedParent = cloneParent
+        var localPath: String? = nil
+        if let parent = trimmedParent {
+            let res = await githubService.cloneRepo(fullName: fullName, destinationParent: parent)
+            switch res {
+            case .success(let clonedURL):
+                localPath = clonedURL.path
+            case .failure(let err):
+                return .failure(err)
+            }
+        }
+        linkGitHubRepo(fullName: fullName, platformTarget: platformTarget, cloneDestination: localPath)
+        inspectRepoDiffs()
+        return .success(())
+    }
+
+    public func syncRepo(_ fullName: String) async {
+        guard let ds = activeDesignSystem,
+              let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+              let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName == fullName }) else { return }
+        let repo = projects[pIdx].repos[rIdx]
+        let content = ds.exportTarget(repo.platformTarget)
+        let res = await githubService.createSyncPR(repo: repo, designSystem: ds, exportedContent: content, policy: policy)
+        switch res {
+        case .success(let pr):
+            projects[pIdx].repos[rIdx].openPrUrl = pr.url
+            projects[pIdx].repos[rIdx].openPrNumber = pr.number > 0 ? pr.number : nil
+            projects[pIdx].repos[rIdx].syncStatus = pr.number > 0 ? "PR #\(pr.number)" : "PR Created"
+            try? persistence.saveProjects(projects)
+            lastSyncMessage = "Opened PR for \(repo.fullName)"
+            log("github", "Opened sync PR for \(repo.fullName): \(pr.url)")
+        case .failure(let err):
+            let msg = err.errorDescription ?? "Sync failed."
+            projects[pIdx].repos[rIdx].syncStatus = "Sync blocked"
+            lastSyncMessage = msg
+            log("github_error", msg)
+        }
+    }
+
+    public func syncActiveProjectToRepos() async {
+        guard let proj = activeProject else { return }
+        for repo in proj.repos {
+            await syncRepo(repo.fullName)
+        }
     }
 
     public func refreshHarnesses() async {
@@ -567,6 +668,30 @@ public final class StudioStore {
         } catch {
             lastExportStatus = "Save failed: \(error.localizedDescription)"
         }
+    }
+
+    public func updateActiveDesignSystem(_ mutate: (inout DesignSystemModel) -> Void) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        mutate(&designSystems[idx])
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+    }
+
+    public func deleteDesignSystem(id: String) {
+        try? persistence.deleteDesignSystem(id: id)
+        designSystems.removeAll { $0.id == id }
+        if activeDesignSystemID == id {
+            activeDesignSystemID = designSystems.first?.id ?? ""
+        }
+        persistSettings()
+        log("design_system", "Deleted design system '\(id)'")
+    }
+
+    public func exportActiveDesignSystem(target: String, to url: URL) throws {
+        guard let ds = activeDesignSystem else { return }
+        let content = ds.exportTarget(target)
+        try Data(content.utf8).write(to: url, options: .atomic)
+        lastExportStatus = "Exported \(target) → \(url.lastPathComponent)"
+        log("export", lastExportStatus)
     }
 
     public func runCoreTCK() {

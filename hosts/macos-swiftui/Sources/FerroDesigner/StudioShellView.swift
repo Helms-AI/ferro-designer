@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import FerroDesignerKit
 
 struct StudioShellView: View {
@@ -436,6 +437,8 @@ private struct LinkGitHubRepoSheet: View {
     @State private var platformTarget = "web-react"
     @State private var needsClone = false
     @State private var clonePath = ""
+    @State private var isCloning = false
+    @State private var errorText: String? = nil
 
     var body: some View {
         let p = store.activePalette
@@ -444,12 +447,33 @@ private struct LinkGitHubRepoSheet: View {
             Text("Link GitHub Repository")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(Color(rgb: p.textPrimary))
+
+            if !store.availableRepos.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Detected GitHub Repositories")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    Picker("Repository", selection: $repoFullName) {
+                        Text("Select or type below…").tag("")
+                        ForEach(store.availableRepos) { repo in
+                            Text(repo.nameWithOwner).tag(repo.nameWithOwner)
+                        }
+                    }
+                    .labelsHidden()
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("Repository (owner/name)")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color(rgb: p.textSecondary))
                 TextField("owner/repo", text: $repoFullName)
                     .textFieldStyle(.roundedBorder)
+                if !repoFullName.isEmpty && !validRepo {
+                    Text("Expected owner/repo without traversal segments.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.danger))
+                }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Platform Target")
@@ -465,32 +489,61 @@ private struct LinkGitHubRepoSheet: View {
                 }
                 .labelsHidden()
             }
-            Toggle("Specify local clone folder", isOn: $needsClone)
+            Toggle("Clone locally into a folder", isOn: $needsClone)
                 .font(.system(size: 12))
             if needsClone {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Clone Destination Path")
+                    Text("Clone Parent Folder")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textSecondary))
-                    TextField("/path/to/repo", text: $clonePath)
-                        .textFieldStyle(.roundedBorder)
+                    HStack(spacing: 8) {
+                        TextField("/path/to/parent", text: $clonePath)
+                            .textFieldStyle(.roundedBorder)
+                        FerroSecondaryButton(title: "Choose…", palette: p) {
+                            let panel = NSOpenPanel()
+                            panel.canChooseDirectories = true
+                            panel.canChooseFiles = false
+                            panel.canCreateDirectories = true
+                            if panel.runModal() == .OK, let url = panel.url {
+                                clonePath = url.path
+                            }
+                        }
+                    }
                 }
+            }
+            if let errorText {
+                Text(errorText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.danger))
             }
             HStack {
                 Spacer()
                 FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
-                FerroPrimaryButton(title: "Link Repo", palette: p, isDisabled: !validRepo) {
-                    store.linkGitHubRepo(
-                        fullName: repoFullName,
-                        platformTarget: platformTarget,
-                        cloneDestination: needsClone ? clonePath : nil
-                    )
-                    dismiss()
+                FerroPrimaryButton(
+                    title: isCloning ? "Cloning…" : "Link Repo",
+                    palette: p,
+                    isDisabled: !validRepo || (needsClone && clonePath.trimmingCharacters(in: .whitespaces).isEmpty),
+                    isLoading: isCloning
+                ) {
+                    Task {
+                        isCloning = true
+                        errorText = nil
+                        let parentURL = (needsClone && !clonePath.trimmingCharacters(in: .whitespaces).isEmpty)
+                            ? URL(fileURLWithPath: clonePath, isDirectory: true) : nil
+                        let res = await store.cloneAndLinkRepo(fullName: repoFullName, platformTarget: platformTarget, cloneParent: parentURL)
+                        isCloning = false
+                        switch res {
+                        case .success:
+                            dismiss()
+                        case .failure(let err):
+                            errorText = err.errorDescription
+                        }
+                    }
                 }
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
         .background(Color(rgb: p.bgSurface))
     }
 }
