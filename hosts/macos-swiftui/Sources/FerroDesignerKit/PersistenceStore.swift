@@ -177,6 +177,23 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
 // MARK: - Persistence Contract & Atomic Disk Store
 
+public struct BundleFileEntry: Identifiable, Equatable, Sendable {
+    public var id: String { relativePath }
+    public let relativePath: String
+    public let name: String
+    public let byteSize: Int64
+    public let fileExtension: String
+    public let fullURL: URL
+
+    public init(relativePath: String, name: String, byteSize: Int64, fileExtension: String, fullURL: URL) {
+        self.relativePath = relativePath
+        self.name = name
+        self.byteSize = byteSize
+        self.fileExtension = fileExtension
+        self.fullURL = fullURL
+    }
+}
+
 public protocol PersistenceStoring: Sendable {
     var rootURL: URL { get }
     var systemsDirectoryURL: URL { get }
@@ -190,6 +207,9 @@ public protocol PersistenceStoring: Sendable {
     func loadDesignSystems() -> [DesignSystemModel]
     func saveDesignSystem(_ system: DesignSystemModel) throws -> String
     func deleteDesignSystem(id: String) throws
+    func bundleDirectoryURL(for id: String) -> URL
+    func listBundleFiles(for id: String) -> [BundleFileEntry]
+    func copyDirectoryResources(from sourceFiles: [(sourceURL: URL, relativeDestPath: String)], intoBundle id: String) throws
 
     func loadDeadLetters() -> [DeadLetterRecord]
     func saveDeadLetters(_ items: [DeadLetterRecord]) throws
@@ -328,6 +348,66 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
         )
         if FileManager.default.fileExists(atPath: bundleURL.path) {
             try FileManager.default.removeItem(at: bundleURL)
+        }
+    }
+
+    public func bundleDirectoryURL(for id: String) -> URL {
+        let slug = (try? PathValidator.validateSlug(id)) ?? PathValidator.slugify(id)
+        return systemsDirectoryURL.appendingPathComponent("\(slug).ferro-ds", isDirectory: true)
+    }
+
+    public func listBundleFiles(for id: String) -> [BundleFileEntry] {
+        let root = bundleDirectoryURL(for: id).resolvingSymlinksInPath()
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path),
+              let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else {
+            return []
+        }
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        var out: [BundleFileEntry] = []
+        for case let fileURL as URL in enumerator {
+            let resolved = fileURL.resolvingSymlinksInPath()
+            guard let vals = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  vals.isRegularFile == true else { continue }
+            guard resolved.path.hasPrefix(rootPrefix) else { continue }
+            let rel = String(resolved.path.dropFirst(rootPrefix.count))
+            if rel.hasPrefix(".") { continue }
+            out.append(BundleFileEntry(
+                relativePath: rel,
+                name: resolved.lastPathComponent,
+                byteSize: Int64(vals.fileSize ?? 0),
+                fileExtension: resolved.pathExtension.lowercased(),
+                fullURL: resolved
+            ))
+        }
+        return out.sorted { $0.relativePath.localizedCaseInsensitiveCompare($1.relativePath) == .orderedAscending }
+    }
+
+    public func copyDirectoryResources(from sourceFiles: [(sourceURL: URL, relativeDestPath: String)], intoBundle id: String) throws {
+        let slug = try PathValidator.validateSlug(id)
+        try ensureSecureDirectory(systemsDirectoryURL)
+        let bundleRoot = try PathValidator.ensureContained(
+            child: systemsDirectoryURL.appendingPathComponent("\(slug).ferro-ds", isDirectory: true),
+            within: systemsDirectoryURL
+        )
+        try ensureSecureDirectory(bundleRoot)
+        let fm = FileManager.default
+        let maxFileBytes: Int64 = 15 * 1024 * 1024
+
+        for entry in sourceFiles {
+            guard fm.fileExists(atPath: entry.sourceURL.path) else { continue }
+            let attrs = try? fm.attributesOfItem(atPath: entry.sourceURL.path)
+            let size = (attrs?[.size] as? Int64) ?? 0
+            guard size <= maxFileBytes else { continue }
+
+            let cleanRel = entry.relativeDestPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !cleanRel.isEmpty, !cleanRel.contains("..") else { continue }
+            let destURL = bundleRoot.appendingPathComponent(cleanRel)
+            guard PathValidator.isContained(child: destURL, within: bundleRoot) else { continue }
+            try ensureSecureDirectory(destURL.deletingLastPathComponent())
+            if let data = try? Data(contentsOf: entry.sourceURL) {
+                try atomicWrite(data, to: destURL)
+            }
         }
     }
 

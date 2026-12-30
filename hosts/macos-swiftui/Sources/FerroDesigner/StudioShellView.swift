@@ -40,7 +40,7 @@ struct StudioShellView: View {
                     Button("Link GitHub Repo…") { store.showLinkRepoSheet = true }
                         .disabled(store.activeProject == nil)
                 } label: {
-                    Text("\(store.activeProject?.name ?? "No Project") ▾")
+                    Text("\(store.activeProject?.name ?? "No Project")")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }
@@ -80,7 +80,7 @@ struct StudioShellView: View {
                         }
                     }
                 } label: {
-                    Text("\(store.activeDesignSystem?.name ?? "No System") ▾")
+                    Text("\(store.activeDesignSystem?.name ?? "No System")")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }
@@ -128,7 +128,7 @@ struct StudioShellView: View {
                         Button("Storage") { store.navigate(to: .storage) }
                         Button("CLI / MCP & Audit") { store.navigate(to: .cliMcp) }
                     } label: {
-                        Text("Settings ▾")
+                        Text("Settings")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -307,7 +307,7 @@ private struct BottomAssistantDock: View {
                         Task { await store.refreshHarnesses() }
                     }
                 } label: {
-                    Text("\(store.selectedModelDisplay) ▾")
+                    Text("\(store.selectedModelDisplay)")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                         .padding(.horizontal, 8)
@@ -328,7 +328,7 @@ private struct BottomAssistantDock: View {
                             }
                         }
                     } label: {
-                        Text("\(store.aiEffort.isEmpty ? "Effort" : store.aiEffort.capitalized) ▾")
+                        Text("\(store.aiEffort.isEmpty ? "Effort" : store.aiEffort.capitalized)")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -345,7 +345,7 @@ private struct BottomAssistantDock: View {
                             }
                         }
                     } label: {
-                        Text("Mode: \(store.executionMode.label) ▾")
+                        Text("Mode: \(store.executionMode.label)")
                             .font(.system(size: 11.5))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }

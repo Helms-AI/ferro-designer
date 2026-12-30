@@ -61,7 +61,7 @@ struct CapabilityRouterView: View {
                                 }
                             }
                         } label: {
-                            Text("\(route.providerId) ▾")
+                            Text("\(route.providerId)")
                                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(Color(rgb: p.textPrimary))
                                 .padding(.horizontal, 8)

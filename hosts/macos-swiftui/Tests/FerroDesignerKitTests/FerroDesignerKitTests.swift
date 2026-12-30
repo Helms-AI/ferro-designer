@@ -693,4 +693,132 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(fromPaste.name, "Pasted Theme")
         XCTAssertEqual(fromPaste.resolvedColorHex(named: "color.accent", fallback: ""), "#60a5fa")
     }
+
+    func testRenderedDesignSystemRoundTripAndBundleAssets() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-rt-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        // Build a Helms-style DESIGN.md plugin with sibling assets/
+        let pluginRoot = tmp.appendingPathComponent("helms-plugin", isDirectory: true)
+        let refDir = pluginRoot.appendingPathComponent("skills/helms-design/references", isDirectory: true)
+        let assetsDir = pluginRoot.appendingPathComponent("assets", isDirectory: true)
+        try fm.createDirectory(at: refDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        try Data("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" fill=\"#347cff\"/></svg>".utf8)
+            .write(to: assetsDir.appendingPathComponent("mark.svg"))
+
+        let designMD = """
+        # Helms Design
+        Helms is a dark, dense interface system for agentic software with square corners and a hairline grid.
+
+        ## Themes
+        - Dark is the primary theme and the default; Light is its daylight twin.
+
+        ## Voice
+        - Write like an operator's console: short, literal, present tense.
+
+        ## Colors
+        | Role | CSS token | Dark | Light |
+        | --- | --- | --- | --- |
+        | Canvas | `--bg-canvas` | `#050a17` | `#fbfdff` |
+        | Surface | `--bg-surface` | `#0c1428` | `#ffffff` |
+        | Text | `--text-primary` | `#edf2ff` | `#080f20` |
+        | Accent | `--accent` | `#347cff` | `#1647ac` |
+        | Signal | `--signal` | `#ff6b16` | `#b03e08` |
+
+        ## Type
+        | Role | Spec |
+        | --- | --- |
+        | Hero | Space Grotesk, 600 |
+        | Body | Geist, 400 |
+
+        Mentioned component: `TelemetryCard` and `FilterMenu`.
+        """
+        try Data(designMD.utf8).write(to: refDir.appendingPathComponent("DESIGN.md"))
+
+        let svc = LiveClaudeDesignDiscoveryService(claudeRootURL: tmp, processRunner: EmptyProcessRunner())
+        let discoveredItem = DiscoveredDesignSystem(
+            id: "helms-design",
+            name: "Helms Design",
+            version: "1.4.0",
+            sourceKind: .claudePlugin,
+            sourceLabel: "Plugin · helms-design@helms-ai",
+            rootPath: refDir.appendingPathComponent("DESIGN.md").path,
+            summary: "Design spec (DESIGN.md)"
+        )
+        let payload = try svc.importDiscoveredPayload(discoveredItem, customName: nil, mode: .linkedBase)
+
+        // Verify Dark + Light extraction, narrative fields, motion/radius/spacing, components, and asset discovery
+        XCTAssertEqual(payload.model.resolvedColorHex(named: "color.canvas", lightMode: false, fallback: ""), "#050a17")
+        XCTAssertEqual(payload.model.resolvedColorHex(named: "color.canvas", lightMode: true, fallback: ""), "#fbfdff")
+        XCTAssertEqual(payload.model.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), "#347cff")
+        XCTAssertEqual(payload.model.resolvedColorHex(named: "color.accent", lightMode: true, fallback: ""), "#1647ac")
+        XCTAssertTrue(payload.model.tagline.contains("hard-lined"))
+        XCTAssertTrue(payload.model.overview.contains("agentic software"))
+        XCTAssertFalse(payload.model.themesNotes.isEmpty)
+        XCTAssertFalse(payload.model.voiceGuidelines.isEmpty)
+        XCTAssertTrue(payload.model.tokens.contains(where: { $0.dtcgType == "spacing" }))
+        XCTAssertTrue(payload.model.tokens.contains(where: { $0.dtcgType == "radius" }))
+        XCTAssertTrue(payload.model.tokens.contains(where: { $0.dtcgType == "shadow" }))
+        XCTAssertTrue(payload.model.tokens.contains(where: { $0.dtcgType == "duration" }))
+        XCTAssertTrue(payload.model.tokens.contains(where: { $0.dtcgType == "cubicBezier" }))
+        XCTAssertTrue(payload.model.components.contains(where: { $0.name == "TelemetryCard" }))
+        XCTAssertTrue(payload.model.components.contains(where: { $0.name == "FilterMenu" }))
+        XCTAssertEqual(payload.model.typeScale.count, 2)
+        XCTAssertTrue(payload.model.assets.contains(where: { $0.name == "mark.svg" }))
+        XCTAssertTrue(payload.bundledFiles.contains(where: { $0.relativeDestPath == "assets/mark.svg" }))
+
+        // Persist bundle + resources, then reload from fresh store instance (simulating app reopen)
+        let dataRoot = tmp.appendingPathComponent("data", isDirectory: true)
+        let store1 = DiskPersistenceStore(rootURL: dataRoot)
+        _ = try store1.saveDesignSystem(payload.model)
+        let pairs = payload.bundledFiles.map { (sourceURL: $0.sourceURL, relativeDestPath: $0.relativeDestPath) }
+        try store1.copyDirectoryResources(from: pairs, intoBundle: payload.model.id)
+
+        let store2 = DiskPersistenceStore(rootURL: dataRoot)
+        let reloaded = try XCTUnwrap(store2.loadDesignSystems().first(where: { $0.id == "helms-design" }))
+        XCTAssertEqual(reloaded.tagline, payload.model.tagline)
+        XCTAssertEqual(reloaded.overview, payload.model.overview)
+        XCTAssertEqual(reloaded.themesNotes, payload.model.themesNotes)
+        XCTAssertEqual(reloaded.voiceGuidelines, payload.model.voiceGuidelines)
+        XCTAssertEqual(reloaded.resolvedColorHex(named: "color.accent", lightMode: true, fallback: ""), "#1647ac")
+        XCTAssertEqual(reloaded.assets, payload.model.assets)
+        XCTAssertTrue(store2.listBundleFiles(for: reloaded.id).contains(where: { $0.relativePath == "assets/mark.svg" }))
+    }
+
+    func testZipHandoffRetainsAssetsUntilCopiedAndCleansUp() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-zip-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        let srcDir = tmp.appendingPathComponent("archive-src", isDirectory: true)
+        let assetsDir = srcDir.appendingPathComponent("assets", isDirectory: true)
+        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        try Data("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><circle cx=\"4\" cy=\"4\" r=\"3\"/></svg>".utf8)
+            .write(to: assetsDir.appendingPathComponent("logo.svg"))
+        try Data("# Zip Kit\n| Role | Token | Dark | Light |\n| --- | --- | --- | --- |\n| Canvas | `--bg-canvas` | `#050a17` | `#fbfdff` |\n| Accent | `--accent` | `#347cff` | `#1647ac` |\n".utf8)
+            .write(to: srcDir.appendingPathComponent("DESIGN.md"))
+
+        let zipURL = tmp.appendingPathComponent("zip-kit.zip")
+        let runner = LiveProcessRunner()
+        let zipBin = try XCTUnwrap(runner.resolveExecutable("zip"))
+        let zipRes = await runner.run(executable: zipBin, args: ["-qr", zipURL.path, "DESIGN.md", "assets"], cwd: srcDir, timeoutSeconds: 15)
+        XCTAssertEqual(zipRes.exitCode, 0)
+
+        let svc = LiveClaudeDesignDiscoveryService(claudeRootURL: tmp, processRunner: runner)
+        let payload = try await svc.importHandoffPayload(from: zipURL, customName: "Zip Kit", mode: .fork)
+        let tempDir = try XCTUnwrap(payload.temporaryDirectoryToCleanup)
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.path))
+        let firstAsset = try XCTUnwrap(payload.bundledFiles.first(where: { $0.relativeDestPath == "assets/logo.svg" }))
+        XCTAssertTrue(fm.fileExists(atPath: firstAsset.sourceURL.path))
+
+        let store = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        _ = try store.saveDesignSystem(payload.model)
+        try store.copyDirectoryResources(from: payload.bundledFiles.map { ($0.sourceURL, $0.relativeDestPath) }, intoBundle: payload.model.id)
+        try fm.removeItem(at: tempDir)
+
+        XCTAssertFalse(fm.fileExists(atPath: tempDir.path))
+        XCTAssertTrue(store.listBundleFiles(for: payload.model.id).contains(where: { $0.relativePath == "assets/logo.svg" }))
+    }
 }
