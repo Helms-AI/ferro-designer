@@ -3,7 +3,7 @@ import CryptoKit
 
 // MARK: - Navigation & Workspace Surfaces
 
-public enum StudioScreen: String, CaseIterable, Sendable, Identifiable {
+public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable {
     case projects
     case designSystem
     case appDesigner
@@ -51,7 +51,7 @@ public enum StudioScreen: String, CaseIterable, Sendable, Identifiable {
 
 // MARK: - 6 Official @ferro/theme@1 Palettes & Exact WCAG 2.1 Contrast
 
-public struct PaletteRGB: Equatable, Sendable {
+public struct PaletteRGB: Equatable, Codable, Sendable {
     public let r: UInt8
     public let g: UInt8
     public let b: UInt8
@@ -92,7 +92,7 @@ public struct PaletteRGB: Equatable, Sendable {
     }
 }
 
-public enum ThemePaletteID: String, CaseIterable, Sendable, Identifiable {
+public enum ThemePaletteID: String, CaseIterable, Codable, Sendable, Identifiable {
     case ferro
     case ferroLight = "ferro-light"
     case obsidian
@@ -248,6 +248,14 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
     public var sizePx: Int
     public var weight: Int
     public var lineHeightPct: Int
+
+    public init(role: String, family: String, sizePx: Int, weight: Int, lineHeightPct: Int) {
+        self.role = role
+        self.family = family
+        self.sizePx = sizePx
+        self.weight = weight
+        self.lineHeightPct = lineHeightPct
+    }
 }
 
 public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
@@ -257,6 +265,14 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
     public var states: [String]
     public var collapsePx: Int
     public var roleContract: String
+
+    public init(name: String, tierLabel: String, states: [String], collapsePx: Int, roleContract: String) {
+        self.name = name
+        self.tierLabel = tierLabel
+        self.states = states
+        self.collapsePx = collapsePx
+        self.roleContract = roleContract
+    }
 }
 
 public enum InheritanceMode: String, Codable, Sendable, CaseIterable {
@@ -279,6 +295,28 @@ public struct DesignSystemOrigin: Codable, Equatable, Sendable {
     public var sourceName: String
     public var syncedAt: String
     public var inheritanceMode: InheritanceMode
+
+    public init(connector: String, sourceId: String, sourceName: String, syncedAt: String, inheritanceMode: InheritanceMode) {
+        self.connector = connector
+        self.sourceId = sourceId
+        self.sourceName = sourceName
+        self.syncedAt = syncedAt
+        self.inheritanceMode = inheritanceMode
+    }
+}
+
+public enum BundleLoadError: Error, Equatable, Sendable, LocalizedError {
+    case missingManifest(String)
+    case lockMismatch(expected: String, actual: String)
+    case decodeFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingManifest(let p): return "Missing design-system.json at \(p)"
+        case .lockMismatch(let e, let a): return "SHA-256 lock mismatch (expected \(e.prefix(12)), got \(a.prefix(12)))"
+        case .decodeFailed(let m): return "Failed to decode design system bundle: \(m)"
+        }
+    }
 }
 
 public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
@@ -294,6 +332,55 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var exportTargets: [String]
     public var origin: DesignSystemOrigin?
 
+    public init(
+        schemaVersion: Int = 1,
+        id: String,
+        name: String,
+        version: String,
+        defaultTheme: String,
+        principles: [String],
+        tokens: [DesignToken],
+        typeScale: [TypeScaleEntry],
+        components: [ComponentSpec],
+        exportTargets: [String] = ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"],
+        origin: DesignSystemOrigin? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.id = id
+        self.name = name
+        self.version = version
+        self.defaultTheme = defaultTheme
+        self.principles = principles
+        self.tokens = tokens
+        self.typeScale = typeScale
+        self.components = components
+        self.exportTargets = exportTargets
+        self.origin = origin
+    }
+
+    public static func blank(id: String, name: String, paletteID: ThemePaletteID = .ferro) -> DesignSystemModel {
+        let p = ThemePalette.resolve(paletteID)
+        return DesignSystemModel(
+            id: id,
+            name: name,
+            version: "0.1.0",
+            defaultTheme: paletteID.rawValue,
+            principles: [],
+            tokens: [
+                DesignToken(tier: .semantic, name: "color.canvas", dtcgType: "color", value: p.bgCanvas.hexString),
+                DesignToken(tier: .semantic, name: "color.surface", dtcgType: "color", value: p.bgSurface.hexString),
+                DesignToken(tier: .semantic, name: "color.text.primary", dtcgType: "color", value: p.textPrimary.hexString),
+                DesignToken(tier: .semantic, name: "color.accent", dtcgType: "color", value: p.accent.hexString)
+            ],
+            typeScale: [
+                TypeScaleEntry(role: "Body", family: "System UI", sizePx: 14, weight: 400, lineHeightPct: 150)
+            ],
+            components: [],
+            origin: nil
+        )
+    }
+
+    /// Explicit opt-in starter template (never forced automatically on clean launch).
     public static func ferroCoreDefault() -> DesignSystemModel {
         DesignSystemModel(
             id: "ferro-core",
@@ -332,7 +419,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
                 ComponentSpec(name: "MetricCard", tierLabel: "molecule", states: ["default", "hover", "focus"], collapsePx: 360, roleContract: "region"),
                 ComponentSpec(name: "NavBar", tierLabel: "organism", states: ["default", "active", "focus"], collapsePx: 480, roleContract: "navigation")
             ],
-            exportTargets: ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "gen-ui-catalog"],
+            exportTargets: ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"],
             origin: nil
         )
     }
@@ -360,70 +447,171 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    public func resolvedColorHex(named tokenName: String, fallback: String) -> String {
+        guard let tok = tokens.first(where: { $0.name == tokenName }) else { return fallback }
+        let val = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if val.hasPrefix("{"), val.hasSuffix("}") {
+            let ref = String(val.dropFirst().dropLast())
+            return resolvedColorHex(named: ref, fallback: fallback)
+        }
+        return val.hasPrefix("#") ? val : fallback
+    }
+
     public func saveBundle(to directoryURL: URL) throws -> String {
         let fm = FileManager.default
         let themesDir = directoryURL.appendingPathComponent("themes", isDirectory: true)
         let receiptsDir = directoryURL.appendingPathComponent("receipts", isDirectory: true)
-        try fm.createDirectory(at: themesDir, withIntermediateDirectories: true)
-        try fm.createDirectory(at: receiptsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.createDirectory(at: themesDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.createDirectory(at: receiptsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(self).write(to: directoryURL.appendingPathComponent("design-system.json"))
-        try Data(dtcgJSON().utf8).write(to: directoryURL.appendingPathComponent("tokens.dtcg.json"))
+        try encoder.encode(self).write(to: directoryURL.appendingPathComponent("design-system.json"), options: .atomic)
+        try Data(dtcgJSON().utf8).write(to: directoryURL.appendingPathComponent("tokens.dtcg.json"), options: .atomic)
 
-        let palette = ThemePalette.resolve(ThemePaletteID(rawValue: defaultTheme) ?? .ferro)
+        let paletteID = ThemePaletteID(rawValue: defaultTheme) ?? .ferro
+        let palette = ThemePalette.resolve(paletteID)
+        let canvasHex = resolvedColorHex(named: "color.canvas", fallback: palette.bgCanvas.hexString)
+        let accentHex = resolvedColorHex(named: "color.accent", fallback: palette.accent.hexString)
+        let themeFilename = "\(paletteID.rawValue).ferro"
         let themeSource = """
-        // Generated @ferro/theme@1 provider for "\(palette.id.rawValue)"
+        // Generated @ferro/theme@1 provider for "\(paletteID.rawValue)"
         namespace theme;
-        pub fn resolve_\(palette.id.rawValue.replacingOccurrences(of: "-", with: "_"))_tokens() -> ThemeTokens {
-            // bg_canvas: \(palette.bgCanvas.hexString) · accent: \(palette.accent.hexString)
-            resolve_theme_by_id("\(palette.id.rawValue)")
+        pub fn resolve_\(paletteID.rawValue.replacingOccurrences(of: "-", with: "_"))_tokens() -> ThemeTokens {
+            // bg_canvas: \(canvasHex) · accent: \(accentHex)
+            resolve_theme_by_id("\(paletteID.rawValue)")
         }
         """
-        try Data(themeSource.utf8).write(to: themesDir.appendingPathComponent("dark.ferro"))
+        try Data(themeSource.utf8).write(to: themesDir.appendingPathComponent(themeFilename), options: .atomic)
 
         let lock = computeLockSha256()
-        try Data("\(lock)  design-system.json\n".utf8).write(to: receiptsDir.appendingPathComponent("lock.sha256"))
+        try Data("\(lock)  design-system.json\n".utf8).write(to: receiptsDir.appendingPathComponent("lock.sha256"), options: .atomic)
         return lock
+    }
+
+    public static func loadBundle(from directoryURL: URL, verifyLock: Bool = true) throws -> DesignSystemModel {
+        let manifestURL = directoryURL.appendingPathComponent("design-system.json")
+        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
+            throw BundleLoadError.missingManifest(manifestURL.path)
+        }
+        let data = try Data(contentsOf: manifestURL)
+        let model: DesignSystemModel
+        do {
+            model = try JSONDecoder().decode(DesignSystemModel.self, from: data)
+        } catch {
+            throw BundleLoadError.decodeFailed(error.localizedDescription)
+        }
+        if verifyLock {
+            let lockURL = directoryURL.appendingPathComponent("receipts/lock.sha256")
+            if let lockContent = try? String(contentsOf: lockURL, encoding: .utf8) {
+                let expected = lockContent.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+                let actual = model.computeLockSha256()
+                if !expected.isEmpty && expected != actual {
+                    throw BundleLoadError.lockMismatch(expected: expected, actual: actual)
+                }
+            }
+        }
+        return model
     }
 }
 
 // MARK: - GitHub Projects, Connectors, Storage & Dead-Letter Queue
 
-public struct LinkedRepo: Identifiable, Equatable, Sendable {
+public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
     public var id: String { fullName }
     public var fullName: String
     public var platformTarget: String
     public var syncPath: String
     public var localPath: String?
     public var syncStatus: String
+    public var defaultBranch: String?
+    public var openPrUrl: String?
+    public var openPrNumber: Int?
+    public var lastSyncedSha: String?
+    public var syncMode: String
+
+    public init(
+        fullName: String,
+        platformTarget: String,
+        syncPath: String,
+        localPath: String? = nil,
+        syncStatus: String = "Pending check",
+        defaultBranch: String? = nil,
+        openPrUrl: String? = nil,
+        openPrNumber: Int? = nil,
+        lastSyncedSha: String? = nil,
+        syncMode: String = "pr"
+    ) {
+        self.fullName = fullName
+        self.platformTarget = platformTarget
+        self.syncPath = syncPath
+        self.localPath = localPath
+        self.syncStatus = syncStatus
+        self.defaultBranch = defaultBranch
+        self.openPrUrl = openPrUrl
+        self.openPrNumber = openPrNumber
+        self.lastSyncedSha = lastSyncedSha
+        self.syncMode = syncMode
+    }
 }
 
-public struct GitHubOrg: Identifiable, Equatable, Sendable {
+public struct GitHubOrg: Identifiable, Codable, Equatable, Sendable {
     public var id: String { login }
     public var login: String
     public var canCreateRepos: Bool
     public var role: String
+
+    public init(login: String, canCreateRepos: Bool, role: String) {
+        self.login = login
+        self.canCreateRepos = canCreateRepos
+        self.role = role
+    }
 }
 
-public struct GitHubProject: Identifiable, Equatable, Sendable {
+public struct GitHubProject: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var designSystemId: String
     public var repos: [LinkedRepo]
+
+    public init(id: String, name: String, designSystemId: String, repos: [LinkedRepo]) {
+        self.id = id
+        self.name = name
+        self.designSystemId = designSystemId
+        self.repos = repos
+    }
 }
 
-public struct ConnectorRecord: Identifiable, Equatable, Sendable {
+public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var authLabel: String
     public var status: String
     public var isConnected: Bool
     public var resourcesSummary: String
+    public var mcpSource: String?
+
+    public init(
+        id: String,
+        name: String,
+        authLabel: String,
+        status: String,
+        isConnected: Bool,
+        resourcesSummary: String,
+        mcpSource: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.authLabel = authLabel
+        self.status = status
+        self.isConnected = isConnected
+        self.resourcesSummary = resourcesSummary
+        self.mcpSource = mcpSource
+    }
 }
 
-public struct StorageProviderRecord: Identifiable, Equatable, Sendable {
+public struct StorageProviderRecord: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var protocolLabel: String
@@ -431,33 +619,106 @@ public struct StorageProviderRecord: Identifiable, Equatable, Sendable {
     public var isConnected: Bool
     public var requiresNetwork: Bool
     public var platformNote: String
+    public var endpointURL: String?
+    public var configuredRepo: String?
+
+    public init(
+        id: String,
+        name: String,
+        protocolLabel: String,
+        status: String,
+        isConnected: Bool,
+        requiresNetwork: Bool,
+        platformNote: String,
+        endpointURL: String? = nil,
+        configuredRepo: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.protocolLabel = protocolLabel
+        self.status = status
+        self.isConnected = isConnected
+        self.requiresNetwork = requiresNetwork
+        self.platformNote = platformNote
+        self.endpointURL = endpointURL
+        self.configuredRepo = configuredRepo
+    }
 }
 
-public struct DeadLetterRecord: Identifiable, Equatable, Sendable {
+public struct DeadLetterRecord: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let providerId: String
-    public let reason: String
+    public let designSystemId: String?
+    public var reason: String
+    public var attemptCount: Int
+    public var lastError: String?
     public let timestamp: Date
+
+    public init(
+        id: String,
+        providerId: String,
+        designSystemId: String? = nil,
+        reason: String,
+        attemptCount: Int = 1,
+        lastError: String? = nil,
+        timestamp: Date = Date()
+    ) {
+        self.id = id
+        self.providerId = providerId
+        self.designSystemId = designSystemId
+        self.reason = reason
+        self.attemptCount = attemptCount
+        self.lastError = lastError ?? reason
+        self.timestamp = timestamp
+    }
 }
 
 // MARK: - Harness Detection & Capability Routing
 
-public struct DetectedModel: Identifiable, Equatable, Sendable {
+public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let label: String
     public let tag: String
     public let harnessId: String
+    public let resolvedId: String?
+    public let effortValues: [String]
+    public let defaultEffort: String?
+
+    public init(
+        id: String,
+        label: String,
+        tag: String = "",
+        harnessId: String,
+        resolvedId: String? = nil,
+        effortValues: [String] = [],
+        defaultEffort: String? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.tag = tag
+        self.harnessId = harnessId
+        self.resolvedId = resolvedId
+        self.effortValues = effortValues
+        self.defaultEffort = defaultEffort
+    }
 }
 
-public struct DetectedProviderGroup: Identifiable, Equatable, Sendable {
+public struct DetectedProviderGroup: Identifiable, Codable, Equatable, Sendable {
     public var id: String { provider }
     public let provider: String
     public let harnessName: String
     public let authSummary: String
     public let models: [DetectedModel]
+
+    public init(provider: String, harnessName: String, authSummary: String, models: [DetectedModel]) {
+        self.provider = provider
+        self.harnessName = harnessName
+        self.authSummary = authSummary
+        self.models = models
+    }
 }
 
-public enum ExecutionMode: String, CaseIterable, Sendable, Identifiable {
+public enum ExecutionMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case autoParallel = "auto_parallel"
     case director = "director"
 
@@ -470,121 +731,83 @@ public enum ExecutionMode: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
-public struct CapabilityRoute: Identifiable, Equatable, Sendable {
+public struct CapabilityRoute: Identifiable, Codable, Equatable, Sendable {
     public var id: String { specialty }
     public let specialty: String
     public let title: String
     public var providerId: String
     public let fallbackChain: [String]
-    public let availability: String
-}
+    public var availability: String
 
-// MARK: - Asset Forge (Progressive 4-Stage Live 3D)
-
-public enum AssetForgePreset: String, CaseIterable, Sendable, Identifiable {
-    case ssd
-    case synth
-    case prism
-
-    public var id: String { rawValue }
-    public var title: String {
-        switch self {
-        case .ssd: return "Titanium SSD"
-        case .synth: return "Acoustic Synth"
-        case .prism: return "Prism Emblem"
-        }
-    }
-}
-
-public enum ForgeRenderPass: String, CaseIterable, Sendable, Identifiable {
-    case pbr
-    case wireframe
-    case clay
-    case normals
-    case split
-
-    public var id: String { rawValue }
-    public var label: String {
-        switch self {
-        case .pbr: return "PBR"
-        case .wireframe: return "Wireframe"
-        case .clay: return "Clay"
-        case .normals: return "Normals"
-        case .split: return "Split 2D/3D"
-        }
-    }
-}
-
-public enum ForgeCameraPreset: String, CaseIterable, Sendable, Identifiable {
-    case iso
-    case front
-    case top
-    case turntable
-
-    public var id: String { rawValue }
-    public var label: String {
-        switch self {
-        case .iso: return "Iso"
-        case .front: return "Front"
-        case .top: return "Top"
-        case .turntable: return "Turntable"
-        }
-    }
-}
-
-public enum ForgeStage: Int, CaseIterable, Sendable, Identifiable {
-    case spatialScaffold = 1
-    case liveGeometry = 2
-    case paletteLockedPBR = 3
-    case parametricBinding = 4
-
-    public var id: Int { rawValue }
-    public var shortLabel: String { "v\(rawValue)" }
-    public var title: String {
-        switch self {
-        case .spatialScaffold: return "Spatial Scaffold"
-        case .liveGeometry: return "Live Geometry"
-        case .paletteLockedPBR: return "Palette-Locked PBR"
-        case .parametricBinding: return "Parametric Binding"
-        }
-    }
-    public var coreSlug: String {
-        switch self {
-        case .spatialScaffold: return "spatial_scaffold"
-        case .liveGeometry: return "live_geometry"
-        case .paletteLockedPBR: return "palette_locked_pbr"
-        case .parametricBinding: return "parametric_binding"
-        }
+    public init(specialty: String, title: String, providerId: String, fallbackChain: [String], availability: String) {
+        self.specialty = specialty
+        self.title = title
+        self.providerId = providerId
+        self.fallbackChain = fallbackChain
+        self.availability = availability
     }
 }
 
 // MARK: - Bottom AI Assistant & Proposals
 
-public struct DesignProposal: Identifiable, Equatable, Sendable {
+public struct DesignProposal: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let detail: String
     public let targetPalette: ThemePaletteID?
+    public let tokenUpdates: [String: String]
     public var applied: Bool
+
+    public init(
+        id: String,
+        title: String,
+        detail: String,
+        targetPalette: ThemePaletteID? = nil,
+        tokenUpdates: [String: String] = [:],
+        applied: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.targetPalette = targetPalette
+        self.tokenUpdates = tokenUpdates
+        self.applied = applied
+    }
 }
 
-public struct AssistantMessage: Identifiable, Equatable, Sendable {
+public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let isUser: Bool
     public let author: String
     public let modelLabel: String
     public let text: String
     public var proposal: DesignProposal?
+
+    public init(id: String, isUser: Bool, author: String, modelLabel: String, text: String, proposal: DesignProposal? = nil) {
+        self.id = id
+        self.isUser = isUser
+        self.author = author
+        self.modelLabel = modelLabel
+        self.text = text
+        self.proposal = proposal
+    }
 }
 
-public struct AuditEvent: Identifiable, Equatable, Sendable {
+public struct AuditEvent: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let timestamp: String
     public let category: String
     public let detail: String
+
+    public init(id: String, timestamp: String, category: String, detail: String) {
+        self.id = id
+        self.timestamp = timestamp
+        self.category = category
+        self.detail = detail
+    }
 }
 
-public struct ProcessPolicy: Equatable, Sendable {
+public struct ProcessPolicy: Codable, Equatable, Sendable {
     public var readOnlyDefault: Bool = true
     public var allowStorageSync: Bool = false
     public var allowConnectorNetwork: Bool = false
