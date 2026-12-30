@@ -99,10 +99,14 @@ struct FerroPrimaryButton: View {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
             }
-            .foregroundStyle(Color(rgb: palette.accentFg).opacity(isDisabled ? 0.6 : 1.0))
+            .foregroundStyle(isDisabled ? Color(rgb: palette.textSecondary) : Color(rgb: palette.accentFg))
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(Color(rgb: palette.accent).opacity(isDisabled || isLoading ? 0.55 : 1.0))
+            .background(isDisabled ? Color(rgb: palette.bgElevated) : Color(rgb: palette.accent).opacity(isLoading ? 0.85 : 1.0))
+            .overlay(
+                RoundedRectangle(cornerRadius: palette.radiusSm)
+                    .stroke(isDisabled ? Color(rgb: palette.borderSubtle) : Color.clear, lineWidth: 1)
+            )
             .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm))
         }
         .buttonStyle(.plain)

@@ -2081,6 +2081,207 @@ final class FerroDesignerKitTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 80_000_000)
         XCTAssertEqual(store.liveRepoState, .stopped)
     }
+
+    // MARK: - Phase 3: Design-System-Conditioned Asset Forge & Live Multi-Repo Ripple
+
+    func testLiveHarnessAssetGeneratorConditionsPromptOnFullDesignSystem() {
+        var ds = DesignSystemModel.ferroCoreDefault()
+        ds.fontFamilies = ["display": "Space Grotesk", "mono": "JetBrains Mono"]
+        ds.voiceGuidelines = ["Concise, literal, present-tense copy."]
+        ds.tokens.append(DesignToken(tier: .semantic, name: "radius.control", dtcgType: "radius", value: "0px"))
+        ds.lightTokenOverrides["color.accent"] = "#0284c7"
+        ds.assets = [DesignAssetEntry(id: "brand-mark", name: "Brand Mark", relativePath: "assets/mark.svg", mimeType: "image/svg+xml", category: "brand")]
+
+        let squarePrompt = LiveHarnessAssetGenerator.buildInstruction(
+            prompt: "Generate a status beacon icon",
+            palette: ThemePalette.resolve(.ferro),
+            currentAsset: nil,
+            designSystem: ds,
+            lightMode: true
+        )
+        XCTAssertTrue(squarePrompt.contains(ds.name))
+        XCTAssertTrue(squarePrompt.contains("Light"))
+        XCTAssertTrue(squarePrompt.contains("#dc2626")) // dark accent
+        XCTAssertTrue(squarePrompt.contains("#0284c7")) // light override
+        XCTAssertTrue(squarePrompt.contains("chamfer: 0.0") || squarePrompt.contains("SQUARE GEOMETRY"))
+        XCTAssertTrue(squarePrompt.contains("Space Grotesk"))
+        XCTAssertTrue(squarePrompt.contains("JetBrains Mono"))
+        XCTAssertTrue(squarePrompt.contains("Concise, literal, present-tense copy."))
+        XCTAssertTrue(squarePrompt.contains("Brand Mark"))
+
+        var roundedDS = DesignSystemModel.ferroCoreDefault()
+        roundedDS.tokens.append(DesignToken(tier: .semantic, name: "radius.control", dtcgType: "radius", value: "8px"))
+        let roundedPrompt = LiveHarnessAssetGenerator.buildInstruction(
+            prompt: "Generate a soft card illustration",
+            palette: ThemePalette.resolve(.paper),
+            currentAsset: nil,
+            designSystem: roundedDS,
+            lightMode: false
+        )
+        XCTAssertTrue(roundedPrompt.contains("rounded"))
+        XCTAssertTrue(roundedPrompt.contains("8px"))
+    }
+
+    @MainActor
+    func testPromoteAndExportForgeAssetWithSanitizationAndAssetDirDetection() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-p3-forge-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        let publicAssetsDir = tmp.appendingPathComponent("repo-public/public/assets", isDirectory: true)
+        let srcAssetsDir = tmp.appendingPathComponent("repo-src/src/assets", isDirectory: true)
+        let resAssetsDir = tmp.appendingPathComponent("repo-res/Resources/Assets", isDirectory: true)
+        let fallbackRepoDir = tmp.appendingPathComponent("repo-fallback", isDirectory: true)
+        try fm.createDirectory(at: publicAssetsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: srcAssetsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: resAssetsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: fallbackRepoDir, withIntermediateDirectories: true)
+
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            processRunner: EmptyProcessRunner()
+        )
+        store.createDesignSystemFromTemplate(name: "ForgeDS")
+        store.createProject(name: "Web", designSystemId: store.activeDesignSystemID)
+        store.linkGitHubRepo(fullName: "example-org/repo-public", platformTarget: "tailwind-v4", cloneDestination: tmp.appendingPathComponent("repo-public").path)
+
+        XCTAssertEqual(store.detectRepoAssetDirectory(for: tmp.appendingPathComponent("repo-public")).standardizedFileURL.path, publicAssetsDir.standardizedFileURL.path)
+        XCTAssertEqual(store.detectRepoAssetDirectory(for: tmp.appendingPathComponent("repo-src")).standardizedFileURL.path, srcAssetsDir.standardizedFileURL.path)
+        XCTAssertEqual(store.detectRepoAssetDirectory(for: tmp.appendingPathComponent("repo-res")).standardizedFileURL.path, resAssetsDir.standardizedFileURL.path)
+        XCTAssertEqual(store.detectRepoAssetDirectory(for: fallbackRepoDir).standardizedFileURL.path, fallbackRepoDir.appendingPathComponent("assets").standardizedFileURL.path)
+
+        // Promote 2D SVG with dangerous script stripped + variant suffix
+        store.currentForgeAsset = ForgeAsset(
+            id: "emblem-1",
+            prompt: "emblem",
+            title: "Signal Emblem",
+            summary: "2D mark",
+            providerLabel: "Mock",
+            kind: .visual2d,
+            svgOrHtml: "<svg viewBox='0 0 64 64'><script>alert(1)</script><rect width='64' height='64' fill='#dc2626'/></svg>"
+        )
+        let promoted2D = try store.promoteCurrentForgeAssetToDesignSystem(variant: "dark").get()
+        XCTAssertEqual(promoted2D.relativePath, "assets/signal-emblem-dark.svg")
+        let bundle2DURL = persistence.bundleDirectoryURL(for: store.activeDesignSystemID).appendingPathComponent(promoted2D.relativePath)
+        let savedSVG = try String(contentsOf: bundle2DURL, encoding: .utf8)
+        XCTAssertFalse(savedSVG.contains("<script"))
+        XCTAssertTrue(savedSVG.contains("<svg"))
+
+        // Export 2D SVG to linked repo's detected public/assets dir
+        let exportedURL = try store.exportCurrentForgeAssetToLinkedRepo(fullName: "example-org/repo-public").get()
+        XCTAssertTrue(exportedURL.path.contains("public/assets/signal-emblem.svg"))
+        XCTAssertFalse(try String(contentsOf: exportedURL, encoding: .utf8).contains("<script"))
+
+        // Promote 3D scene writes both JSON spec and clean preview SVG
+        store.currentForgeAsset = ForgeAsset(
+            id: "orb-3d",
+            prompt: "orb",
+            title: "Beacon Orb",
+            summary: "3D scene",
+            providerLabel: "Mock",
+            kind: .scene3d,
+            scene3d: ForgeSceneSpec(parts: [ForgeScenePart(name: "core", shape: .sphere, colorHex: "#dc2626")])
+        )
+        let promoted3D = try store.promoteCurrentForgeAssetToDesignSystem().get()
+        XCTAssertTrue(promoted3D.relativePath.hasSuffix("-preview.svg"))
+        let bundleDir = persistence.bundleDirectoryURL(for: store.activeDesignSystemID)
+        XCTAssertTrue(fm.fileExists(atPath: bundleDir.appendingPathComponent("assets/beacon-orb.json").path))
+        XCTAssertTrue(fm.fileExists(atPath: bundleDir.appendingPathComponent(promoted3D.relativePath).path))
+
+        // Export fails honestly for unlinked repo
+        if case .success = store.exportCurrentForgeAssetToLinkedRepo(fullName: "example-org/missing") {
+            XCTFail("Expected failure for unlinked repo")
+        }
+    }
+
+    @MainActor
+    func testMultiRepoRippleAndBatchSyncPRs() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-p3-ripple-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        let repoA = tmp.appendingPathComponent("repo-a", isDirectory: true)
+        let repoB = tmp.appendingPathComponent("repo-b", isDirectory: true)
+        try fm.createDirectory(at: repoA.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: repoB.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data(":root { --color-accent: #111111; }\n".utf8).write(to: repoA.appendingPathComponent("src/tokens.css"))
+        try Data(":root { --color-accent: #222222; }\n".utf8).write(to: repoB.appendingPathComponent("src/tokens.css"))
+
+        final class MockPRGitHub: GitHubServing, @unchecked Sendable {
+            func currentUser() async -> Result<String, GitHubServiceError> { .success("dev") }
+            func listAuthAccounts() async -> [GitHubAuthAccount] { [] }
+            func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError> { .success(()) }
+            func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError> { .success([]) }
+            func listRepos(owner: String?) async -> Result<[GitHubRepoSummary], GitHubServiceError> { .success([]) }
+            func detectLocalCheckout(for fullName: String) -> URL? { nil }
+            func detectRepoStack(at localURL: URL) -> DetectedRepoStack? { nil }
+            func detectPlatformTarget(at repoURL: URL) -> String? { nil }
+            func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func createRepo(owner: String, name: String, description: String, isPrivate: Bool, cloneParent: URL?, policy: ProcessPolicy) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError> { .success([]) }
+            func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult {
+                guard let localPath = repo.localPath else {
+                    return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Not cloned", hasChanges: false)
+                }
+                let current = (try? String(contentsOfFile: "\(localPath)/\(repo.syncPath)", encoding: .utf8)) ?? ""
+                let changed = current == exportedContent ? 0 : 4
+                return RepoDiffResult(fullName: repo.fullName, changedLines: changed, summary: changed > 0 ? "Modified (~\(changed))" : "In sync", hasChanges: changed > 0, diffPreview: changed > 0 ? "-\(current)+\(exportedContent)" : "")
+            }
+            func createSyncPR(repo: LinkedRepo, designSystem: DesignSystemModel, exportedContent: String, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> {
+                guard policy.allowStorageSync else { return .failure(.policyDenied("Read-only mode active")) }
+                if repo.fullName == "example-org/repo-b" {
+                    return .failure(.commandFailed("remote rejected"))
+                }
+                return .success(GitHubPRSummary(number: 42, title: "Sync \(designSystem.name)", url: "https://github.com/\(repo.fullName)/pull/42"))
+            }
+        }
+
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true)),
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: MockPRGitHub(),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "RippleDS")
+        store.createProject(name: "Multi", designSystemId: store.activeDesignSystemID)
+        store.linkGitHubRepo(fullName: "example-org/repo-a", platformTarget: "web-react", cloneDestination: repoA.path)
+        store.linkGitHubRepo(fullName: "example-org/repo-b", platformTarget: "web-react", cloneDestination: repoB.path)
+
+        store.recomputeMultiRepoRippleNow()
+        XCTAssertEqual(store.rippleSummary.affectedCount, 2)
+        XCTAssertEqual(store.rippleSummary.totalChangedLines, 8)
+
+        // Mutating token triggers debounced reactive ripple recompute
+        store.updateActiveDesignSystem { ds in
+            if let idx = ds.tokens.firstIndex(where: { $0.name == "color.accent" }) {
+                ds.tokens[idx].value = "#0ea5e9"
+            }
+        }
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertEqual(store.rippleSummary.affectedCount, 2)
+
+        // Policy denial when allowStorageSync is false
+        let denied = await store.openBatchSyncPRs(repoFullNames: ["example-org/repo-a", "example-org/repo-b"])
+        XCTAssertEqual(denied.count, 2)
+        XCTAssertTrue(denied.allSatisfy { !$0.succeeded && ($0.error?.contains("Read-only") == true) })
+
+        // Partial success when allowStorageSync is true (repo-a succeeds PR #42, repo-b fails)
+        store.setPolicyFlag(storageSync: true)
+        let outcomes = await store.openBatchSyncPRs(repoFullNames: ["example-org/repo-a", "example-org/repo-b"])
+        XCTAssertEqual(outcomes.first(where: { $0.repoFullName == "example-org/repo-a" })?.succeeded, true)
+        XCTAssertEqual(outcomes.first(where: { $0.repoFullName == "example-org/repo-a" })?.prNumber, 42)
+        XCTAssertEqual(outcomes.first(where: { $0.repoFullName == "example-org/repo-b" })?.succeeded, false)
+        XCTAssertEqual(store.activeProject?.repos.first(where: { $0.fullName == "example-org/repo-a" })?.openPrNumber, 42)
+    }
 }
 
 private struct MultiArgMockProcessRunner: ProcessRunning {

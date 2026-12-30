@@ -107,6 +107,11 @@ public final class StudioStore {
     private let liveRepoManager = LiveRepoSessionManager()
     private var liveRepoTask: Task<Void, Never>?
 
+    // Live Multi-Repo Ripple
+    public var rippleSummary: MultiRepoRippleSummary = MultiRepoRippleSummary()
+    public var isRecomputingRipple: Bool = false
+    private var rippleTask: Task<Void, Never>?
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -718,6 +723,7 @@ public final class StudioStore {
         if metadataChanged {
             try? persistence.saveProjects(projects)
         }
+        recomputeMultiRepoRippleNow()
     }
 
     public func previewDiff(for fullName: String) -> RepoDiffResult? {
@@ -883,6 +889,7 @@ public final class StudioStore {
         activeDesignSystemID = id
         restoreLightModeForActiveDesignSystem()
         persistSettings()
+        scheduleMultiRepoRippleRecompute()
     }
 
     public func setDesignSystemPreviewLightMode(_ light: Bool) {
@@ -973,6 +980,7 @@ public final class StudioStore {
             }
         }
         persistSettings()
+        scheduleMultiRepoRippleRecompute()
     }
 
     public func resolvedDispatchTarget(for specialty: CapabilitySpecialty) -> ResolvedDispatchTarget {
@@ -1003,6 +1011,7 @@ public final class StudioStore {
         }
         persistSettings()
         _ = coreBridge.sendStdioCommand(["op": "theme", "theme_id": id.rawValue])
+        scheduleMultiRepoRippleRecompute()
     }
 
     public func navigate(to target: StudioScreen) {
@@ -1079,6 +1088,8 @@ public final class StudioStore {
         let palette = activePalette
         let existing = currentForgeAsset
         let generator = assetGenerator
+        let activeDS = activeDesignSystem
+        let lightMode = designSystemPreviewLightMode
         isForging = true
         forgeError = nil
         activeForgePrompt = prompt
@@ -1090,7 +1101,9 @@ public final class StudioStore {
                 modelID: modelID,
                 providerLabel: attributionLabel,
                 palette: palette,
-                currentAsset: existing
+                currentAsset: existing,
+                designSystem: activeDS,
+                lightMode: lightMode
             )
             if Task.isCancelled { return }
             await MainActor.run {
@@ -1150,7 +1163,7 @@ public final class StudioStore {
     public func exportCurrentForgeAsset(to url: URL) throws {
         guard let asset = currentForgeAsset else { return }
         if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
-            try Data(svg.utf8).write(to: url, options: .atomic)
+            try Data(SVGSanitizer.sanitize(svg).utf8).write(to: url, options: .atomic)
         } else {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -1158,6 +1171,153 @@ public final class StudioStore {
             try data.write(to: url, options: .atomic)
         }
         log("asset_forge", "Exported '\(asset.title)' to \(url.lastPathComponent)")
+    }
+
+    public func promoteCurrentForgeAssetToDesignSystem(variant: String? = nil) -> Result<DesignAssetEntry, Error> {
+        guard let asset = currentForgeAsset else {
+            return .failure(ValidationError.invalidBundle("No generated asset available to promote."))
+        }
+        guard let ds = activeDesignSystem else {
+            return .failure(ValidationError.invalidBundle("No active design system selected."))
+        }
+
+        let baseSlug = PathValidator.slugify(asset.title).isEmpty ? PathValidator.slugify(asset.id) : PathValidator.slugify(asset.title)
+        let safeBase = baseSlug.isEmpty ? "forge-asset" : baseSlug
+        let variantSlug = variant.map { PathValidator.slugify($0) }.flatMap { $0.isEmpty ? nil : $0 }
+        let fullSlug = variantSlug.map { "\(safeBase)-\($0)" } ?? safeBase
+
+        let bundleRoot = persistence.bundleDirectoryURL(for: ds.id)
+        let assetsDir = bundleRoot.appendingPathComponent("assets", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let entry: DesignAssetEntry
+            if asset.kind == .visual2d, let rawSVG = asset.svgOrHtml {
+                let sanitized = SVGSanitizer.sanitize(rawSVG)
+                let rel = "assets/\(fullSlug).svg"
+                let destURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(rel), within: bundleRoot)
+                try Data(sanitized.utf8).write(to: destURL, options: .atomic)
+                entry = DesignAssetEntry(
+                    id: fullSlug,
+                    name: variantSlug.map { "\(asset.title) (\($0.capitalized))" } ?? asset.title,
+                    relativePath: rel,
+                    mimeType: "image/svg+xml",
+                    category: "visual2d"
+                )
+            } else {
+                let jsonRel = "assets/\(fullSlug).json"
+                let jsonURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(jsonRel), within: bundleRoot)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try encoder.encode(asset).write(to: jsonURL, options: .atomic)
+
+                let previewRel = "assets/\(fullSlug)-preview.svg"
+                let previewURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(previewRel), within: bundleRoot)
+                let previewSVG = SVGSanitizer.sanitize(Self.renderScene3DPreviewSVG(asset: asset, palette: activePalette))
+                try Data(previewSVG.utf8).write(to: previewURL, options: .atomic)
+
+                entry = DesignAssetEntry(
+                    id: fullSlug,
+                    name: variantSlug.map { "\(asset.title) (\($0.capitalized))" } ?? asset.title,
+                    relativePath: previewRel,
+                    mimeType: "image/svg+xml",
+                    category: "scene3d"
+                )
+            }
+
+            updateActiveDesignSystem { model in
+                model.assets.removeAll { $0.id == entry.id || $0.relativePath == entry.relativePath }
+                model.assets.append(entry)
+            }
+            lastExportStatus = "Promoted '\(asset.title)' to \(ds.name) (\(entry.relativePath))"
+            log("asset_forge", lastExportStatus)
+            return .success(entry)
+        } catch {
+            lastExportStatus = "Promote failed: \(error.localizedDescription)"
+            log("asset_forge_error", lastExportStatus)
+            return .failure(error)
+        }
+    }
+
+    public func detectRepoAssetDirectory(for repoURL: URL) -> URL {
+        let fm = FileManager.default
+        let resolvedRoot = repoURL.resolvingSymlinksInPath().standardizedFileURL
+        for rel in ["public/assets", "src/assets", "Resources/Assets"] {
+            let candidate = resolvedRoot.appendingPathComponent(rel, isDirectory: true)
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: candidate.path, isDirectory: &isDir),
+               isDir.boolValue,
+               PathValidator.isContained(child: candidate, within: resolvedRoot) {
+                return candidate
+            }
+        }
+        return resolvedRoot.appendingPathComponent("assets", isDirectory: true)
+    }
+
+    public func exportCurrentForgeAssetToLinkedRepo(fullName: String) -> Result<URL, Error> {
+        guard let asset = currentForgeAsset else {
+            return .failure(ValidationError.invalidBundle("No generated asset available to export."))
+        }
+        guard let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+            return .failure(ValidationError.invalidRepoName("Linked repository not found: \(fullName)"))
+        }
+        guard let localPath = repo.localPath, !localPath.isEmpty else {
+            return .failure(ValidationError.invalidBundle("Repository '\(repo.fullName)' is not cloned locally."))
+        }
+        let repoRoot = URL(fileURLWithPath: localPath, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        guard FileManager.default.fileExists(atPath: repoRoot.path) else {
+            return .failure(ValidationError.invalidBundle("Local checkout missing at \(localPath)."))
+        }
+
+        let slugBase = PathValidator.slugify(asset.title)
+        let safeSlug = slugBase.isEmpty ? "forge-asset" : slugBase
+        let targetDir = detectRepoAssetDirectory(for: repoRoot)
+        do {
+            let containedDir = try PathValidator.ensureContained(child: targetDir, within: repoRoot)
+            try FileManager.default.createDirectory(at: containedDir, withIntermediateDirectories: true)
+            let destURL: URL
+            if asset.kind == .visual2d, let svg = asset.svgOrHtml {
+                destURL = try PathValidator.ensureContained(child: containedDir.appendingPathComponent("\(safeSlug).svg"), within: repoRoot)
+                try Data(SVGSanitizer.sanitize(svg).utf8).write(to: destURL, options: .atomic)
+            } else {
+                destURL = try PathValidator.ensureContained(child: containedDir.appendingPathComponent("\(safeSlug).json"), within: repoRoot)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try encoder.encode(asset).write(to: destURL, options: .atomic)
+            }
+            lastExportStatus = "Exported '\(asset.title)' → \(repo.fullName)/\(destURL.lastPathComponent)"
+            log("asset_forge", lastExportStatus)
+            return .success(destURL)
+        } catch {
+            lastExportStatus = "Export failed: \(error.localizedDescription)"
+            log("asset_forge_error", lastExportStatus)
+            return .failure(error)
+        }
+    }
+
+    private static func renderScene3DPreviewSVG(asset: ForgeAsset, palette: ThemePalette) -> String {
+        let parts = asset.scene3d?.parts ?? []
+        let bg = palette.bgSurface.hexString
+        var shapes: [String] = []
+        let count = max(parts.count, 1)
+        for (idx, part) in parts.prefix(12).enumerated() {
+            let cx = 64.0 + Double(idx) * (128.0 / Double(count))
+            let posY = part.position.count > 1 ? part.position[1] : 0.0
+            let cy = max(44.0, min(146.0, 100.0 - posY * 18.0))
+            let r = max(14.0, min(42.0, part.radius * 36.0))
+            let fill = part.colorHex.hasPrefix("#") ? part.colorHex : palette.accent.hexString
+            if part.shape == .sphere || part.shape == .torus || part.shape == .cylinder || part.shape == .capsule {
+                shapes.append("<circle cx=\"\(Int(cx))\" cy=\"\(Int(cy))\" r=\"\(Int(r))\" fill=\"\(fill)\" opacity=\"0.92\"/>")
+            } else {
+                let size = Int(r * 1.6)
+                shapes.append("<rect x=\"\(Int(cx) - size / 2)\" y=\"\(Int(cy) - size / 2)\" width=\"\(size)\" height=\"\(size)\" rx=\"\(part.chamfer <= 0.01 ? 0 : 6)\" fill=\"\(fill)\" opacity=\"0.92\"/>")
+            }
+        }
+        return """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 192">
+          <rect width="256" height="192" fill="\(bg)"/>
+          \(shapes.joined(separator: "\n  "))
+        </svg>
+        """
     }
 
     // MARK: - Bottom AI Assistant (All Screens)
@@ -1416,6 +1576,7 @@ public final class StudioStore {
 
         prop.applied = true
         messages[idx].proposal = prop
+        scheduleMultiRepoRippleRecompute()
         log("proposal", "Applied proposal '\(prop.title)'")
     }
 
@@ -1609,6 +1770,98 @@ public final class StudioStore {
         return nil
     }
 
+    public func scheduleMultiRepoRippleRecompute(delayMs: UInt64 = 250) {
+        rippleTask?.cancel()
+        isRecomputingRipple = true
+        rippleTask = Task { [weak self] in
+            if delayMs > 0 {
+                try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            }
+            if Task.isCancelled { return }
+            await MainActor.run { [weak self] in
+                self?.recomputeMultiRepoRippleNow()
+            }
+        }
+    }
+
+    public func recomputeMultiRepoRippleNow() {
+        defer { isRecomputingRipple = false }
+        guard let ds = activeDesignSystem,
+              let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else {
+            rippleSummary = MultiRepoRippleSummary()
+            return
+        }
+        var affected: [RepoDiffResult] = []
+        var totalLines = 0
+        for rIdx in projects[pIdx].repos.indices {
+            let repo = projects[pIdx].repos[rIdx]
+            let expected = repo.syncPath.isEmpty
+                ? ds.exportTarget(repo.platformTarget)
+                : ds.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
+            let diff = githubService.inspectRepoDiff(repo: repo, exportedContent: expected)
+            projects[pIdx].repos[rIdx].syncStatus = diff.summary
+            if diff.hasChanges {
+                affected.append(diff)
+                totalLines += diff.changedLines
+            }
+            if let localPath = repo.localPath, !localPath.isEmpty,
+               adherenceReportsByRepo[repo.fullName] != nil {
+                _ = scanRepoAdherence(fullName: repo.fullName)
+            }
+        }
+        rippleSummary = MultiRepoRippleSummary(affectedRepos: affected, totalChangedLines: totalLines)
+    }
+
+    public func openBatchSyncPRs(repoFullNames: [String]) async -> [BatchSyncOutcome] {
+        var uniqueNames: [String] = []
+        var seen = Set<String>()
+        for raw in repoFullNames {
+            let key = raw.lowercased()
+            if !seen.contains(key) {
+                seen.insert(key)
+                uniqueNames.append(raw)
+            }
+        }
+        guard let ds = activeDesignSystem,
+              let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else {
+            return uniqueNames.map { BatchSyncOutcome(repoFullName: $0, error: "No active project or design system.", succeeded: false) }
+        }
+
+        var outcomes: [BatchSyncOutcome] = []
+        var anySucceeded = false
+        for targetName in uniqueNames {
+            guard let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == targetName.lowercased() }) else {
+                outcomes.append(BatchSyncOutcome(repoFullName: targetName, error: "Repository not linked in active project.", succeeded: false))
+                continue
+            }
+            let repo = projects[pIdx].repos[rIdx]
+            let content = repo.syncPath.isEmpty
+                ? ds.exportTarget(repo.platformTarget)
+                : ds.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
+            let res = await githubService.createSyncPR(repo: repo, designSystem: ds, exportedContent: content, policy: policy)
+            switch res {
+            case .success(let pr):
+                anySucceeded = true
+                projects[pIdx].repos[rIdx].openPrUrl = pr.url
+                projects[pIdx].repos[rIdx].openPrNumber = pr.number > 0 ? pr.number : nil
+                projects[pIdx].repos[rIdx].syncStatus = pr.number > 0 ? "PR #\(pr.number)" : "PR Created"
+                outcomes.append(BatchSyncOutcome(repoFullName: repo.fullName, prURL: pr.url, prNumber: pr.number > 0 ? pr.number : nil, succeeded: true))
+            case .failure(let err):
+                let msg = err.errorDescription ?? "Sync PR failed."
+                projects[pIdx].repos[rIdx].syncStatus = "Sync blocked"
+                outcomes.append(BatchSyncOutcome(repoFullName: repo.fullName, error: msg, succeeded: false))
+            }
+        }
+        if anySucceeded {
+            try? persistence.saveProjects(projects)
+        }
+        let okCount = outcomes.filter(\.succeeded).count
+        lastSyncMessage = "Batch sync complete: \(okCount)/\(outcomes.count) PRs opened."
+        log("github", lastSyncMessage)
+        recomputeMultiRepoRippleNow()
+        return outcomes
+    }
+
     // MARK: - Projects & Design Systems
 
     public func createProject(name: String, designSystemId: String) {
@@ -1632,6 +1885,7 @@ public final class StudioStore {
         }
         try? persistence.saveProjects(projects)
         inspectRepoDiffs()
+        scheduleMultiRepoRippleRecompute()
         log("project", "Bound \(designSystemId.isEmpty ? "none" : designSystemId) to project '\(projects[idx].name)'")
     }
 
@@ -1698,6 +1952,7 @@ public final class StudioStore {
         guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
         projects[idx].repos.removeAll { $0.fullName.lowercased() == fullName.lowercased() }
         try? persistence.saveProjects(projects)
+        scheduleMultiRepoRippleRecompute()
         log("github", "Unlinked \(fullName) from \(projects[idx].id)")
     }
 
@@ -1806,6 +2061,7 @@ public final class StudioStore {
         guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
         mutate(&designSystems[idx])
         _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
     }
 
     public func deleteDesignSystem(id: String) {

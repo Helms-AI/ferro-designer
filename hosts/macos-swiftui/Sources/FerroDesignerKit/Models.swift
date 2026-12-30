@@ -1834,3 +1834,44 @@ public struct ProcessPolicy: Codable, Equatable, Sendable {
         self.allowLocal3dTools = allowLocal3dTools
     }
 }
+
+public struct MultiRepoRippleSummary: Equatable, Sendable {
+    public let affectedRepos: [RepoDiffResult]
+    public let totalChangedLines: Int
+    public let affectedCount: Int
+    public let computedAt: Date
+
+    public init(
+        affectedRepos: [RepoDiffResult] = [],
+        totalChangedLines: Int = 0,
+        computedAt: Date = Date()
+    ) {
+        self.affectedRepos = affectedRepos
+        self.totalChangedLines = totalChangedLines
+        self.affectedCount = affectedRepos.count
+        self.computedAt = computedAt
+    }
+}
+
+public struct BatchSyncOutcome: Identifiable, Equatable, Sendable {
+    public var id: String { repoFullName }
+    public let repoFullName: String
+    public let prURL: String?
+    public let prNumber: Int?
+    public let error: String?
+    public let succeeded: Bool
+
+    public init(
+        repoFullName: String,
+        prURL: String? = nil,
+        prNumber: Int? = nil,
+        error: String? = nil,
+        succeeded: Bool
+    ) {
+        self.repoFullName = repoFullName
+        self.prURL = prURL
+        self.prNumber = prNumber
+        self.error = error
+        self.succeeded = succeeded
+    }
+}
