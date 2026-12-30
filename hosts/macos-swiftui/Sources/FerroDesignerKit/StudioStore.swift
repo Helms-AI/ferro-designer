@@ -68,6 +68,9 @@ public final class StudioStore {
         StorageProviderRecord(id: "nextcloud-webdav", name: "Nextcloud / WebDAV", protocolLabel: "HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Self-hosted"),
         StorageProviderRecord(id: "s3-compatible", name: "S3-Compatible", protocolLabel: "S3 API", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "R2 · MinIO · AWS")
     ]
+    public var discoveredClaudeSystems: [DiscoveredDesignSystem] = []
+    public var isImportingClaudeSystem: Bool = false
+    public var claudeImportError: String? = nil
     public var lastConnectorStatus: String = ""
     public var lastStorageStatus: String = ""
     public var deadLetterQueue: [DeadLetterRecord] = []
@@ -99,6 +102,7 @@ public final class StudioStore {
     public let githubService: any GitHubServing
     public let connectorService: any ConnectorServing
     public let storageSyncService: any StorageSyncing
+    public let claudeDiscovery: any ClaudeDesignDiscovering
     public let urlOpener: any URLOpening
     public let processRunner: any ProcessRunning
     private var forgeTask: Task<Void, Never>?
@@ -116,6 +120,7 @@ public final class StudioStore {
         githubService: any GitHubServing = LiveGitHubService(),
         connectorService: any ConnectorServing = LiveConnectorService(),
         storageSyncService: any StorageSyncing = LiveStorageSyncService(),
+        claudeDiscovery: any ClaudeDesignDiscovering = LiveClaudeDesignDiscoveryService(),
         urlOpener: any URLOpening = WorkspaceURLOpener(),
         processRunner: any ProcessRunning = LiveProcessRunner()
     ) {
@@ -129,6 +134,7 @@ public final class StudioStore {
         self.githubService = githubService
         self.connectorService = connectorService
         self.storageSyncService = storageSyncService
+        self.claudeDiscovery = claudeDiscovery
         self.urlOpener = urlOpener
         self.processRunner = processRunner
         self.auditEvents = auditLogger.loadRecent(limit: 60)
@@ -215,6 +221,7 @@ public final class StudioStore {
 
         await refreshHarnesses()
         await refreshConnectorsAndStorageAsync()
+        refreshDiscoveredClaudeSystems()
         await refreshGitHub()
 
         let ev = auditLogger.append(category: "session", detail: "Studio loaded (\(projects.count) projects, \(designSystems.count) systems, \(detectedHarnessIDs.count) harnesses)")
@@ -258,6 +265,81 @@ public final class StudioStore {
         )
         routes = HarnessDetectorClient.computeRoutes(snapshot: snap, overrides: routeOverrides)
         log("router", "Overrode \(specialty) → \(providerId)")
+    }
+
+    public func refreshDiscoveredClaudeSystems() {
+        let repoPaths = projects.flatMap(\.repos).compactMap(\.localPath)
+        self.discoveredClaudeSystems = claudeDiscovery.discoverAvailableSystems(linkedRepoPaths: repoPaths)
+    }
+
+    @discardableResult
+    public func importDiscoveredClaudeSystem(
+        _ item: DiscoveredDesignSystem,
+        customName: String?,
+        mode: InheritanceMode
+    ) -> Bool {
+        claudeImportError = nil
+        do {
+            let model = try claudeDiscovery.importDiscoveredSystem(item, customName: customName, mode: mode)
+            applyImportedDesignSystem(model, sourceSummary: item.sourceLabel)
+            return true
+        } catch {
+            claudeImportError = error.localizedDescription
+            log("connector_error", error.localizedDescription)
+            return false
+        }
+    }
+
+    public func importClaudeHandoffURL(
+        _ url: URL,
+        customName: String?,
+        mode: InheritanceMode
+    ) async -> Bool {
+        isImportingClaudeSystem = true
+        claudeImportError = nil
+        defer { isImportingClaudeSystem = false }
+        do {
+            let model = try await claudeDiscovery.importHandoffFileOrArchive(from: url, customName: customName, mode: mode)
+            applyImportedDesignSystem(model, sourceSummary: url.lastPathComponent)
+            return true
+        } catch {
+            claudeImportError = error.localizedDescription
+            log("connector_error", error.localizedDescription)
+            return false
+        }
+    }
+
+    public func importPastedClaudeHandoff(
+        _ content: String,
+        name: String,
+        mode: InheritanceMode
+    ) async -> Bool {
+        isImportingClaudeSystem = true
+        claudeImportError = nil
+        defer { isImportingClaudeSystem = false }
+        let res = await claudeDiscovery.extractFromPastedContent(content, name: name, mode: mode)
+        switch res {
+        case .success(let model):
+            applyImportedDesignSystem(model, sourceSummary: "pasted handoff")
+            return true
+        case .failure(let err):
+            claudeImportError = err.errorDescription ?? "Failed to parse pasted content."
+            log("connector_error", claudeImportError!)
+            return false
+        }
+    }
+
+    private func applyImportedDesignSystem(_ model: DesignSystemModel, sourceSummary: String) {
+        designSystems.removeAll { $0.id == model.id }
+        designSystems.append(model)
+        activeDesignSystemID = model.id
+        if let tid = ThemePaletteID(rawValue: model.defaultTheme) {
+            paletteID = tid
+        }
+        _ = try? persistence.saveDesignSystem(model)
+        persistSettings()
+        lastConnectorStatus = "Imported '\(model.name)' (\(model.tokens.count) tokens) from \(sourceSummary)."
+        log("connector", lastConnectorStatus)
     }
 
     public func configureConnector(id: String, config: ConnectorOAuthConfig) {
