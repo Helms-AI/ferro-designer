@@ -478,10 +478,10 @@ private struct LinkGitHubRepoSheet: View {
     @State private var searchQuery: String = ""
     @State private var repoFullName: String = ""
     @State private var showManualEntry: Bool = false
-    @State private var platformTarget: String = "web-react"
     @State private var needsClone: Bool = false
     @State private var clonePath: String = ""
     @State private var detectedLocalPath: String? = nil
+    @State private var detectedStack: DetectedRepoStack? = nil
 
     // Create New Repo fields
     @State private var createOwner: String = ""
@@ -493,8 +493,6 @@ private struct LinkGitHubRepoSheet: View {
 
     @State private var isSubmitting: Bool = false
     @State private var errorText: String? = nil
-
-    private let platformTargets = ["macos-swiftui", "ferro-ui", "windows-winui3", "linux-gtk4", "web-react", "ios-android"]
 
     private var ownerFilterOptions: [String] {
         ["__all__"] + store.availableRepoOwners.map(\.login)
@@ -725,79 +723,65 @@ private struct LinkGitHubRepoSheet: View {
                     .onChange(of: repoFullName) { _, newVal in
                         let found = store.githubService.detectLocalCheckout(for: newVal)
                         detectedLocalPath = found?.path
-                        if let found, let detectedTarget = store.githubService.detectPlatformTarget(at: found) {
-                            platformTarget = detectedTarget
-                        }
+                        detectedStack = found.flatMap { store.githubService.detectRepoStack(at: $0) }
                     }
             }
             .font(.system(size: 11.5))
             .foregroundStyle(Color(rgb: p.textSecondary))
 
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Platform Target")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                    StudioMenuPicker(
-                        selection: $platformTarget,
-                        options: platformTargets,
-                        label: { GitHubPlatformLabel.display($0) },
-                        palette: p
-                    )
-                    .frame(width: 190)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Sync Path")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                    Text(store.defaultSyncPath(for: platformTarget))
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textPrimary))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(rgb: p.bgCanvas))
-                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-                }
-            }
-
             if let local = detectedLocalPath {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle")
-                        .foregroundStyle(Color(rgb: p.success))
-                    Text("Local checkout found: \(local)")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    FerroSecondaryButton(title: "Change…", palette: p) {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = true
-                        panel.canChooseFiles = false
-                        if panel.runModal() == .OK, let url = panel.url {
-                            detectedLocalPath = url.path
-                        }
-                    }
-                }
-            } else {
-                Toggle("Clone locally into a folder", isOn: $needsClone)
-                    .font(.system(size: 12))
-                if needsClone {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        TextField("/path/to/parent", text: $clonePath)
-                            .textFieldStyle(.roundedBorder)
-                        FerroSecondaryButton(title: "Choose…", palette: p) {
+                        Image(systemName: "checkmark.circle")
+                            .foregroundStyle(Color(rgb: p.success))
+                        Text("Local checkout found: \(local)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        FerroSecondaryButton(title: "Change…", palette: p) {
                             let panel = NSOpenPanel()
                             panel.canChooseDirectories = true
                             panel.canChooseFiles = false
-                            panel.canCreateDirectories = true
                             if panel.runModal() == .OK, let url = panel.url {
-                                clonePath = url.path
+                                detectedLocalPath = url.path
+                                detectedStack = store.githubService.detectRepoStack(at: url)
                             }
                         }
                     }
+                    if let stack = detectedStack {
+                        Text("Detected: \(stack.displayName) (\(stack.reason)) · \(stack.syncPath)")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                    } else {
+                        Text("Stack not detected automatically — can be configured later.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Clone locally into a folder", isOn: $needsClone)
+                        .font(.system(size: 12))
+                    if needsClone {
+                        HStack(spacing: 8) {
+                            TextField("/path/to/parent", text: $clonePath)
+                                .textFieldStyle(.roundedBorder)
+                            FerroSecondaryButton(title: "Choose…", palette: p) {
+                                let panel = NSOpenPanel()
+                                panel.canChooseDirectories = true
+                                panel.canChooseFiles = false
+                                panel.canCreateDirectories = true
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    clonePath = url.path
+                                }
+                            }
+                        }
+                    }
+                    Text("Runtime and integration target are detected automatically once cloned.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
                 }
             }
         }
@@ -861,30 +845,17 @@ private struct LinkGitHubRepoSheet: View {
                     .textFieldStyle(.roundedBorder)
             }
 
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Visibility")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                    Picker("Visibility", selection: $createPrivate) {
-                        Text("Private").tag(true)
-                        Text("Public").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 170)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Visibility")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                Picker("Visibility", selection: $createPrivate) {
+                    Text("Private").tag(true)
+                    Text("Public").tag(false)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Platform Target")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                    StudioMenuPicker(
-                        selection: $platformTarget,
-                        options: platformTargets,
-                        label: { GitHubPlatformLabel.display($0) },
-                        palette: p
-                    )
-                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 170)
             }
 
             Toggle("Clone locally after creating", isOn: $createCloneLocally)
@@ -912,12 +883,11 @@ private struct LinkGitHubRepoSheet: View {
         errorText = nil
         if let localURL {
             detectedLocalPath = localURL.path
+            detectedStack = store.githubService.detectRepoStack(at: localURL)
             needsClone = false
-            if let detectedTarget = store.githubService.detectPlatformTarget(at: localURL) {
-                platformTarget = detectedTarget
-            }
         } else {
             detectedLocalPath = nil
+            detectedStack = nil
             if clonePath.isEmpty {
                 clonePath = defaultCloneParent(for: repo.owner)
             }
@@ -935,14 +905,14 @@ private struct LinkGitHubRepoSheet: View {
             isSubmitting = true
             errorText = nil
             if let local = detectedLocalPath {
-                store.linkGitHubRepo(fullName: repoFullName, platformTarget: platformTarget, cloneDestination: local)
+                store.linkGitHubRepo(fullName: repoFullName, platformTarget: detectedStack?.platformTarget, cloneDestination: local)
                 isSubmitting = false
                 dismiss()
                 return
             }
             let parentURL = (needsClone && !clonePath.trimmingCharacters(in: .whitespaces).isEmpty)
                 ? URL(fileURLWithPath: clonePath, isDirectory: true) : nil
-            let res = await store.cloneAndLinkRepo(fullName: repoFullName, platformTarget: platformTarget, cloneParent: parentURL)
+            let res = await store.cloneAndLinkRepo(fullName: repoFullName, platformTarget: nil, cloneParent: parentURL)
             isSubmitting = false
             switch res {
             case .success:
@@ -964,7 +934,7 @@ private struct LinkGitHubRepoSheet: View {
                 name: createName.trimmingCharacters(in: .whitespacesAndNewlines),
                 description: createDescription,
                 isPrivate: createPrivate,
-                platformTarget: platformTarget,
+                platformTarget: nil,
                 cloneParent: parentURL
             )
             isSubmitting = false

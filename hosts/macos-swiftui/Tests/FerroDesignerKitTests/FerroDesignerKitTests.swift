@@ -1322,6 +1322,83 @@ final class FerroDesignerKitTests: XCTestCase {
         app.deleteProject(id: "suite")
         XCTAssertNil(app.activeProject)
     }
+
+    @MainActor
+    func testDetectRepoStackAcrossRuntimesAndUndetectedGuards() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-stack-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+        let svc = LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: [tmp])
+
+        func makeRepo(_ name: String, files: [String: String]) throws -> URL {
+            let dir = tmp.appendingPathComponent(name, isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for (rel, body) in files {
+                let u = dir.appendingPathComponent(rel)
+                try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(body.utf8).write(to: u)
+            }
+            return dir
+        }
+
+        let ferroDir = try makeRepo("ferro", files: ["workspace.ferro": "workspace {}"])
+        XCTAssertEqual(svc.detectRepoStack(at: ferroDir)?.platformTarget, "ferro-ui")
+
+        let swiftDir = try makeRepo("swift", files: ["Package.swift": "// swift-tools-version: 6.0"])
+        XCTAssertEqual(svc.detectRepoStack(at: swiftDir)?.platformTarget, "macos-swiftui")
+
+        let twDir = try makeRepo("tw", files: ["package.json": #"{"devDependencies":{"tailwindcss":"4.0.0"}}"#, "src/styles/tokens.css": ""])
+        let twStack = try XCTUnwrap(svc.detectRepoStack(at: twDir))
+        XCTAssertEqual(twStack.platformTarget, "tailwind-v4")
+        XCTAssertEqual(twStack.syncPath, "src/styles/tokens.css")
+
+        let reactDir = try makeRepo("react", files: ["package.json": #"{"dependencies":{"react":"19.0.0"}}"#])
+        XCTAssertEqual(svc.detectRepoStack(at: reactDir)?.platformTarget, "web-react")
+
+        let winDir = try makeRepo("win", files: ["App.csproj": "<Project/>"])
+        XCTAssertEqual(svc.detectRepoStack(at: winDir)?.platformTarget, "windows-winui3")
+
+        let gtkDir = try makeRepo("gtk", files: ["Cargo.toml": "[dependencies]\ngtk4 = \"0.9\""])
+        XCTAssertEqual(svc.detectRepoStack(at: gtkDir)?.platformTarget, "linux-gtk4")
+
+        let mobileDir = try makeRepo("mobile", files: ["pubspec.yaml": "name: app"])
+        XCTAssertEqual(svc.detectRepoStack(at: mobileDir)?.platformTarget, "ios-android")
+
+        let emptyDir = try makeRepo("empty", files: ["README.md": "# docs"])
+        XCTAssertNil(svc.detectRepoStack(at: emptyDir))
+
+        let unknownRepo = LinkedRepo(fullName: "org/docs", platformTarget: "undetected", syncPath: "", localPath: emptyDir.path)
+        let diff = svc.inspectRepoDiff(repo: unknownRepo, exportedContent: ":root {}")
+        XCTAssertEqual(diff.summary, "Stack undetected")
+        XCTAssertFalse(diff.hasChanges)
+
+        let ds = DesignSystemModel.blank(id: "ds", name: "DS", paletteID: .ferro)
+        let writePolicy = ProcessPolicy(readOnlyDefault: false, allowStorageSync: true, allowConnectorNetwork: false, allowLocal3dTools: false)
+        let prRes = await svc.createSyncPR(repo: unknownRepo, designSystem: ds, exportedContent: ":root {}", policy: writePolicy)
+        if case .failure(.invalidInput) = prRes {
+            // Expected honest failure
+        } else {
+            XCTFail("Expected invalidInput for undetected repo stack, got \(prRes)")
+        }
+
+        // StudioStore auto-detects without specifying platformTarget
+        let app = StudioStore(
+            persistence: DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true)),
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: [], configuredMcpServerNames: [], providerGroups: [], ollamaReachable: false)),
+            githubService: svc,
+            processRunner: EmptyProcessRunner()
+        )
+        app.createBlankDesignSystem(name: "DS")
+        app.createProject(name: "Auto", designSystemId: app.activeDesignSystemID)
+        app.linkGitHubRepo(fullName: "org/tw", cloneDestination: twDir.path)
+        XCTAssertEqual(app.activeProject?.repos.first?.platformTarget, "tailwind-v4")
+        XCTAssertEqual(app.activeProject?.repos.first?.syncPath, "src/styles/tokens.css")
+
+        app.linkGitHubRepo(fullName: "org/docs", cloneDestination: emptyDir.path)
+        let docsRepo = try XCTUnwrap(app.activeProject?.repos.first(where: { $0.fullName == "org/docs" }))
+        XCTAssertEqual(docsRepo.platformTarget, "undetected")
+        XCTAssertEqual(docsRepo.syncStatus, "Stack undetected")
+    }
 }
 
 private struct MultiArgMockProcessRunner: ProcessRunning {
