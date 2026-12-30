@@ -179,6 +179,7 @@ struct ProjectsView: View {
 
     private func linkedRepoRow(_ repo: LinkedRepo, palette p: ThemePalette) -> some View {
         let isCloned = repo.localPath.map { !$0.isEmpty } ?? false
+        let isDetected = !repo.platformTarget.isEmpty && repo.platformTarget != "undetected" && !repo.syncPath.isEmpty
         let statusTone: Color = {
             if repo.syncStatus == "In Sync" { return Color(rgb: p.success) }
             if repo.syncStatus.hasPrefix("PR #") { return Color(rgb: p.accent) }
@@ -201,10 +202,12 @@ struct ProjectsView: View {
                         .foregroundStyle(Color(rgb: p.textMuted))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text("· \(repo.syncPath)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textMuted))
-                        .lineLimit(1)
+                    if isDetected {
+                        Text("· \(repo.syncPath)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .lineLimit(1)
+                    }
                     if let branch = repo.defaultBranch, !branch.isEmpty {
                         Text("· \(branch)")
                             .font(.system(size: 11, design: .monospaced))
@@ -214,11 +217,13 @@ struct ProjectsView: View {
             }
             Spacer(minLength: 8)
             // Strict badge cap: <= 2 tags per row
-            StatusTag(repo.platformTarget, tone: Color(rgb: p.textSecondary), isStatus: false, cornerRadius: p.radiusSm)
+            if isDetected {
+                StatusTag(GitHubPlatformLabel.display(repo.platformTarget), tone: Color(rgb: p.textSecondary), isStatus: false, cornerRadius: p.radiusSm)
+            }
             StatusTag(repo.syncStatus, tone: statusTone, cornerRadius: p.radiusSm)
 
             if isCloned {
-                FerroSecondaryButton(title: "Diff", palette: p, isDisabled: store.activeDesignSystem == nil) {
+                FerroSecondaryButton(title: "Diff", palette: p, isDisabled: store.activeDesignSystem == nil || !isDetected) {
                     diffSheetRepo = repo
                 }
             } else {
@@ -245,7 +250,7 @@ struct ProjectsView: View {
                     _ = store.urlOpener.open(prURL)
                 }
             } else {
-                FerroSecondaryButton(title: "Sync PR", palette: p, isDisabled: store.activeDesignSystem == nil || !isCloned) {
+                FerroSecondaryButton(title: "Sync PR", palette: p, isDisabled: store.activeDesignSystem == nil || !isCloned || !isDetected) {
                     Task { await store.syncRepo(repo.fullName) }
                 }
             }
@@ -257,6 +262,9 @@ struct ProjectsView: View {
                 if let local = repo.localPath, !local.isEmpty {
                     Button("Reveal in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: local)])
+                    }
+                    Button("Re-detect Runtime") {
+                        store.redetectLinkedRepoStack(fullName: repo.fullName)
                     }
                 } else {
                     Button("Locate Existing Clone…") {
@@ -271,7 +279,7 @@ struct ProjectsView: View {
                         }
                     }
                 }
-                Button("Edit Target & Sync Path…") { editingRepo = repo }
+                Button("Edit Local Path & Sync File…") { editingRepo = repo }
                 Divider()
                 Button("Unlink Repository", role: .destructive) {
                     store.unlinkGitHubRepo(fullName: repo.fullName)
@@ -373,16 +381,13 @@ private struct EditLinkedRepoSheet: View {
     @Bindable var store: StudioStore
     let repo: LinkedRepo
     @Environment(\.dismiss) private var dismiss
-    @State private var target: String
     @State private var syncPath: String
     @State private var localPath: String
-
-    private let targets = ["macos-swiftui", "ferro-ui", "windows-winui3", "linux-gtk4", "web-react", "ios-android"]
+    @State private var detectionStatus: String = ""
 
     init(store: StudioStore, repo: LinkedRepo) {
         self.store = store
         self.repo = repo
-        self._target = State(initialValue: repo.platformTarget)
         self._syncPath = State(initialValue: repo.syncPath)
         self._localPath = State(initialValue: repo.localPath ?? "")
     }
@@ -393,24 +398,6 @@ private struct EditLinkedRepoSheet: View {
             Text("Edit \(repo.fullName)")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(Color(rgb: p.textPrimary))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Platform Target")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                StudioMenuPicker(
-                    selection: $target,
-                    options: targets,
-                    label: { GitHubPlatformLabel.display($0) },
-                    palette: p
-                )
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Sync File Path")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                TextField("src/theme/tokens.css", text: $syncPath)
-                    .textFieldStyle(.roundedBorder)
-            }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Local Checkout Folder")
                     .font(.system(size: 12, weight: .medium))
@@ -426,19 +413,47 @@ private struct EditLinkedRepoSheet: View {
                             localPath = url.path
                         }
                     }
+                    FerroSecondaryButton(title: "Re-detect", palette: p, isDisabled: localPath.trimmingCharacters(in: .whitespaces).isEmpty) {
+                        let url = URL(fileURLWithPath: localPath.trimmingCharacters(in: .whitespaces), isDirectory: true)
+                        if let stack = store.githubService.detectRepoStack(at: url) {
+                            syncPath = stack.syncPath
+                            detectionStatus = "Detected: \(stack.displayName) (\(stack.reason))"
+                        } else {
+                            detectionStatus = "No known runtime detected in that folder."
+                        }
+                    }
                 }
+                if !detectionStatus.isEmpty {
+                    Text(detectionStatus)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Sync File Path")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                TextField("Detected automatically", text: $syncPath)
+                    .textFieldStyle(.roundedBorder)
             }
             HStack {
                 Spacer()
                 FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
-                FerroPrimaryButton(title: "Save", palette: p, isDisabled: syncPath.trimmingCharacters(in: .whitespaces).isEmpty) {
-                    store.updateLinkedRepo(fullName: repo.fullName, platformTarget: target, syncPath: syncPath, localPath: localPath)
+                FerroPrimaryButton(title: "Save", palette: p) {
+                    let trimmedLocal = localPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let detected = trimmedLocal.isEmpty ? nil : store.githubService.detectRepoStack(at: URL(fileURLWithPath: trimmedLocal, isDirectory: true))
+                    store.updateLinkedRepo(
+                        fullName: repo.fullName,
+                        platformTarget: detected?.platformTarget,
+                        syncPath: syncPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : syncPath,
+                        localPath: localPath
+                    )
                     dismiss()
                 }
             }
         }
         .padding(20)
-        .frame(width: 460)
+        .frame(width: 480)
         .background(Color(rgb: p.bgSurface))
     }
 }
@@ -446,12 +461,14 @@ private struct EditLinkedRepoSheet: View {
 enum GitHubPlatformLabel {
     static func display(_ id: String) -> String {
         switch id {
-        case "macos-swiftui": return "macOS · SwiftUI"
-        case "ferro-ui": return "Ferro UI"
-        case "windows-winui3": return "Windows · WinUI 3"
-        case "linux-gtk4": return "Linux · GTK4"
-        case "web-react": return "Web · React"
-        case "ios-android": return "iOS / Android"
+        case "macos-swiftui": return "SwiftUI"
+        case "ferro-ui": return "Ferro"
+        case "tailwind-v4": return "Tailwind"
+        case "windows-winui3": return "WinUI 3"
+        case "linux-gtk4": return "GTK4"
+        case "web-react": return "Web"
+        case "ios-android": return "Mobile"
+        case "undetected": return "Auto-detect"
         default: return id
         }
     }

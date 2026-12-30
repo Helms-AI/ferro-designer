@@ -681,11 +681,24 @@ public final class StudioStore {
     public func inspectRepoDiffs() {
         guard let ds = activeDesignSystem,
               let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+        var metadataChanged = false
         for rIdx in projects[pIdx].repos.indices {
+            if let localPath = projects[pIdx].repos[rIdx].localPath, !localPath.isEmpty,
+               (projects[pIdx].repos[rIdx].platformTarget.isEmpty || projects[pIdx].repos[rIdx].platformTarget == "undetected"),
+               let stack = githubService.detectRepoStack(at: URL(fileURLWithPath: localPath, isDirectory: true)) {
+                projects[pIdx].repos[rIdx].platformTarget = stack.platformTarget
+                if projects[pIdx].repos[rIdx].syncPath.isEmpty {
+                    projects[pIdx].repos[rIdx].syncPath = stack.syncPath
+                }
+                metadataChanged = true
+            }
             let repo = projects[pIdx].repos[rIdx]
             let content = ds.exportTarget(repo.platformTarget)
             let diff = githubService.inspectRepoDiff(repo: repo, exportedContent: content)
             projects[pIdx].repos[rIdx].syncStatus = diff.summary
+        }
+        if metadataChanged {
+            try? persistence.saveProjects(projects)
         }
     }
 
@@ -698,7 +711,7 @@ public final class StudioStore {
         return githubService.inspectRepoDiff(repo: repo, exportedContent: content)
     }
 
-    public func cloneAndLinkRepo(fullName: String, platformTarget: String, cloneParent: URL?) async -> Result<Void, GitHubServiceError> {
+    public func cloneAndLinkRepo(fullName: String, platformTarget: String? = nil, cloneParent: URL?) async -> Result<Void, GitHubServiceError> {
         var localPath: String? = nil
         if let parent = cloneParent {
             let res = await githubService.cloneRepo(fullName: fullName, destinationParent: parent)
@@ -719,7 +732,7 @@ public final class StudioStore {
         name: String,
         description: String,
         isPrivate: Bool,
-        platformTarget: String,
+        platformTarget: String? = nil,
         cloneParent: URL?
     ) async -> Result<Void, GitHubServiceError> {
         let res = await githubService.createRepo(
@@ -765,9 +778,33 @@ public final class StudioStore {
         } else {
             finalURL = folder
         }
-        updateLinkedRepo(fullName: fullName, platformTarget: nil, syncPath: nil, localPath: finalURL.path)
+        let detected = githubService.detectRepoStack(at: finalURL)
+        updateLinkedRepo(
+            fullName: fullName,
+            platformTarget: detected?.platformTarget,
+            syncPath: detected?.syncPath,
+            localPath: finalURL.path
+        )
         inspectRepoDiffs()
         return .success(())
+    }
+
+    public func redetectLinkedRepoStack(fullName: String) {
+        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+              let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == fullName.lowercased() }),
+              let localPath = projects[pIdx].repos[rIdx].localPath, !localPath.isEmpty else { return }
+        if let stack = githubService.detectRepoStack(at: URL(fileURLWithPath: localPath, isDirectory: true)) {
+            projects[pIdx].repos[rIdx].platformTarget = stack.platformTarget
+            projects[pIdx].repos[rIdx].syncPath = stack.syncPath
+            log("github", "Detected \(stack.displayName) (\(stack.reason)) for \(fullName)")
+        } else {
+            projects[pIdx].repos[rIdx].platformTarget = "undetected"
+            projects[pIdx].repos[rIdx].syncPath = ""
+            projects[pIdx].repos[rIdx].syncStatus = "Stack undetected"
+            log("github", "No known runtime detected for \(fullName)")
+        }
+        try? persistence.saveProjects(projects)
+        inspectRepoDiffs()
     }
 
     public func syncRepo(_ fullName: String) async {
@@ -1136,18 +1173,33 @@ public final class StudioStore {
         log("project", "Deleted project '\(id)'")
     }
 
-    public func linkGitHubRepo(fullName: String, platformTarget: String, cloneDestination: String?) {
+    public func linkGitHubRepo(fullName: String, platformTarget: String? = nil, cloneDestination: String?) {
         guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
         guard let validated = try? PathValidator.validateRepoFullName(fullName) else { return }
         let trimmedPath = cloneDestination?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedLocalPath: String? = (trimmedPath?.isEmpty == false)
             ? trimmedPath
             : githubService.detectLocalCheckout(for: validated)?.path
+        let detectedStack = resolvedLocalPath.flatMap { githubService.detectRepoStack(at: URL(fileURLWithPath: $0, isDirectory: true)) }
+        let resolvedTarget: String = {
+            if let explicit = platformTarget?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty, explicit != "undetected" {
+                return explicit
+            }
+            return detectedStack?.platformTarget ?? "undetected"
+        }()
+        let resolvedSyncPath: String = {
+            if resolvedTarget == "undetected" { return "" }
+            return detectedStack?.syncPath ?? defaultSyncPath(for: resolvedTarget)
+        }()
         let defaultBranch = availableRepos.first(where: { $0.nameWithOwner.lowercased() == validated.lowercased() })?.defaultBranch
-        let resolvedSyncPath = defaultSyncPath(for: platformTarget)
+        let initialStatus: String = {
+            if resolvedLocalPath == nil { return "Not cloned" }
+            if resolvedTarget == "undetected" { return "Stack undetected" }
+            return "Pending check"
+        }()
 
         if let existingIdx = projects[idx].repos.firstIndex(where: { $0.fullName.lowercased() == validated.lowercased() }) {
-            projects[idx].repos[existingIdx].platformTarget = platformTarget
+            projects[idx].repos[existingIdx].platformTarget = resolvedTarget
             projects[idx].repos[existingIdx].syncPath = resolvedSyncPath
             if let resolvedLocalPath {
                 projects[idx].repos[existingIdx].localPath = resolvedLocalPath
@@ -1158,16 +1210,16 @@ public final class StudioStore {
         } else {
             projects[idx].repos.append(LinkedRepo(
                 fullName: validated,
-                platformTarget: platformTarget,
+                platformTarget: resolvedTarget,
                 syncPath: resolvedSyncPath,
                 localPath: resolvedLocalPath,
-                syncStatus: resolvedLocalPath == nil ? "Not cloned" : "Pending check",
+                syncStatus: initialStatus,
                 defaultBranch: defaultBranch
             ))
         }
         try? persistence.saveProjects(projects)
         inspectRepoDiffs()
-        log("github", "Linked \(validated) (\(platformTarget)) to \(projects[idx].id)")
+        log("github", "Linked \(validated) (\(resolvedTarget)) to \(projects[idx].id)")
     }
 
     public func unlinkGitHubRepo(fullName: String) {

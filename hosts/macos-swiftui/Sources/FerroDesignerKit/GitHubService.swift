@@ -130,6 +130,20 @@ public enum GitHubServiceError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+public struct DetectedRepoStack: Equatable, Sendable {
+    public let platformTarget: String
+    public let displayName: String
+    public let syncPath: String
+    public let reason: String
+
+    public init(platformTarget: String, displayName: String, syncPath: String, reason: String) {
+        self.platformTarget = platformTarget
+        self.displayName = displayName
+        self.syncPath = syncPath
+        self.reason = reason
+    }
+}
+
 public protocol GitHubServing: Sendable {
     func currentUser() async -> Result<String, GitHubServiceError>
     func listAuthAccounts() async -> [GitHubAuthAccount]
@@ -146,6 +160,7 @@ public protocol GitHubServing: Sendable {
         policy: ProcessPolicy
     ) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError>
     func detectLocalCheckout(for fullName: String) -> URL?
+    func detectRepoStack(at repoURL: URL) -> DetectedRepoStack?
     func detectPlatformTarget(at repoURL: URL) -> String?
     func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult
     func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError>
@@ -527,22 +542,62 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         return nil
     }
 
-    public func detectPlatformTarget(at repoURL: URL) -> String? {
+    public func detectRepoStack(at repoURL: URL) -> DetectedRepoStack? {
         let fm = FileManager.default
         let exists: (String) -> Bool = { fm.fileExists(atPath: repoURL.appendingPathComponent($0).path) }
-        if exists("workspace.ferro") { return "ferro-ui" }
-        if exists("Package.swift") { return "macos-swiftui" }
-        if let entries = try? fm.contentsOfDirectory(atPath: repoURL.path) {
-            if entries.contains(where: { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }) {
-                return "macos-swiftui"
+        let rootEntries = (try? fm.contentsOfDirectory(atPath: repoURL.path)) ?? []
+
+        if exists("workspace.ferro") {
+            return DetectedRepoStack(platformTarget: "ferro-ui", displayName: "Ferro", syncPath: "src/ui/themes.ferro", reason: "workspace.ferro")
+        }
+        if exists("Package.swift") {
+            return DetectedRepoStack(platformTarget: "macos-swiftui", displayName: "SwiftUI", syncPath: "Sources/DesignTokens.swift", reason: "Package.swift")
+        }
+        if rootEntries.contains(where: { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }) {
+            return DetectedRepoStack(platformTarget: "macos-swiftui", displayName: "SwiftUI", syncPath: "Sources/DesignTokens.swift", reason: "Xcode project")
+        }
+        if exists("package.json"),
+           let data = try? Data(contentsOf: repoURL.appendingPathComponent("package.json")),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let deps = (json["dependencies"] as? [String: Any]) ?? [:]
+            let devDeps = (json["devDependencies"] as? [String: Any]) ?? [:]
+            let allDeps = Set(deps.keys.map { $0.lowercased() }).union(devDeps.keys.map { $0.lowercased() })
+            if allDeps.contains("tailwindcss") {
+                let syncPath = exists("src/styles/tokens.css") ? "src/styles/tokens.css" : "src/theme/tokens.css"
+                return DetectedRepoStack(platformTarget: "tailwind-v4", displayName: "Tailwind", syncPath: syncPath, reason: "package.json (tailwindcss)")
             }
-            if entries.contains(where: { $0.hasSuffix(".csproj") || $0.hasSuffix(".sln") }) {
-                return "windows-winui3"
+            if let fw = ["next", "react", "vite", "vue", "svelte", "astro"].first(where: { allDeps.contains($0) }) {
+                return DetectedRepoStack(platformTarget: "web-react", displayName: "Web", syncPath: "src/theme/tokens.css", reason: "package.json (\(fw))")
+            }
+            if exists("index.html") {
+                return DetectedRepoStack(platformTarget: "web-react", displayName: "Web", syncPath: "tokens.css", reason: "index.html")
             }
         }
-        if exists("package.json") { return "web-react" }
-        if exists("Cargo.toml") || exists("meson.build") { return "linux-gtk4" }
+        if exists("Package.appxmanifest") || rootEntries.contains(where: { $0.hasSuffix(".csproj") || $0.hasSuffix(".sln") }) {
+            return DetectedRepoStack(platformTarget: "windows-winui3", displayName: "WinUI 3", syncPath: "Themes/DesignTokens.xaml", reason: ".NET / WinUI")
+        }
+        if exists("meson.build") {
+            return DetectedRepoStack(platformTarget: "linux-gtk4", displayName: "GTK4", syncPath: "styles/tokens.css", reason: "meson.build")
+        }
+        if exists("Cargo.toml"),
+           let cargo = try? String(contentsOf: repoURL.appendingPathComponent("Cargo.toml"), encoding: .utf8).lowercased(),
+           cargo.contains("gtk4") || cargo.contains("libadwaita") || cargo.contains("relm4") {
+            return DetectedRepoStack(platformTarget: "linux-gtk4", displayName: "GTK4", syncPath: "styles/tokens.css", reason: "Cargo.toml (GTK4)")
+        }
+        if exists("pubspec.yaml") {
+            return DetectedRepoStack(platformTarget: "ios-android", displayName: "Mobile", syncPath: "design/tokens.json", reason: "pubspec.yaml")
+        }
+        if exists("build.gradle") || exists("build.gradle.kts") || exists("android/build.gradle") || exists("android/build.gradle.kts") {
+            return DetectedRepoStack(platformTarget: "ios-android", displayName: "Mobile", syncPath: "design/tokens.json", reason: "Gradle")
+        }
+        if exists("index.html") {
+            return DetectedRepoStack(platformTarget: "web-react", displayName: "Web", syncPath: "tokens.css", reason: "index.html")
+        }
         return nil
+    }
+
+    public func detectPlatformTarget(at repoURL: URL) -> String? {
+        detectRepoStack(at: repoURL)?.platformTarget
     }
 
     // MARK: - Diff Preview, Open PRs & Hardened Sync PR
@@ -550,6 +605,9 @@ public struct LiveGitHubService: GitHubServing, Sendable {
     public func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult {
         guard let localPath = repo.localPath, !localPath.isEmpty else {
             return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Not cloned", hasChanges: false, diffPreview: "")
+        }
+        guard !repo.platformTarget.isEmpty && repo.platformTarget != "undetected" && !repo.syncPath.isEmpty else {
+            return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Stack undetected", hasChanges: false, diffPreview: "")
         }
         let rootURL = URL(fileURLWithPath: localPath, isDirectory: true)
         let fileURL = rootURL.appendingPathComponent(repo.syncPath)
@@ -637,6 +695,9 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         }
         guard let localPath = repo.localPath, !localPath.isEmpty else {
             return .failure(.invalidInput("Repository \(repo.fullName) is not cloned locally."))
+        }
+        guard !repo.platformTarget.isEmpty && repo.platformTarget != "undetected" && !repo.syncPath.isEmpty else {
+            return .failure(.invalidInput("Could not automatically detect runtime/build system for \(repo.fullName)."))
         }
         let diff = inspectRepoDiff(repo: repo, exportedContent: exportedContent)
         guard diff.hasChanges else {
