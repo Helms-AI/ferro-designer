@@ -8,6 +8,7 @@ plugger.lock
 .swiftpm/
 a.out
 plugin/runtime/ferro-designer-macos-arm64
+plugin/runtime/ferro-designer-core-macos-arm64
 plugin/runtime/ferro-designer-linux-aarch64
 __pycache__/
 *.pyc

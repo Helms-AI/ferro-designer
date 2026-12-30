@@ -20,15 +20,15 @@ pub fn DesignerState.initial() -> DesignerState {
     DesignerState {
         screen: "asset-forge",
         theme_id: "ferro",
-        active_project_id: "ferro-suite",
-        active_system_id: "ferro-core",
+        active_project_id: "",
+        active_system_id: "",
         execution_mode: "auto_parallel",
         ai_drawer_open: false,
-        ai_model_id: "gpt-6.3-astra",
-        ai_effort: "persistent",
-        forge_preset: "ssd",
-        forge_pass: "pbr",
-        forge_stage: "spatial_scaffold",
+        ai_model_id: "",
+        ai_effort: "",
+        forge_preset: "",
+        forge_pass: "",
+        forge_stage: "",
         policy: ProcessPolicy.safe_default(),
     }
 }

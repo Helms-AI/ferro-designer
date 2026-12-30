@@ -1,5 +1,7 @@
 import SwiftUI
 import WebKit
+import AppKit
+import UniformTypeIdentifiers
 import FerroDesignerKit
 
 // MARK: - Projects & GitHub Multi-Repo Sync
@@ -13,52 +15,91 @@ struct ProjectsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(store.activeProject.name)
+                        Text(store.activeProject?.name ?? "Projects")
                             .font(.system(size: 22, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("Bound design system: \(store.activeDesignSystem.name) v\(store.activeDesignSystem.version) · GitHub @\(store.githubUser)")
+                        Text(subtitleText)
                             .font(.system(size: 12.5))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
                     Spacer()
-                    FerroSecondaryButton(title: "Link GitHub Repo…", palette: p) {
-                        store.showLinkRepoSheet = true
+                    FerroSecondaryButton(title: store.isRefreshingGitHub ? "Refreshing…" : "Refresh GitHub", palette: p, isDisabled: store.isRefreshingGitHub) {
+                        Task { await store.refreshGitHub() }
                     }
-                    FerroPrimaryButton(title: "Sync Design to Repos", palette: p) {
-                        if let idx = store.projects.firstIndex(where: { $0.id == store.activeProjectID }) {
-                            for ri in store.projects[idx].repos.indices {
-                                store.projects[idx].repos[ri].syncStatus = "PR Opened"
-                            }
+                    if store.activeProject == nil {
+                        FerroPrimaryButton(title: "New Project", palette: p) {
+                            store.showNewProjectSheet = true
+                        }
+                    } else {
+                        FerroSecondaryButton(title: "Link GitHub Repo…", palette: p) {
+                            store.showLinkRepoSheet = true
+                        }
+                        FerroPrimaryButton(
+                            title: "Sync Design to Repos",
+                            palette: p,
+                            isDisabled: (store.activeProject?.repos.isEmpty ?? true) || store.activeDesignSystem == nil
+                        ) {
+                            Task { await store.syncActiveProjectToRepos() }
                         }
                     }
                 }
 
-                // Accessible Organizations
+                if let ghError = store.githubError {
+                    HStack(spacing: 10) {
+                        Image(systemName: "info.circle")
+                            .foregroundStyle(Color(rgb: p.warning))
+                        Text(ghError)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(Color(rgb: p.bgSurface))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                }
+
+                if !store.lastSyncMessage.isEmpty {
+                    Text(store.lastSyncMessage)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+
+                // Accessible Organizations (adaptive grid, never clips)
                 VStack(alignment: .leading, spacing: 10) {
                     Text("ACCESSIBLE ORGANIZATIONS")
                         .font(.system(size: 10.5, weight: .semibold))
                         .tracking(0.8)
                         .foregroundStyle(Color(rgb: p.textMuted))
-                    HStack(spacing: 12) {
-                        ForEach(store.orgs) { org in
-                            HStack(spacing: 10) {
-                                Image(systemName: "building.2")
-                                    .foregroundStyle(Color(rgb: p.accent))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(org.login)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color(rgb: p.textPrimary))
-                                    Text(org.canCreateRepos ? "\(org.role) · Can create repos" : "Read-only")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(Color(rgb: p.textSecondary))
-                                }
-                                Spacer()
-                            }
-                            .padding(12)
-                            .frame(maxWidth: 290)
+                    if store.orgs.isEmpty {
+                        Text("Sign in with `gh auth login` to load your GitHub organizations and repositories.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+                            ForEach(store.orgs) { org in
+                                HStack(spacing: 10) {
+                                    Image(systemName: org.role == "Personal" ? "person.crop.circle" : "building.2")
+                                        .foregroundStyle(Color(rgb: p.accent))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(org.login)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(Color(rgb: p.textPrimary))
+                                        Text(org.role)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(Color(rgb: p.textSecondary))
+                                    }
+                                    Spacer()
+                                }
+                                .padding(12)
+                                .background(Color(rgb: p.bgSurface))
+                                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
+                            }
                         }
                     }
                 }
@@ -69,33 +110,48 @@ struct ProjectsView: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .tracking(0.8)
                         .foregroundStyle(Color(rgb: p.textMuted))
-                    if store.activeProject.repos.isEmpty {
-                        Text("No repositories linked yet. Click Link GitHub Repo… to attach a repo and choose its clone folder.")
+                    if store.activeProject == nil {
+                        Text("Create a project to link repositories and synchronize design tokens.")
                             .font(.system(size: 13))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                             .padding(16)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    } else if (store.activeProject?.repos ?? []).isEmpty {
+                        Text("No repositories linked yet. Click Link GitHub Repo… to attach a repo and optionally clone it locally.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(rgb: p.bgSurface))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                     } else {
-                        ForEach(store.activeProject.repos) { repo in
+                        ForEach(store.activeProject?.repos ?? []) { repo in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(repo.fullName)
                                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(Color(rgb: p.textPrimary))
-                                    Text(repo.localPath ?? "Not cloned locally yet")
+                                    Text(repo.localPath ?? "Not cloned locally yet · \(repo.syncPath)")
                                         .font(.system(size: 11.5, design: .monospaced))
                                         .foregroundStyle(Color(rgb: p.textMuted))
                                 }
                                 Spacer()
-                                StatusTag(repo.platformTarget, tone: Color(rgb: p.textSecondary), isStatus: false)
-                                StatusTag(repo.syncStatus, tone: repo.syncStatus == "In Sync" ? Color(rgb: p.success) : Color(rgb: p.warning))
+                                StatusTag(repo.platformTarget, tone: Color(rgb: p.textSecondary), isStatus: false, cornerRadius: p.radiusSm)
+                                StatusTag(
+                                    repo.syncStatus,
+                                    tone: repo.syncStatus == "In Sync" ? Color(rgb: p.success) : Color(rgb: p.warning),
+                                    cornerRadius: p.radiusSm
+                                )
+                                FerroSecondaryButton(title: "Sync PR", palette: p, isDisabled: store.activeDesignSystem == nil) {
+                                    Task { await store.syncRepo(repo.fullName) }
+                                }
                             }
                             .padding(12)
                             .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
                         }
                     }
                 }
@@ -104,216 +160,29 @@ struct ProjectsView: View {
         }
         .background(Color(rgb: p.bgCanvas))
     }
-}
 
-// MARK: - Claude-Modeled 5-Section Design System Studio
-
-struct DesignSystemView: View {
-    @Bindable var store: StudioStore
-    private let sections = ["Principles & Brand", "Tokens", "Typography & Scales", "Components & Variants", "Sync & Export"]
-
-    var body: some View {
-        let p = store.activePalette
-        let ds = store.activeDesignSystem
-
-        HStack(spacing: 0) {
-            // Left section rail
-            VStack(alignment: .leading, spacing: 4) {
-                Text(ds.name.uppercased())
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(Color(rgb: p.textMuted))
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                ForEach(Array(sections.enumerated()), id: \.offset) { idx, title in
-                    Button {
-                        store.designSystemSection = idx
-                    } label: {
-                        HStack {
-                            Text(title)
-                                .font(.system(size: 12.5, weight: store.designSystemSection == idx ? .semibold : .regular))
-                                .foregroundStyle(store.designSystemSection == idx ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(store.designSystemSection == idx ? Color(rgb: p.bgElevated) : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Divider().overlay(Color(rgb: p.borderSubtle)).padding(.vertical, 10)
-
-                Text("ACTIVE PALETTE")
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(Color(rgb: p.textMuted))
-                    .padding(.horizontal, 12)
-                ForEach(ThemePaletteID.allCases) { tid in
-                    let tp = ThemePalette.resolve(tid)
-                    Button {
-                        store.setPalette(tid)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(Color(rgb: tp.accent))
-                                .frame(width: 9, height: 9)
-                            Text(tp.name)
-                                .font(.system(size: 12))
-                                .foregroundStyle(store.paletteID == tid ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                            Spacer()
-                            Text(String(format: "%.1f:1", tp.textOnCanvasContrast))
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.success))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(store.paletteID == tid ? Color(rgb: p.bgElevated) : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer()
-            }
-            .padding(10)
-            .frame(width: 230)
-            .background(Color(rgb: p.bgSurface))
-            .overlay(alignment: .trailing) {
-                Rectangle().fill(Color(rgb: p.borderSubtle)).frame(width: 1)
-            }
-
-            // Right section editor
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(sections[store.designSystemSection])
-                                .font(.system(size: 20, weight: .bold))
-                                .foregroundStyle(Color(rgb: p.textPrimary))
-                            Text(ds.origin.map { "Origin: Claude Design · \($0.inheritanceMode.rawValue)" } ?? "Local .ferro-ds/ bundle · v\(ds.version)")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                        }
-                        Spacer()
-                        StatusTag(p.passesWCAG ? "WCAG Pass" : "Contrast Warn", tone: p.passesWCAG ? Color(rgb: p.success) : Color(rgb: p.warning))
-                        FerroPrimaryButton(title: "Save Bundle", palette: p) {
-                            store.saveActiveDesignSystemToDisk()
-                        }
-                    }
-
-                    if store.designSystemSection == 0 {
-                        ForEach(Array(ds.principles.enumerated()), id: \.offset) { idx, rule in
-                            HStack(spacing: 12) {
-                                Text("0\(idx + 1)")
-                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(Color(rgb: p.accent))
-                                Text(rule)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Color(rgb: p.textPrimary))
-                                Spacer()
-                            }
-                            .padding(12)
-                            .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                        }
-                    } else if store.designSystemSection == 1 {
-                        ForEach(TokenTier.allCases, id: \.self) { tier in
-                            Text(tier.label.uppercased())
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .tracking(0.8)
-                                .foregroundStyle(Color(rgb: p.textMuted))
-                            ForEach(ds.tokens.filter { $0.tier == tier }) { tok in
-                                HStack {
-                                    Text(tok.name)
-                                        .font(.system(size: 12.5, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textPrimary))
-                                    Spacer()
-                                    if tok.value.hasPrefix("#") {
-                                        RoundedRectangle(cornerRadius: 3)
-                                            .fill(Color(rgb: PaletteRGB(hex: tok.value)))
-                                            .frame(width: 16, height: 16)
-                                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.white.opacity(0.2), lineWidth: 1))
-                                    }
-                                    Text(tok.value)
-                                        .font(.system(size: 12, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textSecondary))
-                                }
-                                .padding(10)
-                                .background(Color(rgb: p.bgSurface))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                            }
-                        }
-                    } else if store.designSystemSection == 2 {
-                        ForEach(ds.typeScale) { entry in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.role)
-                                        .font(.system(size: CGFloat(min(26, entry.sizePx)), weight: entry.weight >= 600 ? .bold : .regular))
-                                        .foregroundStyle(Color(rgb: p.textPrimary))
-                                    Text("\(entry.family) · \(entry.sizePx)px · weight \(entry.weight) · \(entry.lineHeightPct)%")
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textSecondary))
-                                }
-                                Spacer()
-                            }
-                            .padding(12)
-                            .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                        }
-                    } else if store.designSystemSection == 3 {
-                        ForEach(ds.components) { comp in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(comp.name)
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                        .foregroundStyle(Color(rgb: p.textPrimary))
-                                    Text("States: \(comp.states.joined(separator: " · ")) · Collapse < \(comp.collapsePx)px")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(Color(rgb: p.textSecondary))
-                                }
-                                Spacer()
-                                StatusTag(comp.tierLabel, tone: Color(rgb: p.textSecondary), isStatus: false)
-                            }
-                            .padding(12)
-                            .background(Color(rgb: p.bgSurface))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                        }
-                    } else {
-                        Text("8 Cross-Platform Export Targets")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color(rgb: p.textPrimary))
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                            ForEach(ds.exportTargets, id: \.self) { target in
-                                HStack {
-                                    Text(target)
-                                        .font(.system(size: 12, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textPrimary))
-                                    Spacer()
-                                }
-                                .padding(10)
-                                .background(Color(rgb: p.bgSurface))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                            }
-                        }
-                        if !store.lastExportStatus.isEmpty {
-                            Text(store.lastExportStatus)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.success))
-                        }
-                    }
-                }
-                .padding(24)
-            }
-            .background(Color(rgb: p.bgCanvas))
-        }
+    private var subtitleText: String {
+        let dsPart = store.activeDesignSystem.map { "\($0.name) v\($0.version)" } ?? "No design system"
+        let ghPart = store.githubUser.isEmpty ? "GitHub signed out" : "GitHub @\(store.githubUser)"
+        return "Bound design system: \(dsPart) · \(ghPart)"
     }
 }
 
-// MARK: - App Designer (Clean Full-Width Cross-Platform Preview, Zero Right AI Sidebar)
+// MARK: - Claude-Parity 11-Section Design System Studio
+
+struct DesignSystemView: View {
+    @Bindable var store: StudioStore
+
+    var body: some View {
+        DesignSystemStudioView(store: store)
+    }
+}
+
+// MARK: - App Designer (Live Interactive Token & Control Preview, Zero Static HTML)
 
 struct AppDesignerView: View {
     @Bindable var store: StudioStore
+    @State private var lastAction = "Interact with any control to verify live dispatch."
     private let targets = [
         "macOS · SwiftUI", "Windows · WinUI 3", "Linux · GTK4",
         "Web · React", "iOS / Android", "Ferro UI", "Chat Inline 360px"
@@ -321,7 +190,22 @@ struct AppDesignerView: View {
 
     var body: some View {
         let p = store.activePalette
+        let isLight = store.designSystemPreviewLightMode
+        let ds = store.activeDesignSystem
+        let bundleURL = ds.map { store.persistence.bundleDirectoryURL(for: $0.id) }
+        let tokens = ds.map { ResolvedDesignTokens(system: $0, fallback: p, lightMode: isLight, bundleURL: bundleURL) }
+        let contrastRatio = tokens?.contrastRatio ?? p.textOnCanvasContrast
+        let grade = contrastRatio >= 7.0 ? "AAA" : (contrastRatio >= 4.5 ? "AA" : "Fail")
+        let targetWidth: CGFloat? = {
+            switch store.activePreviewTarget {
+            case "Chat Inline 360px": return 360
+            case "iOS / Android": return 390
+            default: return nil
+            }
+        }()
+
         VStack(spacing: 0) {
+            // Single clean toolbar (Anti-AI Slop: <= 2 horizontal bars)
             HStack(spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
@@ -332,12 +216,24 @@ struct AppDesignerView: View {
                                 isActive: store.activePreviewTarget == target
                             ) {
                                 store.activePreviewTarget = target
+                                store.persistSettings()
                             }
                         }
                     }
                 }
-                Spacer()
-                StatusTag(String(format: "%.1f:1 AA", p.textOnCanvasContrast), tone: Color(rgb: p.success))
+                Spacer(minLength: 8)
+                Picker("Theme", selection: $store.designSystemPreviewLightMode) {
+                    Text("Dark").tag(false)
+                    Text("Light").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 112)
+                StatusTag(
+                    String(format: "%.1f:1 %@", contrastRatio, grade),
+                    tone: contrastRatio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.warning),
+                    cornerRadius: p.radiusSm
+                )
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -346,69 +242,153 @@ struct AppDesignerView: View {
                 Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
             }
 
-            ZStack {
-                Color(rgb: p.bgCanvas)
-                LivePreviewWebView(
-                    html: previewHTML(palette: p, system: store.activeDesignSystem, target: store.activePreviewTarget)
-                )
-                .frame(maxWidth: store.activePreviewTarget == "Chat Inline 360px" ? 360 : (store.activePreviewTarget == "iOS / Android" ? 390 : .infinity))
-                .frame(maxHeight: store.activePreviewTarget == "Chat Inline 360px" ? 450 : .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: store.activePreviewTarget == "macOS · SwiftUI" ? 0 : 12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: store.activePreviewTarget == "macOS · SwiftUI" ? 0 : 12)
-                        .stroke(Color(rgb: p.borderSubtle), lineWidth: store.activePreviewTarget == "macOS · SwiftUI" ? 0 : 1)
-                )
-                .padding(store.activePreviewTarget == "macOS · SwiftUI" ? 0 : 24)
+            if let ds, let tokens {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        liveAppFrame(ds: ds, tokens: tokens, target: store.activePreviewTarget)
+                    }
+                    .frame(maxWidth: targetWidth ?? 960, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(store.activePreviewTarget == "macOS · SwiftUI" ? 20 : 28)
+                }
+                .background(tokens.canvasDeep)
+            } else {
+                VStack(spacing: 10) {
+                    Text("No design system loaded")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Create or import a design system to preview live interactive controls.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(rgb: p.bgCanvas))
             }
         }
     }
 
-    private func previewHTML(palette: ThemePalette, system: DesignSystemModel, target: String) -> String {
-        """
-        <!doctype html>
-        <html><head><meta charset="utf-8"><style>
-        *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
-        body{background:\(palette.bgCanvas.hexString);color:\(palette.textPrimary.hexString);padding:28px;line-height:1.45}
-        .card{background:\(palette.bgSurface.hexString);border:1px solid \(palette.borderSubtle.hexString);border-radius:10px;padding:24px;max-width:720px;margin:0 auto}
-        .kicker{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:\(palette.textMuted.hexString);margin-bottom:8px}
-        h1{font-size:26px;margin-bottom:10px;letter-spacing:-.02em}
-        p{font-size:14px;color:\(palette.textSecondary.hexString);margin-bottom:18px}
-        .row{display:flex;gap:10px;flex-wrap:wrap}
-        .btn-p{background:\(palette.accent.hexString);color:\(palette.accentFg.hexString);border:0;border-radius:6px;padding:9px 15px;font-size:13px;font-weight:600}
-        .btn-s{background:transparent;color:\(palette.textPrimary.hexString);border:1px solid \(palette.borderStrong.hexString);border-radius:6px;padding:9px 15px;font-size:13px}
-        .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:20px}
-        .m{background:\(palette.bgElevated.hexString);border:1px solid \(palette.borderSubtle.hexString);border-radius:8px;padding:12px}
-        .m span{display:block;font-size:11px;color:\(palette.textMuted.hexString)}
-        .m strong{font-size:16px;font-family:ui-monospace,monospace}
-        </style></head><body>
-        <div class="card">
-          <div class="kicker">\(target) · \(system.name) v\(system.version)</div>
-          <h1>Precision Crafted Across Every Platform</h1>
-          <p>Live preview hydrated strictly from your active semantic tokens. Switch palettes in Design System or ask the assistant dock below to refine layout, typography, or contrast.</p>
-          <div class="row"><button class="btn-p">Primary Action</button><button class="btn-s">View Tokens</button></div>
-          <div class="metrics">
-            <div class="m"><span>Canvas</span><strong>\(palette.bgCanvas.hexString)</strong></div>
-            <div class="m"><span>Accent</span><strong>\(palette.accent.hexString)</strong></div>
-            <div class="m"><span>Contrast</span><strong>\(String(format: "%.1f:1", palette.textOnCanvasContrast))</strong></div>
-          </div>
-        </div>
-        </body></html>
-        """
+    private func liveAppFrame(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, target: String) -> some View {
+        let isCompact = target == "Chat Inline 360px" || target == "iOS / Android"
+        let frameRadius: CGFloat = t.prefersSquareGeometry ? 0 : (target == "macOS · SwiftUI" ? 8 : 12)
+        let headerSpec = ComponentSpec(name: "SiteHeader", tierLabel: "organism", states: [], collapsePx: 360, roleContract: "navigation", group: "Navigation", ferroUIControlId: "SiteHeader")
+        let metricsSpec = ComponentSpec(name: "Metrics", tierLabel: "molecule", states: [], collapsePx: 320, roleContract: "region", group: "Data", ferroUIControlId: "SplitMetricStripFrame")
+        let tableSpec = ComponentSpec(name: "DataTable", tierLabel: "organism", states: [], collapsePx: 360, roleContract: "table", group: "Data", ferroUIControlId: "DataTable")
+        let buttonSpec = ComponentSpec(name: "Button", tierLabel: "atom", states: [], collapsePx: 260, roleContract: "button", group: "Actions", ferroUIControlId: "UiButton")
+        let fieldSpec = ComponentSpec(name: "FormField", tierLabel: "atom", states: [], collapsePx: 260, roleContract: "textbox", group: "Forms", ferroUIControlId: "FormField")
+        let composerSpec = ComponentSpec(name: "Composer", tierLabel: "molecule", states: [], collapsePx: 300, roleContract: "form", group: "Forms", ferroUIControlId: "PromptComposer")
+        let confirmSpec = ComponentSpec(name: "InlineConfirm", tierLabel: "molecule", states: [], collapsePx: 300, roleContract: "alert", group: "Feedback", ferroUIControlId: "InlineConfirm")
+        let cmdSpec = ComponentSpec(name: "InstallCommand", tierLabel: "molecule", states: [], collapsePx: 300, roleContract: "group", group: "Actions", ferroUIControlId: "InstallCommand")
+        let statusBarSpec = ComponentSpec(name: "StatusBar", tierLabel: "organism", states: [], collapsePx: 320, roleContract: "status", group: "Navigation", ferroUIControlId: "StatusBar")
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Top app navigation bar
+            FerroUIDynamicControl(controlId: "SiteHeader", spec: headerSpec, tokens: t) { evt in
+                lastAction = evt
+            }
+
+            VStack(alignment: .leading, spacing: 18) {
+                // Hero banner inside live app frame
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(target.uppercased()) · \(ds.name.uppercased()) v\(ds.version)")
+                        .font(t.monoFont(size: 10.5, weight: .medium))
+                        .tracking(1.0)
+                        .foregroundStyle(t.accentText)
+                    Text(ds.tagline.isEmpty ? ds.name : ds.tagline)
+                        .font(t.displayFont(size: isCompact ? 18 : 24, weight: .semibold))
+                        .foregroundStyle(t.textPrimary)
+                    Text("\(ds.tokens.count) tokens · \(ds.typeScale.count) type styles · \(ds.components.count) components · \(t.prefersSquareGeometry ? "square 0px" : "rounded \(Int(t.radiusControl))px")")
+                        .font(t.monoFont(size: 11.5))
+                        .foregroundStyle(t.textSecondary)
+                }
+
+                // Live metrics strip
+                FerroUIDynamicControl(controlId: "SplitMetricStripFrame", spec: metricsSpec, tokens: t) { evt in
+                    lastAction = evt
+                }
+
+                // Actions + Install command
+                FerroUIDynamicControl(controlId: "UiButton", spec: buttonSpec, tokens: t) { evt in
+                    lastAction = evt
+                }
+                FerroUIDynamicControl(controlId: "InstallCommand", spec: cmdSpec, tokens: t) { evt in
+                    lastAction = evt
+                }
+
+                if isCompact {
+                    FerroUIDynamicControl(controlId: "FormField", spec: fieldSpec, tokens: t) { evt in lastAction = evt }
+                    FerroUIDynamicControl(controlId: "DataTable", spec: tableSpec, tokens: t) { evt in lastAction = evt }
+                    FerroUIDynamicControl(controlId: "InlineConfirm", spec: confirmSpec, tokens: t) { evt in lastAction = evt }
+                } else {
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            FerroUIDynamicControl(controlId: "DataTable", spec: tableSpec, tokens: t) { evt in lastAction = evt }
+                            FerroUIDynamicControl(controlId: "InlineConfirm", spec: confirmSpec, tokens: t) { evt in lastAction = evt }
+                        }
+                        .frame(maxWidth: .infinity)
+                        VStack(alignment: .leading, spacing: 14) {
+                            FerroUIDynamicControl(controlId: "FormField", spec: fieldSpec, tokens: t) { evt in lastAction = evt }
+                            FerroUIDynamicControl(controlId: "PromptComposer", spec: composerSpec, tokens: t) { evt in lastAction = evt }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+
+                // Dispatch log strip
+                HStack(spacing: 8) {
+                    Text("LAST EVENT")
+                        .font(t.monoFont(size: 10, weight: .semibold))
+                        .foregroundStyle(t.textMuted)
+                    Text(lastAction)
+                        .font(t.monoFont(size: 11))
+                        .foregroundStyle(t.accentText)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.top, 4)
+            }
+            .padding(isCompact ? 14 : 20)
+
+            // Bottom live status bar
+            FerroUIDynamicControl(controlId: "StatusBar", spec: statusBarSpec, tokens: t) { evt in
+                lastAction = evt
+            }
+        }
+        .background(t.canvas)
+        .overlay(RoundedRectangle(cornerRadius: frameRadius).stroke(t.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: frameRadius))
+    }
+
+    public static func escapeHTML(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
     }
 }
 
 struct LivePreviewWebView: NSViewRepresentable {
     let html: String
 
+    final class Coordinator {
+        var lastHTML: String = ""
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = false
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.setValue(false, forKey: "drawsBackground")
         return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
+        guard context.coordinator.lastHTML != html else { return }
+        context.coordinator.lastHTML = html
         web.loadHTMLString(html, baseURL: nil)
     }
 }

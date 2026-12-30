@@ -273,22 +273,71 @@ impl CapabilityRouter {
     }
 }
 
-// Strict alphabetical provider order (Anthropic, Google, Local (Ollama), OpenAI),
-// latest model versions listed first inside each provider.
-// Read-only probe of ~/.config/harness-detection/registry.json never reads tokens/keys/env.
+// Reads real ~/.config/harness-detection/registry.json (detectedIds) strictly read-only.
+// NEVER reads API keys, auth tokens, .env files, or MCP env maps.
+// Emits only actually detected harnesses in strict alphabetical provider order.
 @noinline
 pub fn router_models_json() -> str {
     let home: str = std.sys.Env.var("HOME")
     let reg_present: bool = false
+    let detected: Vec<str> = Vec.new()
     if home.len() > 0u64 {
         let reg_path: str = "${home}/.config/harness-detection/registry.json"
         if std.sys.Fs.exists(reg_path) {
             let txt: str = std.sys.Fs.read_str(reg_path)
-            reg_present = txt.len() > 0u64
+            if txt.len() > 0u64 {
+                reg_present = true
+                detected = json_extract_str_array(txt, "detectedIds")
+            }
         }
     }
+    let has_claude: bool = false
+    let has_gemini: bool = false
+    let has_ollama: bool = false
+    let has_codex: bool = false
+    let i: u64 = 0u64
+    while i < detected.len() {
+        let hid: str = detected[i]
+        if hid == "claude" { has_claude = true }
+        else if hid == "gemini-cli" || hid == "antigravity" { has_gemini = true }
+        else if hid == "ollama" { has_ollama = true }
+        else if hid == "codex" { has_codex = true }
+        i = i + 1u64
+    }
     let reg_flag: str = if reg_present { "true" } else { "false" }
-    "{\"schema_version\":1,\"harness_registry_detected\":${reg_flag},\"sort\":\"provider_alpha_latest_first\",\"providers\":[{\"provider\":\"Anthropic\",\"harness\":\"Claude Code\",\"models\":[\"claude-opus\",\"claude-fable\",\"claude-sonnet\",\"claude-haiku\"]},{\"provider\":\"Google\",\"harness\":\"Gemini / Nano Banana\",\"models\":[\"gemini-pro-latest\",\"nano-banana-pbr\"]},{\"provider\":\"Local (Ollama)\",\"harness\":\"Ollama\",\"models\":[\"qwen3.8:27b-mlx\",\"qwen3.8-fast:latest\",\"qwen2.5:7b\"]},{\"provider\":\"OpenAI\",\"harness\":\"Codex\",\"models\":[\"gpt-6.3-astra\",\"gpt-6.2-astra\",\"gpt-6.2-sol\",\"gpt-6.1-terra\"]}]}\n"
+    let out: str = "{\"schema_version\":1,\"harness_registry_detected\":"
+    out.push(reg_flag)
+    out.push(",\"sort\":\"provider_alpha_latest_first\",\"detected_ids\":[")
+    let di: u64 = 0u64
+    while di < detected.len() {
+        if di > 0u64 { out.push(",") }
+        out.push("\"")
+        push_json_esc(mut out, detected[di])
+        out.push("\"")
+        di = di + 1u64
+    }
+    out.push("],\"providers\":[")
+    let first: bool = true
+    if has_claude {
+        out.push("{\"provider\":\"Anthropic\",\"harness\":\"Claude Code\",\"detected\":true}")
+        first = false
+    }
+    if has_gemini {
+        if !first { out.push(",") }
+        out.push("{\"provider\":\"Google\",\"harness\":\"Gemini / Antigravity\",\"detected\":true}")
+        first = false
+    }
+    if has_ollama {
+        if !first { out.push(",") }
+        out.push("{\"provider\":\"Local (Ollama)\",\"harness\":\"Ollama\",\"detected\":true}")
+        first = false
+    }
+    if has_codex {
+        if !first { out.push(",") }
+        out.push("{\"provider\":\"OpenAI\",\"harness\":\"Codex\",\"detected\":true}")
+    }
+    out.push("]}\n")
+    out
 }
 
 // ---- Contract 3: @ferro/design-connector@1 ----
@@ -324,9 +373,8 @@ impl DesignConnector for ClaudeDesignConnector {
     fn connector_id(self) -> str { "claude-design" }
     fn status_json(self) -> str { mk_connector_status("claude-design", "Claude Design", "os_keychain") }
     fn browse_systems(self) -> Vec<ConnectorSystemSummary> {
-        let out: Vec<ConnectorSystemSummary> = Vec.new()
-        out.push(ConnectorSystemSummary { connector_id: "claude-design", system_id: "ds_claude_core", name: "Claude Core System", auth_mode: ConnectorAuthMode.OAuthPkce })
-        out
+        // Returns empty until authenticated via OS Keychain / OAuth PKCE or MCP.
+        Vec.new()
     }
 }
 
@@ -337,9 +385,7 @@ impl DesignConnector for FigmaConnector {
     fn connector_id(self) -> str { "figma" }
     fn status_json(self) -> str { mk_connector_status("figma", "Figma", "os_keychain") }
     fn browse_systems(self) -> Vec<ConnectorSystemSummary> {
-        let out: Vec<ConnectorSystemSummary> = Vec.new()
-        out.push(ConnectorSystemSummary { connector_id: "figma", system_id: "fig_vars_01", name: "Figma Variables", auth_mode: ConnectorAuthMode.LocalMcp })
-        out
+        Vec.new()
     }
 }
 
@@ -350,9 +396,7 @@ impl DesignConnector for MobbinConnector {
     fn connector_id(self) -> str { "mobbin" }
     fn status_json(self) -> str { mk_connector_status("mobbin", "Mobbin", "os_keychain") }
     fn browse_systems(self) -> Vec<ConnectorSystemSummary> {
-        let out: Vec<ConnectorSystemSummary> = Vec.new()
-        out.push(ConnectorSystemSummary { connector_id: "mobbin", system_id: "mob_flows_01", name: "Saved Flows", auth_mode: ConnectorAuthMode.LocalMcp })
-        out
+        Vec.new()
     }
 }
 
@@ -470,14 +514,20 @@ pub struct GitHubProjectStore {
     pub projects: Vec<ProjectRecord>,
 }
 
-pub fn GitHubProjectStore.sample() -> GitHubProjectStore {
-    let repos: Vec<LinkedRepo> = Vec.new()
-    repos.push(LinkedRepo { full_name: "Helms-AI/ferro-capture", platform_target: "macos-swiftui", sync_path: "hosts/macos-swiftui/Sources/DesignTokens.swift", sync_mode: "pr" })
-    repos.push(LinkedRepo { full_name: "Helms-AI/ferro-ui", platform_target: "ferro-ui", sync_path: "src/ui/themes.ferro", sync_mode: "pr" })
-    repos.push(LinkedRepo { full_name: "Helms-AI/ferro-desktop", platform_target: "web-react", sync_path: "src/theme/tokens.css", sync_mode: "pr" })
-    let projects: Vec<ProjectRecord> = Vec.new()
-    projects.push(ProjectRecord { id: "ferro-suite", name: "Ferro Suite", design_system_id: "ferro-core", repos: repos })
-    GitHubProjectStore { projects: projects }
+@noinline
+pub fn load_projects_json_from_dir(data_dir: str) -> str {
+    let path: str = "${data_dir}/projects.json"
+    if std.sys.Fs.exists(path) {
+        let txt: str = std.sys.Fs.read_str(path)
+        if txt.len() > 0u64 {
+            return txt
+        }
+    }
+    "{\"schema_version\":1,\"projects\":[]}\n"
+}
+
+pub fn GitHubProjectStore.empty() -> GitHubProjectStore {
+    GitHubProjectStore { projects: Vec.new() }
 }
 
 impl GitHubProjectStore {

@@ -21,22 +21,33 @@ pub fn main() -> u8 {
 
     let cmd: str = cli_arg(1u64)
     let json_mode: bool = false
-    let llms_mode: bool = false
     let stdio_mode: bool = (cmd == "--stdio" || cmd == "stdio")
     let target_id: str = "ferro-ui"
+    let data_dir: str = default_data_dir()
+    let system_id: str = ""
+    let use_template: bool = false
     let policy: ProcessPolicy = ProcessPolicy.safe_default()
 
     let i: u64 = 2u64
     while i < argc {
         let a: str = cli_arg(i)
         if a == "--json" { json_mode = true }
-        else if a == "--llms" { llms_mode = true }
         else if a == "--stdio" { stdio_mode = true }
         else if a == "--allow-storage-sync" { policy.allow_storage_sync = true }
         else if a == "--allow-connector-network" { policy.allow_connector_network = true }
         else if a == "--allow-local-3d-tools" { policy.allow_local_3d_tools = true }
         else if a == "--target" && i + 1u64 < argc {
             target_id = cli_arg(i + 1u64)
+            i = i + 1u64
+        } else if a == "--data-dir" && i + 1u64 < argc {
+            data_dir = cli_arg(i + 1u64)
+            i = i + 1u64
+        } else if a == "--system" && i + 1u64 < argc {
+            system_id = cli_arg(i + 1u64)
+            i = i + 1u64
+        } else if a == "--template" && i + 1u64 < argc {
+            let tpl: str = cli_arg(i + 1u64)
+            if tpl == "ferro-core" { use_template = true }
             i = i + 1u64
         }
         i = i + 1u64
@@ -62,7 +73,7 @@ pub fn main() -> u8 {
         if json_mode {
             std.sys.Stdio.write_out(designer_status_json())
         } else {
-            std.sys.Stdio.write_out("${ferro_designer_name()} ${ferro_designer_version()} (7 contracts, modes: auto_parallel | director, gen-ui: enabled)\n")
+            std.sys.Stdio.write_out("${ferro_designer_name()} ${ferro_designer_version()} (7 contracts, modes: auto_parallel | director)\n")
         }
         return 0u8
     }
@@ -73,13 +84,43 @@ pub fn main() -> u8 {
     }
 
     if cmd == "ds-inspect" {
-        let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
-        std.sys.Stdio.write_out(design_system_meta_json(bdl))
-        return 0u8
+        if system_id.len() > 0u64 {
+            match load_bundle_from_dir(data_dir, system_id) {
+                .Ok(bdl) => {
+                    std.sys.Stdio.write_out(design_system_meta_json(bdl))
+                    return 0u8
+                },
+                .Err(err) => {
+                    std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"${json_escape(err)}\"}\n")
+                    return 1u8
+                },
+            }
+        }
+        if use_template {
+            let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+            std.sys.Stdio.write_out(design_system_meta_json(bdl))
+            return 0u8
+        }
+        std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"pass --system <id> or --template ferro-core\"}\n")
+        return 1u8
     }
 
     if cmd == "ds-export" {
         let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+        let has_bdl: bool = use_template
+        if system_id.len() > 0u64 {
+            match load_bundle_from_dir(data_dir, system_id) {
+                .Ok(loaded) => { bdl = loaded; has_bdl = true },
+                .Err(err) => {
+                    std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"${json_escape(err)}\"}\n")
+                    return 1u8
+                },
+            }
+        }
+        if !has_bdl && target_id != "gen-ui-catalog" {
+            std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"pass --system <id> or --template ferro-core\"}\n")
+            return 1u8
+        }
         let exp: TargetBundleExporter = TargetBundleExporter.new()
         match exp.export_target(bdl, target_id) {
             .Ok(art) => {
@@ -108,8 +149,7 @@ pub fn main() -> u8 {
     }
 
     if cmd == "projects" {
-        let store: GitHubProjectStore = GitHubProjectStore.sample()
-        std.sys.Stdio.write_out(store.to_json())
+        std.sys.Stdio.write_out(load_projects_json_from_dir(data_dir))
         return 0u8
     }
 

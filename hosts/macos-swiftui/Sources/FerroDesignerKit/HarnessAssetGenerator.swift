@@ -1,0 +1,516 @@
+import Foundation
+
+// MARK: - Live Harness-Generated Asset Models
+
+public enum ForgePrimitiveShape: String, Codable, Equatable, Sendable {
+    case box
+    case sphere
+    case cylinder
+    case cone
+    case torus
+    case pyramid
+    case capsule
+    case plane
+}
+
+public struct ForgeScenePart: Codable, Equatable, Sendable {
+    public var name: String
+    public var shape: ForgePrimitiveShape
+    public var width: Double
+    public var height: Double
+    public var length: Double
+    public var radius: Double
+    public var position: [Double]
+    public var rotationDeg: [Double]
+    public var colorHex: String
+    public var metalness: Double
+    public var roughness: Double
+    public var emissiveHex: String?
+    public var emissiveIntensity: Double
+    public var chamfer: Double
+    public var opacity: Double
+
+    public init(
+        name: String = "part",
+        shape: ForgePrimitiveShape = .box,
+        width: Double = 1.0,
+        height: Double = 1.0,
+        length: Double = 1.0,
+        radius: Double = 0.5,
+        position: [Double] = [0, 0, 0],
+        rotationDeg: [Double] = [0, 0, 0],
+        colorHex: String = "#2a3140",
+        metalness: Double = 0.72,
+        roughness: Double = 0.28,
+        emissiveHex: String? = nil,
+        emissiveIntensity: Double = 0.0,
+        chamfer: Double = 0.06,
+        opacity: Double = 1.0
+    ) {
+        self.name = name
+        self.shape = shape
+        self.width = width
+        self.height = height
+        self.length = length
+        self.radius = radius
+        self.position = position
+        self.rotationDeg = rotationDeg
+        self.colorHex = colorHex
+        self.metalness = metalness
+        self.roughness = roughness
+        self.emissiveHex = emissiveHex
+        self.emissiveIntensity = emissiveIntensity
+        self.chamfer = chamfer
+        self.opacity = opacity
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, shape, width, height, length, radius, position, rotationDeg
+        case colorHex, metalness, roughness, emissiveHex, emissiveIntensity, chamfer, opacity
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = (try? c.decode(String.self, forKey: .name)) ?? "part"
+        let shapeStr = (try? c.decode(String.self, forKey: .shape))?.lowercased() ?? "box"
+        self.shape = ForgePrimitiveShape(rawValue: shapeStr) ?? .box
+        self.width = (try? c.decode(Double.self, forKey: .width)) ?? 1.0
+        self.height = (try? c.decode(Double.self, forKey: .height)) ?? 1.0
+        self.length = (try? c.decode(Double.self, forKey: .length)) ?? 1.0
+        self.radius = (try? c.decode(Double.self, forKey: .radius)) ?? 0.5
+        self.position = (try? c.decode([Double].self, forKey: .position)) ?? [0, 0, 0]
+        self.rotationDeg = (try? c.decode([Double].self, forKey: .rotationDeg)) ?? [0, 0, 0]
+        self.colorHex = (try? c.decode(String.self, forKey: .colorHex)) ?? "#2a3140"
+        self.metalness = (try? c.decode(Double.self, forKey: .metalness)) ?? 0.72
+        self.roughness = (try? c.decode(Double.self, forKey: .roughness)) ?? 0.28
+        self.emissiveHex = try? c.decodeIfPresent(String.self, forKey: .emissiveHex)
+        self.emissiveIntensity = (try? c.decode(Double.self, forKey: .emissiveIntensity)) ?? 0.0
+        self.chamfer = (try? c.decode(Double.self, forKey: .chamfer)) ?? 0.06
+        self.opacity = (try? c.decode(Double.self, forKey: .opacity)) ?? 1.0
+    }
+}
+
+public struct ForgeSceneSpec: Codable, Equatable, Sendable {
+    public var cameraPosition: [Double]
+    public var autoRotate: Bool
+    public var parts: [ForgeScenePart]
+
+    public init(cameraPosition: [Double] = [4.2, 2.8, 4.8], autoRotate: Bool = true, parts: [ForgeScenePart]) {
+        self.cameraPosition = cameraPosition
+        self.autoRotate = autoRotate
+        self.parts = parts
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case cameraPosition, autoRotate, parts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.cameraPosition = (try? c.decode([Double].self, forKey: .cameraPosition)) ?? [4.2, 2.8, 4.8]
+        self.autoRotate = (try? c.decode(Bool.self, forKey: .autoRotate)) ?? true
+        self.parts = (try? c.decode([ForgeScenePart].self, forKey: .parts)) ?? []
+    }
+}
+
+public enum ForgeAssetKind: String, Codable, Equatable, Sendable {
+    case scene3d
+    case visual2d
+}
+
+public struct ForgeAsset: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var prompt: String
+    public var title: String
+    public var summary: String
+    public var providerLabel: String
+    public var kind: ForgeAssetKind
+    public var scene3d: ForgeSceneSpec?
+    public var svgOrHtml: String?
+
+    public init(
+        id: String = UUID().uuidString,
+        prompt: String,
+        title: String,
+        summary: String,
+        providerLabel: String,
+        kind: ForgeAssetKind,
+        scene3d: ForgeSceneSpec? = nil,
+        svgOrHtml: String? = nil
+    ) {
+        self.id = id
+        self.prompt = prompt
+        self.title = title
+        self.summary = summary
+        self.providerLabel = providerLabel
+        self.kind = kind
+        self.scene3d = scene3d
+        self.svgOrHtml = svgOrHtml
+    }
+}
+
+public struct ForgeAssetPayload: Codable, Sendable {
+    public var kind: String?
+    public var title: String?
+    public var summary: String?
+    public var scene3d: ForgeSceneSpec?
+    public var svg: String?
+}
+
+public enum ForgeGenerationError: Error, LocalizedError, Equatable, Sendable {
+    case noHarnessInstalled
+    case harnessFailed(String)
+    case invalidPayload(String)
+    case cancelled
+    case timeout
+
+    public var errorDescription: String? {
+        switch self {
+        case .noHarnessInstalled:
+            return "No compatible AI harness found (install claude, codex, or run Ollama locally)."
+        case .harnessFailed(let msg):
+            return "Harness generation failed: \(msg)"
+        case .invalidPayload(let msg):
+            return "Harness returned an invalid asset payload: \(msg)"
+        case .cancelled:
+            return "Asset generation was cancelled."
+        case .timeout:
+            return "Asset generation timed out."
+        }
+    }
+}
+
+// MARK: - Strict SVG Sanitizer
+
+public enum SVGSanitizer {
+    private static let blockedElements = ["script", "iframe", "object", "embed", "foreignObject"]
+
+    public static func sanitize(_ raw: String) -> String {
+        var output = raw
+        // Strip paired and self-closing dangerous elements (case-insensitive).
+        for tag in blockedElements {
+            if let paired = try? NSRegularExpression(
+                pattern: "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)\\s*>",
+                options: [.caseInsensitive]
+            ) {
+                output = paired.stringByReplacingMatches(
+                    in: output,
+                    range: NSRange(output.startIndex..<output.endIndex, in: output),
+                    withTemplate: ""
+                )
+            }
+            if let selfClosing = try? NSRegularExpression(
+                pattern: "<\(tag)\\b[^>]*/?>",
+                options: [.caseInsensitive]
+            ) {
+                output = selfClosing.stringByReplacingMatches(
+                    in: output,
+                    range: NSRange(output.startIndex..<output.endIndex, in: output),
+                    withTemplate: ""
+                )
+            }
+        }
+        // Strip inline event handler attributes (on*=...).
+        if let onHandler = try? NSRegularExpression(
+            pattern: "\\s+on[a-z0-9_-]*\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)",
+            options: [.caseInsensitive]
+        ) {
+            output = onHandler.stringByReplacingMatches(
+                in: output,
+                range: NSRange(output.startIndex..<output.endIndex, in: output),
+                withTemplate: ""
+            )
+        }
+        // Strip javascript: URLs and external http(s):// href/xlink:href attributes.
+        if let badHref = try? NSRegularExpression(
+            pattern: "\\s+(?:xlink:)?href\\s*=\\s*(?:\"(?:javascript:|https?://)[^\"]*\"|'(?:javascript:|https?://)[^']*')",
+            options: [.caseInsensitive]
+        ) {
+            output = badHref.stringByReplacingMatches(
+                in: output,
+                range: NSRange(output.startIndex..<output.endIndex, in: output),
+                withTemplate: ""
+            )
+        }
+        // Neutralize any remaining javascript: references inside style/attributes.
+        if let jsProto = try? NSRegularExpression(pattern: "javascript\\s*:", options: [.caseInsensitive]) {
+            output = jsProto.stringByReplacingMatches(
+                in: output,
+                range: NSRange(output.startIndex..<output.endIndex, in: output),
+                withTemplate: "blocked:"
+            )
+        }
+        return output
+    }
+}
+
+// MARK: - Asset Generator Contract & Live Installed-Harness Runner
+
+public protocol AssetGenerating: Sendable {
+    func generate(
+        prompt: String,
+        modelID: String,
+        providerLabel: String,
+        palette: ThemePalette,
+        currentAsset: ForgeAsset?
+    ) async -> Result<ForgeAsset, ForgeGenerationError>
+}
+
+public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
+    public let processRunner: any ProcessRunning
+    public let ollamaBaseURL: URL
+    public let timeoutSeconds: TimeInterval
+
+    public init(
+        processRunner: any ProcessRunning = LiveProcessRunner(),
+        ollamaBaseURL: URL? = nil,
+        timeoutSeconds: TimeInterval = 50
+    ) {
+        self.processRunner = processRunner
+        if let ollamaBaseURL {
+            self.ollamaBaseURL = ollamaBaseURL
+        } else if let envHost = ProcessInfo.processInfo.environment["OLLAMA_HOST"], !envHost.isEmpty {
+            let normalized = envHost.hasPrefix("http://") || envHost.hasPrefix("https://")
+                ? envHost : "http://\(envHost)"
+            self.ollamaBaseURL = URL(string: normalized) ?? URL(string: "http://127.0.0.1:11434")!
+        } else {
+            self.ollamaBaseURL = URL(string: "http://127.0.0.1:11434")!
+        }
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    public func generate(
+        prompt: String,
+        modelID: String,
+        providerLabel: String,
+        palette: ThemePalette,
+        currentAsset: ForgeAsset?
+    ) async -> Result<ForgeAsset, ForgeGenerationError> {
+        if Task.isCancelled { return .failure(.cancelled) }
+        let instruction = Self.buildInstruction(prompt: prompt, palette: palette, currentAsset: currentAsset)
+        let rawResult = await invokeSelectedHarness(modelID: modelID, instruction: instruction)
+        if Task.isCancelled { return .failure(.cancelled) }
+
+        switch rawResult {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let raw):
+            guard let parsed = Self.decodePayload(from: raw, prompt: prompt, providerLabel: providerLabel) else {
+                return .failure(.invalidPayload("Expected JSON object with non-empty scene3d.parts or valid <svg>."))
+            }
+            return .success(parsed)
+        }
+    }
+
+    public static func buildInstruction(prompt: String, palette: ThemePalette, currentAsset: ForgeAsset?) -> String {
+        var contextBlock = ""
+        if let currentAsset {
+            contextBlock = "\nCurrent displayed object: title=\"\(currentAsset.title)\", kind=\"\(currentAsset.kind.rawValue)\". Modify or replace it as requested."
+        }
+        return """
+        You are generating an asset for a live interactive design viewer.
+        Respond with ONLY a single raw JSON object (no markdown fences, no commentary).
+        Use palette accent \(palette.accent.hexString) and background harmony for \(palette.isDark ? "dark" : "light") theme (\(palette.bgCanvas.hexString)).\(contextBlock)
+
+        For 3D objects, hardware, architecture, vehicles, furniture, characters, or spatial scenes, return:
+        {"kind":"scene3d","title":"Short Title","summary":"One concise sentence","scene3d":{"cameraPosition":[4.2,2.8,4.8],"autoRotate":true,"parts":[{"name":"body","shape":"box","width":2.0,"height":0.6,"length":1.4,"radius":0.5,"position":[0,0,0],"rotationDeg":[0,0,0],"colorHex":"#2a3140","metalness":0.75,"roughness":0.28,"emissiveHex":null,"emissiveIntensity":0.0,"chamfer":0.08,"opacity":1.0}]}}
+        Allowed shapes: box, sphere, cylinder, cone, torus, pyramid, capsule, plane. Include 4 to 16 well-proportioned parts.
+
+        For 2D illustrations, logos, icons, UI mockups, screens, posters, or diagrams, return:
+        {"kind":"visual2d","title":"Short Title","summary":"One concise sentence","svg":"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 600'>...</svg>"}
+
+        User request: \(prompt)
+        """
+    }
+
+    public static func decodePayload(from raw: String, prompt: String, providerLabel: String) -> ForgeAsset? {
+        guard let jsonString = extractOutermostJSONObject(from: raw),
+              let data = jsonString.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(ForgeAssetPayload.self, from: data) else {
+            return nil
+        }
+
+        let title = (payload.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? String(prompt.prefix(40))
+        let summary = (payload.summary?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "Generated live from your prompt."
+        let kindStr = (payload.kind ?? "").lowercased()
+
+        if kindStr == "visual2d" || (payload.svg?.contains("<svg") == true && (payload.scene3d?.parts.isEmpty ?? true)) {
+            guard let svg = payload.svg, svg.lowercased().contains("<svg") else { return nil }
+            let cleanSVG = SVGSanitizer.sanitize(svg)
+            guard cleanSVG.lowercased().contains("<svg") else { return nil }
+            return ForgeAsset(
+                prompt: prompt,
+                title: title,
+                summary: summary,
+                providerLabel: providerLabel,
+                kind: .visual2d,
+                scene3d: nil,
+                svgOrHtml: cleanSVG
+            )
+        }
+
+        guard let spec = payload.scene3d, !spec.parts.isEmpty else { return nil }
+        return ForgeAsset(
+            prompt: prompt,
+            title: title,
+            summary: summary,
+            providerLabel: providerLabel,
+            kind: .scene3d,
+            scene3d: spec,
+            svgOrHtml: nil
+        )
+    }
+
+    public static func extractOutermostJSONObject(from text: String) -> String? {
+        var cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("```") {
+            let lines = cleaned.split(separator: "\n", omittingEmptySubsequences: false)
+            if lines.count >= 2 {
+                cleaned = lines.dropFirst().joined(separator: "\n")
+                if let endFence = cleaned.range(of: "```", options: .backwards) {
+                    cleaned = String(cleaned[..<endFence.lowerBound])
+                }
+            }
+        }
+        guard let first = cleaned.firstIndex(of: "{"),
+              let last = cleaned.lastIndex(of: "}"),
+              first <= last else {
+            return nil
+        }
+        return String(cleaned[first...last])
+    }
+
+    // MARK: - Installed Harness Invocation (stdin-piped, zero CLI prompt injection)
+
+    private func invokeSelectedHarness(modelID: String, instruction: String) async -> Result<String, ForgeGenerationError> {
+        let lower = modelID.lowercased()
+        let isOllamaModel = lower.contains(":") || lower.hasPrefix("qwen") || lower.hasPrefix("llama") || lower.hasPrefix("mistral")
+        let isCodexModel = lower.hasPrefix("gpt") || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4")
+        let isClaudeModel = lower.hasPrefix("claude") || lower == "opus" || lower == "sonnet" || lower == "haiku" || lower == "fable"
+
+        if isOllamaModel {
+            return await runOllama(modelID: modelID, instruction: instruction)
+        }
+        if isCodexModel {
+            if processRunner.resolveExecutable("codex") != nil {
+                return await runCodex(modelID: modelID, instruction: instruction)
+            }
+        }
+        if isClaudeModel || modelID.isEmpty {
+            if processRunner.resolveExecutable("claude") != nil {
+                return await runClaude(modelID: modelID, instruction: instruction)
+            }
+        }
+        // Fallback strictly across actually installed real harnesses; never synthesize fake assets.
+        if processRunner.resolveExecutable("claude") != nil {
+            return await runClaude(modelID: modelID, instruction: instruction)
+        }
+        if processRunner.resolveExecutable("codex") != nil {
+            return await runCodex(modelID: modelID.isEmpty ? "gpt-6.3-astra" : modelID, instruction: instruction)
+        }
+        return .failure(.noHarnessInstalled)
+    }
+
+    private func runClaude(modelID: String, instruction: String) async -> Result<String, ForgeGenerationError> {
+        guard let bin = processRunner.resolveExecutable("claude") else {
+            return .failure(.noHarnessInstalled)
+        }
+        let alias: String
+        let lower = modelID.lowercased()
+        if lower.contains("opus") { alias = "opus" }
+        else if lower.contains("haiku") { alias = "haiku" }
+        else if lower.contains("fable") { alias = "fable" }
+        else { alias = "sonnet" }
+
+        let result = await processRunner.run(
+            executable: bin,
+            args: ["-p", "--no-session-persistence", "--tools", "", "--model", alias],
+            stdinData: Data(instruction.utf8),
+            cwd: nil,
+            timeoutSeconds: timeoutSeconds
+        )
+        if result.timedOut { return .failure(.timeout) }
+        guard result.exitCode == 0 else {
+            let err = SecretRedactor.redact(result.stderr.isEmpty ? "claude exited with code \(result.exitCode)" : result.stderr)
+            return .failure(.harnessFailed(err.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !out.isEmpty else {
+            return .failure(.invalidPayload("claude returned empty output."))
+        }
+        return .success(out)
+    }
+
+    private func runCodex(modelID: String, instruction: String) async -> Result<String, ForgeGenerationError> {
+        guard let bin = processRunner.resolveExecutable("codex") else {
+            return .failure(.noHarnessInstalled)
+        }
+        let outFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-designer-forge-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: outFile) }
+
+        var args = ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only"]
+        if !modelID.isEmpty {
+            args.append(contentsOf: ["-m", modelID])
+        }
+        args.append(contentsOf: ["-o", outFile.path, "-"])
+
+        let result = await processRunner.run(
+            executable: bin,
+            args: args,
+            stdinData: Data(instruction.utf8),
+            cwd: nil,
+            timeoutSeconds: timeoutSeconds
+        )
+        if result.timedOut { return .failure(.timeout) }
+        if let data = try? Data(contentsOf: outFile) {
+            let txt = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !txt.isEmpty { return .success(txt) }
+        }
+        guard result.exitCode == 0 else {
+            let err = SecretRedactor.redact(result.stderr.isEmpty ? "codex exited with code \(result.exitCode)" : result.stderr)
+            return .failure(.harnessFailed(err.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let stdout = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stdout.isEmpty else {
+            return .failure(.invalidPayload("codex returned empty output."))
+        }
+        return .success(stdout)
+    }
+
+    private func runOllama(modelID: String, instruction: String) async -> Result<String, ForgeGenerationError> {
+        let chatURL = ollamaBaseURL.appendingPathComponent("api/chat")
+        var req = URLRequest(url: chatURL, timeoutInterval: timeoutSeconds)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "model": modelID,
+            "stream": false,
+            "messages": [["role": "user", "content": instruction]]
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else {
+            return .failure(.harnessFailed("Failed to encode Ollama request."))
+        }
+        req.httpBody = data
+
+        do {
+            let (respData, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                return .failure(.harnessFailed("Ollama HTTP \(http.statusCode)"))
+            }
+            guard let json = try JSONSerialization.jsonObject(with: respData) as? [String: Any],
+                  let message = json["message"] as? [String: Any],
+                  let content = message["content"] as? String,
+                  !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .failure(.invalidPayload("Ollama returned empty message content."))
+            }
+            return .success(content)
+        } catch is CancellationError {
+            return .failure(.cancelled)
+        } catch {
+            return .failure(.harnessFailed(SecretRedactor.redact(error.localizedDescription)))
+        }
+    }
+}

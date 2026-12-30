@@ -1,334 +1,258 @@
 import SwiftUI
 import SceneKit
+import WebKit
+import AppKit
+import UniformTypeIdentifiers
 import FerroDesignerKit
 
 struct AssetForgeView: View {
     @Bindable var store: StudioStore
+    @State private var showHistory = false
 
     var body: some View {
         let p = store.activePalette
-        HStack(spacing: 0) {
-            // Main 3D Live Streaming Stage
-            VStack(spacing: 0) {
-                // Single crisp Forge toolbar
-                HStack(spacing: 10) {
-                    // Preset selector
-                    HStack(spacing: 2) {
-                        ForEach(AssetForgePreset.allCases) { preset in
-                            Button(preset.title) {
-                                store.forgePreset = preset
+
+        ZStack {
+            // Pure full-bleed interactive viewer
+            if let asset = store.currentForgeAsset {
+                if asset.kind == .visual2d, let svg = asset.svgOrHtml {
+                    LiveAssetWebView(html: Self.wrapVisualHTML(svg, palette: p))
+                } else if let spec = asset.scene3d {
+                    DynamicSceneKitViewport(assetID: asset.id, spec: spec, palette: p)
+                } else {
+                    Color(rgb: p.bgCanvas)
+                }
+            } else {
+                emptyCanvas(palette: p)
+            }
+
+            // Minimal top-right History & Export when assets exist
+            if !store.forgeHistory.isEmpty || store.currentForgeAsset != nil {
+                VStack {
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 8) {
+                            if !store.forgeHistory.isEmpty {
+                                Button {
+                                    showHistory.toggle()
+                                } label: {
+                                    Text("History (\(store.forgeHistory.count))")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(rgb: p.bgSurface).opacity(0.88))
+                                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                                }
+                                .buttonStyle(.plain)
+                                .popover(isPresented: $showHistory) {
+                                    historyPopover(palette: p)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(store.forgePreset == preset ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(store.forgePreset == preset ? Color(rgb: p.bgElevated) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            if let asset = store.currentForgeAsset {
+                                Button {
+                                    exportAsset(asset)
+                                } label: {
+                                    Text("Export")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(rgb: p.bgSurface).opacity(0.88))
+                                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
+                        .padding(14)
                     }
-                    .padding(2)
-                    .background(Color(rgb: p.bgCanvas))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-
-                    FerroSecondaryButton(title: store.isForging ? "Forging…" : "Simulate Live Forge", palette: p) {
-                        store.simulateLiveForge()
-                    }
-
                     Spacer()
+                }
+            }
 
-                    // Render Pass Switcher
-                    HStack(spacing: 2) {
-                        ForEach(ForgeRenderPass.allCases) { pass in
-                            Button(pass.label) {
-                                store.forgePass = pass
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(store.forgePass == pass ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(store.forgePass == pass ? Color(rgb: p.bgElevated) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                        }
+            // Subtle progress + cancel pill while generating
+            if store.isForging {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Generating with \(store.selectedModelDisplay)…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Button("Cancel") {
+                        store.cancelForge()
                     }
-                    .padding(2)
-                    .background(Color(rgb: p.bgCanvas))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-
-                    // Camera presets
-                    HStack(spacing: 2) {
-                        ForEach(ForgeCameraPreset.allCases) { cam in
-                            Button(cam.label) {
-                                store.forgeCamera = cam
-                                store.turntableEnabled = (cam == .turntable)
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(
-                                (cam == .turntable ? store.turntableEnabled : store.forgeCamera == cam && !store.turntableEnabled)
-                                    ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary)
-                            )
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(
-                                (cam == .turntable ? store.turntableEnabled : store.forgeCamera == cam && !store.turntableEnabled)
-                                    ? Color(rgb: p.bgElevated) : Color.clear
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                        }
-                    }
-                    .padding(2)
-                    .background(Color(rgb: p.bgCanvas))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.accent))
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color(rgb: p.bgSurface))
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
-                }
+                .padding(.vertical, 8)
+                .background(Color(rgb: p.bgSurface).opacity(0.92))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
 
-                // Live Interactive SceneKit 3D Viewport + Optional Split 2D/3D Wipe
-                GeometryReader { geo in
-                    ZStack(alignment: .topLeading) {
-                        SceneKitForgeViewport(
-                            preset: store.forgePreset,
-                            pass: store.forgePass,
-                            cameraPreset: store.forgeCamera,
-                            stage: store.forgeStage,
-                            palette: p,
-                            heightScale: store.forgeHeight,
-                            chamfer: store.forgeChamfer,
-                            seamGlow: store.forgeSeamGlow,
-                            explode: store.forgeExplode,
-                            metalness: store.forgeMetalness,
-                            turntable: store.turntableEnabled
-                        )
-
-                        if store.forgePass == .split {
-                            let wipeX = max(40, min(geo.size.width - 40, geo.size.width * store.splitWipePosition))
-                            Concept2DOverlay(preset: store.forgePreset, palette: p, stage: store.forgeStage)
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .mask(alignment: .leading) {
-                                    Rectangle().frame(width: wipeX, height: geo.size.height)
-                                }
-                                .allowsHitTesting(false)
-
-                            Rectangle()
-                                .fill(Color(rgb: p.accent))
-                                .frame(width: 2, height: geo.size.height)
-                                .position(x: wipeX, y: geo.size.height / 2)
-                                .gesture(
-                                    DragGesture(minimumDistance: 0)
-                                        .onChanged { value in
-                                            store.splitWipePosition = Double(max(0.08, min(0.92, value.location.x / max(1, geo.size.width))))
-                                        }
-                                )
-                            Text("2D Concept")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.65))
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                                .padding(12)
-                            HStack {
-                                Spacer()
-                                Text("Live 3D")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color.black.opacity(0.65))
-                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                                    .padding(12)
+            // Dismissible error banner with Retry
+            if let errorMessage = store.forgeError, !store.isForging {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Color(rgb: p.warning))
+                            .font(.system(size: 12))
+                        Text(errorMessage)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                            .lineLimit(2)
+                        if !store.activeForgePrompt.isEmpty {
+                            FerroSecondaryButton(title: "Retry", palette: p) {
+                                store.generateForgeAsset(prompt: store.activeForgePrompt)
                             }
                         }
-
-                        // Quiet provenance overlay (top-left when not split)
-                        if store.forgePass != .split {
-                            HStack(spacing: 8) {
-                                StatusTag(store.forgeStage.title, tone: store.isForging ? Color(rgb: p.warning) : Color(rgb: p.success))
-                                Text("Astra 6.3 · Nano Banana")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(Color(rgb: p.textSecondary))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color(rgb: p.bgSurface).opacity(0.84))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .padding(14)
-                        }
-                    }
-                }
-                .background(Color(rgb: p.bgCanvas))
-
-                // Bottom Live Pass Filmstrip (v1 - v4)
-                HStack(spacing: 10) {
-                    Text("LIVE PASSES")
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(Color(rgb: p.textMuted))
-                    ForEach(ForgeStage.allCases) { st in
                         Button {
-                            store.forgeStage = st
+                            store.forgeError = nil
                         } label: {
-                            HStack(spacing: 6) {
-                                Text(st.shortLabel)
-                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(store.forgeStage == st ? Color(rgb: p.accent) : Color(rgb: p.textMuted))
-                                Text(st.title)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(store.forgeStage == st ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(store.forgeStage == st ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .stroke(store.forgeStage == st ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
                         }
                         .buttonStyle(.plain)
                     }
-                    Spacer()
-                    Text("Drag viewport to orbit · Scroll to zoom")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(rgb: p.textMuted))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color(rgb: p.bgSurface).opacity(0.95))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderStrong), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                    .padding(18)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Color(rgb: p.bgSurface))
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
-                }
-            }
-
-            // Right Parametric Inspector
-            VStack(alignment: .leading, spacing: 14) {
-                Text("OBJECT PARAMETERS")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(Color(rgb: p.textMuted))
-
-                ForgeSlider(label: "Profile Height", valueText: String(format: "%.2f×", store.forgeHeight), value: $store.forgeHeight, range: 0.4...1.5, palette: p)
-                ForgeSlider(label: "Chamfer / Bevel", valueText: "\(Int(store.forgeChamfer * 100))%", value: $store.forgeChamfer, range: 0...1, palette: p)
-                ForgeSlider(label: "Seam Glow", valueText: "\(Int(store.forgeSeamGlow * 100))%", value: $store.forgeSeamGlow, range: 0...1, palette: p)
-                ForgeSlider(label: "Explode Layers", valueText: "\(Int(store.forgeExplode * 100))%", value: $store.forgeExplode, range: 0...1, palette: p)
-                ForgeSlider(label: "Metalness", valueText: String(format: "%.2f", store.forgeMetalness), value: $store.forgeMetalness, range: 0.1...1.0, palette: p)
-
-                Divider().overlay(Color(rgb: p.borderSubtle))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Token Binding")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text("Seam emissive → \(p.accent.hexString)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                    Text("Backdrop → \(p.bgCanvas.hexString)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                }
-
-                Spacer()
-
-                if !store.lastExportStatus.isEmpty {
-                    Text(store.lastExportStatus)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.success))
-                        .lineLimit(2)
-                }
-
-                FerroPrimaryButton(title: "Save to Design System", palette: p) {
-                    store.saveActiveDesignSystemToDisk()
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .padding(16)
-            .frame(width: 264)
-            .background(Color(rgb: p.bgSurface))
-            .overlay(alignment: .leading) {
-                Rectangle().fill(Color(rgb: p.borderSubtle)).frame(width: 1)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(rgb: p.bgCanvas))
     }
-}
 
-private struct ForgeSlider: View {
-    let label: String
-    let valueText: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let palette: ThemePalette
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(label)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: palette.textSecondary))
-                Spacer()
-                Text(valueText)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(Color(rgb: palette.textPrimary))
-            }
-            Slider(value: $value, in: range)
-                .tint(Color(rgb: palette.accent))
+    private func emptyCanvas(palette p: ThemePalette) -> some View {
+        VStack(spacing: 12) {
+            BezierBrandMark(palette: p)
+                .scaleEffect(1.4)
+                .padding(.bottom, 4)
+            Text("Ready to generate")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+            Text("Describe a 3D object or 2D visual in the assistant below.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color(rgb: p.textSecondary))
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-}
 
-private struct Concept2DOverlay: View {
-    let preset: AssetForgePreset
-    let palette: ThemePalette
-    let stage: ForgeStage
-
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(rgb: palette.bgCanvas), Color(rgb: palette.bgElevated)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            VStack(spacing: 14) {
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(rgb: palette.accent).opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                    .frame(width: 220, height: 140)
-                    .overlay(
-                        VStack(spacing: 6) {
-                            Text(preset.title)
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(Color(rgb: palette.textPrimary))
-                            Text("Nano Banana 2D Reference · \(stage.title)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(Color(rgb: palette.textSecondary))
+    private func historyPopover(palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Generated Assets")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .padding(.bottom, 2)
+            ForEach(store.forgeHistory.prefix(12)) { item in
+                Button {
+                    store.selectForgeHistoryItem(item)
+                    showHistory = false
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                .lineLimit(1)
+                            Text(item.providerLabel)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color(rgb: p.textMuted))
                         }
-                    )
+                        Spacer()
+                        Text(item.kind == .scene3d ? "3D" : "2D")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .background(store.currentForgeAsset?.id == item.id ? Color(rgb: p.bgElevated) : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                }
+                .buttonStyle(.plain)
             }
         }
+        .padding(12)
+        .frame(width: 260)
+        .background(Color(rgb: p.bgSurface))
+    }
+
+    private func exportAsset(_ asset: ForgeAsset) {
+        let panel = NSSavePanel()
+        if asset.kind == .visual2d {
+            panel.allowedContentTypes = [.svg, .json]
+            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).svg"
+        } else {
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).json"
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            try? store.exportCurrentForgeAsset(to: url)
+        }
+    }
+
+    private static func wrapVisualHTML(_ content: String, palette: ThemePalette) -> String {
+        let sanitized = SVGSanitizer.sanitize(content)
+        return """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
+        <style>
+        *{box-sizing:border-box;margin:0;padding:0}
+        html,body{width:100%;height:100%;background:\(palette.bgCanvas.hexString);display:flex;align-items:center;justify-content:center;overflow:hidden}
+        svg{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
+        </style>
+        </head>
+        <body>\(sanitized)</body>
+        </html>
+        """
     }
 }
 
-struct SceneKitForgeViewport: NSViewRepresentable {
-    let preset: AssetForgePreset
-    let pass: ForgeRenderPass
-    let cameraPreset: ForgeCameraPreset
-    let stage: ForgeStage
-    let palette: ThemePalette
-    let heightScale: Double
-    let chamfer: Double
-    let seamGlow: Double
-    let explode: Double
-    let metalness: Double
-    let turntable: Bool
+private struct LiveAssetWebView: NSViewRepresentable {
+    let html: String
 
     final class Coordinator {
-        var lastPreset: AssetForgePreset?
-        var lastCamera: ForgeCameraPreset?
+        var lastHTML: String = ""
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .nonPersistent()
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = false
+        let web = WKWebView(frame: .zero, configuration: cfg)
+        web.setValue(false, forKey: "drawsBackground")
+        return web
+    }
+
+    func updateNSView(_ web: WKWebView, context: Context) {
+        guard context.coordinator.lastHTML != html else { return }
+        context.coordinator.lastHTML = html
+        web.loadHTMLString(html, baseURL: nil)
+    }
+}
+
+private struct DynamicSceneKitViewport: NSViewRepresentable {
+    let assetID: String
+    let spec: ForgeSceneSpec
+    let palette: ThemePalette
+
+    final class Coordinator {
+        var lastAssetID: String?
         let rootNode = SCNNode()
         let cameraNode = SCNNode()
     }
@@ -341,24 +265,32 @@ struct SceneKitForgeViewport: NSViewRepresentable {
         scene.background.contents = NSColor(rgb: palette.bgCanvas)
 
         let cam = SCNCamera()
-        cam.zNear = 0.1
-        cam.zFar = 100
+        cam.zNear = 0.05
+        cam.zFar = 200
         context.coordinator.cameraNode.camera = cam
-        context.coordinator.cameraNode.position = SCNVector3(4.2, 2.8, 4.8)
+        context.coordinator.cameraNode.position = SCNVector3(4.0, 2.6, 4.6)
         context.coordinator.cameraNode.look(at: SCNVector3(0, 0, 0))
         scene.rootNode.addChildNode(context.coordinator.cameraNode)
 
         let keyLight = SCNNode()
         keyLight.light = SCNLight()
         keyLight.light?.type = .directional
-        keyLight.light?.intensity = 1200
-        keyLight.eulerAngles = SCNVector3(-0.7, 0.7, 0)
+        keyLight.light?.intensity = 1350
+        keyLight.light?.castsShadow = true
+        keyLight.eulerAngles = SCNVector3(-0.72, 0.72, 0)
         scene.rootNode.addChildNode(keyLight)
+
+        let fillLight = SCNNode()
+        fillLight.light = SCNLight()
+        fillLight.light?.type = .directional
+        fillLight.light?.intensity = 520
+        fillLight.eulerAngles = SCNVector3(-0.2, -1.3, 0)
+        scene.rootNode.addChildNode(fillLight)
 
         let rimLight = SCNNode()
         rimLight.light = SCNLight()
         rimLight.light?.type = .directional
-        rimLight.light?.intensity = 600
+        rimLight.light?.intensity = 650
         rimLight.light?.color = NSColor(rgb: palette.accent)
         rimLight.eulerAngles = SCNVector3(0.4, -2.2, 0)
         scene.rootNode.addChildNode(rimLight)
@@ -366,7 +298,7 @@ struct SceneKitForgeViewport: NSViewRepresentable {
         let ambient = SCNNode()
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
-        ambient.light?.intensity = palette.isDark ? 360 : 720
+        ambient.light?.intensity = palette.isDark ? 340 : 760
         scene.rootNode.addChildNode(ambient)
 
         scene.rootNode.addChildNode(context.coordinator.rootNode)
@@ -381,118 +313,77 @@ struct SceneKitForgeViewport: NSViewRepresentable {
     func updateNSView(_ view: SCNView, context: Context) {
         view.scene?.background.contents = NSColor(rgb: palette.bgCanvas)
         let coord = context.coordinator
-        rebuildGeometry(in: coord.rootNode)
+        guard coord.lastAssetID != assetID else { return }
+        coord.lastAssetID = assetID
 
-        if coord.lastCamera != cameraPreset {
-            coord.lastCamera = cameraPreset
-            switch cameraPreset {
-            case .iso: coord.cameraNode.position = SCNVector3(4.2, 2.8, 4.8)
-            case .front: coord.cameraNode.position = SCNVector3(0, 0.4, 5.8)
-            case .top: coord.cameraNode.position = SCNVector3(0, 6.2, 0.4)
-            case .turntable: coord.cameraNode.position = SCNVector3(4.2, 2.6, 4.8)
+        coord.rootNode.removeAllActions()
+        coord.rootNode.eulerAngles = SCNVector3(0, 0, 0)
+        coord.rootNode.childNodes.forEach { $0.removeFromParentNode() }
+
+        for part in spec.parts {
+            let geom = makeGeometry(for: part)
+            let mat = SCNMaterial()
+            mat.lightingModel = .physicallyBased
+            mat.diffuse.contents = NSColor(rgb: PaletteRGB(hex: part.colorHex))
+            mat.metalness.contents = CGFloat(max(0.0, min(1.0, part.metalness)))
+            mat.roughness.contents = CGFloat(max(0.04, min(1.0, part.roughness)))
+            mat.transparency = CGFloat(max(0.05, min(1.0, part.opacity)))
+            if let emissiveHex = part.emissiveHex, part.emissiveIntensity > 0 {
+                mat.emission.contents = NSColor(rgb: PaletteRGB(hex: emissiveHex))
+                mat.emission.intensity = CGFloat(part.emissiveIntensity)
             }
-            coord.cameraNode.look(at: SCNVector3(0, 0, 0))
+            geom.materials = [mat]
+
+            let node = SCNNode(geometry: geom)
+            node.name = part.name
+            node.position = vec3(part.position, fallback: (0, 0, 0))
+            let rot = vec3(part.rotationDeg, fallback: (0, 0, 0))
+            node.eulerAngles = SCNVector3(
+                rot.x * .pi / 180.0,
+                rot.y * .pi / 180.0,
+                rot.z * .pi / 180.0
+            )
+            coord.rootNode.addChildNode(node)
         }
 
-        coord.rootNode.removeAction(forKey: "turntable")
-        if turntable {
-            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 9.0))
-            coord.rootNode.runAction(spin, forKey: "turntable")
+        let camPos = vec3(spec.cameraPosition, fallback: (4.0, 2.6, 4.6))
+        coord.cameraNode.position = camPos
+        coord.cameraNode.look(at: SCNVector3(0, 0, 0))
+
+        if spec.autoRotate {
+            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 14.0))
+            coord.rootNode.runAction(spin, forKey: "orbit")
         }
     }
 
-    private func makeMaterial(isSeam: Bool) -> SCNMaterial {
-        let m = SCNMaterial()
-        let isWire = (pass == .wireframe) || (stage == .spatialScaffold)
-        m.fillMode = isWire ? .lines : .fill
-
-        if pass == .normals {
-            m.lightingModel = .constant
-            m.diffuse.contents = isSeam ? NSColor(rgb: palette.accent) : NSColor(srgbRed: 0.45, green: 0.55, blue: 0.96, alpha: 1)
-            return m
+    private func makeGeometry(for part: ForgeScenePart) -> SCNGeometry {
+        let w = CGFloat(max(0.02, part.width))
+        let h = CGFloat(max(0.02, part.height))
+        let l = CGFloat(max(0.02, part.length))
+        let r = CGFloat(max(0.02, part.radius))
+        let ch = CGFloat(max(0.0, part.chamfer))
+        switch part.shape {
+        case .box:
+            return SCNBox(width: w, height: h, length: l, chamferRadius: min(ch, min(w, min(h, l)) * 0.45))
+        case .sphere:
+            return SCNSphere(radius: r)
+        case .cylinder:
+            return SCNCylinder(radius: r, height: h)
+        case .cone:
+            return SCNCone(topRadius: 0, bottomRadius: r, height: h)
+        case .torus:
+            return SCNTorus(ringRadius: r, pipeRadius: max(0.02, min(r * 0.25, ch > 0 ? ch : 0.08)))
+        case .pyramid:
+            return SCNPyramid(width: w, height: h, length: l)
+        case .capsule:
+            return SCNCapsule(capRadius: r, height: max(h, r * 2.0))
+        case .plane:
+            return SCNPlane(width: w, height: l)
         }
-        if pass == .clay || stage == .liveGeometry {
-            m.lightingModel = .lambert
-            m.diffuse.contents = isSeam ? NSColor(rgb: palette.accent).withAlphaComponent(0.6) : NSColor(white: 0.72, alpha: 1)
-            return m
-        }
-
-        m.lightingModel = .physicallyBased
-        if isSeam {
-            m.diffuse.contents = NSColor(rgb: palette.accent)
-            m.emission.contents = NSColor(rgb: palette.accent)
-            m.emission.intensity = CGFloat(stage.rawValue >= 3 ? seamGlow * 1.4 : 0.4)
-            m.metalness.contents = 0.2
-            m.roughness.contents = 0.25
-        } else {
-            m.diffuse.contents = palette.isDark
-                ? NSColor(srgbRed: 0.16, green: 0.19, blue: 0.25, alpha: 1)
-                : NSColor(srgbRed: 0.76, green: 0.79, blue: 0.84, alpha: 1)
-            m.metalness.contents = CGFloat(metalness)
-            m.roughness.contents = CGFloat(max(0.14, 0.58 - metalness * 0.38))
-        }
-        return m
     }
 
-    private func rebuildGeometry(in container: SCNNode) {
-        container.childNodes.forEach { $0.removeFromParentNode() }
-        let bodyMat = makeMaterial(isSeam: false)
-        let seamMat = makeMaterial(isSeam: true)
-        let ch = CGFloat(chamfer * 0.22)
-        let h = CGFloat(heightScale)
-        let exp = CGFloat(explode * 0.95)
-
-        switch preset {
-        case .ssd:
-            let base = SCNBox(width: 2.8, height: 0.24 * h, length: 1.9, chamferRadius: ch)
-            base.materials = [bodyMat]
-            let baseNode = SCNNode(geometry: base)
-            baseNode.position = SCNVector3(0, -0.22 * h - exp * 0.5, 0)
-            container.addChildNode(baseNode)
-
-            let seam = SCNBox(width: 2.84, height: 0.08, length: 1.94, chamferRadius: ch * 0.4)
-            seam.materials = [seamMat]
-            container.addChildNode(SCNNode(geometry: seam))
-
-            let top = SCNBox(width: 2.78, height: 0.28 * h, length: 1.88, chamferRadius: ch)
-            top.materials = [bodyMat]
-            let topNode = SCNNode(geometry: top)
-            topNode.position = SCNVector3(0, 0.22 * h + exp * 0.6, 0)
-            container.addChildNode(topNode)
-
-        case .synth:
-            let deck = SCNBox(width: 3.1, height: 0.42 * h, length: 1.7, chamferRadius: ch)
-            deck.materials = [bodyMat]
-            let deckNode = SCNNode(geometry: deck)
-            deckNode.position = SCNVector3(0, -0.1 - exp * 0.4, 0)
-            container.addChildNode(deckNode)
-
-            let strip = SCNBox(width: 2.85, height: 0.06, length: 0.09, chamferRadius: 0.02)
-            strip.materials = [seamMat]
-            let stripNode = SCNNode(geometry: strip)
-            stripNode.position = SCNVector3(0, 0.14 * h + exp * 0.1, 0.68)
-            container.addChildNode(stripNode)
-
-            for i in -1...1 {
-                let knob = SCNCylinder(radius: 0.24, height: 0.26 * h)
-                knob.materials = [bodyMat]
-                let kn = SCNNode(geometry: knob)
-                kn.position = SCNVector3(CGFloat(i) * 0.85, 0.28 * h + exp * 0.6, -0.15)
-                container.addChildNode(kn)
-            }
-
-        case .prism:
-            let outer = SCNPyramid(width: 2.0, height: 2.1 * h, length: 2.0)
-            outer.materials = [bodyMat]
-            let oNode = SCNNode(geometry: outer)
-            oNode.position = SCNVector3(0, -0.8 * h + exp * 0.4, 0)
-            container.addChildNode(oNode)
-
-            let ring = SCNTorus(ringRadius: 1.15, pipeRadius: 0.07)
-            ring.materials = [seamMat]
-            let rNode = SCNNode(geometry: ring)
-            rNode.position = SCNVector3(0, -exp * 0.45, 0)
-            container.addChildNode(rNode)
-        }
+    private func vec3(_ arr: [Double], fallback: (CGFloat, CGFloat, CGFloat)) -> SCNVector3 {
+        guard arr.count >= 3 else { return SCNVector3(fallback.0, fallback.1, fallback.2) }
+        return SCNVector3(CGFloat(arr[0]), CGFloat(arr[1]), CGFloat(arr[2]))
     }
 }

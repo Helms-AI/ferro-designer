@@ -88,6 +88,39 @@ pub fn json_extract_bool(json: str, field: str, fallback: bool) -> bool {
     fallback
 }
 
+@noinline
+pub fn json_extract_str_array(json: str, field: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    let n: u64 = json.len()
+    if pos >= n { return out }
+    let p: u64 = pos + key.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8 || json.byte(p) == 10u8 || json.byte(p) == 13u8) { p = p + 1u64 }
+    if p >= n || json.byte(p) != 91u8 { return out }
+    p = p + 1u64
+    while p < n && json.byte(p) != 93u8 {
+        if json.byte(p) == 34u8 {
+            p = p + 1u64
+            let item: str = ""
+            while p < n && json.byte(p) != 34u8 {
+                if json.byte(p) == 92u8 && p + 1u64 < n {
+                    p = p + 1u64
+                }
+                item.push_byte(json.byte(p))
+                p = p + 1u64
+            }
+            out.push(item)
+            if p < n { p = p + 1u64 }
+        } else {
+            p = p + 1u64
+        }
+    }
+    out
+}
+
 priv fn starts_at(s: str, pos: u64, pat: str) -> bool {
     let pl: u64 = pat.len()
     if pos + pl > s.len() { return false }
@@ -115,11 +148,33 @@ pub fn redact_secrets(s: str) -> str {
             out.push("Bearer [REDACTED]")
             i = i + 7u64
             while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "Basic ") {
+            out.push("Basic [REDACTED]")
+            i = i + 6u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
         } else if starts_at(s, i, "oauth_token=") {
             out.push("oauth_token=[REDACTED]")
             i = i + 12u64
             while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
-        } else if starts_at(s, i, "sk-") || starts_at(s, i, "ghp_") || starts_at(s, i, "gho_") {
+        } else if starts_at(s, i, "access_token=") {
+            out.push("access_token=[REDACTED]")
+            i = i + 13u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "refresh_token=") {
+            out.push("refresh_token=[REDACTED]")
+            i = i + 14u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "api_key=") {
+            out.push("api_key=[REDACTED]")
+            i = i + 8u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "client_secret=") {
+            out.push("client_secret=[REDACTED]")
+            i = i + 14u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "sk-") || starts_at(s, i, "ghp_") || starts_at(s, i, "gho_")
+            || starts_at(s, i, "ghu_") || starts_at(s, i, "ghs_") || starts_at(s, i, "ghr_")
+            || starts_at(s, i, "github_pat_") || starts_at(s, i, "figd_") || starts_at(s, i, "AKIA") {
             out.push("[REDACTED]")
             i = i + 3u64
             while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }

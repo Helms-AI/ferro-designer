@@ -1,0 +1,484 @@
+import Foundation
+
+// MARK: - Strict Path, Slug & Repository Validators
+
+public enum ValidationError: Error, Equatable, Sendable, LocalizedError {
+    case invalidSlug(String)
+    case invalidRepoName(String)
+    case pathOutsideRoot(String)
+    case invalidBundle(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidSlug(let s): return "Invalid identifier '\(s)'. Use lowercase letters, digits, and hyphens."
+        case .invalidRepoName(let r): return "Invalid GitHub repository '\(r)'. Expected owner/name."
+        case .pathOutsideRoot(let p): return "Path escapes allowed root directory: \(p)"
+        case .invalidBundle(let m): return "Invalid design system bundle: \(m)"
+        }
+    }
+}
+
+public enum PathValidator {
+    public static func validateSlug(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = try? NSRegularExpression(pattern: #"^[a-z0-9][a-z0-9-]{0,63}$"#),
+              regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)) != nil else {
+            throw ValidationError.invalidSlug(raw)
+        }
+        return trimmed
+    }
+
+    public static func slugify(_ raw: String) -> String {
+        let lower = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        var out = ""
+        var prevHyphen = false
+        for ch in lower {
+            if (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") {
+                out.append(ch)
+                prevHyphen = false
+            } else if !prevHyphen && !out.isEmpty {
+                out.append("-")
+                prevHyphen = true
+            }
+        }
+        while out.hasSuffix("-") { out.removeLast() }
+        if out.count > 64 { out = String(out.prefix(64)) }
+        while out.hasSuffix("-") { out.removeLast() }
+        return out
+    }
+
+    public static func validateRepoFullName(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"#),
+              regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)) != nil,
+              !trimmed.contains("..") else {
+            throw ValidationError.invalidRepoName(raw)
+        }
+        return trimmed
+    }
+
+    public static func isContained(child: URL, within root: URL) -> Bool {
+        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let childPath = child.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        return childPath.hasPrefix(prefix)
+    }
+
+    public static func ensureContained(child: URL, within root: URL) throws -> URL {
+        guard isContained(child: child, within: root) else {
+            throw ValidationError.pathOutsideRoot(child.path)
+        }
+        return child.resolvingSymlinksInPath().standardizedFileURL
+    }
+}
+
+// MARK: - Persisted Application Settings Schema
+
+public struct StorageProviderConfig: Codable, Equatable, Sendable {
+    public var endpointURL: String?
+    public var repository: String?
+    public var localFolderPath: String?
+    public var clientIdOverride: String?
+
+    public init(
+        endpointURL: String? = nil,
+        repository: String? = nil,
+        localFolderPath: String? = nil,
+        clientIdOverride: String? = nil
+    ) {
+        self.endpointURL = endpointURL
+        self.repository = repository
+        self.localFolderPath = localFolderPath
+        self.clientIdOverride = clientIdOverride
+    }
+}
+
+public struct ConnectorOAuthConfig: Codable, Equatable, Sendable {
+    public var clientId: String?
+    public var authorizeURL: String?
+    public var tokenURL: String?
+    public var scopes: String?
+
+    public init(
+        clientId: String? = nil,
+        authorizeURL: String? = nil,
+        tokenURL: String? = nil,
+        scopes: String? = nil
+    ) {
+        self.clientId = clientId
+        self.authorizeURL = authorizeURL
+        self.tokenURL = tokenURL
+        self.scopes = scopes
+    }
+}
+
+public struct AppSettings: Codable, Equatable, Sendable {
+    public var schemaVersion: Int = 1
+    public var activeScreen: StudioScreen = .assetForge
+    public var paletteID: ThemePaletteID = .ferro
+    public var activeProjectID: String?
+    public var activeDesignSystemID: String?
+    public var selectedModelID: String?
+    public var aiEffort: String?
+    public var executionMode: ExecutionMode = .autoParallel
+    public var policy: ProcessPolicy = ProcessPolicy()
+    public var routeOverrides: [String: String] = [:]
+    public var storageConfigs: [String: StorageProviderConfig] = [:]
+    public var connectorConfigs: [String: ConnectorOAuthConfig] = [:]
+    public var activePreviewTarget: String = "macOS · SwiftUI"
+    public var designSystemLightModeByID: [String: Bool] = [:]
+
+    public init(
+        schemaVersion: Int = 1,
+        activeScreen: StudioScreen = .assetForge,
+        paletteID: ThemePaletteID = .ferro,
+        activeProjectID: String? = nil,
+        activeDesignSystemID: String? = nil,
+        selectedModelID: String? = nil,
+        aiEffort: String? = nil,
+        executionMode: ExecutionMode = .autoParallel,
+        policy: ProcessPolicy = ProcessPolicy(),
+        routeOverrides: [String: String] = [:],
+        storageConfigs: [String: StorageProviderConfig] = [:],
+        connectorConfigs: [String: ConnectorOAuthConfig] = [:],
+        activePreviewTarget: String = "macOS · SwiftUI",
+        designSystemLightModeByID: [String: Bool] = [:]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.activeScreen = activeScreen
+        self.paletteID = paletteID
+        self.activeProjectID = activeProjectID
+        self.activeDesignSystemID = activeDesignSystemID
+        self.selectedModelID = selectedModelID
+        self.aiEffort = aiEffort
+        self.executionMode = executionMode
+        self.policy = policy
+        self.routeOverrides = routeOverrides
+        self.storageConfigs = storageConfigs
+        self.connectorConfigs = connectorConfigs
+        self.activePreviewTarget = activePreviewTarget
+        self.designSystemLightModeByID = designSystemLightModeByID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
+        self.activeScreen = (try? c.decodeIfPresent(StudioScreen.self, forKey: .activeScreen)) ?? .assetForge
+        self.paletteID = (try? c.decodeIfPresent(ThemePaletteID.self, forKey: .paletteID)) ?? .ferro
+        self.activeProjectID = try? c.decodeIfPresent(String.self, forKey: .activeProjectID)
+        self.activeDesignSystemID = try? c.decodeIfPresent(String.self, forKey: .activeDesignSystemID)
+        self.selectedModelID = try? c.decodeIfPresent(String.self, forKey: .selectedModelID)
+        self.aiEffort = try? c.decodeIfPresent(String.self, forKey: .aiEffort)
+        self.executionMode = (try? c.decodeIfPresent(ExecutionMode.self, forKey: .executionMode)) ?? .autoParallel
+        self.policy = (try? c.decodeIfPresent(ProcessPolicy.self, forKey: .policy)) ?? ProcessPolicy()
+        self.routeOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .routeOverrides)) ?? [:]
+        self.storageConfigs = (try? c.decodeIfPresent([String: StorageProviderConfig].self, forKey: .storageConfigs)) ?? [:]
+        self.connectorConfigs = (try? c.decodeIfPresent([String: ConnectorOAuthConfig].self, forKey: .connectorConfigs)) ?? [:]
+        self.activePreviewTarget = (try? c.decodeIfPresent(String.self, forKey: .activePreviewTarget)) ?? "macOS · SwiftUI"
+        self.designSystemLightModeByID = (try? c.decodeIfPresent([String: Bool].self, forKey: .designSystemLightModeByID)) ?? [:]
+    }
+}
+
+// MARK: - Persistence Contract & Atomic Disk Store
+
+public struct BundleFileEntry: Identifiable, Equatable, Sendable {
+    public var id: String { relativePath }
+    public let relativePath: String
+    public let name: String
+    public let byteSize: Int64
+    public let fileExtension: String
+    public let fullURL: URL
+
+    public init(relativePath: String, name: String, byteSize: Int64, fileExtension: String, fullURL: URL) {
+        self.relativePath = relativePath
+        self.name = name
+        self.byteSize = byteSize
+        self.fileExtension = fileExtension
+        self.fullURL = fullURL
+    }
+}
+
+public protocol PersistenceStoring: Sendable {
+    var rootURL: URL { get }
+    var systemsDirectoryURL: URL { get }
+
+    func loadSettings() -> AppSettings
+    func saveSettings(_ settings: AppSettings) throws
+
+    func loadProjects() -> [GitHubProject]
+    func saveProjects(_ projects: [GitHubProject]) throws
+
+    func loadDesignSystems() -> [DesignSystemModel]
+    func saveDesignSystem(_ system: DesignSystemModel) throws -> String
+    func deleteDesignSystem(id: String) throws
+    func bundleDirectoryURL(for id: String) -> URL
+    func listBundleFiles(for id: String) -> [BundleFileEntry]
+    func copyDirectoryResources(from sourceFiles: [(sourceURL: URL, relativeDestPath: String)], intoBundle id: String) throws
+
+    func loadDeadLetters() -> [DeadLetterRecord]
+    func saveDeadLetters(_ items: [DeadLetterRecord]) throws
+
+    func loadForgeHistory() -> [ForgeAsset]
+    func saveForgeAsset(_ asset: ForgeAsset) throws
+    func deleteForgeAsset(id: String) throws
+}
+
+public final class DiskPersistenceStore: PersistenceStoring, Sendable {
+    public let rootURL: URL
+    public var systemsDirectoryURL: URL {
+        rootURL.appendingPathComponent("systems", isDirectory: true)
+    }
+    private var legacySystemsDirectoryURL: URL {
+        rootURL.appendingPathComponent("Systems", isDirectory: true)
+    }
+    private var forgeAssetsDirectoryURL: URL {
+        rootURL.appendingPathComponent("forge-assets", isDirectory: true)
+    }
+    private var settingsURL: URL { rootURL.appendingPathComponent("settings.json") }
+    private var projectsURL: URL { rootURL.appendingPathComponent("projects.json") }
+    private var dlqURL: URL { rootURL.appendingPathComponent("dlq.json") }
+    private var forgeHistoryURL: URL { rootURL.appendingPathComponent("forge-history.json") }
+
+    public init(rootURL: URL? = nil) {
+        if let rootURL {
+            self.rootURL = rootURL
+        } else if let envDir = ProcessInfo.processInfo.environment["FERRO_DESIGNER_DATA_DIR"], !envDir.isEmpty {
+            self.rootURL = URL(fileURLWithPath: envDir, isDirectory: true)
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+            self.rootURL = appSupport.appendingPathComponent("FerroDesigner", isDirectory: true)
+        }
+    }
+
+    public func ensureSecureDirectory(_ url: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+    }
+
+    public func atomicWrite(_ data: Data, to url: URL) throws {
+        try ensureSecureDirectory(url.deletingLastPathComponent())
+        let tmpURL = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        try data.write(to: tmpURL, options: [.atomic])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpURL.path)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) {
+            _ = try fm.replaceItemAt(url, withItemAt: tmpURL)
+        } else {
+            try fm.moveItem(at: tmpURL, to: url)
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    private func encodeJSON<T: Encodable>(_ value: T) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(value)
+    }
+
+    private func decodeJSON<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(type, from: data)
+    }
+
+    // MARK: - Settings
+
+    public func loadSettings() -> AppSettings {
+        decodeJSON(AppSettings.self, from: settingsURL) ?? AppSettings()
+    }
+
+    public func saveSettings(_ settings: AppSettings) throws {
+        try atomicWrite(encodeJSON(settings), to: settingsURL)
+    }
+
+    // MARK: - Projects
+
+    private struct ProjectsEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var projects: [GitHubProject]
+    }
+
+    public func loadProjects() -> [GitHubProject] {
+        decodeJSON(ProjectsEnvelope.self, from: projectsURL)?.projects ?? []
+    }
+
+    public func saveProjects(_ projects: [GitHubProject]) throws {
+        for project in projects {
+            _ = try PathValidator.validateSlug(project.id)
+            for repo in project.repos {
+                _ = try PathValidator.validateRepoFullName(repo.fullName)
+            }
+        }
+        try atomicWrite(encodeJSON(ProjectsEnvelope(projects: projects)), to: projectsURL)
+    }
+
+    // MARK: - Design Systems (.ferro-ds/ with legacy Systems/ read fallback)
+
+    public func loadDesignSystems() -> [DesignSystemModel] {
+        let fm = FileManager.default
+        var byID: [String: DesignSystemModel] = [:]
+        // Read legacy capitalized Systems/ first, then canonical lowercase systems/ takes precedence.
+        for dir in [legacySystemsDirectoryURL, systemsDirectoryURL] {
+            guard let children = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
+            for url in children where url.pathExtension == "ferro-ds" {
+                if let model = try? DesignSystemModel.loadBundle(from: url) {
+                    byID[model.id] = model
+                }
+            }
+        }
+        return byID.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    public func saveDesignSystem(_ system: DesignSystemModel) throws -> String {
+        let slug = try PathValidator.validateSlug(system.id)
+        try ensureSecureDirectory(systemsDirectoryURL)
+        let bundleURL = try PathValidator.ensureContained(
+            child: systemsDirectoryURL.appendingPathComponent("\(slug).ferro-ds", isDirectory: true),
+            within: systemsDirectoryURL
+        )
+        return try system.saveBundle(to: bundleURL)
+    }
+
+    public func deleteDesignSystem(id: String) throws {
+        let slug = try PathValidator.validateSlug(id)
+        let bundleURL = try PathValidator.ensureContained(
+            child: systemsDirectoryURL.appendingPathComponent("\(slug).ferro-ds", isDirectory: true),
+            within: systemsDirectoryURL
+        )
+        if FileManager.default.fileExists(atPath: bundleURL.path) {
+            try FileManager.default.removeItem(at: bundleURL)
+        }
+    }
+
+    public func bundleDirectoryURL(for id: String) -> URL {
+        let slug = (try? PathValidator.validateSlug(id)) ?? PathValidator.slugify(id)
+        return systemsDirectoryURL.appendingPathComponent("\(slug).ferro-ds", isDirectory: true)
+    }
+
+    public func listBundleFiles(for id: String) -> [BundleFileEntry] {
+        let root = bundleDirectoryURL(for: id).resolvingSymlinksInPath()
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path),
+              let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else {
+            return []
+        }
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        var out: [BundleFileEntry] = []
+        for case let fileURL as URL in enumerator {
+            let resolved = fileURL.resolvingSymlinksInPath()
+            guard let vals = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  vals.isRegularFile == true else { continue }
+            guard resolved.path.hasPrefix(rootPrefix) else { continue }
+            let rel = String(resolved.path.dropFirst(rootPrefix.count))
+            if rel.hasPrefix(".") { continue }
+            out.append(BundleFileEntry(
+                relativePath: rel,
+                name: resolved.lastPathComponent,
+                byteSize: Int64(vals.fileSize ?? 0),
+                fileExtension: resolved.pathExtension.lowercased(),
+                fullURL: resolved
+            ))
+        }
+        return out.sorted { $0.relativePath.localizedCaseInsensitiveCompare($1.relativePath) == .orderedAscending }
+    }
+
+    public func copyDirectoryResources(from sourceFiles: [(sourceURL: URL, relativeDestPath: String)], intoBundle id: String) throws {
+        let slug = try PathValidator.validateSlug(id)
+        try ensureSecureDirectory(systemsDirectoryURL)
+        let bundleRoot = try PathValidator.ensureContained(
+            child: systemsDirectoryURL.appendingPathComponent("\(slug).ferro-ds", isDirectory: true),
+            within: systemsDirectoryURL
+        )
+        try ensureSecureDirectory(bundleRoot)
+        let fm = FileManager.default
+        let maxFileBytes: Int64 = 15 * 1024 * 1024
+
+        for entry in sourceFiles {
+            guard fm.fileExists(atPath: entry.sourceURL.path) else { continue }
+            let attrs = try? fm.attributesOfItem(atPath: entry.sourceURL.path)
+            let size = (attrs?[.size] as? Int64) ?? 0
+            guard size <= maxFileBytes else { continue }
+
+            let cleanRel = entry.relativeDestPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !cleanRel.isEmpty, !cleanRel.contains("..") else { continue }
+            let destURL = bundleRoot.appendingPathComponent(cleanRel)
+            guard PathValidator.isContained(child: destURL, within: bundleRoot) else { continue }
+            try ensureSecureDirectory(destURL.deletingLastPathComponent())
+            if let data = try? Data(contentsOf: entry.sourceURL) {
+                try atomicWrite(data, to: destURL)
+            }
+        }
+    }
+
+    // MARK: - Dead-Letter Queue
+
+    private struct DlqEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var items: [DeadLetterRecord]
+    }
+
+    public func loadDeadLetters() -> [DeadLetterRecord] {
+        decodeJSON(DlqEnvelope.self, from: dlqURL)?.items ?? []
+    }
+
+    public func saveDeadLetters(_ items: [DeadLetterRecord]) throws {
+        try atomicWrite(encodeJSON(DlqEnvelope(items: items)), to: dlqURL)
+    }
+
+    // MARK: - Asset Forge History
+
+    private struct ForgeHistoryEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var assetIds: [String]
+    }
+
+    public func loadForgeHistory() -> [ForgeAsset] {
+        guard let ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds else {
+            return []
+        }
+        return ids.compactMap { id in
+            guard let safeSlug = try? PathValidator.validateSlug(id) else { return nil }
+            let url = forgeAssetsDirectoryURL.appendingPathComponent("\(safeSlug).json")
+            return decodeJSON(ForgeAsset.self, from: url)
+        }
+    }
+
+    public func saveForgeAsset(_ asset: ForgeAsset) throws {
+        let safeID = (try? PathValidator.validateSlug(asset.id)) ?? {
+            let s = PathValidator.slugify(asset.id)
+            return s.isEmpty ? "asset-\(UUID().uuidString.lowercased().prefix(8))" : s
+        }()
+        var copy = asset
+        copy.id = safeID
+        try ensureSecureDirectory(forgeAssetsDirectoryURL)
+        let assetURL = try PathValidator.ensureContained(
+            child: forgeAssetsDirectoryURL.appendingPathComponent("\(safeID).json"),
+            within: forgeAssetsDirectoryURL
+        )
+        try atomicWrite(encodeJSON(copy), to: assetURL)
+        var ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
+        ids.removeAll { $0 == safeID }
+        ids.insert(safeID, at: 0)
+        if ids.count > 100 { ids = Array(ids.prefix(100)) }
+        try atomicWrite(encodeJSON(ForgeHistoryEnvelope(assetIds: ids)), to: forgeHistoryURL)
+    }
+
+    public func deleteForgeAsset(id: String) throws {
+        let safeID = try PathValidator.validateSlug(id)
+        let assetURL = try PathValidator.ensureContained(
+            child: forgeAssetsDirectoryURL.appendingPathComponent("\(safeID).json"),
+            within: forgeAssetsDirectoryURL
+        )
+        if FileManager.default.fileExists(atPath: assetURL.path) {
+            try FileManager.default.removeItem(at: assetURL)
+        }
+        var ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
+        ids.removeAll { $0 == safeID }
+        try atomicWrite(encodeJSON(ForgeHistoryEnvelope(assetIds: ids)), to: forgeHistoryURL)
+    }
+}
