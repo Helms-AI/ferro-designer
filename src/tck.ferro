@@ -1,0 +1,194 @@
+// Ferro Designer — Executable Generic Zero-Vtable TCKs for All 7 @ferro/*@1 Contracts.
+namespace designer;
+
+pub struct TckCheck {
+    pub name: str,
+    pub passed: bool,
+    pub detail: str,
+}
+
+pub struct TckReport {
+    pub contract_id: str,
+    pub provider_id: str,
+    pub ok: bool,
+    pub passed: u64,
+    pub failed: u64,
+    pub checks: Vec<TckCheck>,
+}
+
+priv fn tck_push(mut rep: TckReport, name: str, ok: bool, detail: str) {
+    if ok {
+        rep.passed = rep.passed + 1u64
+    } else {
+        rep.failed = rep.failed + 1u64
+        rep.ok = false
+    }
+    rep.checks.push(TckCheck { name: name, passed: ok, detail: detail })
+}
+
+priv fn mk_tck_report(contract_id: str, provider_id: str) -> TckReport {
+    TckReport {
+        contract_id: contract_id,
+        provider_id: provider_id,
+        ok: true,
+        passed: 0u64,
+        failed: 0u64,
+        checks: Vec.new(),
+    }
+}
+
+pub fn run_design_studio_tck<S: DesignStudio>(s: S) -> TckReport {
+    let sid: str = s.studio_id()
+    let rep: TckReport = mk_tck_report(design_studio_contract_id(), sid)
+    tck_push(mut rep, "studio_id_non_empty", sid.len() > 0u64, sid)
+    tck_push(mut rep, "display_name_non_empty", s.display_name().len() > 0u64, s.display_name())
+    let summary: str = s.summary_json()
+    tck_push(mut rep, "summary_json_valid", summary.contains("\"studio_id\":\"") && summary.contains(sid), "studio summary json")
+    rep
+}
+
+pub fn run_ai_capability_tck<P: AiCapabilityProvider>(p: P) -> TckReport {
+    let pid: str = p.provider_id()
+    let rep: TckReport = mk_tck_report(ai_capability_contract_id(), pid)
+    tck_push(mut rep, "provider_id_non_empty", pid.len() > 0u64, pid)
+    tck_push(mut rep, "specialty_non_empty", p.specialty().len() > 0u64, p.specialty())
+    let req: CapabilityRequest = CapabilityRequest {
+        specialty: p.specialty(),
+        prompt: "Audit contrast on dark card",
+        seed: 7u64,
+    }
+    let res: CapabilityResult = p.execute(req)
+    tck_push(mut rep, "execute_has_provenance", res.ok && res.provider_id == pid && res.model_id.len() > 0u64, res.model_id)
+    let rej: CapabilityResult = p.execute(CapabilityRequest { specialty: p.specialty(), prompt: "", seed: 0u64 })
+    tck_push(mut rep, "rejects_empty_prompt", !rej.ok, "empty prompt rejected")
+    rep
+}
+
+pub fn run_design_connector_tck<C: DesignConnector>(c: C) -> TckReport {
+    let cid: str = c.connector_id()
+    let rep: TckReport = mk_tck_report(design_connector_contract_id(), cid)
+    tck_push(mut rep, "connector_id_non_empty", cid.len() > 0u64, cid)
+    let status: str = c.status_json()
+    let no_leak: bool = !status.contains("sk-") && !status.contains("Bearer ") && !status.contains("oauth_token")
+    tck_push(mut rep, "status_zero_token_leak", status.contains("\"connector_id\":\"") && no_leak, "no secrets in status")
+    let items: Vec<ConnectorSystemSummary> = c.browse_systems()
+    tck_push(mut rep, "browse_returns_systems", items.len() > 0u64, "systems listed")
+    rep
+}
+
+pub fn run_storage_tck<B: StorageProvider>(mut b: B, bdl: DesignSystemBundle) -> TckReport {
+    let bid: str = b.storage_id()
+    let rep: TckReport = mk_tck_report(storage_contract_id(), bid)
+    tck_push(mut rep, "storage_id_non_empty", bid.len() > 0u64, bid)
+    let rcpt: StorageSyncReceipt = b.sync_bundle(bdl)
+    tck_push(mut rep, "sync_receipt_sha256", rcpt.ok && rcpt.lock_sha256.len() == 64u64, rcpt.provider_id)
+    let verified: bool = verify_lock_sha256(bdl, rcpt.lock_sha256)
+    tck_push(mut rep, "sync_digest_matches_bundle", verified, "lock.sha256 verified")
+    rep
+}
+
+pub fn run_design_exporter_tck<E: DesignExporter>(e: E, bdl: DesignSystemBundle) -> TckReport {
+    let eid: str = e.exporter_id()
+    let rep: TckReport = mk_tck_report(design_exporter_contract_id(), eid)
+    tck_push(mut rep, "exporter_id_non_empty", eid.len() > 0u64, eid)
+    let ok_ferro: bool = match e.export_target(bdl, "ferro-ui") {
+        .Ok(art) => art.content.len() > 0u64 && art.sha256_hex.len() == 64u64,
+        .Err(_) => false,
+    }
+    tck_push(mut rep, "exports_ferro_ui", ok_ferro, "ferro-ui target")
+    let rejects_unknown: bool = match e.export_target(bdl, "unknown-target-xyz") {
+        .Err(_) => true,
+        .Ok(_) => false,
+    }
+    tck_push(mut rep, "rejects_unknown_target", rejects_unknown, "unknown target rejected")
+    rep
+}
+
+pub fn run_design_gate_tck<G: DesignGate>(g: G, bdl: DesignSystemBundle) -> TckReport {
+    let gid: str = g.gate_id()
+    let rep: TckReport = mk_tck_report(design_gate_contract_id(), gid)
+    tck_push(mut rep, "gate_id_non_empty", gid.len() > 0u64, gid)
+    let greport: GateReport = g.evaluate_bundle(bdl)
+    tck_push(mut rep, "default_bundle_passes_gate", greport.ok, gid)
+    rep
+}
+
+pub fn run_gen_ui_tck<V: AdaptiveWidgetValidator>(v: V, bdl: DesignSystemBundle) -> TckReport {
+    let vid: str = v.validator_id()
+    let rep: TckReport = mk_tck_report(gen_ui_contract_id(), vid)
+    tck_push(mut rep, "validator_id_non_empty", vid.len() > 0u64, vid)
+    let ok_widget: AdaptiveWidgetSpec = AdaptiveWidgetSpec {
+        widget_id: "palette-preview",
+        surface_mode: "chat_inline",
+        height_px: 300u32,
+        min_font_px: 12u32,
+        nested_scroll: false,
+        token_only: true,
+        badges_per_row: 2u32,
+        primary_cta_count: 1u32,
+        chrome_label: "Color Tokens",
+    }
+    tck_push(mut rep, "valid_widget_passes", v.validate_widget(ok_widget).ok, "inline <= 450px")
+    let bad_widget: AdaptiveWidgetSpec = ok_widget
+    bad_widget.height_px = 600u32
+    tck_push(mut rep, "oversized_inline_rejected", !v.validate_widget(bad_widget).ok, "rejected > 450px")
+    let cat: str = v.export_catalog_json(bdl)
+    tck_push(mut rep, "catalog_json_valid", cat.contains("\"schema_version\":1") && cat.contains("\"inline_max_height_px\":450"), "catalog exported")
+    rep
+}
+
+@noinline
+pub fn tck_report_json(rep: TckReport) -> str {
+    let out: str = "{\"contract_id\":\""
+    push_json_esc(mut out, rep.contract_id)
+    out.push("\",\"provider_id\":\"")
+    push_json_esc(mut out, rep.provider_id)
+    out.push("\",\"ok\":")
+    out.push(if rep.ok { "true" } else { "false" })
+    out.push(",\"passed\":")
+    out.push_u64(rep.passed)
+    out.push(",\"failed\":")
+    out.push_u64(rep.failed)
+    out.push("}")
+    out
+}
+
+@noinline
+pub fn run_all_tcks_json() -> str {
+    let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let r1: TckReport = run_design_studio_tck(DesignSystemStudio.new())
+    let r2: TckReport = run_ai_capability_tck(ClaudeCapabilityProvider.new())
+    let r3: TckReport = run_design_connector_tck(ClaudeDesignConnector.new())
+    let st: LocalVaultStorage = LocalVaultStorage.new()
+    let r4: TckReport = run_storage_tck(mut st, bdl)
+    let r5: TckReport = run_design_exporter_tck(TargetBundleExporter.new(), bdl)
+    let r6: TckReport = run_design_gate_tck(WcagContrastGate.new(), bdl)
+    let r7: TckReport = run_gen_ui_tck(DefaultAdaptiveWidgetValidator.new(), bdl)
+
+    let all_ok: bool = r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok
+    let total_passed: u64 = r1.passed + r2.passed + r3.passed + r4.passed + r5.passed + r6.passed + r7.passed
+    let total_failed: u64 = r1.failed + r2.failed + r3.failed + r4.failed + r5.failed + r6.failed + r7.failed
+
+    let out: str = "{\"schema_version\":1,\"all_passed\":"
+    out.push(if all_ok { "true" } else { "false" })
+    out.push(",\"contracts_verified\":7,\"checks_passed\":")
+    out.push_u64(total_passed)
+    out.push(",\"checks_failed\":")
+    out.push_u64(total_failed)
+    out.push(",\"reports\":[")
+    out.push(tck_report_json(r1))
+    out.push(",")
+    out.push(tck_report_json(r2))
+    out.push(",")
+    out.push(tck_report_json(r3))
+    out.push(",")
+    out.push(tck_report_json(r4))
+    out.push(",")
+    out.push(tck_report_json(r5))
+    out.push(",")
+    out.push(tck_report_json(r6))
+    out.push(",")
+    out.push(tck_report_json(r7))
+    out.push("]}\n")
+    out
+}

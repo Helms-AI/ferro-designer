@@ -5,6 +5,7 @@ Ferro Designer transparently orchestrates whichever AI harnesses, models, and MC
 ## 1. Discovery & Transport Stack
 
 - **Discovery (`Helms-AI/ferro-harness-detection`, `@ferro/harness-discovery@1`):** Reads live installed harnesses, CLIs, desktop apps, MCP server names, and local models from `~/.config/harness-detection/` and live system scans. **Security boundary:** Never reads API keys, auth tokens, `.env` files, or MCP `env` maps.
+- **Global Bottom AI Assistant & Model Ordering:** One persistent, expandable bottom dock (matching Workshop's composer/drawer UX) stays available across **every** studio surface. Its harness/model picker is populated live from `harness-detection`, **alphabetized strictly by provider** (`Anthropic`, `Google`, `Local (Ollama)`, `OpenAI`) with **latest model versions listed first** inside each provider.
 - **Transport (`Helms-AI/ferro-acp`, `@ferro/acp-transport@1`):** Dispatches typed tasks over ACP JSON-RPC 2.0 NDJSON stdio, streaming CLI adapters (`claude`, `codex`), registered MCP tools (e.g., Nano Banana / image generation, Mobbin MCP), or local Ollama `/api/chat`.
 
 ## 2. Default Capability Routing Matrix

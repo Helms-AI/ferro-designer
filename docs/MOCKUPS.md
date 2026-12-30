@@ -15,7 +15,18 @@ Six high-fidelity visual concept mockups defining the layout, token density, hie
 
 ## Phase 4 — Clickable Interactive Mockup (`mockups/index.html`)
 
-Once Phase 3 visual concepts are approved:
-- Author a self-contained `mockups/index.html` covering every surface (plus Decks & Brand Artifacts and CLI/MCP Audit settings).
-- Support live hot-swapping across all 6 official `@ferro/theme@1` palettes (`ferro`, `ferro-light`, `obsidian`, `paper`, `helms`, `high-contrast`).
-- Verify zero `UiAuditVisitor` Anti-AI-Slop violations (badge cap, single primary CTA per surface, persistent labels, `< 40` char placeholders, zero overlapping overlays, honest lock states, WCAG 2.1 AA contrast).
+Open [`mockups/index.html`](../mockups/index.html) directly in any modern browser (zero CDN, zero external asset dependencies):
+- **Overlay Hover/Click Top-Bar Dropdowns:** `Projects ▾` (switcher, `+ New Project`, `Link GitHub Repo…`), `Design System ▾` (switcher, `+ New Design System`, `Import from Claude Design…`), and `Settings ▾` (`Router & Connectors`, `Storage`, `CLI & MCP`) — zero top-bar overflow or clipped menus.
+- **9 interactive surfaces (`1`–`9` shortcuts):**
+  1. `projects` (default) — Direct GitHub auth, orgs/repos, anytime **`Link GitHub Repo`** modal with **local clone destination prompt** when uncloned, `+ Create Repo`, active Design System banner, and **`Sync Design to Repos`**.
+  2. `link-repo` — Link existing GitHub repo (detects local clone vs. prompts where to clone) or create new repo inside an allowed org.
+  3. `new-system` — Pick an existing `.ferro-ds/` from Storage, import from Claude Design (`Fork` / `Linked Base`), Figma/Mobbin, or start blank.
+  4. `design-system` — **Claude-modeled 5-section Design System** (`Principles & Brand`, 3-tier `Primitive -> Semantic -> Component` Tokens, `Typography & Scales`, `Components & Variants` with interactive states, `Sync & Export`).
+  5. `app-designer` — Full-width studio displaying the active **Project's Design System** (toggleable to cross-platform App Preview across macOS, Windows, Linux, Web, and iOS/Android) with zero right-hand AI clutter.
+  6. `asset-forge` — **4-Stage Progressive Live-Streaming 3D Viewer** (`Simulate Live Forge`, `PBR | Wireframe | Clay | Normals | Split 2D/3D`, draggable orbit, `Iso | Front | Top | Turntable`, live pass filmstrip `v1`–`v4`, `Profile Height`, `Chamfer`, `Seam Glow`, and `Explode Layers` parametric sliders).
+- **Persistent Global Bottom AI Bar (Every Page):** Workshop-style docked composer + expandable conversation drawer (`Ask anything…`, upward-opening `harness-detection` model picker alphabetized by provider with latest versions first, Effort pill, `Auto-Parallel` / `Director` mode pill, `82% ctx`, and live `Preview` / `Apply` proposal cards).
+  7. `decks-brand` — Live-token brand deck.
+  8. `router-connectors` — Real brand icons for all 5 AI harnesses & 4 OAuth connectors (`GitHub`, `Claude Design`, `Figma`, `Mobbin`).
+  9. `storage` — Clean 9-provider `@ferro/storage@1` grid with real brand SVG icons (`Sync All` + `Configure`, zero Token Diff / CLI pull clutter).
+- **Live 6-theme hot-swapper:** `ferro`, `ferro-light`, `obsidian`, `paper`, `helms`, and `high-contrast` (`@ferro/theme@1`).
+- **Query parameters:** `?screen=<slug>&theme=<theme-id>&embed=1`.

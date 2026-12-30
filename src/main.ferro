@@ -1,7 +1,16 @@
-// Ferro Designer — Day-0 Pure-Ferro Core CLI (`ferro-designer-core`).
+// Ferro Designer — Pure-Ferro Core CLI & stdio NDJSON Host (`ferro-designer-core`).
 namespace designer;
 
 priv fn cli_arg(i: u64) -> str { std.sys.Env.raw_arg(i) }
+
+priv fn write_policy_denied(msg: str, json_mode: bool) -> u8 {
+    if json_mode {
+        std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"policy_denied\":true,\"error\":\"${json_escape(msg)}\"}\n")
+    } else {
+        std.sys.Stdio.write_err("ferro-designer: ${msg}\n")
+    }
+    2u8
+}
 
 pub fn main() -> u8 {
     let argc: u64 = std.sys.Env.raw_argc()
@@ -13,21 +22,28 @@ pub fn main() -> u8 {
     let cmd: str = cli_arg(1u64)
     let json_mode: bool = false
     let llms_mode: bool = false
+    let stdio_mode: bool = (cmd == "--stdio" || cmd == "stdio")
+    let target_id: str = "ferro-ui"
+    let policy: ProcessPolicy = ProcessPolicy.safe_default()
+
     let i: u64 = 2u64
     while i < argc {
         let a: str = cli_arg(i)
-        if a == "--json" {
-            json_mode = true
-        } else if a == "--llms" {
-            llms_mode = true
+        if a == "--json" { json_mode = true }
+        else if a == "--llms" { llms_mode = true }
+        else if a == "--stdio" { stdio_mode = true }
+        else if a == "--allow-storage-sync" { policy.allow_storage_sync = true }
+        else if a == "--allow-connector-network" { policy.allow_connector_network = true }
+        else if a == "--allow-local-3d-tools" { policy.allow_local_3d_tools = true }
+        else if a == "--target" && i + 1u64 < argc {
+            target_id = cli_arg(i + 1u64)
+            i = i + 1u64
         }
         i = i + 1u64
     }
 
     if cmd == "--version" || cmd == "-V" {
-        let ver: str = ferro_designer_version()
-        let name: str = ferro_designer_name()
-        std.sys.Stdio.write_out("${name} ${ver}\n")
+        std.sys.Stdio.write_out("${ferro_designer_name()} ${ferro_designer_version()}\n")
         return 0u8
     }
 
@@ -37,13 +53,8 @@ pub fn main() -> u8 {
     }
 
     if cmd == "help" {
-        if json_mode {
-            std.sys.Stdio.write_out(designer_help_json())
-        } else if llms_mode {
-            std.sys.Stdio.write_out(designer_help_llms())
-        } else {
-            std.sys.Stdio.write_out(designer_help_llms())
-        }
+        if json_mode { std.sys.Stdio.write_out(designer_help_json()) }
+        else { std.sys.Stdio.write_out(designer_help_llms()) }
         return 0u8
     }
 
@@ -51,15 +62,101 @@ pub fn main() -> u8 {
         if json_mode {
             std.sys.Stdio.write_out(designer_status_json())
         } else {
-            let ver: str = ferro_designer_version()
-            let name: str = ferro_designer_name()
-            std.sys.Stdio.write_out("${name} ${ver} (6 contracts, modes: auto_parallel | director)\n")
+            std.sys.Stdio.write_out("${ferro_designer_name()} ${ferro_designer_version()} (7 contracts, modes: auto_parallel | director, gen-ui: enabled)\n")
+        }
+        return 0u8
+    }
+
+    if cmd == "tck" {
+        std.sys.Stdio.write_out(run_all_tcks_json())
+        return 0u8
+    }
+
+    if cmd == "ds-inspect" {
+        let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+        std.sys.Stdio.write_out(design_system_meta_json(bdl))
+        return 0u8
+    }
+
+    if cmd == "ds-export" {
+        let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+        let exp: TargetBundleExporter = TargetBundleExporter.new()
+        match exp.export_target(bdl, target_id) {
+            .Ok(art) => {
+                std.sys.Stdio.write_out(art.content)
+                return 0u8
+            },
+            .Err(err) => {
+                if json_mode {
+                    std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"${json_escape(err)}\"}\n")
+                } else {
+                    std.sys.Stdio.write_err("ferro-designer: ${err}\n")
+                }
+                return 1u8
+            },
+        }
+    }
+
+    if cmd == "router" {
+        std.sys.Stdio.write_out(router_models_json())
+        return 0u8
+    }
+
+    if cmd == "gate-audit" {
+        std.sys.Stdio.write_out(gate_audit_all_palettes_json())
+        return 0u8
+    }
+
+    if cmd == "projects" {
+        let store: GitHubProjectStore = GitHubProjectStore.sample()
+        std.sys.Stdio.write_out(store.to_json())
+        return 0u8
+    }
+
+    if cmd == "storage-sync" {
+        match authorize_side_effect(policy, SideEffectKind.StorageSync) {
+            .Err(msg) => { return write_policy_denied(msg, json_mode) },
+            .Ok(_) => {
+                let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+                let st: LocalVaultStorage = LocalVaultStorage.new()
+                let rcpt: StorageSyncReceipt = st.sync_bundle(bdl)
+                std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":true,\"provider\":\"${rcpt.provider_id}\",\"lock_sha256\":\"${rcpt.lock_sha256}\"}\n")
+                return 0u8
+            },
+        }
+    }
+
+    if cmd == "connector-connect" {
+        match authorize_side_effect(policy, SideEffectKind.NetworkAuth) {
+            .Err(msg) => { return write_policy_denied(msg, json_mode) },
+            .Ok(_) => {
+                std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":true,\"status\":\"ready_for_pkce\"}\n")
+                return 0u8
+            },
+        }
+    }
+
+    if stdio_mode {
+        let st: DesignerState = DesignerState.initial()
+        st.policy = policy
+        let hist: HistoryStack = HistoryStack.new()
+        std.sys.Stdio.write_out(state_frame_json(st))
+        while true {
+            match std.sys.Stdio.read_line() {
+                .Some(line) => {
+                    if line.trim().len() > 0u64 {
+                        if !handle_ndjson_line(mut st, mut hist, line) { break }
+                        std.sys.Stdio.write_out(state_frame_json(st))
+                    }
+                },
+                .None => { break },
+            }
         }
         return 0u8
     }
 
     if json_mode {
-        std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"unknown command: ${cmd}\"}\n")
+        std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"unknown command: ${json_escape(cmd)}\"}\n")
     } else {
         std.sys.Stdio.write_err("ferro-designer: unknown command '${cmd}'. Run 'help --llms' for usage.\n")
     }

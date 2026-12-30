@@ -1,59 +1,32 @@
 # Ferro Designer
 
-Zero-Electron, local-first, AI-native design system studio, interactive prototyping workbench, and 2D/3D Asset Forge built on **Ferro**, **Ferro UI**, and **Ferro Plugger**.
+**Local-first, zero-Electron, AI-native cross-platform design system studio, multi-repo GitHub Project sync workbench, and live-streaming 2D/3D Asset Forge** — built on **Ferro**, **Ferro UI**, and **Ferro Plugger**.
 
-Think **Claude Design for Ferro — and for every frontend**. Zero proprietary cloud hosting. Zero forced subscriptions. Zero required API keys.
+## Highlights
+- **Claude-Modeled 5-Section Design Systems (`.ferro-ds/`):** Principles & Brand, 3-tier Tokens (`Primitive -> Semantic -> Component`), Typography & Scales, Components & Variants, and Sync & Export across **6 official `@ferro/theme@1` palettes** with exact WCAG 2.1 AA/AAA verification and FIPS 180-4 SHA-256 lock manifests.
+- **Multi-Repo GitHub Projects:** Bind one managed Design System to many repositories across macOS SwiftUI, Windows WinUI 3, Linux GTK4, Web/React, iOS/Android, and `ferro-ui`, with anytime repo linking and PR-based sync.
+- **Global Bottom AI Assistant Dock:** Detected live from `harness-detection` — **alphabetized by provider** (`Anthropic`, `Google`, `Local (Ollama)`, `OpenAI`) with **latest model versions first** — plus `Auto-Parallel` and `Director` execution modes.
+- **Progressive Live-Streaming Asset Forge:** Native `SceneKit` 3D viewport streaming 4 stages (`Spatial Scaffold` → `Live Geometry` → `Palette-Locked PBR` → `Parametric Binding`) with `PBR`, `Wireframe`, `Clay`, `Normals`, and interactive `Split 2D/3D` wipe, camera presets + `Turntable`, `v1`–`v4` filmstrip, and live parametric controls.
+- **7 Zero-Vtable Pluggable Contracts & 1:1 CLI == stdio MCP:** Verified by executable TCKs (`22/22` checks passing) and packaged as `ferro-designer@helms-ai` (`plugin/`, 5 manifests).
+- **Zero Credential Leakage:** OAuth 2.0 PKCE (`S256`) stored in OS secret stores (macOS Keychain, Windows Credential Manager, Linux `libsecret`), automatic secret redaction, and fail-closed `read_only_default` process policy.
 
-## Three Distinct Binaries
-
-| Binary | Role | Edited in This Repo? |
-| :--- | :--- | :---: |
-| **`ferro`** | External Ferro language compiler toolchain (`Helms-AI/ferro`) | **No** (read-only toolchain) |
-| **`ferro-designer-core`** | Compiled pure-Ferro MVU core (`src/main.ferro`, cross-compiled for `macos-arm64`, `linux-aarch64`, and `windows-x86_64`) | **Yes** (`src/`) |
-| **`ferro-designer`** / **`FerroDesigner.app`** | Native SwiftUI 6 desktop studio (plus WinUI 3 & GTK4 parity hosts) and Universal Plugin CLI + stdio MCP launcher (`plugin/runtime/ferro-designer`) | **Yes** (`hosts/`, `plugin/`) |
-
-## Highlights (`v0.1.0` Architecture)
-
-- **Four Pluggable Studios (`@ferro/design-studio@1`):** Design System Studio, Interactive Prototype Canvas, Multi-Modal Asset Forge (Nano Banana 2D + GPT-6.3 Astra live 3D / Blender / CadQuery), and Decks & Brand Artifacts.
-- **Canonical `.ferro-ds/` Bundles + 9 Storage Providers (`@ferro/storage@1`):** W3C DTCG tokens + `@ferro/theme@1` themes + Atomic component specs + 2D/3D assets + SHA-256 `lock.sha256` manifests across Local Vault, Git/GitHub, iCloud, Google Drive, OneDrive, Dropbox, Box, Nextcloud/WebDAV, and S3-Compatible BYO.
-- **3rd-Party OAuth Connectors & Claude Design Base Import (`@ferro/design-connector@1`):** PKCE (`S256`) OAuth 2.0 + local MCP pass-through for Claude Design, Figma, and Mobbin — seed any new `.ferro-ds/` from an existing Claude Design system (`fork` or `linked_base`).
-- **Transparent Capability Router (`@ferro/ai-capability@1`):** Built on `ferro-harness-detection` and `ferro-acp`, routing specialties automatically (Claude -> UI/Design Eye, Nano Banana -> 2D mockups, GPT-6.3 Astra -> 3D, Mobbin -> patterns, Ollama -> offline fast edits) with a user-configurable **Auto-Parallel** vs. **Director** execution switch.
-- **Always-On Quality & Taste Gates (`@ferro/design-gate@1`):** Deterministic `UiAuditVisitor` (Anti-AI-Slop) + WCAG 2.1 AA/AAA contrast TCK + optional Claude Design Eye critique & Mobbin reference lookup.
-- **Universal Plugin (`ferro-designer@helms-ai`):** `1:1 CLI == stdio MCP` with AI-native discovery (`help --json`, `help --llms`) and fail-closed process policy (`read_only_default: true`).
-
-## Quickstart (Day-0 Pure-Ferro Core)
-
+## Quick Start (macOS)
 ```sh
-# Check, test, and build the pure-Ferro core
-ferro check --json .
-ferro test .
-ferro build src -o target/release/ferro-designer-core
-
-# AI-native discovery
-target/release/ferro-designer-core status --json
-target/release/ferro-designer-core help --json
-target/release/ferro-designer-core help --llms
+sh scripts/bundle-macos.sh
+open dist/FerroDesigner.app
 ```
 
-## Documentation
+## Verification Gates
+```sh
+node .rules/sync.mjs --check
+ferro check --json --target macos-arm64 .
+ferro test .
+swift test --package-path hosts/macos-swiftui
+python3 -m unittest hosts/linux-gtk4-wayland/test_linux_host.py
+```
 
-- [Product Plan & Visual Pipeline](docs/PLAN.md)
-- [Technical Architecture](docs/ARCHITECTURE.md)
-- [Design System Bundle & Exporter Spec](docs/DESIGN_SYSTEM_SPEC.md)
-- [Capability Router & Execution Modes](docs/CAPABILITY_ROUTER.md)
-- [3rd-Party OAuth Connectors & Claude Design Import](docs/CONNECTORS.md)
-- [Storage Providers & OAuth Specification](docs/STORAGE_PROVIDERS.md)
-- [Universal Plugin, Quality Gates & AI-Native CLI/MCP](docs/AI_AND_MCP.md)
-- [Logo, Branding & Theme Guide](docs/BRANDING.md)
+## Delivery Status (v0.1.0)
+All 7 phases complete: repo & specs, **Concept A — Bezier** branding, 6 Nano Banana visual mockups, interactive prototype (`mockups/index.html`), pure-Ferro MVU core (`ferro-designer-core`), native macOS SwiftUI 6 studio + Universal Plugin (`FerroDesigner.app`), and Windows WinUI 3 + Linux GTK4/Wayland parity hosts.
 
-## Procedure & Status
-
-| Phase | Deliverable | Status |
-| :---: | :--- | :---: |
-| **1** | Repo bootstrap, canonical `docs/`, Rulebook, Day-0 pure-Ferro core, CI | **Done (`Helms-AI/ferro-designer`, public)** |
-| **2** | Branding (4 Nano Banana icon concepts, wordmarks, tray glyphs -> lock) | **Locked (Concept A — Bezier)** |
-| **3** | Nano Banana visual UI mockups for core studios & sheets | **In Progress (6 concepts staged)** |
-| **4** | Clickable interactive mockup (`mockups/index.html`, 6 themes, audit pass) | Pending Phase 3 Sign-Off |
-| **5** | Pure-Ferro MVU core, 6 contracts/TCKs, `.ferro-ds/` compiler, Router | Pending Phase 4 |
-| **6** | Native macOS SwiftUI 6 Studio (`FerroDesigner.app`) + Universal Plugin | Pending Phase 5 |
-| **7** | Windows/Linux parity hosts, `Helms-AI/marketplace` release & dogfooding | Pending Phase 6 |
+## License
+MIT © Helms AI

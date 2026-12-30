@@ -1,0 +1,64 @@
+import SwiftUI
+import AppKit
+import FerroDesignerKit
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            for window in NSApp.windows {
+                window.makeKeyAndOrderFront(nil)
+            }
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+}
+
+@main
+struct FerroDesignerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var store = StudioStore()
+
+    var body: some Scene {
+        WindowGroup("Ferro Designer") {
+            StudioShellView(store: store)
+                .frame(minWidth: 1080, minHeight: 700)
+                .preferredColorScheme(store.activePalette.isDark ? .dark : .light)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1360, height: 860)
+        .commands {
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { store.undo() }
+                    .keyboardShortcut("z", modifiers: [.command])
+                    .disabled(!store.canUndo)
+                Button("Redo") { store.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!store.canRedo)
+            }
+            CommandMenu("Studio") {
+                Button("Projects") { store.navigate(to: .projects) }
+                    .keyboardShortcut("1", modifiers: [.command])
+                Button("Design System") { store.navigate(to: .designSystem) }
+                    .keyboardShortcut("2", modifiers: [.command])
+                Button("App Designer") { store.navigate(to: .appDesigner) }
+                    .keyboardShortcut("3", modifiers: [.command])
+                Button("Asset Forge") { store.navigate(to: .assetForge) }
+                    .keyboardShortcut("4", modifiers: [.command])
+                Divider()
+                Button("Toggle Assistant Drawer") {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        store.aiDrawerOpen.toggle()
+                    }
+                }
+                .keyboardShortcut("k", modifiers: [.command])
+            }
+        }
+    }
+}
