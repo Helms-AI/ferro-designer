@@ -20,6 +20,45 @@ public final class StudioStore {
     public var projects: [GitHubProject] = []
     public var activeProjectID: String = ""
     public var lastSyncMessage: String = ""
+    public var repoRecommendationsByProject: [String: RepoRecommendationResult] = [:]
+    public var isLoadingRepoRecommendations: Bool = false
+    public var dismissedRepoRecommendationsByProject: [String: [String]] = [:]
+    private var repoRecommendationCacheKeys: [String: String] = [:]
+    private var recommendationTask: Task<Void, Never>?
+
+    public var dismissedRecommendationsForActiveProject: Set<String> {
+        let key = activeProject?.id ?? activeProjectID
+        return Set((dismissedRepoRecommendationsByProject[key] ?? []).map { $0.lowercased() })
+    }
+
+    public var activeProjectRecommendations: [RepoRecommendation] {
+        guard let proj = activeProject,
+              let result = repoRecommendationsByProject[proj.id] else {
+            return []
+        }
+        let linked = Set(proj.repos.map { $0.fullName.lowercased() })
+        let dismissed = Set((dismissedRepoRecommendationsByProject[proj.id] ?? []).map { $0.lowercased() })
+        return result.recommendations.filter { rec in
+            let key = rec.fullName.lowercased()
+            return !linked.contains(key) && !dismissed.contains(key)
+        }
+    }
+
+    public var activeProjectRecommendationSourceLabel: String {
+        if isLoadingRepoRecommendations {
+            return "Finding matches…"
+        }
+        guard let proj = activeProject,
+              let result = repoRecommendationsByProject[proj.id] else {
+            return ""
+        }
+        return result.source.label
+    }
+
+    public var activeProjectRecommendationNote: String? {
+        guard let proj = activeProject else { return nil }
+        return repoRecommendationsByProject[proj.id]?.note
+    }
 
     /// Owner/org filters strictly for repository pickers & creation (never displayed as standalone UI lists).
     public var availableRepoOwners: [GitHubOwnerFilter] {
@@ -169,6 +208,7 @@ public final class StudioStore {
         let proposalAppliedStates: [String: Bool]
         let pendingAdherenceScanRepo: String?
         let appliedProposalID: String?
+        let projects: [GitHubProject]
     }
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
@@ -181,6 +221,7 @@ public final class StudioStore {
     public let assetGenerator: any AssetGenerating
     public let assistantEngine: any AssistantServing
     public let githubService: any GitHubServing
+    public let repoRecommender: any RepoRecommending
     public let connectorService: any ConnectorServing
     public let storageSyncService: any StorageSyncing
     public let claudeDiscovery: any ClaudeDesignDiscovering
@@ -199,6 +240,7 @@ public final class StudioStore {
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(),
         assistantEngine: any AssistantServing = LiveAssistantEngine(),
         githubService: any GitHubServing = LiveGitHubService(),
+        repoRecommender: any RepoRecommending = LiveRepoRecommendationService(),
         connectorService: any ConnectorServing = LiveConnectorService(),
         storageSyncService: any StorageSyncing = LiveStorageSyncService(),
         claudeDiscovery: any ClaudeDesignDiscovering = LiveClaudeDesignDiscoveryService(),
@@ -213,6 +255,7 @@ public final class StudioStore {
         self.assetGenerator = assetGenerator
         self.assistantEngine = assistantEngine
         self.githubService = githubService
+        self.repoRecommender = repoRecommender
         self.connectorService = connectorService
         self.storageSyncService = storageSyncService
         self.claudeDiscovery = claudeDiscovery
@@ -275,6 +318,7 @@ public final class StudioStore {
         self.connectorConfigs = settings.connectorConfigs
         self.activePreviewTarget = settings.activePreviewTarget
         self.designSystemLightModeByID = settings.designSystemLightModeByID
+        self.dismissedRepoRecommendationsByProject = settings.dismissedRepoRecommendationsByProject
 
         self.projects = persistence.loadProjects()
         if let savedProj = settings.activeProjectID, projects.contains(where: { $0.id == savedProj }) {
@@ -648,6 +692,7 @@ public final class StudioStore {
             inspectRepoDiffs()
             await refreshOpenPRs()
             log("github", "Authenticated as @\(login) (\(availableRepos.count) repos across \(availableRepoOwners.count) owners)")
+            scheduleRepoRecommendationsRefresh()
         case .failure(let err):
             self.githubUser = ""
             self.orgs = []
@@ -941,7 +986,8 @@ public final class StudioStore {
             storageConfigs: storageConfigs,
             connectorConfigs: connectorConfigs,
             activePreviewTarget: activePreviewTarget,
-            designSystemLightModeByID: designSystemLightModeByID
+            designSystemLightModeByID: designSystemLightModeByID,
+            dismissedRepoRecommendationsByProject: dismissedRepoRecommendationsByProject
         )
         try? persistence.saveSettings(settings)
     }
@@ -961,7 +1007,8 @@ public final class StudioStore {
             stagedRepoPatches: stagedRepoPatches,
             proposalAppliedStates: appliedStates,
             pendingAdherenceScanRepo: pendingAdherenceScanRepo,
-            appliedProposalID: appliedProposalID
+            appliedProposalID: appliedProposalID,
+            projects: projects
         )
     }
 
@@ -976,6 +1023,12 @@ public final class StudioStore {
         currentForgeAsset = snap.forgeAsset
         stagedRepoPatches = snap.stagedRepoPatches
         pendingAdherenceScanRepo = snap.pendingAdherenceScanRepo
+        if projects != snap.projects {
+            projects = snap.projects
+            try? persistence.saveProjects(projects)
+            refreshComponentParity()
+            startWorkspaceWatcher()
+        }
 
         if let savedDS = snap.activeDesignSystem {
             if let idx = designSystems.firstIndex(where: { $0.id == savedDS.id }) {
@@ -1578,6 +1631,8 @@ public final class StudioStore {
                     )
                     stagedRepoPatches.append(patch)
                     log("repo_patch", "Staged patch for \(repoFullName):\(relativePath)")
+                case .linkRecommendedRepos(let fullNames):
+                    quickAddRecommendedRepos(fullNames)
                 }
             }
             if let forgePromptToRun {
@@ -2112,6 +2167,137 @@ public final class StudioStore {
         workspaceWatcherStatus = "Idle"
     }
 
+    // MARK: - AI-Assisted Repository Recommendations
+
+    private func scheduleRepoRecommendationsRefresh(force: Bool = false) {
+        guard activeProject != nil, !availableRepos.isEmpty else { return }
+        recommendationTask?.cancel()
+        recommendationTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refreshRepoRecommendations(force: force)
+        }
+    }
+
+    public func refreshRepoRecommendations(force: Bool = false) async {
+        guard let project = activeProject, !availableRepos.isEmpty else {
+            isLoadingRepoRecommendations = false
+            return
+        }
+        let ds = activeDesignSystem
+        let dismissed = dismissedRepoRecommendationsByProject[project.id] ?? []
+        let cacheKey = "\(project.id)|\(ds?.id ?? "")|\(availableRepos.count)|\(project.repos.map(\.fullName).sorted().joined(separator: ","))|\(dismissed.sorted().joined(separator: ","))"
+        if !force,
+           repoRecommendationCacheKeys[project.id] == cacheKey,
+           repoRecommendationsByProject[project.id] != nil {
+            return
+        }
+
+        isLoadingRepoRecommendations = true
+        let primaryTarget = resolvedDispatchTarget(for: .frontendCodegen)
+        let target: ResolvedDispatchTarget = {
+            if primaryTarget.model != nil || !primaryTarget.modelID.isEmpty {
+                return primaryTarget
+            }
+            let offlineTarget = resolvedDispatchTarget(for: .offlineFastEdit)
+            if offlineTarget.model != nil || !offlineTarget.modelID.isEmpty {
+                return offlineTarget
+            }
+            return primaryTarget
+        }()
+        let modelID = target.modelID.isEmpty ? selectedModelID : target.modelID
+        let modelLabel = target.modelLabel == "Unavailable" ? selectedModelDisplay : target.modelLabel
+        let recommender = repoRecommender
+        let gh = githubService
+        let reposSnapshot = availableRepos
+        let dismissedSet = Set(dismissed)
+
+        let result = await recommender.recommend(
+            project: project,
+            designSystem: ds,
+            availableRepos: reposSnapshot,
+            githubService: gh,
+            modelID: modelID,
+            modelLabel: modelLabel,
+            dismissedFullNames: dismissedSet
+        )
+        if Task.isCancelled {
+            isLoadingRepoRecommendations = false
+            return
+        }
+        repoRecommendationsByProject[project.id] = result
+        repoRecommendationCacheKeys[project.id] = cacheKey
+        isLoadingRepoRecommendations = false
+        log("repo_recommendations", "Found \(result.recommendations.count) recommended repo(s) for '\(project.name)' (\(result.source.label))")
+    }
+
+    public func quickAddRecommendedRepos(_ fullNames: [String]) {
+        guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+        var added: [String] = []
+        for rawName in fullNames {
+            guard let validated = try? PathValidator.validateRepoFullName(rawName) else { continue }
+            guard !projects[idx].repos.contains(where: { $0.fullName.lowercased() == validated.lowercased() }) else {
+                continue
+            }
+            let localURL = githubService.detectLocalCheckout(for: validated)
+            let detectedStack = localURL.flatMap { githubService.detectRepoStack(at: $0) }
+            let target = detectedStack?.platformTarget ?? "undetected"
+            let syncPath = detectedStack?.syncPath ?? ""
+            let defaultBranch = availableRepos.first(where: { $0.nameWithOwner.lowercased() == validated.lowercased() })?.defaultBranch
+            let status: String = {
+                if localURL == nil { return "Not cloned" }
+                if target == "undetected" { return "Stack undetected" }
+                return "Pending check"
+            }()
+            projects[idx].repos.append(LinkedRepo(
+                fullName: validated,
+                platformTarget: target,
+                syncPath: syncPath,
+                localPath: localURL?.path,
+                syncStatus: status,
+                defaultBranch: defaultBranch
+            ))
+            added.append(validated)
+        }
+        guard !added.isEmpty else { return }
+        try? persistence.saveProjects(projects)
+        inspectRepoDiffs()
+        refreshComponentParity()
+        recomputeMultiRepoRippleNow()
+        startWorkspaceWatcher()
+        log("github", "Quick-added \(added.count) recommended repo(s) to \(projects[idx].id): \(added.joined(separator: ", "))")
+    }
+
+    public func dismissRecommendedRepo(_ fullName: String) {
+        guard let proj = activeProject else { return }
+        let normalized = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        var list = dismissedRepoRecommendationsByProject[proj.id] ?? []
+        if !list.contains(where: { $0.lowercased() == normalized.lowercased() }) {
+            list.append(normalized)
+            dismissedRepoRecommendationsByProject[proj.id] = list
+            persistSettings()
+            log("repo_recommendations", "Dismissed recommendation '\(normalized)' for '\(proj.name)'")
+        }
+    }
+
+    public func clearDismissedRecommendations() {
+        guard let proj = activeProject else { return }
+        dismissedRepoRecommendationsByProject.removeValue(forKey: proj.id)
+        repoRecommendationCacheKeys.removeValue(forKey: proj.id)
+        persistSettings()
+        scheduleRepoRecommendationsRefresh(force: true)
+    }
+
+    public func selectProject(id: String) {
+        guard projects.contains(where: { $0.id == id }) else { return }
+        activeProjectID = id
+        persistSettings()
+        inspectRepoDiffs()
+        refreshComponentParity()
+        startWorkspaceWatcher()
+        scheduleRepoRecommendationsRefresh()
+    }
+
     // MARK: - Projects & Design Systems
 
     public func createProject(name: String, designSystemId: String) {
@@ -2124,6 +2310,7 @@ public final class StudioStore {
         activeProjectID = slug
         try? persistence.saveProjects(projects)
         persistSettings()
+        scheduleRepoRecommendationsRefresh()
         log("project", "Created project '\(trimmed)' bound to \(designSystemId.isEmpty ? "none" : designSystemId)")
     }
 
@@ -2136,6 +2323,7 @@ public final class StudioStore {
         try? persistence.saveProjects(projects)
         inspectRepoDiffs()
         scheduleMultiRepoRippleRecompute()
+        scheduleRepoRecommendationsRefresh()
         log("project", "Bound \(designSystemId.isEmpty ? "none" : designSystemId) to project '\(projects[idx].name)'")
     }
 

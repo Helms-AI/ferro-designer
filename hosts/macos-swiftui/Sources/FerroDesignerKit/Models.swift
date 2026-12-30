@@ -1612,6 +1612,7 @@ public enum ProposalAction: Codable, Equatable, Sendable {
     case triggerAssetForge(prompt: String)
     case runAdherenceScan(repoFullName: String?)
     case stageRepoPatch(repoFullName: String, relativePath: String, summary: String, patchContent: String)
+    case linkRecommendedRepos(fullNames: [String])
 
     private enum CodingKeys: String, CodingKey {
         case type
@@ -1625,6 +1626,7 @@ public enum ProposalAction: Codable, Equatable, Sendable {
         case relativePath
         case summary
         case patchContent
+        case fullNames
     }
 
     public var displaySummary: String {
@@ -1653,6 +1655,8 @@ public enum ProposalAction: Codable, Equatable, Sendable {
             return "Adherence scan: all linked repos"
         case .stageRepoPatch(let repoFullName, let relativePath, let summary, _):
             return "Stage patch \(repoFullName): \(relativePath) — \(summary)"
+        case .linkRecommendedRepos(let fullNames):
+            return "Link \(fullNames.count) repo\(fullNames.count == 1 ? "" : "s"): \(fullNames.joined(separator: ", "))"
         }
     }
 
@@ -1686,6 +1690,9 @@ public enum ProposalAction: Codable, Equatable, Sendable {
             let summary = (try c.decodeIfPresent(String.self, forKey: .summary)) ?? "Staged design sync patch"
             let patch = (try c.decodeIfPresent(String.self, forKey: .patchContent)) ?? ""
             self = .stageRepoPatch(repoFullName: repo, relativePath: path, summary: summary, patchContent: patch)
+        case "link_recommended_repos":
+            let names = try c.decode([String].self, forKey: .fullNames)
+            self = .linkRecommendedRepos(fullNames: names)
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown ProposalAction type '\(type)'")
         }
@@ -1717,6 +1724,9 @@ public enum ProposalAction: Codable, Equatable, Sendable {
             try c.encode(relativePath, forKey: .relativePath)
             try c.encode(summary, forKey: .summary)
             try c.encode(patchContent, forKey: .patchContent)
+        case .linkRecommendedRepos(let fullNames):
+            try c.encode("link_recommended_repos", forKey: .type)
+            try c.encode(fullNames, forKey: .fullNames)
         }
     }
 }

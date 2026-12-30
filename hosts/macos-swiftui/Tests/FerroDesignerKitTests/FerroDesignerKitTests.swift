@@ -2455,6 +2455,295 @@ final class FerroDesignerKitTests: XCTestCase {
         watcher.stop()
         XCTAssertFalse(watcher.isWatching)
     }
+
+    // MARK: - AI-Assisted Repo Recommendations & Quick-Add
+
+    func testRepoRecommendationPreScoringFiltersLinkedArchivedDismissedAndRanksByProjectAndDesignSystem() async {
+        final class MockRecGitHub: GitHubServing, @unchecked Sendable {
+            let localMap: [String: URL]
+            let stackMap: [String: DetectedRepoStack]
+            init(localMap: [String: URL] = [:], stackMap: [String: DetectedRepoStack] = [:]) {
+                self.localMap = localMap
+                self.stackMap = stackMap
+            }
+            func currentUser() async -> Result<String, GitHubServiceError> { .success("dev") }
+            func listAuthAccounts() async -> [GitHubAuthAccount] { [] }
+            func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError> { .success(()) }
+            func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError> { .success([]) }
+            func listRepos(owner: String?) async -> Result<[GitHubRepoSummary], GitHubServiceError> { .success([]) }
+            func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func createRepo(owner: String, name: String, description: String, isPrivate: Bool, cloneParent: URL?, policy: ProcessPolicy) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func detectLocalCheckout(for fullName: String) -> URL? { localMap[fullName.lowercased()] }
+            func detectRepoStack(at repoURL: URL) -> DetectedRepoStack? { stackMap[repoURL.path] }
+            func detectPlatformTarget(at repoURL: URL) -> String? { stackMap[repoURL.path]?.platformTarget }
+            func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult { RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "In Sync", hasChanges: false) }
+            func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError> { .success([]) }
+            func createSyncPR(repo: LinkedRepo, designSystem: DesignSystemModel, exportedContent: String, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> { .failure(.commandFailed("unused")) }
+        }
+
+        let ds = DesignSystemModel(
+            id: "atlas-core",
+            name: "Atlas Core",
+            version: "1.0.0",
+            defaultTheme: "ferro",
+            tagline: "Cross-platform telemetry interface",
+            principles: [],
+            tokens: [],
+            typeScale: [],
+            components: []
+        )
+        let project = GitHubProject(
+            id: "atlas",
+            name: "Atlas",
+            designSystemId: ds.id,
+            repos: [LinkedRepo(fullName: "example-org/atlas-web", platformTarget: "web-react", syncPath: "src/theme/tokens.css")]
+        )
+        let available = [
+            GitHubRepoSummary(nameWithOwner: "example-org/atlas-web", description: "Already linked"),
+            GitHubRepoSummary(nameWithOwner: "example-org/atlas-old", isArchived: true, description: "Atlas legacy"),
+            GitHubRepoSummary(nameWithOwner: "example-org/atlas-dismissed", description: "Atlas dismissed"),
+            GitHubRepoSummary(nameWithOwner: "example-org/atlas-ios", description: "Native iOS client", updatedAt: "2026-12-29T10:00:00Z"),
+            GitHubRepoSummary(nameWithOwner: "example-org/telemetry-dash", description: "Atlas Core dashboard", updatedAt: "2026-12-28T10:00:00Z"),
+            GitHubRepoSummary(nameWithOwner: "other-org/unrelated-notes", description: "Cooking recipes", updatedAt: "2024-01-01T00:00:00Z")
+        ]
+        let iosLocal = URL(fileURLWithPath: "/tmp/mock-atlas-ios", isDirectory: true)
+        let mockGH = MockRecGitHub(
+            localMap: ["example-org/atlas-ios": iosLocal],
+            stackMap: [iosLocal.path: DetectedRepoStack(platformTarget: "macos-swiftui", displayName: "SwiftUI", syncPath: "Sources/DesignTokens.swift", reason: "Package.swift")]
+        )
+
+        let service = LiveRepoRecommendationService(assistantEngine: MockFailingAssistant())
+        let result = await service.recommend(
+            project: project,
+            designSystem: ds,
+            availableRepos: available,
+            githubService: mockGH,
+            modelID: "",
+            modelLabel: "",
+            dismissedFullNames: Set(["example-org/atlas-dismissed"])
+        )
+
+        let names = result.recommendations.map(\.fullName)
+        XCTAssertFalse(names.contains("example-org/atlas-web"))
+        XCTAssertFalse(names.contains("example-org/atlas-old"))
+        XCTAssertFalse(names.contains("example-org/atlas-dismissed"))
+        XCTAssertFalse(names.contains("other-org/unrelated-notes"))
+        XCTAssertEqual(names.first, "example-org/atlas-ios")
+        XCTAssertTrue(names.contains("example-org/telemetry-dash"))
+        XCTAssertEqual(result.recommendations.first?.detectedStack?.displayName, "SwiftUI")
+        XCTAssertEqual(result.source, .heuristic)
+    }
+
+    func testRepoRecommendationAIAssistedParsesValidatedReposDropsHallucinationsAndEnrichesLocalStack() async {
+        final class MockRecAssistant: AssistantServing, Sendable {
+            func respond(prompt: String, modelID: String, modelLabel: String, context: AssistantContext) async -> Result<AssistantReply, AssistantError> {
+                let json = """
+                {
+                  "recommendations": [
+                    {"fullName": "example-org/orbit-ui", "confidence": "high", "reason": "Shared component library for Orbit apps"},
+                    {"fullName": "example-org/hallucinated-repo", "confidence": "high", "reason": "Does not exist"},
+                    {"fullName": "example-org/orbit-web", "confidence": "high", "reason": "Already linked"},
+                    {"fullName": "example-org/orbit-dismissed", "confidence": "medium", "reason": "Dismissed by user"},
+                    {"fullName": "example-org/orbit-cli", "confidence": "suggested", "reason": "Companion CLI sharing Orbit tokens"}
+                  ]
+                }
+                """
+                return .success(AssistantReply(text: json, modelLabel: modelLabel))
+            }
+        }
+        final class MockRecGitHub: GitHubServing, @unchecked Sendable {
+            let localURL = URL(fileURLWithPath: "/tmp/mock-orbit-ui", isDirectory: true)
+            func currentUser() async -> Result<String, GitHubServiceError> { .success("dev") }
+            func listAuthAccounts() async -> [GitHubAuthAccount] { [] }
+            func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError> { .success(()) }
+            func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError> { .success([]) }
+            func listRepos(owner: String?) async -> Result<[GitHubRepoSummary], GitHubServiceError> { .success([]) }
+            func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func createRepo(owner: String, name: String, description: String, isPrivate: Bool, cloneParent: URL?, policy: ProcessPolicy) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func detectLocalCheckout(for fullName: String) -> URL? {
+                fullName.lowercased() == "example-org/orbit-ui" ? localURL : nil
+            }
+            func detectRepoStack(at repoURL: URL) -> DetectedRepoStack? {
+                repoURL == localURL ? DetectedRepoStack(platformTarget: "ferro-ui", displayName: "Ferro", syncPath: "src/ui/themes.ferro", reason: "workspace.ferro") : nil
+            }
+            func detectPlatformTarget(at repoURL: URL) -> String? { nil }
+            func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult { RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "In Sync", hasChanges: false) }
+            func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError> { .success([]) }
+            func createSyncPR(repo: LinkedRepo, designSystem: DesignSystemModel, exportedContent: String, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> { .failure(.commandFailed("unused")) }
+        }
+
+        let project = GitHubProject(
+            id: "orbit",
+            name: "Orbit",
+            designSystemId: "orbit-ds",
+            repos: [LinkedRepo(fullName: "example-org/orbit-web", platformTarget: "web-react", syncPath: "src/tokens.css")]
+        )
+        let available = [
+            GitHubRepoSummary(nameWithOwner: "example-org/orbit-web"),
+            GitHubRepoSummary(nameWithOwner: "example-org/orbit-dismissed"),
+            GitHubRepoSummary(nameWithOwner: "example-org/orbit-ui", description: "UI kit"),
+            GitHubRepoSummary(nameWithOwner: "example-org/orbit-cli", description: "Terminal tool")
+        ]
+
+        let service = LiveRepoRecommendationService(assistantEngine: MockRecAssistant())
+        let result = await service.recommend(
+            project: project,
+            designSystem: DesignSystemModel.blank(id: "orbit-ds", name: "Orbit DS"),
+            availableRepos: available,
+            githubService: MockRecGitHub(),
+            modelID: "claude-sonnet",
+            modelLabel: "Claude Sonnet",
+            dismissedFullNames: Set(["example-org/orbit-dismissed"])
+        )
+
+        XCTAssertEqual(result.source, .aiAssisted(modelLabel: "Claude Sonnet"))
+        XCTAssertEqual(result.recommendations.map(\.fullName), ["example-org/orbit-ui", "example-org/orbit-cli"])
+        XCTAssertEqual(result.recommendations.first?.confidence, .high)
+        XCTAssertEqual(result.recommendations.first?.localCheckoutPath, "/tmp/mock-orbit-ui")
+        XCTAssertEqual(result.recommendations.first?.detectedStack?.displayName, "Ferro")
+    }
+
+    func testRepoRecommendationFallsBackHonestlyToHeuristicOnHarnessError() async {
+        final class MockEmptyGitHub: GitHubServing, @unchecked Sendable {
+            func currentUser() async -> Result<String, GitHubServiceError> { .success("dev") }
+            func listAuthAccounts() async -> [GitHubAuthAccount] { [] }
+            func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError> { .success(()) }
+            func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError> { .success([]) }
+            func listRepos(owner: String?) async -> Result<[GitHubRepoSummary], GitHubServiceError> { .success([]) }
+            func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func createRepo(owner: String, name: String, description: String, isPrivate: Bool, cloneParent: URL?, policy: ProcessPolicy) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func detectLocalCheckout(for fullName: String) -> URL? { nil }
+            func detectRepoStack(at repoURL: URL) -> DetectedRepoStack? { nil }
+            func detectPlatformTarget(at repoURL: URL) -> String? { nil }
+            func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult { RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "In Sync", hasChanges: false) }
+            func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError> { .success([]) }
+            func createSyncPR(repo: LinkedRepo, designSystem: DesignSystemModel, exportedContent: String, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> { .failure(.commandFailed("unused")) }
+        }
+
+        let project = GitHubProject(id: "nova", name: "Nova", designSystemId: "nova-ds", repos: [])
+        let available = [
+            GitHubRepoSummary(nameWithOwner: "example-org/nova-studio", description: "Nova desktop app", updatedAt: "2026-12-30T10:00:00Z")
+        ]
+
+        let service = LiveRepoRecommendationService(assistantEngine: MockFailingAssistant())
+        let result = await service.recommend(
+            project: project,
+            designSystem: DesignSystemModel.blank(id: "nova-ds", name: "Nova DS"),
+            availableRepos: available,
+            githubService: MockEmptyGitHub(),
+            modelID: "claude-sonnet",
+            modelLabel: "Claude Sonnet",
+            dismissedFullNames: []
+        )
+
+        XCTAssertEqual(result.source, .heuristic)
+        XCTAssertNotNil(result.note)
+        XCTAssertEqual(result.recommendations.map(\.fullName), ["example-org/nova-studio"])
+    }
+
+    @MainActor
+    func testStudioStoreQuickAddDismissAndUndoProposalForRecommendedRepos() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-rec-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        final class MockListGitHub: GitHubServing, @unchecked Sendable {
+            func currentUser() async -> Result<String, GitHubServiceError> { .success("dev") }
+            func listAuthAccounts() async -> [GitHubAuthAccount] { [] }
+            func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError> { .success(()) }
+            func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError> { .success([]) }
+            func listRepos(owner: String?) async -> Result<[GitHubRepoSummary], GitHubServiceError> {
+                .success([
+                    GitHubRepoSummary(nameWithOwner: "example-org/spark-ui", description: "Spark UI kit"),
+                    GitHubRepoSummary(nameWithOwner: "example-org/spark-web", description: "Spark web app"),
+                    GitHubRepoSummary(nameWithOwner: "example-org/spark-docs", description: "Spark docs")
+                ])
+            }
+            func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func createRepo(owner: String, name: String, description: String, isPrivate: Bool, cloneParent: URL?, policy: ProcessPolicy) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError> { .failure(.commandFailed("unused")) }
+            func detectLocalCheckout(for fullName: String) -> URL? { nil }
+            func detectRepoStack(at repoURL: URL) -> DetectedRepoStack? { nil }
+            func detectPlatformTarget(at repoURL: URL) -> String? { nil }
+            func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult { RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Not cloned", hasChanges: false) }
+            func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError> { .success([]) }
+            func createSyncPR(repo: LinkedRepo, designSystem: DesignSystemModel, exportedContent: String, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> { .failure(.commandFailed("unused")) }
+        }
+
+        final class StaticRecommender: RepoRecommending, Sendable {
+            func recommend(project: GitHubProject, designSystem: DesignSystemModel?, availableRepos: [GitHubRepoSummary], githubService: any GitHubServing, modelID: String, modelLabel: String, dismissedFullNames: Set<String>) async -> RepoRecommendationResult {
+                let linked = Set(project.repos.map { $0.fullName.lowercased() })
+                let recs = availableRepos
+                    .filter { !linked.contains($0.nameWithOwner.lowercased()) && !dismissedFullNames.contains($0.nameWithOwner.lowercased()) }
+                    .map {
+                        RepoRecommendation(
+                            fullName: $0.nameWithOwner,
+                            owner: $0.owner,
+                            description: $0.description,
+                            reason: "Matches \(project.name)",
+                            confidence: .high,
+                            score: 0.9,
+                            source: .aiAssisted(modelLabel: "Mock AI")
+                        )
+                    }
+                return RepoRecommendationResult(projectId: project.id, recommendations: recs, source: .aiAssisted(modelLabel: "Mock AI"))
+            }
+        }
+
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: MockListGitHub(),
+            repoRecommender: StaticRecommender(),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Spark Core")
+        store.createProject(name: "Spark", designSystemId: store.activeDesignSystemID)
+        await store.refreshRepoRecommendations(force: true)
+
+        XCTAssertEqual(store.activeProjectRecommendations.count, 3)
+
+        // Dismiss persists and filters immediately
+        store.dismissRecommendedRepo("example-org/spark-docs")
+        XCTAssertEqual(store.activeProjectRecommendations.count, 2)
+        XCTAssertEqual(persistence.loadSettings().dismissedRepoRecommendationsByProject["spark"], ["example-org/spark-docs"])
+
+        // Batch quick-add links both remaining repos and clears them from recommendations
+        store.quickAddRecommendedRepos(["example-org/spark-ui", "example-org/spark-web"])
+        XCTAssertEqual(store.activeProject?.repos.count, 2)
+        XCTAssertTrue(store.activeProjectRecommendations.isEmpty)
+
+        // Clear dismissed brings spark-docs back
+        store.clearDismissedRecommendations()
+        await store.refreshRepoRecommendations(force: true)
+        XCTAssertEqual(store.activeProjectRecommendations.map(\.fullName), ["example-org/spark-docs"])
+
+        // Proposal action .linkRecommendedRepos applies and undoes atomically
+        let prop = DesignProposal(
+            id: "prop-link-1",
+            title: "Link recommended docs repo",
+            detail: "Adds spark-docs to Spark",
+            actions: [.linkRecommendedRepos(fullNames: ["example-org/spark-docs"])]
+        )
+        store.messages.append(AssistantMessage(id: "m1", isUser: false, author: "AI", modelLabel: "Mock", text: "Suggest linking", proposal: prop))
+        store.applyProposal("prop-link-1")
+        XCTAssertEqual(store.activeProject?.repos.count, 3)
+        XCTAssertTrue(store.messages[0].proposal?.applied == true)
+
+        store.undoProposal("prop-link-1")
+        XCTAssertEqual(store.activeProject?.repos.count, 2)
+        XCTAssertFalse(store.messages[0].proposal?.applied == true)
+    }
+}
+
+private struct MockFailingAssistant: AssistantServing, Sendable {
+    func respond(prompt: String, modelID: String, modelLabel: String, context: AssistantContext) async -> Result<AssistantReply, AssistantError> {
+        .failure(.noHarnessInstalled)
+    }
 }
 
 private struct MultiArgMockProcessRunner: ProcessRunning {

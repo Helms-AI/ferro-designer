@@ -127,6 +127,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var connectorConfigs: [String: ConnectorOAuthConfig] = [:]
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var designSystemLightModeByID: [String: Bool] = [:]
+    public var dismissedRepoRecommendationsByProject: [String: [String]] = [:]
 
     public init(
         schemaVersion: Int = 1,
@@ -142,7 +143,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         storageConfigs: [String: StorageProviderConfig] = [:],
         connectorConfigs: [String: ConnectorOAuthConfig] = [:],
         activePreviewTarget: String = "macOS · SwiftUI",
-        designSystemLightModeByID: [String: Bool] = [:]
+        designSystemLightModeByID: [String: Bool] = [:],
+        dismissedRepoRecommendationsByProject: [String: [String]] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.activeScreen = activeScreen
@@ -158,6 +160,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.connectorConfigs = connectorConfigs
         self.activePreviewTarget = activePreviewTarget
         self.designSystemLightModeByID = designSystemLightModeByID
+        self.dismissedRepoRecommendationsByProject = dismissedRepoRecommendationsByProject
     }
 
     public init(from decoder: Decoder) throws {
@@ -176,6 +179,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.connectorConfigs = (try? c.decodeIfPresent([String: ConnectorOAuthConfig].self, forKey: .connectorConfigs)) ?? [:]
         self.activePreviewTarget = (try? c.decodeIfPresent(String.self, forKey: .activePreviewTarget)) ?? "macOS · SwiftUI"
         self.designSystemLightModeByID = (try? c.decodeIfPresent([String: Bool].self, forKey: .designSystemLightModeByID)) ?? [:]
+        self.dismissedRepoRecommendationsByProject = (try? c.decodeIfPresent([String: [String]].self, forKey: .dismissedRepoRecommendationsByProject)) ?? [:]
     }
 }
 
