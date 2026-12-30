@@ -1,0 +1,46 @@
+<Window
+    x:Class="FerroDesigner.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Microsoft.UI.Xaml.Controls"
+    Title="Ferro Designer">
+
+    <Grid RowDefinitions="Auto,*,Auto" Background="#0b0d12">
+        <!-- Single top navigation bar -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Padding="16,10" Background="#131720" BorderBrush="#272e3f" BorderThickness="0,0,0,1">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <TextBlock Text="FERRO" FontWeight="Bold" Foreground="#f1f5f9" />
+                <TextBlock Text="DESIGNER" FontWeight="Bold" Foreground="#dc2626" Margin="-8,0,0,0" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                <Button x:Name="TabProjects" Content="Projects" Click="OnNavClick" Tag="projects" />
+                <Button x:Name="TabDesignSystem" Content="Design System" Click="OnNavClick" Tag="design-system" />
+                <Button x:Name="TabAppDesigner" Content="App Designer" Click="OnNavClick" Tag="app-designer" />
+                <Button x:Name="TabAssetForge" Content="Asset Forge" Click="OnNavClick" Tag="asset-forge" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock x:Name="ThemeStatusText" Text="Ferro · WCAG AA" Foreground="#34d399" FontSize="12" VerticalAlignment="Center" />
+                <Button x:Name="SettingsBtn" Content="Settings ▾" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Primary Workspace + Sandboxed WebView2 Prototype/3D Stage -->
+        <Grid Grid.Row="1">
+            <controls:WebView2 x:Name="PreviewStage" />
+        </Grid>
+
+        <!-- Global Bottom AI Assistant Dock -->
+        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Padding="14,9" Background="#131720" BorderBrush="#272e3f" BorderThickness="0,1,0,0" ColumnSpacing="10">
+            <Button Grid.Column="0" x:Name="DrawerToggleBtn" Content="⌃" />
+            <TextBox Grid.Column="1" x:Name="AssistantInput" PlaceholderText="Ask anything…" />
+            <ComboBox Grid.Column="2" x:Name="ModelPicker" SelectedIndex="0" Width="210" />
+            <ComboBox Grid.Column="3" x:Name="ModePicker" SelectedIndex="0" Width="150">
+                <ComboBoxItem Content="Mode: Auto-Parallel" />
+                <ComboBoxItem Content="Mode: Director" />
+            </ComboBox>
+            <Button Grid.Column="4" x:Name="SendPromptBtn" Content="↑" Background="#dc2626" Foreground="#ffffff" Click="OnSendPromptClick" />
+        </Grid>
+    </Grid>
+</Window>

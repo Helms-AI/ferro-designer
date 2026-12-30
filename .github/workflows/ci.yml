@@ -68,6 +68,14 @@ jobs:
           target/release/ferro-designer-core gate-audit --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.all_passed===true && j.themes_checked===6)) process.exit(1);"
           target/release/ferro-designer-core router --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); const ps=j.providers.map(p=>p.provider); const sorted=[...ps].sort(); if(JSON.stringify(ps)!==JSON.stringify(sorted)) process.exit(1);"
 
+      - name: Cross-Platform Parity Host Verification (Windows XML + Linux Tests)
+        env:
+          FERRO_DESIGNER_CORE_BIN: ${{ github.workspace }}/target/release/ferro-designer-core
+        run: |
+          set -euo pipefail
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('hosts/windows-winui3/FerroDesigner.csproj'); ET.parse('hosts/windows-winui3/MainWindow.xaml'); print('Windows WinUI 3 XML ok')"
+          python3 -m unittest -v hosts/linux-gtk4-wayland/test_linux_host.py
+
       - name: Swift 6 Tests, macOS App Bundle & Universal Plugin MCP Smoke
         env:
           FERRO_BIN: /tmp/ferro
