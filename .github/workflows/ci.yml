@@ -52,5 +52,5 @@ jobs:
           mkdir -p target/release
           /tmp/ferro build src -o target/release/ferro-designer-core
           target/release/ferro-designer-core --version
-          target/release/ferro-designer-core status --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.ok===true && j.contracts.length===6 && j.execution_modes.length===2)) process.exit(1);"
+          target/release/ferro-designer-core status --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.ok===true && j.contracts.length===7 && j.contracts.includes('@ferro/gen-ui@1') && j.execution_modes.length===2 && j.gen_ui_surfaces.length===3 && j.github_projects===true && j.cross_platform_targets.length===6)) process.exit(1);"
           target/release/ferro-designer-core help --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.policy && j.policy.read_only_default===true)) process.exit(1);"
