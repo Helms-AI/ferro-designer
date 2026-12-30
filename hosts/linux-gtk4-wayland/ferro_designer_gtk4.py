@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from ferro_core_bridge import FerroCoreBridge, ordered_provider_groups
+from ferro_core_bridge import FerroCoreBridge, discover_provider_groups
 
 
 def main() -> int:
@@ -38,16 +38,16 @@ def main() -> int:
                 btn.connect("clicked", lambda _b, s=slug: bridge.send({"op": "nav", "screen": s}))
                 topbar.append(btn)
 
-            stage = Gtk.Label(label="Ferro Designer · GTK4 / Wayland Stage (WebKitGTK 3D/Prototype host)")
+            stage = Gtk.Label(label="Ferro Designer · GTK4 / Wayland Stage")
             stage.set_vexpand(True)
 
             dock = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             entry = Gtk.Entry()
             entry.set_placeholder_text("Ask anything…")
             entry.set_hexpand(True)
-            combo = Gtk.DropDown.new_from_strings(
-                [f"{g.provider} · {g.models[0].label}" for g in ordered_provider_groups()]
-            )
+            groups = discover_provider_groups()
+            labels = [f"{g.provider} · {g.models[0].label}" for g in groups if g.models] or ["No harness detected"]
+            combo = Gtk.DropDown.new_from_strings(labels)
             send_btn = Gtk.Button(label="↑")
             dock.append(entry)
             dock.append(combo)
