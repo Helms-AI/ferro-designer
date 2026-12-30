@@ -148,7 +148,8 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(snap.providerGroups[0].models.first?.id, "claude-opus-5-6")
 
         let routes = HarnessDetectorClient.computeRoutes(snapshot: snap)
-        XCTAssertEqual(routes.first(where: { $0.specialty == "pattern_reference" })?.availability, "Ready")
+        XCTAssertEqual(routes.first(where: { $0.specialty == "token_architecture" })?.availability, "Ready")
+        XCTAssertEqual(routes.first(where: { $0.specialty == "pattern_reference" })?.availability, "Fallback")
         XCTAssertEqual(routes.first(where: { $0.specialty == "offline_fast_edit" })?.availability, "Fallback")
     }
 
@@ -1398,6 +1399,411 @@ final class FerroDesignerKitTests: XCTestCase {
         let docsRepo = try XCTUnwrap(app.activeProject?.repos.first(where: { $0.fullName == "org/docs" }))
         XCTAssertEqual(docsRepo.platformTarget, "undetected")
         XCTAssertEqual(docsRepo.syncStatus, "Stack undetected")
+    }
+
+    // MARK: - Phase 1: Multi-Harness Intelligence & Router Execution
+
+    func testCapabilitySpecialtyMatchesComputeRoutesAndClassifiesPrompts() {
+        let snap = HarnessDiscoverySnapshot(
+            detectedHarnessIDs: ["claude", "codex", "ollama"],
+            configuredMcpServerNames: ["mobbin"],
+            providerGroups: [],
+            ollamaReachable: true
+        )
+        let computed = HarnessDetectorClient.computeRoutes(snapshot: snap).map(\.specialty)
+        XCTAssertEqual(Set(computed), Set(CapabilitySpecialty.allCases.map(\.rawValue)))
+
+        let multiToken3D = CapabilityDispatchResolver.classify(
+            prompt: "Update the primary accent color token and generate a 3D chrome torus sculpture",
+            screen: .designSystem
+        )
+        XCTAssertTrue(multiToken3D.contains(.tokenArchitecture))
+        XCTAssertTrue(multiToken3D.contains(.model3dSpatial))
+        XCTAssertGreaterThanOrEqual(multiToken3D.count, 2)
+
+        let icon2D = CapabilityDispatchResolver.classify(
+            prompt: "Design a minimalist 2D SVG emblem logo",
+            screen: .assetForge
+        )
+        XCTAssertEqual(icon2D.first, .mockup2dImage)
+
+        let spatial3D = CapabilityDispatchResolver.classify(
+            prompt: "Build a 3D metallic cylinder lamp with chamfer",
+            screen: .assetForge
+        )
+        XCTAssertEqual(spatial3D.first, .model3dSpatial)
+
+        let fallbackDS = CapabilityDispatchResolver.classify(
+            prompt: "Summarize this page",
+            screen: .designSystem
+        )
+        XCTAssertEqual(fallbackDS, [.tokenArchitecture])
+
+        let uiCode = CapabilityDispatchResolver.classify(
+            prompt: "Audit visual drift and refactor the SwiftUI Button component",
+            screen: .appDesigner
+        )
+        XCTAssertTrue(uiCode.contains(.uiDesignEye))
+        XCTAssertTrue(uiCode.contains(.frontendCodegen))
+    }
+
+    func testCapabilityDispatchResolverHonorsOverridesAndFallbackChains() {
+        let claudeModel = DetectedModel(id: "claude-opus-5", label: "Claude Opus 5", harnessId: "claude")
+        let codexModel = DetectedModel(id: "gpt-6-astra", label: "GPT-6 Astra", harnessId: "codex")
+        let ollamaModel = DetectedModel(id: "qwen3:8b", label: "qwen3:8b", harnessId: "ollama")
+        let groups = [
+            DetectedProviderGroup(provider: "Anthropic", harnessName: "Claude Code", authSummary: "CLI", models: [claudeModel]),
+            DetectedProviderGroup(provider: "OpenAI", harnessName: "Codex", authSummary: "CLI", models: [codexModel]),
+            DetectedProviderGroup(provider: "Local (Ollama)", harnessName: "Ollama", authSummary: "Local", models: [ollamaModel])
+        ]
+        let snap = HarnessDiscoverySnapshot(
+            detectedHarnessIDs: ["claude", "codex", "ollama"],
+            configuredMcpServerNames: [],
+            providerGroups: groups,
+            ollamaReachable: true
+        )
+
+        // Direct override routes token_architecture to ollama even when selectedModelID is claude
+        let routesWithOverride = HarnessDetectorClient.computeRoutes(
+            snapshot: snap,
+            overrides: [CapabilitySpecialty.tokenArchitecture.rawValue: "ollama"]
+        )
+        let overridden = CapabilityDispatchResolver.resolveTarget(
+            for: .tokenArchitecture,
+            routes: routesWithOverride,
+            providerGroups: groups,
+            selectedModelID: claudeModel.id
+        )
+        XCTAssertEqual(overridden.specialty, .tokenArchitecture)
+        XCTAssertEqual(overridden.providerId, "ollama")
+        XCTAssertEqual(overridden.modelID, "qwen3:8b")
+        XCTAssertEqual(overridden.modelLabel, "qwen3:8b")
+        XCTAssertFalse(overridden.usedFallback)
+
+        // Fallback chain kicks in when primary provider (mobbin / antigravity) has no local LLM group
+        let defaultRoutes = HarnessDetectorClient.computeRoutes(snapshot: snap)
+        let fallback2D = CapabilityDispatchResolver.resolveTarget(
+            for: .mockup2dImage,
+            routes: defaultRoutes,
+            providerGroups: groups,
+            selectedModelID: codexModel.id
+        )
+        XCTAssertEqual(fallback2D.providerId, "claude")
+        XCTAssertEqual(fallback2D.modelID, "claude-opus-5")
+        XCTAssertTrue(fallback2D.usedFallback)
+
+        // computeRoutes availability must agree with resolveTarget (never report Ready when falling back)
+        let snapWithAntigravityNoModel = HarnessDiscoverySnapshot(
+            detectedHarnessIDs: ["antigravity", "claude", "codex", "ollama"],
+            configuredMcpServerNames: ["mobbin"],
+            providerGroups: groups,
+            ollamaReachable: true
+        )
+        let syncedRoutes = HarnessDetectorClient.computeRoutes(snapshot: snapWithAntigravityNoModel)
+        XCTAssertEqual(syncedRoutes.first(where: { $0.specialty == "mockup_2d_image" })?.availability, "Fallback")
+        XCTAssertEqual(syncedRoutes.first(where: { $0.specialty == "pattern_reference" })?.availability, "Fallback")
+        XCTAssertEqual(syncedRoutes.first(where: { $0.specialty == "token_architecture" })?.availability, "Ready")
+
+        let emptySnapRoutes = HarnessDetectorClient.computeRoutes(
+            snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: ["claude"], configuredMcpServerNames: ["mobbin"], providerGroups: [], ollamaReachable: false)
+        )
+        XCTAssertEqual(emptySnapRoutes.first(where: { $0.specialty == "token_architecture" })?.availability, "Unavailable")
+
+        // Unavailable when no models exist anywhere
+        let emptyTarget = CapabilityDispatchResolver.resolveTarget(
+            for: .uiDesignEye,
+            routes: [],
+            providerGroups: [],
+            selectedModelID: ""
+        )
+        XCTAssertNil(emptyTarget.model)
+        XCTAssertEqual(emptyTarget.modelID, "")
+        XCTAssertEqual(emptyTarget.modelLabel, "Unavailable")
+    }
+
+    func testAssistantContextInstructionAndMultiActionProposalParsing() throws {
+        let ds = DesignSystemModel.ferroCoreDefault()
+        let repo = LinkedRepo(fullName: "example-org/web-app", platformTarget: "tailwind-v4", syncPath: "src/tokens.css", syncStatus: "2 drifted tokens")
+        let route = CapabilityRoute(specialty: "token_architecture", title: "Token Architecture", providerId: "ollama", fallbackChain: ["claude"], availability: "Ready")
+        let ctx = AssistantContext(
+            screen: .designSystem,
+            executionMode: .director,
+            palette: ThemePalette.resolve(.ferro),
+            project: GitHubProject(id: "p1", name: "Web", designSystemId: ds.id, repos: [repo]),
+            designSystem: ds,
+            designSystemSectionTitle: "Colors & Tokens",
+            designSystemLightMode: true,
+            selectedRepo: repo,
+            driftFindings: ["color.accent differs in web-app"],
+            routes: [route],
+            routedSpecialty: .tokenArchitecture,
+            references: ["Imported Base v1"]
+        )
+        let instruction = LiveAssistantEngine.buildInstruction(prompt: "Align tokens", context: ctx)
+        XCTAssertTrue(instruction.contains("Colors & Tokens"))
+        XCTAssertTrue(instruction.contains("Light"))
+        XCTAssertTrue(instruction.contains("example-org/web-app"))
+        XCTAssertTrue(instruction.contains("color.accent differs in web-app"))
+        XCTAssertTrue(instruction.contains("Token Architecture"))
+        XCTAssertTrue(instruction.contains("Imported Base v1"))
+        XCTAssertTrue(instruction.contains("DesignProposal"))
+        XCTAssertTrue(instruction.contains("set_palette"))
+        XCTAssertTrue(instruction.contains("update_token"))
+        XCTAssertTrue(instruction.contains("upsert_component"))
+        XCTAssertTrue(instruction.contains("trigger_asset_forge"))
+        XCTAssertTrue(instruction.contains("run_adherence_scan"))
+        XCTAssertTrue(instruction.contains("stage_repo_patch"))
+
+        let json = """
+        {
+          "reply": "Prepared a multi-step plan.",
+          "proposal": {
+            "title": "Refresh Accent & Button",
+            "detail": "Align dark/light tokens and stage CSS patch.",
+            "capabilityTag": "Token Architecture",
+            "actions": [
+              {"type": "set_palette", "palette": "obsidian"},
+              {"type": "update_token", "name": "color.accent", "darkValue": "#38bdf8", "lightValue": "#0284c7"},
+              {"type": "upsert_component", "component": {"name": "ActionChip", "tierLabel": "atom", "states": ["default", "hover"], "collapsePx": 220, "roleContract": "button"}},
+              {"type": "trigger_asset_forge", "prompt": "minimalist glass orb"},
+              {"type": "run_adherence_scan", "repoFullName": "example-org/web-app"},
+              {"type": "stage_repo_patch", "repoFullName": "example-org/web-app", "relativePath": "src/tokens.css", "summary": "Sync accent", "patchContent": "@@ -1 +1 @@\\n---accent: #dc2626\\n+++accent: #38bdf8"}
+            ]
+          }
+        }
+        """
+        let reply = LiveAssistantEngine.parseReply(raw: json, modelLabel: "Claude Opus · Director")
+        let prop = try XCTUnwrap(reply.proposal)
+        XCTAssertEqual(prop.capabilityTag, "Token Architecture")
+        XCTAssertEqual(prop.actions.count, 6)
+        XCTAssertEqual(prop.actions[0], .setPalette(.obsidian))
+        XCTAssertEqual(prop.actions[1], .updateToken(name: "color.accent", darkValue: "#38bdf8", lightValue: "#0284c7"))
+        XCTAssertEqual(prop.actions[3], .triggerAssetForge(prompt: "minimalist glass orb"))
+        XCTAssertEqual(prop.actions[4], .runAdherenceScan(repoFullName: "example-org/web-app"))
+        XCTAssertFalse(prop.displaySummary.isEmpty)
+        for action in prop.actions {
+            XCTAssertFalse(action.displaySummary.isEmpty)
+        }
+
+        // ProposalAction Codable round-trip
+        let encoded = try JSONEncoder().encode(prop)
+        let decoded = try JSONDecoder().decode(DesignProposal.self, from: encoded)
+        XCTAssertEqual(decoded, prop)
+
+        // Legacy DesignProposal JSON without actions / capabilityTag still decodes cleanly
+        let legacyJSON = """
+        {"id":"legacy-1","title":"Old","detail":"Legacy","targetPalette":"paper","tokenUpdates":{"color.accent":"#1d4ed8"},"applied":false}
+        """
+        let legacy = try JSONDecoder().decode(DesignProposal.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacy.actions, [])
+        XCTAssertNil(legacy.capabilityTag)
+        XCTAssertEqual(legacy.targetPalette, .paper)
+        XCTAssertEqual(legacy.tokenUpdates["color.accent"], "#1d4ed8")
+    }
+
+    @MainActor
+    func testStudioStoreRouterDispatchAutoParallelAndDirectorGating() async {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-router-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let claude = DetectedModel(id: "claude-opus-5", label: "Claude Opus 5", harnessId: "claude")
+        let codex = DetectedModel(id: "gpt-6-astra", label: "GPT-6 Astra", harnessId: "codex")
+        let ollama = DetectedModel(id: "qwen3:8b", label: "qwen3:8b", harnessId: "ollama")
+        let snap = HarnessDiscoverySnapshot(
+            detectedHarnessIDs: ["claude", "codex", "ollama"],
+            configuredMcpServerNames: [],
+            providerGroups: [
+                DetectedProviderGroup(provider: "Anthropic", harnessName: "Claude Code", authSummary: "CLI", models: [claude]),
+                DetectedProviderGroup(provider: "OpenAI", harnessName: "Codex", authSummary: "CLI", models: [codex]),
+                DetectedProviderGroup(provider: "Local (Ollama)", harnessName: "Ollama", authSummary: "Local", models: [ollama])
+            ],
+            ollamaReachable: true
+        )
+
+        final class RecordingAssistant: AssistantServing, @unchecked Sendable {
+            private let lock = NSLock()
+            var calls: [(modelID: String, specialty: CapabilitySpecialty?, mode: ExecutionMode, prompt: String)] = []
+            func respond(prompt: String, modelID: String, modelLabel: String, context: AssistantContext) async -> Result<AssistantReply, AssistantError> {
+                lock.withLock {
+                    calls.append((modelID: modelID, specialty: context.routedSpecialty, mode: context.executionMode, prompt: prompt))
+                }
+                // Reverse delay so we verify deterministic ordering on merge
+                if context.routedSpecialty == .tokenArchitecture {
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                } else {
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }
+                let tag = context.routedSpecialty?.title ?? "General"
+                return .success(AssistantReply(
+                    text: "Reply for \(tag)",
+                    modelLabel: "\(modelLabel) · \(context.executionMode.label)",
+                    proposal: DesignProposal(
+                        id: "prop-\(context.routedSpecialty?.rawValue ?? "gen")",
+                        title: "Plan for \(tag)",
+                        detail: "Reviewable change",
+                        actions: [.setPalette(.obsidian)]
+                    )
+                ))
+            }
+        }
+
+        final class RecordingForge: AssetGenerating, @unchecked Sendable {
+            private let lock = NSLock()
+            var recordedModelIDs: [String] = []
+            func generate(prompt: String, modelID: String, providerLabel: String, palette: ThemePalette, currentAsset: ForgeAsset?) async -> Result<ForgeAsset, ForgeGenerationError> {
+                lock.withLock {
+                    recordedModelIDs.append(modelID)
+                }
+                return .success(ForgeAsset(
+                    id: "asset-\(modelID)",
+                    prompt: prompt,
+                    title: "Generated",
+                    summary: "OK",
+                    providerLabel: providerLabel,
+                    kind: .scene3d,
+                    scene3d: ForgeSceneSpec(parts: [ForgeScenePart(name: "p", shape: .box)])
+                ))
+            }
+        }
+
+        let assistant = RecordingAssistant()
+        let forge = RecordingForge()
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: DiskPersistenceStore(rootURL: tmp),
+            harnessDiscovery: MockHarnessDiscovery(snapshot: snap),
+            assetGenerator: forge,
+            assistantEngine: assistant,
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "RouterDS")
+        store.setRouteOverride(specialty: CapabilitySpecialty.tokenArchitecture.rawValue, providerId: "ollama")
+        store.setRouteOverride(specialty: CapabilitySpecialty.model3dSpatial.rawValue, providerId: "codex")
+        store.setRouteOverride(specialty: CapabilitySpecialty.mockup2dImage.rawValue, providerId: "ollama")
+
+        XCTAssertEqual(store.resolvedDispatchTarget(for: .tokenArchitecture).modelID, "qwen3:8b")
+        XCTAssertEqual(store.resolvedDispatchTarget(for: .model3dSpatial).modelID, "gpt-6-astra")
+        XCTAssertEqual(store.resolvedDispatchTarget(for: .mockup2dImage).modelID, "qwen3:8b")
+
+        // Forge routing honors 3D vs 2D overrides
+        store.navigate(to: .assetForge)
+        store.generateForgeAsset(prompt: "Create a 3D chrome torus")
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        store.generateForgeAsset(prompt: "Design a 2D SVG emblem icon")
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(forge.recordedModelIDs, ["gpt-6-astra", "qwen3:8b"])
+
+        // Auto-Parallel fans out concurrently across multiple capabilities with deterministic order
+        store.navigate(to: .designSystem)
+        store.executionMode = .autoParallel
+        store.aiInput = "Update color token and design a 3D chrome torus"
+        store.submitAssistantPrompt()
+        try? await Task.sleep(nanoseconds: 180_000_000)
+
+        let parallelReplies = store.messages.filter { !$0.isUser && $0.proposal != nil }
+        XCTAssertEqual(parallelReplies.count, 2)
+        // Deterministic order: token_architecture before model_3d_spatial even though token took longer
+        XCTAssertEqual(parallelReplies[0].proposal?.capabilityTag, CapabilitySpecialty.tokenArchitecture.title)
+        XCTAssertEqual(parallelReplies[1].proposal?.capabilityTag, CapabilitySpecialty.model3dSpatial.title)
+        XCTAssertEqual(store.paletteID, .ferro) // Not auto-mutated!
+
+        // Director mode routes to single coordinating call and never auto-mutates before Apply
+        let callsBeforeDirector = assistant.calls.count
+        store.executionMode = .director
+        store.aiInput = "Update color token and design a 3D chrome torus"
+        store.submitAssistantPrompt()
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        XCTAssertEqual(assistant.calls.count - callsBeforeDirector, 1)
+        XCTAssertEqual(assistant.calls.last?.mode, .director)
+        XCTAssertEqual(store.paletteID, .ferro)
+    }
+
+    @MainActor
+    func testMultiActionProposalExecutionAndUndoRedoRollback() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-prop-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let forgeAsset = ForgeAsset(
+            id: "forge-prop-1",
+            prompt: "beacon",
+            title: "Beacon",
+            summary: "Generated from proposal",
+            providerLabel: "Mock",
+            kind: .scene3d,
+            scene3d: ForgeSceneSpec(parts: [ForgeScenePart(name: "core", shape: .sphere)])
+        )
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: DiskPersistenceStore(rootURL: tmp),
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assetGenerator: MockAssetGenerator(result: .success(forgeAsset)),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "UndoDS")
+        let originalDarkAccent = store.activeDesignSystem?.tokens.first(where: { $0.name == "color.accent" })?.value
+        let originalLightAccent = store.activeDesignSystem?.lightTokenOverrides["color.accent"]
+        let originalComponentCount = store.activeDesignSystem?.components.count ?? 0
+
+        let newChip = ComponentSpec(name: "StatusChip", tierLabel: "atom", states: ["default", "active"], collapsePx: 200, roleContract: "status")
+        let proposal = DesignProposal(
+            id: "multi-1",
+            title: "Full Alignment Plan",
+            detail: "Switch palette, edit Dark+Light tokens, add component, forge asset, scan, and stage patch.",
+            actions: [
+                .setPalette(.obsidian),
+                .updateToken(name: "color.accent", darkValue: "#38bdf8", lightValue: "#0369a1"),
+                .upsertComponent(newChip),
+                .triggerAssetForge(prompt: "minimal glass beacon"),
+                .runAdherenceScan(repoFullName: "example-org/app"),
+                .stageRepoPatch(repoFullName: "example-org/app", relativePath: "src/tokens.css", summary: "Align accent", patchContent: "+--accent: #38bdf8")
+            ],
+            capabilityTag: "Director"
+        )
+        store.messages.append(AssistantMessage(id: "m1", isUser: false, author: "AI", modelLabel: "Mock", text: "Plan ready", proposal: proposal))
+
+        store.applyProposal("multi-1")
+        try? await Task.sleep(nanoseconds: 80_000_000)
+
+        XCTAssertEqual(store.paletteID, .obsidian)
+        XCTAssertEqual(store.activeDesignSystem?.tokens.first(where: { $0.name == "color.accent" })?.value, "#38bdf8")
+        XCTAssertEqual(store.activeDesignSystem?.lightTokenOverrides["color.accent"], "#0369a1")
+        XCTAssertEqual(store.activeDesignSystem?.components.count, originalComponentCount + 1)
+        XCTAssertEqual(store.pendingAdherenceScanRepo, "example-org/app")
+        XCTAssertEqual(store.stagedRepoPatches.count, 1)
+        XCTAssertEqual(store.stagedRepoPatches.first?.repoFullName, "example-org/app")
+        XCTAssertEqual(store.stagedRepoPatches.first?.proposalID, "multi-1")
+        XCTAssertEqual(store.messages.first?.proposal?.applied, true)
+        XCTAssertEqual(store.currentForgeAsset?.id, "forge-prop-1")
+
+        // Undo proposal cleanly rolls back palette, Dark+Light tokens, component, scan, staged patch, and applied flag
+        store.undoProposal("multi-1")
+        XCTAssertEqual(store.paletteID, .ferro)
+        XCTAssertEqual(store.activeDesignSystem?.tokens.first(where: { $0.name == "color.accent" })?.value, originalDarkAccent)
+        XCTAssertEqual(store.activeDesignSystem?.lightTokenOverrides["color.accent"], originalLightAccent)
+        XCTAssertEqual(store.activeDesignSystem?.components.count, originalComponentCount)
+        XCTAssertNil(store.pendingAdherenceScanRepo)
+        XCTAssertTrue(store.stagedRepoPatches.isEmpty)
+        XCTAssertEqual(store.messages.first?.proposal?.applied, false)
+
+        // Redo cleanly restores applied state
+        store.redo()
+        XCTAssertEqual(store.paletteID, .obsidian)
+        XCTAssertEqual(store.activeDesignSystem?.tokens.first(where: { $0.name == "color.accent" })?.value, "#38bdf8")
+        XCTAssertEqual(store.activeDesignSystem?.lightTokenOverrides["color.accent"], "#0369a1")
+        XCTAssertEqual(store.stagedRepoPatches.count, 1)
+        XCTAssertEqual(store.messages.first?.proposal?.applied, true)
+
+        // Standard undo() also rolls back
+        store.undo()
+        XCTAssertEqual(store.paletteID, .ferro)
+        XCTAssertTrue(store.stagedRepoPatches.isEmpty)
+        XCTAssertEqual(store.messages.first?.proposal?.applied, false)
     }
 }
 

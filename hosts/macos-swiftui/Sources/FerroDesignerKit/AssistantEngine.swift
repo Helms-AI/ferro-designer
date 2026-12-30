@@ -8,19 +8,40 @@ public struct AssistantContext: Sendable {
     public let palette: ThemePalette
     public let project: GitHubProject?
     public let designSystem: DesignSystemModel?
+    public let designSystemSectionTitle: String
+    public let designSystemLightMode: Bool
+    public let selectedRepo: LinkedRepo?
+    public let driftFindings: [String]
+    public let routes: [CapabilityRoute]
+    public let routedSpecialty: CapabilitySpecialty?
+    public let references: [String]
 
     public init(
         screen: StudioScreen,
         executionMode: ExecutionMode,
         palette: ThemePalette,
         project: GitHubProject? = nil,
-        designSystem: DesignSystemModel? = nil
+        designSystem: DesignSystemModel? = nil,
+        designSystemSectionTitle: String = "",
+        designSystemLightMode: Bool = false,
+        selectedRepo: LinkedRepo? = nil,
+        driftFindings: [String] = [],
+        routes: [CapabilityRoute] = [],
+        routedSpecialty: CapabilitySpecialty? = nil,
+        references: [String] = []
     ) {
         self.screen = screen
         self.executionMode = executionMode
         self.palette = palette
         self.project = project
         self.designSystem = designSystem
+        self.designSystemSectionTitle = designSystemSectionTitle
+        self.designSystemLightMode = designSystemLightMode
+        self.selectedRepo = selectedRepo
+        self.driftFindings = driftFindings
+        self.routes = routes
+        self.routedSpecialty = routedSpecialty
+        self.references = references
     }
 }
 
@@ -28,11 +49,18 @@ public struct AssistantReply: Equatable, Sendable {
     public let text: String
     public let modelLabel: String
     public let proposal: DesignProposal?
+    public let capabilityTag: String?
 
-    public init(text: String, modelLabel: String, proposal: DesignProposal? = nil) {
+    public init(
+        text: String,
+        modelLabel: String,
+        proposal: DesignProposal? = nil,
+        capabilityTag: String? = nil
+    ) {
         self.text = text
         self.modelLabel = modelLabel
         self.proposal = proposal
+        self.capabilityTag = capabilityTag
     }
 }
 
@@ -109,21 +137,48 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
 
     public static func buildInstruction(prompt: String, context: AssistantContext) -> String {
         let projectDesc = context.project.map { "\($0.name) (\($0.repos.count) repos)" } ?? "none"
-        let dsDesc = context.designSystem.map { "\($0.name) v\($0.version) (\($0.tokens.count) tokens)" } ?? "none"
+        let dsDesc = context.designSystem.map { "\($0.name) v\($0.version) (\($0.tokens.count) tokens, \($0.components.count) components)" } ?? "none"
         let modeGuidance = context.executionMode == .director
-            ? "Act as Director: coordinate a concise reviewable plan before any edits."
-            : "Respond directly with a concrete recommendation."
+            ? "Act as Director: return a structured reviewable DesignProposal plan using the actions array before any mutations. Never claim files, tokens, or repos were modified directly before the user clicks Apply."
+            : "Respond directly with a concrete recommendation (and a reviewable DesignProposal when edits are suggested)."
+
+        var surfaceLines: [String] = [
+            "Active screen: \(context.screen.title)",
+            "Active palette: \(context.palette.name) (\(context.palette.id.rawValue))",
+            "Active project: \(projectDesc)",
+            "Active design system: \(dsDesc)"
+        ]
+        if !context.designSystemSectionTitle.isEmpty {
+            surfaceLines.append("Design system section: \(context.designSystemSectionTitle)")
+        }
+        surfaceLines.append("Preview mode: \(context.designSystemLightMode ? "Light" : "Dark")")
+        if let repo = context.selectedRepo {
+            let syncPart = repo.syncPath.isEmpty ? "no sync path" : repo.syncPath
+            surfaceLines.append("Selected repo: \(repo.fullName) [\(repo.platformTarget)] (\(syncPart), status: \(repo.syncStatus))")
+        }
+        if !context.driftFindings.isEmpty {
+            surfaceLines.append("Drift findings: \(context.driftFindings.joined(separator: "; "))")
+        }
+        if let specialty = context.routedSpecialty {
+            surfaceLines.append("Routed specialty: \(specialty.title) (\(specialty.rawValue))")
+        }
+        if !context.routes.isEmpty {
+            let summary = context.routes.map { "\($0.specialty)->\($0.providerId)[\($0.availability)]" }.joined(separator: ", ")
+            surfaceLines.append("Active routes: \(summary)")
+        }
+        if !context.references.isEmpty {
+            surfaceLines.append("References: \(context.references.joined(separator: ", "))")
+        }
+
         return """
         You are the Ferro Designer assistant embedded in a native cross-platform design studio.
         \(modeGuidance)
-        Active screen: \(context.screen.title)
-        Active palette: \(context.palette.name) (\(context.palette.id.rawValue))
-        Active project: \(projectDesc)
-        Active design system: \(dsDesc)
+        \(surfaceLines.joined(separator: "\n"))
 
-        Respond concisely in plain text OR with a single JSON object if proposing a palette or token change:
-        {"reply":"Brief explanation","proposal":{"title":"Short title","detail":"What changes","targetPalette":"ferro-light","tokenUpdates":{"color.accent":"#b91c1c"}}}
-        Valid targetPalette values: ferro, ferro-light, obsidian, paper, helms, high-contrast.
+        Respond concisely in plain text OR with a single JSON object if proposing design changes:
+        {"reply":"Brief explanation","proposal":{"title":"Short title","detail":"What changes","capabilityTag":"Token Architecture","actions":[{"type":"set_palette","palette":"ferro-light"},{"type":"update_token","name":"color.accent","darkValue":"#38bdf8","lightValue":"#0369a1"},{"type":"upsert_component","component":{"name":"Badge","tierLabel":"atom","states":["default","active"],"collapsePx":200,"roleContract":"status"}},{"type":"trigger_asset_forge","prompt":"minimal icon"},{"type":"run_adherence_scan","repoFullName":"owner/repo"},{"type":"stage_repo_patch","repoFullName":"owner/repo","relativePath":"src/tokens.css","summary":"Sync accent","patchContent":"@@ -1 +1 @@"}]}}
+        Valid set_palette values: ferro, ferro-light, obsidian, paper, helms, high-contrast.
+        Legacy targetPalette / tokenUpdates fields are also accepted when actions is omitted.
 
         User request: \(prompt)
         """
@@ -139,33 +194,45 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         let detail: String?
         let targetPalette: String?
         let tokenUpdates: [String: String]?
+        let actions: [ProposalAction]?
+        let capabilityTag: String?
     }
 
-    public static func parseReply(raw: String, modelLabel: String) -> AssistantReply {
+    public static func parseReply(
+        raw: String,
+        modelLabel: String,
+        capabilityTag: String? = nil
+    ) -> AssistantReply {
         if let jsonString = LiveHarnessAssetGenerator.extractOutermostJSONObject(from: raw),
            let data = jsonString.data(using: .utf8),
            let parsed = try? JSONDecoder().decode(RawReplyPayload.self, from: data),
            let text = parsed.reply?.trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty {
             var proposal: DesignProposal? = nil
+            var resolvedTag = capabilityTag
             if let rp = parsed.proposal,
                let title = rp.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
                 let palette = rp.targetPalette.flatMap { ThemePaletteID(rawValue: $0) }
+                let propTag = rp.capabilityTag?.trimmingCharacters(in: .whitespacesAndNewlines)
+                resolvedTag = (propTag?.isEmpty == false ? propTag : nil) ?? capabilityTag
                 proposal = DesignProposal(
                     id: UUID().uuidString,
                     title: title,
                     detail: rp.detail ?? "Reviewable design change.",
                     targetPalette: palette,
                     tokenUpdates: rp.tokenUpdates ?? [:],
+                    actions: rp.actions ?? [],
+                    capabilityTag: resolvedTag,
                     applied: false
                 )
             }
-            return AssistantReply(text: text, modelLabel: modelLabel, proposal: proposal)
+            return AssistantReply(text: text, modelLabel: modelLabel, proposal: proposal, capabilityTag: resolvedTag)
         }
         return AssistantReply(
             text: raw.trimmingCharacters(in: .whitespacesAndNewlines),
             modelLabel: modelLabel,
-            proposal: nil
+            proposal: nil,
+            capabilityTag: capabilityTag
         )
     }
 

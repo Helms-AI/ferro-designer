@@ -157,27 +157,31 @@ struct StudioMenuPicker<T: Hashable>: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
-                Text(label(selection))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: palette.textPrimary))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color(rgb: palette.textMuted))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(rgb: palette.bgElevated))
-            .overlay(
-                RoundedRectangle(cornerRadius: palette.radiusSm + 2)
-                    .stroke(Color(rgb: palette.borderSubtle), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
+            Text(label(selection))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(rgb: palette.textPrimary))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.leading, 10)
+                .padding(.trailing, 24)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .background(Color(rgb: palette.bgElevated))
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(Color(rgb: palette.textMuted))
+                .padding(.trailing, 9)
+                .allowsHitTesting(false)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: palette.radiusSm + 2)
+                .stroke(Color(rgb: palette.borderSubtle), lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
     }
 }

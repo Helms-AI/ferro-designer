@@ -215,113 +215,184 @@ struct StudioShellView: View {
 
 private struct BottomAssistantDock: View {
     @Bindable var store: StudioStore
+    @State private var showStagedPatchesSheet: Bool = false
+    @State private var previewPatch: StagedRepoPatch? = nil
+    @State private var selectedStagedPatchID: String? = nil
+
+    private var hasDrawerContent: Bool {
+        !store.messages.isEmpty || !store.stagedRepoPatches.isEmpty
+    }
+
+    private var modeSummaryText: String {
+        switch store.executionMode {
+        case .director: return "Director · review before applying"
+        case .autoParallel: return "Auto-Parallel · routes by specialty"
+        }
+    }
 
     var body: some View {
         let p = store.activePalette
         VStack(spacing: 0) {
-            if store.aiDrawerOpen && !store.messages.isEmpty {
+            if store.aiDrawerOpen && hasDrawerContent {
                 VStack(spacing: 0) {
-                    HStack {
+                    HStack(spacing: 10) {
                         Text("Conversation")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Color(rgb: p.textMuted))
-                        Spacer()
-                        Button("Clear") {
-                            store.clearAssistantThread()
+                        if store.screen != .assetForge {
+                            Text("·")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                            Text(modeSummaryText)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .lineLimit(1)
                         }
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                        .buttonStyle(.plain)
+                        Spacer()
+                        if !store.stagedRepoPatches.isEmpty {
+                            HStack(spacing: 6) {
+                                Button {
+                                    previewPatch = nil
+                                    selectedStagedPatchID = store.stagedRepoPatches.first?.id
+                                    showStagedPatchesSheet = true
+                                } label: {
+                                    Text("Staged patches (\(store.stagedRepoPatches.count))")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(Color(rgb: p.accent))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Inspect staged repository patches")
+                                Button {
+                                    store.stagedRepoPatches.removeAll()
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(Color(rgb: p.textMuted))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Dismiss all staged patches")
+                            }
+                        }
+                        if !store.messages.isEmpty {
+                            Button("Clear") {
+                                store.clearAssistantThread()
+                            }
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 6)
                     .background(Color(rgb: p.bgSurface))
                     .overlay(alignment: .top) {
                         Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
                     }
 
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 10) {
-                                ForEach(store.messages) { msg in
-                                    HStack {
-                                        if msg.isUser { Spacer(minLength: 80) }
-                                        VStack(alignment: msg.isUser ? .trailing : .leading, spacing: 5) {
-                                            Text("\(msg.author) · \(msg.modelLabel)")
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(Color(rgb: p.textMuted))
-                                            Text(msg.text)
-                                                .font(.system(size: 12.5))
-                                                .foregroundStyle(Color(rgb: p.textPrimary))
-                                                .textSelection(.enabled)
-                                                .padding(10)
-                                                .background(msg.isUser ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
-                                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                    if !store.messages.isEmpty {
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ForEach(store.messages) { msg in
+                                        HStack {
+                                            if msg.isUser { Spacer(minLength: 80) }
+                                            VStack(alignment: msg.isUser ? .trailing : .leading, spacing: 5) {
+                                                Text(messageHeaderText(msg))
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(Color(rgb: p.textMuted))
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                Text(msg.text)
+                                                    .font(.system(size: 12.5))
+                                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                                    .textSelection(.enabled)
+                                                    .padding(10)
+                                                    .background(msg.isUser ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
+                                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                                    .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                                            if let prop = msg.proposal {
-                                                HStack(spacing: 10) {
-                                                    VStack(alignment: .leading, spacing: 2) {
-                                                        Text(prop.title)
-                                                            .font(.system(size: 12, weight: .semibold))
-                                                            .foregroundStyle(Color(rgb: p.textPrimary))
-                                                        Text(prop.detail)
-                                                            .font(.system(size: 11))
-                                                            .foregroundStyle(Color(rgb: p.textSecondary))
-                                                    }
-                                                    Spacer()
-                                                    if prop.applied {
-                                                        StatusTag("Applied", tone: Color(rgb: p.success), cornerRadius: p.radiusSm)
-                                                    } else {
-                                                        FerroSecondaryButton(title: "Apply", palette: p) {
-                                                            store.applyProposal(prop.id)
+                                                if let prop = msg.proposal {
+                                                    ProposalCardView(
+                                                        store: store,
+                                                        proposal: prop,
+                                                        palette: p,
+                                                        onInspectPatch: { patch, isPersisted in
+                                                            if isPersisted {
+                                                                previewPatch = nil
+                                                                selectedStagedPatchID = patch.id
+                                                            } else {
+                                                                previewPatch = patch
+                                                                selectedStagedPatchID = patch.id
+                                                            }
+                                                            showStagedPatchesSheet = true
                                                         }
-                                                    }
+                                                    )
                                                 }
-                                                .padding(10)
-                                                .background(Color(rgb: p.bgElevated))
-                                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderStrong), lineWidth: 1))
                                             }
+                                            if !msg.isUser { Spacer(minLength: 80) }
                                         }
-                                        if !msg.isUser { Spacer(minLength: 80) }
+                                        .id(msg.id)
                                     }
-                                    .id(msg.id)
+                                }
+                                .padding(14)
+                            }
+                            .onChange(of: store.messages.count) { _, _ in
+                                if let lastID = store.messages.last?.id {
+                                    withAnimation(.easeOut(duration: 0.15)) {
+                                        proxy.scrollTo(lastID, anchor: .bottom)
+                                    }
                                 }
                             }
-                            .padding(14)
                         }
-                        .onChange(of: store.messages.count) { _, _ in
-                            if let lastID = store.messages.last?.id {
-                                withAnimation(.easeOut(duration: 0.15)) {
-                                    proxy.scrollTo(lastID, anchor: .bottom)
-                                }
-                            }
-                        }
+                        .frame(height: 220)
+                        .background(Color(rgb: p.bgSurface))
                     }
-                    .frame(height: 180)
-                    .background(Color(rgb: p.bgSurface))
                 }
             }
 
             // Docked Composer Bar
+            let isDrawerVisible = store.aiDrawerOpen && hasDrawerContent
             HStack(spacing: 10) {
                 Button {
                     withAnimation(.easeOut(duration: 0.18)) {
                         store.aiDrawerOpen.toggle()
                     }
                 } label: {
-                    Image(systemName: store.aiDrawerOpen ? "chevron.down" : "chevron.up")
+                    Image(systemName: isDrawerVisible ? "chevron.down" : "chevron.up")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .foregroundStyle(Color(rgb: hasDrawerContent ? p.textSecondary : p.textMuted).opacity(hasDrawerContent ? 1.0 : 0.45))
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
+                .disabled(!hasDrawerContent)
+                .help(hasDrawerContent ? (isDrawerVisible ? "Collapse conversation" : "Expand conversation") : "No messages yet")
 
-                TextField(store.screen == .assetForge ? "Describe an object to generate…" : "Ask anything…", text: $store.aiInput)
+                TextField(
+                    "",
+                    text: $store.aiInput,
+                    prompt: Text(store.screen == .assetForge ? "Describe an object to generate…" : "Ask anything…")
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                )
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color(rgb: p.textPrimary))
                     .onSubmit { store.submitAssistantPrompt() }
+
+                if !store.stagedRepoPatches.isEmpty && !store.aiDrawerOpen {
+                    Button {
+                        previewPatch = nil
+                        selectedStagedPatchID = store.stagedRepoPatches.first?.id
+                        showStagedPatchesSheet = true
+                    } label: {
+                        Text("\(store.stagedRepoPatches.count) staged")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.accent))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Inspect staged repository patches")
+                }
 
                 // Provider-alphabetized, latest-models-first picker
                 Menu {
@@ -370,6 +441,8 @@ private struct BottomAssistantDock: View {
                         Text("\(store.aiEffort.isEmpty ? "Effort" : store.aiEffort.capitalized)")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Color(rgb: p.textSecondary))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 4)
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
@@ -378,15 +451,25 @@ private struct BottomAssistantDock: View {
                 if store.screen != .assetForge {
                     Menu {
                         ForEach(ExecutionMode.allCases) { md in
-                            Button(md.label) {
+                            Button {
                                 store.executionMode = md
                                 store.persistSettings()
+                            } label: {
+                                if md == store.executionMode {
+                                    Label(md.label, systemImage: "checkmark")
+                                } else {
+                                    Text(md.label)
+                                }
                             }
                         }
                     } label: {
-                        Text("Mode: \(store.executionMode.label)")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        Text(store.executionMode.label)
+                            .font(.system(size: 11.5, weight: store.executionMode == .director ? .semibold : .medium))
+                            .foregroundStyle(Color(rgb: store.executionMode == .director ? p.textPrimary : p.textSecondary))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(store.executionMode == .director ? Color(rgb: p.bgElevated) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
@@ -426,6 +509,438 @@ private struct BottomAssistantDock: View {
             .overlay(alignment: .top) {
                 Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
             }
+        }
+        .sheet(isPresented: $showStagedPatchesSheet) {
+            StagedRepoPatchSheet(
+                store: store,
+                previewPatch: previewPatch,
+                initialPatchID: selectedStagedPatchID
+            )
+        }
+    }
+
+    private func messageHeaderText(_ msg: AssistantMessage) -> String {
+        if msg.modelLabel.isEmpty { return msg.author }
+        if msg.author.isEmpty || msg.modelLabel.hasPrefix(msg.author) {
+            return msg.modelLabel
+        }
+        return "\(msg.author) · \(msg.modelLabel)"
+    }
+}
+
+private struct ProposalCardView: View {
+    @Bindable var store: StudioStore
+    let proposal: DesignProposal
+    let palette: ThemePalette
+    let onInspectPatch: (StagedRepoPatch, Bool) -> Void
+    @State private var isPreviewExpanded: Bool = false
+
+    var body: some View {
+        let p = palette
+        let actions = proposal.effectiveActions
+        let hasPreview = !actions.isEmpty || !proposal.detail.isEmpty
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(proposal.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    if !proposal.detail.isEmpty {
+                        Text(proposal.detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let meta = metadataLine(actionsCount: actions.count) {
+                        Text(meta)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    if hasPreview {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                isPreviewExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(isPreviewExpanded ? "Hide" : "Preview")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                Image(systemName: isPreviewExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if proposal.applied {
+                        StatusTag("Applied", tone: Color(rgb: p.success), cornerRadius: p.radiusSm)
+                        FerroSecondaryButton(title: "Undo", palette: p) {
+                            store.undoProposal(proposal.id)
+                        }
+                    } else {
+                        FerroSecondaryButton(title: "Apply", palette: p) {
+                            store.applyProposal(proposal.id)
+                        }
+                    }
+                }
+            }
+
+            if isPreviewExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+                    if actions.isEmpty {
+                        Text(proposal.detail.isEmpty ? "No typed actions attached to this proposal." : proposal.detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    } else {
+                        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                            actionRow(action, palette: p)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(10)
+        .background(Color(rgb: p.bgElevated))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderStrong), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+    }
+
+    private func metadataLine(actionsCount: Int) -> String? {
+        var parts: [String] = []
+        if let cap = proposal.capabilityTag, !cap.isEmpty {
+            parts.append(cap)
+        }
+        if actionsCount > 0 {
+            parts.append("\(actionsCount) action\(actionsCount == 1 ? "" : "s")")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func actionRow(_ action: ProposalAction, palette p: ThemePalette) -> some View {
+        switch action {
+        case .setPalette(let paletteID):
+            let resolved = ThemePalette.resolve(paletteID)
+            HStack(spacing: 8) {
+                Text("Palette")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .frame(width: 72, alignment: .leading)
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color(rgb: resolved.bgCanvas)).frame(width: 10, height: 10)
+                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(rgb: p.borderStrong), lineWidth: 0.5))
+                    RoundedRectangle(cornerRadius: 2).fill(Color(rgb: resolved.accent)).frame(width: 10, height: 10)
+                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(rgb: p.borderStrong), lineWidth: 0.5))
+                    RoundedRectangle(cornerRadius: 2).fill(Color(rgb: resolved.textPrimary)).frame(width: 10, height: 10)
+                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(rgb: p.borderStrong), lineWidth: 0.5))
+                }
+                Text(resolved.name)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                Text("(\(paletteID.rawValue))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                Spacer()
+            }
+
+        case .updateToken(let name, let darkValue, let lightValue):
+            HStack(alignment: .top, spacing: 8) {
+                Text("Token")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .frame(width: 72, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    HStack(spacing: 12) {
+                        if let darkValue {
+                            tokenValueChip(label: "Dark", value: darkValue, palette: p)
+                        }
+                        if let lightValue {
+                            tokenValueChip(label: "Light", value: lightValue, palette: p)
+                        }
+                    }
+                }
+                Spacer()
+            }
+
+        case .upsertComponent(let spec):
+            HStack(alignment: .top, spacing: 8) {
+                Text("Component")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .frame(width: 72, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(spec.name)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    let groupPart = spec.group.isEmpty ? "" : " · \(spec.group)"
+                    let statesPart = spec.states.isEmpty ? "" : " · \(spec.states.count) state\(spec.states.count == 1 ? "" : "s")"
+                    Text("\(spec.tierLabel)\(groupPart)\(statesPart)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+            }
+
+        case .triggerAssetForge(let prompt):
+            HStack(alignment: .top, spacing: 8) {
+                Text("Asset Forge")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .frame(width: 72, alignment: .leading)
+                Text(prompt)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            }
+
+        case .runAdherenceScan(let repoFullName):
+            HStack(spacing: 8) {
+                Text("Adherence")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .frame(width: 72, alignment: .leading)
+                Text(repoFullName.flatMap { $0.isEmpty ? nil : $0 } ?? "All linked repositories")
+                    .font(.system(size: 11.5, design: repoFullName == nil ? .default : .monospaced))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+            }
+
+        case .stageRepoPatch(let repoFullName, let relativePath, let summary, let patchContent):
+            HStack(alignment: .top, spacing: 8) {
+                Text("Repo patch")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .frame(width: 72, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(repoFullName) · \(relativePath)")
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if !summary.isEmpty {
+                        Text(summary)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 6)
+                FerroSecondaryButton(title: "Inspect", palette: p) {
+                    if let existing = store.stagedRepoPatches.first(where: {
+                        $0.proposalID == proposal.id && $0.repoFullName == repoFullName && $0.relativePath == relativePath
+                    }) {
+                        onInspectPatch(existing, true)
+                    } else {
+                        let preview = StagedRepoPatch(
+                            id: "preview-\(proposal.id)-\(repoFullName)-\(relativePath)",
+                            proposalID: proposal.id,
+                            repoFullName: repoFullName,
+                            relativePath: relativePath,
+                            summary: summary,
+                            patchContent: patchContent
+                        )
+                        onInspectPatch(preview, false)
+                    }
+                }
+            }
+        }
+    }
+
+    private func tokenValueChip(label: String, value: String, palette p: ThemePalette) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Color(rgb: p.textMuted))
+            if let swatch = colorFromHex(value) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(swatch)
+                    .frame(width: 10, height: 10)
+                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(rgb: p.borderStrong), lineWidth: 0.5))
+            }
+            Text(value)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+        }
+    }
+
+    private func colorFromHex(_ raw: String) -> Color? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("#") else { return nil }
+        let hex = String(trimmed.dropFirst())
+        guard hex.count == 6 || hex.count == 3 else { return nil }
+        let expanded: String
+        if hex.count == 3 {
+            expanded = hex.map { "\($0)\($0)" }.joined()
+        } else {
+            expanded = hex
+        }
+        guard let value = UInt32(expanded, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        return Color(red: r, green: g, blue: b)
+    }
+}
+
+private struct StagedRepoPatchSheet: View {
+    @Bindable var store: StudioStore
+    let previewPatch: StagedRepoPatch?
+    let initialPatchID: String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedID: String? = nil
+    @State private var copiedFeedback: Bool = false
+
+    private var patches: [StagedRepoPatch] {
+        if let previewPatch { return [previewPatch] }
+        return store.stagedRepoPatches
+    }
+
+    private var isPreviewOnly: Bool {
+        previewPatch != nil
+    }
+
+    private var activePatch: StagedRepoPatch? {
+        if let selectedID, let match = patches.first(where: { $0.id == selectedID }) {
+            return match
+        }
+        return patches.first
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(isPreviewOnly ? "Staged Patch Preview" : "Staged Repo Patches")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                        if !isPreviewOnly && !patches.isEmpty {
+                            Text("\(patches.count) staged")
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                        }
+                    }
+                    if let active = activePatch {
+                        Text("\(active.repoFullName) · \(active.relativePath)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            if let active = activePatch {
+                if patches.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(patches) { patch in
+                                let isSelected = patch.id == active.id
+                                Button {
+                                    selectedID = patch.id
+                                    copiedFeedback = false
+                                } label: {
+                                    Text(patch.relativePath)
+                                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .monospaced))
+                                        .foregroundStyle(Color(rgb: isSelected ? p.textPrimary : p.textSecondary))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(isSelected ? Color(rgb: p.bgElevated) : Color.clear)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: p.radiusSm)
+                                                .stroke(isSelected ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: 1)
+                                        )
+                                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                if !active.summary.isEmpty {
+                    Text(active.summary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+
+                ScrollView([.vertical, .horizontal]) {
+                    Text(active.patchContent.isEmpty ? "No diff content provided." : active.patchContent)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .textSelection(.enabled)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .frame(minHeight: 260, maxHeight: 400)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
+                HStack(spacing: 8) {
+                    if !isPreviewOnly {
+                        FerroSecondaryButton(title: "Dismiss Patch", palette: p) {
+                            let targetID = active.id
+                            store.stagedRepoPatches.removeAll { $0.id == targetID }
+                            if store.stagedRepoPatches.isEmpty {
+                                dismiss()
+                            } else {
+                                selectedID = store.stagedRepoPatches.first?.id
+                            }
+                        }
+                        if patches.count > 1 {
+                            FerroSecondaryButton(title: "Dismiss All", palette: p) {
+                                store.stagedRepoPatches.removeAll()
+                                dismiss()
+                            }
+                        }
+                    } else {
+                        Text("Preview only — apply the proposal to stage this patch.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                    Spacer()
+                    FerroSecondaryButton(title: copiedFeedback ? "Copied" : "Copy Diff", palette: p, isDisabled: active.patchContent.isEmpty) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(active.patchContent, forType: .string)
+                        copiedFeedback = true
+                    }
+                }
+            } else {
+                Text("No staged patches remaining.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+        }
+        .padding(20)
+        .frame(width: 680)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            selectedID = initialPatchID ?? patches.first?.id
         }
     }
 }

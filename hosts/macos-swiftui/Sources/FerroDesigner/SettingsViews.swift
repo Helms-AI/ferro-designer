@@ -44,43 +44,64 @@ struct CapabilityRouterView: View {
                 }
 
                 ForEach(store.routes) { route in
+                    let specialty = CapabilitySpecialty(rawValue: route.specialty)
+                    let resolved = specialty.map { store.resolvedDispatchTarget(for: $0) }
+                    let displayAvailability: String = {
+                        guard let resolved else { return route.availability }
+                        if resolved.model == nil && resolved.modelID.isEmpty { return "Unavailable" }
+                        if resolved.usedFallback { return "Fallback" }
+                        return route.availability
+                    }()
+                    let providerOptions = candidateProviders.contains(route.providerId)
+                        ? candidateProviders
+                        : [route.providerId] + candidateProviders
+
                     HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(route.title)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Color(rgb: p.textPrimary))
                             Text("\(route.specialty) · fallback: \(route.fallbackChain.joined(separator: " → "))")
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(Color(rgb: p.textMuted))
-                        }
-                        Spacer()
-                        Menu {
-                            ForEach(candidateProviders, id: \.self) { pid in
-                                Button(pid) {
-                                    store.setRouteOverride(specialty: route.specialty, providerId: pid)
-                                }
+                            if let resolved {
+                                let fallbackNote = resolved.usedFallback ? " (fallback via \(resolved.providerId))" : ""
+                                Text("Resolved → \(resolved.modelLabel)\(fallbackNote)")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(resolvedColor(for: resolved, palette: p))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
-                        } label: {
-                            Text("\(route.providerId)")
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.textPrimary))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(rgb: p.bgElevated))
-                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        StatusTag(route.availability, tone: availabilityColor(route.availability, palette: p), cornerRadius: p.radiusSm)
+                        Spacer(minLength: 10)
+                        StudioMenuPicker(
+                            selection: Binding(
+                                get: { route.providerId },
+                                set: { store.setRouteOverride(specialty: route.specialty, providerId: $0) }
+                            ),
+                            options: providerOptions,
+                            label: { $0 },
+                            palette: p
+                        )
+                        .frame(width: 140)
+                        StatusTag(displayAvailability, tone: availabilityColor(displayAvailability, palette: p), cornerRadius: p.radiusSm)
                     }
                     .padding(12)
                     .background(Color(rgb: p.bgSurface))
                     .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
                 }
             }
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
+    }
+
+    private func resolvedColor(for target: ResolvedDispatchTarget, palette p: ThemePalette) -> Color {
+        if target.model == nil && target.modelID.isEmpty {
+            return Color(rgb: p.textMuted)
+        }
+        return target.usedFallback ? Color(rgb: p.warning) : Color(rgb: p.textSecondary)
     }
 
     private func availabilityColor(_ status: String, palette p: ThemePalette) -> Color {
