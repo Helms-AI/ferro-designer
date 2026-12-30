@@ -1,10 +1,13 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 import FerroDesignerKit
 
-// MARK: - Capability Router
+// MARK: - Capability Router (Live Detection + Persisted Route Overrides)
 
 struct CapabilityRouterView: View {
     @Bindable var store: StudioStore
+    private let candidateProviders = ["claude", "codex", "antigravity", "gemini-cli", "ollama", "mobbin"]
 
     var body: some View {
         let p = store.activePalette
@@ -15,12 +18,23 @@ struct CapabilityRouterView: View {
                         Text("Capability Router")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("Live harnesses detected: \(store.detectedHarnessIDs.isEmpty ? "Defaults active" : store.detectedHarnessIDs.joined(separator: ", "))")
+                        Text(store.detectedHarnessIDs.isEmpty
+                             ? "No harnesses detected — install claude, codex, or Ollama and refresh."
+                             : "Detected: \(store.detectedHarnessIDs.joined(separator: ", "))")
                             .font(.system(size: 12))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
                     Spacer()
-                    Picker("Mode", selection: $store.executionMode) {
+                    FerroSecondaryButton(title: "Refresh", palette: p) {
+                        Task { await store.refreshHarnesses() }
+                    }
+                    Picker("Mode", selection: Binding(
+                        get: { store.executionMode },
+                        set: { mode in
+                            store.executionMode = mode
+                            store.persistSettings()
+                        }
+                    )) {
                         ForEach(ExecutionMode.allCases) { m in
                             Text(m.label).tag(m)
                         }
@@ -40,21 +54,45 @@ struct CapabilityRouterView: View {
                                 .foregroundStyle(Color(rgb: p.textMuted))
                         }
                         Spacer()
-                        StatusTag(route.providerId, tone: Color(rgb: p.accent), isStatus: false)
-                        StatusTag(route.availability, tone: Color(rgb: p.success))
+                        Menu {
+                            ForEach(candidateProviders, id: \.self) { pid in
+                                Button(pid) {
+                                    store.setRouteOverride(specialty: route.specialty, providerId: pid)
+                                }
+                            }
+                        } label: {
+                            Text("\(route.providerId) ▾")
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color(rgb: p.bgElevated))
+                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        StatusTag(route.availability, tone: availabilityColor(route.availability, palette: p), cornerRadius: p.radiusSm)
                     }
                     .padding(12)
                     .background(Color(rgb: p.bgSurface))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 }
             }
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
     }
+
+    private func availabilityColor(_ status: String, palette p: ThemePalette) -> Color {
+        switch status {
+        case "Ready": return Color(rgb: p.success)
+        case "Fallback": return Color(rgb: p.warning)
+        default: return Color(rgb: p.textMuted)
+        }
+    }
 }
 
-// MARK: - 3rd-Party Connectors (OAuth PKCE / Local MCP)
+// MARK: - 3rd-Party Connectors (Truthful Keychain / MCP Statuses + Local Import)
 
 struct ConnectorsView: View {
     @Bindable var store: StudioStore
@@ -73,9 +111,18 @@ struct ConnectorsView: View {
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
                     Spacer()
+                    FerroSecondaryButton(title: "Import Local Bundle…", palette: p) {
+                        importLocalFile()
+                    }
                     FerroPrimaryButton(title: "Import from Claude Design", palette: p) {
                         store.showClaudeImportSheet = true
                     }
+                }
+
+                if !store.lastConnectorStatus.isEmpty {
+                    Text(store.lastConnectorStatus)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
                 }
 
                 ForEach(store.connectors) { conn in
@@ -89,23 +136,43 @@ struct ConnectorsView: View {
                                 .foregroundStyle(Color(rgb: p.textSecondary))
                         }
                         Spacer()
-                        StatusTag(conn.status, tone: conn.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary))
+                        StatusTag(conn.status, tone: conn.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary), cornerRadius: p.radiusSm)
+                        if conn.isConnected && conn.mcpSource == nil {
+                            FerroSecondaryButton(title: "Disconnect", palette: p) {
+                                store.disconnectConnector(id: conn.id)
+                            }
+                        } else if !conn.isConnected {
+                            FerroSecondaryButton(title: "Connect PKCE", palette: p) {
+                                store.connectConnector(id: conn.id)
+                            }
+                        }
                     }
                     .padding(14)
                     .background(Color(rgb: p.bgSurface))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 }
             }
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
     }
+
+    private func importLocalFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            store.importLocalDesignBundle(from: url, mode: .fork)
+        }
+    }
 }
 
-// MARK: - Storage Providers (9 Backends + DLQ; No Token Diff / Pull Boxes)
+// MARK: - Storage Providers (9 Backends + Real DLQ Retry; Zero Token Diff / Pull Boxes)
 
 struct StorageManagerView: View {
     @Bindable var store: StudioStore
+    @State private var configuringProvider: StorageProviderRecord? = nil
 
     var body: some View {
         let p = store.activePalette
@@ -116,54 +183,186 @@ struct StorageManagerView: View {
                         Text("Storage Providers")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("\(store.storageProviders.count) providers enabled · \(store.deadLetterQueue.count) queued retries")
+                        Text("\(store.storageProviders.count) providers · \(store.deadLetterQueue.count) queued retries")
                             .font(.system(size: 12))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
                     Spacer()
                     if !store.deadLetterQueue.isEmpty {
-                        FerroSecondaryButton(title: "Retry Queued", palette: p) {
-                            _ = store.retryDeadLetters()
+                        FerroSecondaryButton(title: "Retry Queued (\(store.deadLetterQueue.count))", palette: p) {
+                            Task { _ = await store.retryDeadLettersAsync() }
                         }
                     }
-                    FerroPrimaryButton(title: "Sync All", palette: p) {
-                        store.saveActiveDesignSystemToDisk()
+                    FerroPrimaryButton(title: "Sync All", palette: p, isDisabled: store.activeDesignSystem == nil) {
+                        Task { await store.syncAllStorageProviders() }
                     }
                 }
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
+                if !store.lastStorageStatus.isEmpty {
+                    Text(store.lastStorageStatus)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12)], spacing: 12) {
                     ForEach(store.storageProviders) { sp in
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text(sp.name)
                                     .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundStyle(Color(rgb: p.textPrimary))
                                 Spacer()
-                                StatusTag(sp.status, tone: sp.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary))
+                                StatusTag(sp.status, tone: sp.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary), cornerRadius: p.radiusSm)
                             }
                             Text("\(sp.protocolLabel) · \(sp.platformNote)")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Color(rgb: p.textSecondary))
+                                .lineLimit(1)
+                            HStack(spacing: 8) {
+                                if sp.id != "local-vault" {
+                                    FerroSecondaryButton(title: "Configure", palette: p) {
+                                        configuringProvider = sp
+                                    }
+                                }
+                                FerroSecondaryButton(title: "Sync", palette: p, isDisabled: store.activeDesignSystem == nil) {
+                                    Task { await store.syncStorageProvider(id: sp.id) }
+                                }
+                            }
                         }
                         .padding(14)
                         .background(Color(rgb: p.bgSurface))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    }
+                }
+
+                if !store.deadLetterQueue.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("QUEUED RETRIES")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        ForEach(store.deadLetterQueue) { item in
+                            HStack(spacing: 10) {
+                                Text(item.providerId)
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.warning))
+                                Text(item.lastError ?? item.reason)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("attempts: \(item.attemptCount)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                            }
+                            .padding(10)
+                            .background(Color(rgb: p.bgSurface))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        }
                     }
                 }
             }
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
+        .sheet(item: $configuringProvider) { provider in
+            StorageConfigSheet(store: store, provider: provider)
+        }
     }
 }
 
-// MARK: - CLI / MCP & Audit
-
-struct CliMcpAuditView: View {
+private struct StorageConfigSheet: View {
     @Bindable var store: StudioStore
+    let provider: StorageProviderRecord
+    @Environment(\.dismiss) private var dismiss
+    @State private var endpointURL = ""
+    @State private var repository = ""
+    @State private var localFolder = ""
 
     var body: some View {
         let p = store.activePalette
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Configure \(provider.name)")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+
+            if provider.id == "git" {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Repository (owner/name)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("owner/repo", text: $repository)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+            if provider.id == "nextcloud-webdav" || provider.id == "s3-compatible" {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("HTTPS Endpoint URL")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("https://...", text: $endpointURL)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Local Sync Folder (optional)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                HStack {
+                    TextField("/path/to/folder", text: $localFolder)
+                        .textFieldStyle(.roundedBorder)
+                    FerroSecondaryButton(title: "Choose…", palette: p) {
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = true
+                        panel.canChooseFiles = false
+                        panel.canCreateDirectories = true
+                        if panel.runModal() == .OK, let url = panel.url {
+                            localFolder = url.path
+                        }
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
+                FerroPrimaryButton(title: "Save", palette: p) {
+                    store.configureStorageProvider(
+                        id: provider.id,
+                        config: StorageProviderConfig(
+                            endpointURL: endpointURL.isEmpty ? nil : endpointURL,
+                            repository: repository.isEmpty ? nil : repository,
+                            localFolderPath: localFolder.isEmpty ? nil : localFolder
+                        )
+                    )
+                    dismiss()
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            let existing = store.storageConfigs[provider.id]
+            endpointURL = existing?.endpointURL ?? ""
+            repository = existing?.repository ?? ""
+            localFolder = existing?.localFolderPath ?? ""
+        }
+    }
+}
+
+// MARK: - CLI / MCP & Audit (Truthful Protected Locks + Persisted Policy + Filterable JSONL)
+
+struct CliMcpAuditView: View {
+    @Bindable var store: StudioStore
+    @State private var selectedCategory: String = "all"
+
+    var body: some View {
+        let p = store.activePalette
+        let categories = ["all"] + Array(Set(store.auditEvents.map(\.category))).sorted()
+        let filteredEvents = selectedCategory == "all"
+            ? store.auditEvents
+            : store.auditEvents.filter { $0.category == selectedCategory }
+
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
@@ -176,28 +375,71 @@ struct CliMcpAuditView: View {
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
                     Spacer()
+                    FerroSecondaryButton(title: "Export JSONL", palette: p) {
+                        exportAuditLog()
+                    }
                     FerroPrimaryButton(title: "Run 7 Contract Checks", palette: p) {
                         store.runCoreTCK()
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("PROCESS SAFETY POLICY (PROTECTED)")
+                    Text("PROCESS SAFETY POLICY")
                         .font(.system(size: 10.5, weight: .semibold))
                         .tracking(0.8)
                         .foregroundStyle(Color(rgb: p.textMuted))
-                    policyRow("read_only_default", value: "On · Protected", palette: p)
-                    policyRow("allow_storage_sync", value: "Off · Opt-in flag required", palette: p)
-                    policyRow("allow_connector_network", value: "Off · Opt-in flag required", palette: p)
-                    policyRow("allow_local_3d_tools", value: "Off · Opt-in flag required", palette: p)
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("read_only_default")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                            Text(store.policy.readOnlyDefault ? "Active — all writes and network calls require explicit opt-in below." : "Relaxed while one or more opt-in capabilities are enabled.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                        }
+                        Spacer()
+                        StatusTag(
+                            store.policy.readOnlyDefault ? "On · Protected" : "Opt-in active",
+                            tone: store.policy.readOnlyDefault ? Color(rgb: p.success) : Color(rgb: p.warning),
+                            cornerRadius: p.radiusSm
+                        )
+                    }
+                    .padding(10)
+                    .background(Color(rgb: p.bgSurface))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+
+                    policyToggle("allow_storage_sync", isOn: Binding(
+                        get: { store.policy.allowStorageSync },
+                        set: { store.setPolicyFlag(storageSync: $0) }
+                    ), description: "Allow syncing bundles to remote storage and opening GitHub PRs.", palette: p)
+                    policyToggle("allow_connector_network", isOn: Binding(
+                        get: { store.policy.allowConnectorNetwork },
+                        set: { store.setPolicyFlag(connectorNetwork: $0) }
+                    ), description: "Allow initiating OAuth 2.0 PKCE flows with connectors.", palette: p)
+                    policyToggle("allow_local_3d_tools", isOn: Binding(
+                        get: { store.policy.allowLocal3dTools },
+                        set: { store.setPolicyFlag(local3dTools: $0) }
+                    ), description: "Allow MCP forge_object_3d tool to invoke installed AI harnesses.", palette: p)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("REDACTED AUDIT TRAIL")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(Color(rgb: p.textMuted))
-                    ForEach(store.auditEvents) { ev in
+                    HStack {
+                        Text("REDACTED AUDIT TRAIL")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        Spacer()
+                        Picker("Category", selection: $selectedCategory) {
+                            ForEach(categories, id: \.self) { cat in
+                                Text(cat == "all" ? "All categories" : cat).tag(cat)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 150)
+                    }
+
+                    ForEach(filteredEvents) { ev in
                         HStack(spacing: 10) {
                             Text(ev.category)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -210,7 +452,7 @@ struct CliMcpAuditView: View {
                         }
                         .padding(9)
                         .background(Color(rgb: p.bgSurface))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                     }
                 }
             }
@@ -219,18 +461,29 @@ struct CliMcpAuditView: View {
         .background(Color(rgb: p.bgCanvas))
     }
 
-    private func policyRow(_ key: String, value: String, palette: ThemePalette) -> some View {
-        HStack {
-            Text(key)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(Color(rgb: palette.textPrimary))
-            Spacer()
-            Text(value)
-                .font(.system(size: 12))
-                .foregroundStyle(Color(rgb: palette.textSecondary))
+    private func policyToggle(_ key: String, isOn: Binding<Bool>, description: String, palette p: ThemePalette) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(key)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                Text(description)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+            }
         }
+        .toggleStyle(.switch)
         .padding(10)
-        .background(Color(rgb: palette.bgSurface))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: palette.borderSubtle), lineWidth: 1))
+        .background(Color(rgb: p.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+    }
+
+    private func exportAuditLog() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "ferro-designer-audit.jsonl"
+        if panel.runModal() == .OK, let url = panel.url,
+           let data = try? Data(contentsOf: store.auditLogger.fileURL) {
+            try? data.write(to: url, options: .atomic)
+        }
     }
 }

@@ -590,6 +590,15 @@ private struct ClaudeDesignImportSheet: View {
                 .labelsHidden()
             }
             HStack {
+                FerroSecondaryButton(title: "Choose Local File…", palette: p) {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = true
+                    if panel.runModal() == .OK, let url = panel.url {
+                        store.importLocalDesignBundle(from: url, mode: mode)
+                        dismiss()
+                    }
+                }
                 Spacer()
                 FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
                 FerroPrimaryButton(title: "Import Base", palette: p, isDisabled: !canImport) {
