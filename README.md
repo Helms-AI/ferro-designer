@@ -39,6 +39,7 @@ target/release/ferro-designer-core help --llms
 ## Documentation
 
 - [Product Plan & Visual Pipeline](docs/PLAN.md)
+- [GitHub Auth, Orgs & Multi-Repo Projects](docs/PROJECTS_AND_GITHUB.md)
 - [Technical Architecture](docs/ARCHITECTURE.md)
 - [Design System Bundle & Exporter Spec](docs/DESIGN_SYSTEM_SPEC.md)
 - [Capability Router & Execution Modes](docs/CAPABILITY_ROUTER.md)

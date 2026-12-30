@@ -1,6 +1,9 @@
-# Generative UI Specification (`@ferro/gen-ui@1`)
+# Adaptive UI Specification (`@ferro/gen-ui@1`)
 
-Ferro Designer elevates **Generative UI (Gen UI)** from a decorative gimmick into a first-class, token-bound, statically audited architectural contract across **three complementary pillars**.
+> [!IMPORTANT]
+> **UX Principle — Passive & Transparent by Default:** Adaptive/generative UI MUST **never** be called out as a "Gen UI" tab, badge, tuner title, or raw JSON dump in default user chrome. Controls appear silently and contextually based on what the user selects (`Typography & Spacing`, `3D Seam & Lighting`, `Quick Mood Directions`), while `@ferro/gen-ui@1` operates strictly under the hood as an internal pluggable contract and optional developer export.
+
+Ferro Designer leverages adaptive UI across **three transparent layers**.
 
 ## 1. Pillar 1 — In-Studio Gen UI (`studio_console`)
 

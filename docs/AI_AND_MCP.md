@@ -13,11 +13,12 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 - **`ferro-designer help --json`** — Deterministic RFC 8259 (`schema_version: 1`) manifest listing live capabilities, detected harnesses, 1:1 `mcp_tool` names, side-effect enums (`read_only`, `local_write`, `storage_sync`, `network_auth`, `network_read`, `harness_exec`), and active process policy.
 - **`ferro-designer help --llms`** — Compact agent orientation card (`< 2 KB`).
 
-## 2. 1:1 CLI == stdio MCP Tool Matrix (10 Domains)
+## 2. 1:1 CLI == stdio MCP Tool Matrix (11 Domains)
 
 | Domain | Tools (1:1 CLI subcommands == stdio MCP) |
 | :--- | :--- |
 | **Discovery & Health** | `designer_status`, `designer_studios_list`, `designer_capabilities_list`, `designer_health` |
+| **GitHub & Projects** | `github_auth_status`, `github_orgs_list`, `github_repos_list`, `github_repo_create`, `project_list`, `project_create`, `project_add_repo`, `project_sync_design` |
 | **Design System CRUD** | `ds_list`, `ds_create`, `ds_get`, `ds_ingest`, `ds_tokens_get`, `ds_tokens_upsert`, `ds_component_upsert`, `ds_diff`, `ds_publish`, `ds_delete` |
 | **Storage & Sync** | `storage_list_providers`, `storage_connect`, `storage_sync`, `storage_pull`, `storage_conflicts`, `storage_dlq_retry` |
 | **Connectors & OAuth** | `connector_list`, `connector_auth_status`, `connector_connect`, `connector_disconnect`, `connector_browse`, `connector_import_base`, `connector_sync_diff` |

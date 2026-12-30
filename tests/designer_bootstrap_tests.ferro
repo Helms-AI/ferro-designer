@@ -34,11 +34,21 @@ test "designer_02_status_and_help_json_contracts" {
     assert status.contains("studio_console")
     assert status.contains("mcp_app_widget")
     assert status.contains("catalog_export")
+    assert status.contains("\"github_projects\":true")
+    assert status.contains("macos-swiftui")
+    assert status.contains("windows-winui3")
+    assert status.contains("linux-gtk4")
+    assert status.contains("web-react")
+    assert status.contains("ios-android")
+    assert status.contains("ferro-ui")
 
     let help: str = designer_help_json()
     assert help.contains("\"schema_version\":1")
     assert help.contains("\"gen_ui_supported\":true")
+    assert help.contains("\"github_projects\":true")
     assert help.contains("\"mcp_tool\":\"designer_status\"")
+    assert help.contains("\"mcp_tool\":\"github_orgs_list\"")
+    assert help.contains("\"mcp_tool\":\"project_sync_design\"")
     assert help.contains("\"mcp_tool\":\"gen_ui_export_catalog\"")
     assert help.contains("\"read_only_default\":true")
     assert help.contains("\"allow_storage_sync\":false")
@@ -51,7 +61,7 @@ test "designer_03_help_llms_compact_budget" {
     assert llms.len() > 0u64
     assert llms.len() < 2048u64
     assert llms.contains("ferro-designer v0.1.0")
-    assert llms.contains("@ferro/gen-ui@1")
+    assert llms.contains("7 @ferro/*@1 contracts")
     assert llms.contains("status --json")
     assert llms.contains("help --json")
 }
