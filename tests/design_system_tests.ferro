@@ -1,0 +1,159 @@
+// Ferro Designer — Phase 5 Design System, DTCG, Theme, SHA-256 & WCAG 2.1 AA Tests.
+namespace designer.tests;
+
+test "ds_01_claude_5_section_default_bundle" {
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    assert b.schema_version == 1u32
+    assert b.id == "ferro-core"
+    assert b.version == "1.0.0"
+    assert b.principles.len() >= 3u64
+    assert b.type_scale.len() >= 5u64
+    assert b.components.len() >= 4u64
+    assert b.targets.len() == 8u64
+
+    let has_prim: bool = false
+    let has_sem: bool = false
+    let has_comp: bool = false
+    let i: u64 = 0u64
+    while i < b.tokens.len() {
+        let t: TokenTier = b.tokens[i].tier
+        match t {
+            .Primitive => { has_prim = true },
+            .Semantic => { has_sem = true },
+            .Component => { has_comp = true },
+        }
+        i = i + 1u64
+    }
+    assert has_prim
+    assert has_sem
+    assert has_comp
+
+    let pids: Vec<str> = official_palette_ids()
+    assert pids.len() == 6u64
+    assert pids[0u64] == "ferro"
+    assert pids[1u64] == "ferro-light"
+    assert pids[2u64] == "obsidian"
+    assert pids[3u64] == "paper"
+    assert pids[4u64] == "helms"
+    assert pids[5u64] == "high-contrast"
+
+    let c0: ComponentSpec = b.components[0u64]
+    assert c0.states_csv.contains("default")
+    assert c0.states_csv.contains("hover")
+    assert c0.states_csv.contains("focus")
+    assert c0.states_csv.contains("disabled")
+    assert c0.collapse_px > 0u32
+}
+
+test "ds_02_claude_origin_fork_and_linked_base_diff" {
+    let forked: DesignSystemBundle = DesignSystemBundle.from_claude_base(
+        "acme-fork",
+        "Acme Fork",
+        "ds_claude_01",
+        "Acme Base",
+        InheritanceMode.Fork,
+    )
+    let fmeta: str = design_system_meta_json(forked)
+    assert fmeta.contains("\"connector\":\"claude-design\"")
+    assert fmeta.contains("\"source_id\":\"ds_claude_01\"")
+    assert fmeta.contains("\"inheritance_mode\":\"fork\"")
+
+    let linked: DesignSystemBundle = DesignSystemBundle.from_claude_base(
+        "acme-linked",
+        "Acme Linked",
+        "ds_claude_02",
+        "Acme Upstream",
+        InheritanceMode.LinkedBase,
+    )
+    let lmeta: str = design_system_meta_json(linked)
+    assert lmeta.contains("\"inheritance_mode\":\"linked_base\"")
+    assert lmeta.contains("\"source_id\":\"ds_claude_02\"")
+
+    let updated: DesignSystemBundle = DesignSystemBundle.from_claude_base(
+        "acme-linked",
+        "Acme Linked",
+        "ds_claude_02",
+        "Acme Upstream",
+        InheritanceMode.LinkedBase,
+    )
+    let ui: u64 = 0u64
+    let changed_accent: bool = false
+    while ui < updated.tokens.len() {
+        if updated.tokens[ui].name == "color.accent" {
+            let tok: DesignToken = updated.tokens[ui]
+            tok.value = "#ef4444"
+            updated.tokens[ui] = tok
+            changed_accent = true
+        }
+        ui = ui + 1u64
+    }
+    assert changed_accent
+
+    let deltas: Vec<TokenDelta> = diff_design_systems(linked, updated)
+    assert deltas.len() == 1u64
+    assert deltas[0u64].token_name == "color.accent"
+    assert deltas[0u64].before_value != deltas[0u64].after_value
+    assert deltas[0u64].after_value == "#ef4444"
+}
+
+test "ds_03_dtcg_and_ferro_theme_compilation" {
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let dtcg: str = compile_dtcg_json(b)
+    let k_type: str = "\""
+    k_type.push_byte(36u8)
+    k_type.push("type\":")
+    let k_val: str = "\""
+    k_val.push_byte(36u8)
+    k_val.push("value\":")
+    assert dtcg.contains(k_type)
+    assert dtcg.contains(k_val)
+    assert dtcg.contains("\"primitive\"")
+    assert dtcg.contains("\"semantic\"")
+    assert dtcg.contains("\"component\"")
+
+    let pal: ThemePalette = resolve_palette("ferro")
+    let src: str = compile_ferro_theme_source(pal)
+    assert src.contains("@ferro/theme@1")
+    assert src.contains("ThemeTokens")
+    assert src.contains("\"ferro\"")
+    assert src.contains("#dc2626")
+}
+
+test "ds_04_fips_sha256_lock_and_tamper_rejection" {
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let lock1: str = compute_lock_sha256(b)
+    let lock2: str = compute_lock_sha256(b)
+    assert lock1.len() == 64u64
+    assert lock1 == lock2
+    assert verify_lock_sha256(b, lock1)
+
+    let tampered: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    tampered.version = "9.9.9"
+    assert !verify_lock_sha256(tampered, lock1)
+
+    let tok_tampered: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let tk: DesignToken = tok_tampered.tokens[0u64]
+    tk.value = "#000001"
+    tok_tampered.tokens[0u64] = tk
+    assert !verify_lock_sha256(tok_tampered, lock1)
+}
+
+test "ds_05_wcag_aa_all_six_palettes_and_low_contrast_rejection" {
+    let ids: Vec<str> = official_palette_ids()
+    let i: u64 = 0u64
+    while i < ids.len() {
+        let p: ThemePalette = resolve_palette(ids[i])
+        let primary_on_bg: u64 = wcag_contrast_x100(p.text_primary, p.bg_canvas)
+        let primary_on_surf: u64 = wcag_contrast_x100(p.text_primary, p.bg_surface)
+        let accent_btn: u64 = wcag_contrast_x100(p.accent_fg, p.accent)
+        let req: u64 = if ids[i] == "high-contrast" { 700u64 } else { 450u64 }
+        assert primary_on_bg >= req
+        assert primary_on_surf >= req
+        assert accent_btn >= req
+        i = i + 1u64
+    }
+
+    let dark_fg: Rgb = Rgb { r: 34u8, g: 38u8, b: 48u8 }
+    let dark_bg: Rgb = Rgb { r: 24u8, g: 27u8, b: 34u8 }
+    assert wcag_contrast_x100(dark_fg, dark_bg) < 450u64
+}

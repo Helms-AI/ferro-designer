@@ -1,0 +1,238 @@
+// Ferro Designer — Phase 5 Zero-Vtable Contract TCKs & Adversarial Gate Suites.
+namespace designer.tests;
+
+test "tck_01_all_seven_contracts_pass" {
+    let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+
+    let r1: TckReport = run_design_studio_tck(DesignSystemStudio.new())
+    assert r1.ok
+    assert r1.failed == 0u64
+    assert r1.contract_id == "@ferro/design-studio@1"
+
+    let r2: TckReport = run_ai_capability_tck(ClaudeCapabilityProvider.new())
+    assert r2.ok
+    assert r2.failed == 0u64
+    assert r2.contract_id == "@ferro/ai-capability@1"
+
+    let r3: TckReport = run_design_connector_tck(ClaudeDesignConnector.new())
+    assert r3.ok
+    assert r3.failed == 0u64
+    assert r3.contract_id == "@ferro/design-connector@1"
+
+    let st: LocalVaultStorage = LocalVaultStorage.new()
+    let r4: TckReport = run_storage_tck(mut st, bdl)
+    assert r4.ok
+    assert r4.failed == 0u64
+    assert r4.contract_id == "@ferro/storage@1"
+
+    let r5: TckReport = run_design_exporter_tck(TargetBundleExporter.new(), bdl)
+    assert r5.ok
+    assert r5.failed == 0u64
+    assert r5.contract_id == "@ferro/design-exporter@1"
+
+    let r6: TckReport = run_design_gate_tck(WcagContrastGate.new(), bdl)
+    assert r6.ok
+    assert r6.failed == 0u64
+    assert r6.contract_id == "@ferro/design-gate@1"
+
+    let r7: TckReport = run_gen_ui_tck(DefaultAdaptiveWidgetValidator.new(), bdl)
+    assert r7.ok
+    assert r7.failed == 0u64
+    assert r7.contract_id == "@ferro/gen-ui@1"
+
+    let all_json: str = run_all_tcks_json()
+    assert all_json.contains("\"schema_version\":1")
+    assert all_json.contains("\"all_passed\":true")
+    assert all_json.contains("\"contracts_verified\":7")
+}
+
+test "tck_02_capability_router_ordering_and_modes" {
+    let models_json: str = router_models_json()
+    let p_anthropic: u64 = models_json.find("\"provider\":\"Anthropic\"")
+    let p_google: u64 = models_json.find("\"provider\":\"Google\"")
+    let p_ollama: u64 = models_json.find("\"provider\":\"Local (Ollama)\"")
+    let p_openai: u64 = models_json.find("\"provider\":\"OpenAI\"")
+    assert p_anthropic < p_google
+    assert p_google < p_ollama
+    assert p_ollama < p_openai
+
+    let m_astra63: u64 = models_json.find("gpt-6.3-astra")
+    let m_astra62: u64 = models_json.find("gpt-6.2-astra")
+    assert m_astra63 < m_astra62
+
+    let router: CapabilityRouter = CapabilityRouter.default()
+    assert router.resolve_provider("ui_design_eye") == "claude"
+    assert router.resolve_provider("mockup_2d_image") == "nano-banana"
+    assert router.resolve_provider("model_3d_spatial") == "astra-6.3"
+    assert router.resolve_provider("offline_fast_edit") == "ollama"
+
+    router.set_override("ui_design_eye", "ollama")
+    assert router.resolve_provider("ui_design_eye") == "ollama"
+
+    let par_plan: str = router.orchestration_plan_json(ExecutionMode.AutoParallel, "Hero card")
+    assert par_plan.contains("\"mode\":\"auto_parallel\"")
+    assert par_plan.contains("\"parallel\":true")
+
+    let dir_plan: str = router.orchestration_plan_json(ExecutionMode.Director, "Hero card")
+    assert dir_plan.contains("\"mode\":\"director\"")
+    assert dir_plan.contains("\"stages\":4")
+
+    assert forge_stage_name(ForgeStage.SpatialScaffold) == "spatial_scaffold"
+    assert forge_stage_name(ForgeStage.LiveGeometry) == "live_geometry"
+    assert forge_stage_name(ForgeStage.PaletteLockedPbr) == "palette_locked_pbr"
+    assert forge_stage_name(ForgeStage.ParametricBinding) == "parametric_binding"
+}
+
+test "tck_03_connector_zero_token_leakage" {
+    let c1: ClaudeDesignConnector = ClaudeDesignConnector.new()
+    let c2: FigmaConnector = FigmaConnector.new()
+    let c3: MobbinConnector = MobbinConnector.new()
+
+    let s1: str = c1.status_json()
+    let s2: str = c2.status_json()
+    let s3: str = c3.status_json()
+    assert !s1.contains("sk-") && !s1.contains("Bearer ") && !s1.contains("oauth_token")
+    assert !s2.contains("sk-") && !s2.contains("Bearer ") && !s2.contains("oauth_token")
+    assert !s3.contains("sk-") && !s3.contains("Bearer ") && !s3.contains("oauth_token")
+
+    let dirty: str = "hdr=Bearer abc123 key=sk-ant-secret99 gh=ghp_deadbeef12345 o=gho_xyz987"
+    let clean: str = redact_secrets(dirty)
+    assert !clean.contains("abc123")
+    assert !clean.contains("sk-ant-secret99")
+    assert !clean.contains("ghp_deadbeef12345")
+    assert !clean.contains("gho_xyz987")
+    assert clean.contains("[REDACTED]")
+}
+
+test "tck_04_storage_nine_providers_and_dlq_retry" {
+    let providers: Vec<StorageProviderDescriptor> = all_storage_providers()
+    assert providers.len() == 9u64
+    let ids_all: str = ""
+    let i: u64 = 0u64
+    while i < providers.len() {
+        ids_all.push(providers[i].id)
+        ids_all.push(",")
+        i = i + 1u64
+    }
+    assert ids_all.contains("local-vault,")
+    assert ids_all.contains("git,")
+    assert ids_all.contains("icloud,")
+    assert ids_all.contains("google-drive,")
+    assert ids_all.contains("onedrive,")
+    assert ids_all.contains("dropbox,")
+    assert ids_all.contains("box,")
+    assert ids_all.contains("nextcloud-webdav,")
+    assert ids_all.contains("s3-compatible,")
+
+    let dlq: DeadLetterQueue = DeadLetterQueue.new()
+    assert dlq.len() == 0u64
+    dlq.enqueue("sync-1", "s3-compatible", "timeout")
+    dlq.enqueue("sync-2", "dropbox", "rate_limit")
+    assert dlq.len() == 2u64
+    let retried: u64 = dlq.retry_all()
+    assert retried == 2u64
+    assert dlq.len() == 0u64
+
+    let store: GitHubProjectStore = GitHubProjectStore.sample()
+    let plans: Vec<RepoSyncPlan> = store.plan_project_sync("ferro-suite", "1.0.0")
+    assert plans.len() >= 2u64
+    assert plans[0u64].sync_mode == "pr"
+}
+
+test "tck_05_all_eight_exporters_and_adaptive_widget_adversarial_gate" {
+    let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let exp: TargetBundleExporter = TargetBundleExporter.new()
+    let targets: Vec<str> = all_export_targets()
+    assert targets.len() == 8u64
+
+    let i: u64 = 0u64
+    while i < targets.len() {
+        match exp.export_target(bdl, targets[i]) {
+            .Ok(art) => {
+                assert art.target_id == targets[i]
+                assert art.content.len() > 0u64
+                assert art.sha256_hex.len() == 64u64
+            },
+            .Err(_) => {
+                assert false
+            },
+        }
+        i = i + 1u64
+    }
+
+    let val: DefaultAdaptiveWidgetValidator = DefaultAdaptiveWidgetValidator.new()
+    let good: AdaptiveWidgetSpec = AdaptiveWidgetSpec {
+        widget_id: "swatch-picker",
+        surface_mode: "chat_inline",
+        height_px: 320u32,
+        min_font_px: 12u32,
+        nested_scroll: false,
+        token_only: true,
+        badges_per_row: 2u32,
+        primary_cta_count: 1u32,
+        chrome_label: "Palette Tokens",
+    }
+    let gr: GateReport = val.validate_widget(good)
+    assert gr.ok
+
+    let bad_h: AdaptiveWidgetSpec = good
+    bad_h.height_px = 500u32
+    assert !val.validate_widget(bad_h).ok
+
+    let bad_font: AdaptiveWidgetSpec = good
+    bad_font.min_font_px = 10u32
+    assert !val.validate_widget(bad_font).ok
+
+    let bad_scroll: AdaptiveWidgetSpec = good
+    bad_scroll.nested_scroll = true
+    assert !val.validate_widget(bad_scroll).ok
+
+    let bad_tok: AdaptiveWidgetSpec = good
+    bad_tok.token_only = false
+    assert !val.validate_widget(bad_tok).ok
+
+    let bad_badge: AdaptiveWidgetSpec = good
+    bad_badge.badges_per_row = 3u32
+    assert !val.validate_widget(bad_badge).ok
+
+    let bad_cta: AdaptiveWidgetSpec = good
+    bad_cta.primary_cta_count = 2u32
+    assert !val.validate_widget(bad_cta).ok
+
+    let bad_label1: AdaptiveWidgetSpec = good
+    bad_label1.chrome_label = "Gen UI Tuner"
+    assert !val.validate_widget(bad_label1).ok
+
+    let bad_label2: AdaptiveWidgetSpec = good
+    bad_label2.chrome_label = "@ferro/gen-ui@1 Panel"
+    assert !val.validate_widget(bad_label2).ok
+}
+
+test "tck_06_publish_gate_requires_pass_or_logged_override" {
+    let failing: GateReport = GateReport {
+        gate_id: "static-audit",
+        ok: false,
+        findings: Vec.new(),
+    }
+    failing.findings.push(GateFinding {
+        rule: "A001",
+        severity: "error",
+        message: "too many primary CTAs",
+    })
+
+    let audit: AuditLog = AuditLog.new()
+    let blocked: bool = match PublishGatePolicy.evaluate_publish(failing, "", mut audit) {
+        .Err(_) => true,
+        .Ok(_) => false,
+    }
+    assert blocked
+    assert audit.len() == 0u64
+
+    let allowed: bool = match PublishGatePolicy.evaluate_publish(failing, "approved hotfix export", mut audit) {
+        .Ok(v) => v,
+        .Err(_) => false,
+    }
+    assert allowed
+    assert audit.len() == 1u64
+    assert audit.to_jsonl().contains("approved hotfix export")
+}

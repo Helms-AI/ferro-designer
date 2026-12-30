@@ -42,15 +42,36 @@ jobs:
           chmod +x /tmp/ferro
           /tmp/ferro --version
 
-      - name: Check, Test & Build CLI
+      - name: 3-Target Check, Test, Build & Policy Smoke Gate
         env:
           FERRO_BIN: /tmp/ferro
         run: |
           set -euo pipefail
-          /tmp/ferro check --json .
+          /tmp/ferro check --json --target macos-arm64 .
+          /tmp/ferro check --json --target linux-aarch64 .
+          /tmp/ferro check --json --target windows-x86_64 .
           /tmp/ferro test .
           mkdir -p target/release
           /tmp/ferro build src -o target/release/ferro-designer-core
+          /tmp/ferro build --target linux-aarch64 --emit-llvm target/release/ferro-designer-core-linux.ll src
+          /tmp/ferro build --target windows-x86_64 --emit-llvm target/release/ferro-designer-core-windows.ll src
+          rm -f a.out
+          test -s target/release/ferro-designer-core-linux.ll
+          test -s target/release/ferro-designer-core-windows.ll
+          BIN_BYTES="$(stat -f%z target/release/ferro-designer-core)"
+          echo "ferro-designer-core size: ${BIN_BYTES} bytes"
+          test "$BIN_BYTES" -le 131072
           target/release/ferro-designer-core --version
           target/release/ferro-designer-core status --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.ok===true && j.contracts.length===7 && j.contracts.includes('@ferro/gen-ui@1') && j.execution_modes.length===2 && j.gen_ui_surfaces.length===3 && j.github_projects===true && j.cross_platform_targets.length===6)) process.exit(1);"
           target/release/ferro-designer-core help --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.policy && j.policy.read_only_default===true)) process.exit(1);"
+          target/release/ferro-designer-core tck --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.all_passed===true && j.contracts_verified===7 && j.checks_failed===0)) process.exit(1);"
+          target/release/ferro-designer-core gate-audit --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.all_passed===true && j.themes_checked===6)) process.exit(1);"
+          target/release/ferro-designer-core router --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); const ps=j.providers.map(p=>p.provider); const sorted=[...ps].sort(); if(JSON.stringify(ps)!==JSON.stringify(sorted)) process.exit(1);"
+          target/release/ferro-designer-core ds-export --target gen-ui-catalog | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.constraints.inline_max_height_px===450)) process.exit(1);"
+          set +e
+          OUT="$(target/release/ferro-designer-core storage-sync --json)"
+          RC=$?
+          set -e
+          test "$RC" -ne 0
+          echo "$OUT" | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.ok===false && j.policy_denied===true)) process.exit(1);"
+          printf '{"op":"nav","screen":"asset-forge"}\n{"op":"quit"}\n' | target/release/ferro-designer-core --stdio | head -n 2 | node -e "const fs=require('fs'); const lines=fs.readFileSync(0,'utf8').trim().split('\n'); if(lines.length!==2) process.exit(1); for(const l of lines){ const j=JSON.parse(l); if(j.kind!=='render_state' || j.wcag_ok!==true) process.exit(1); }"

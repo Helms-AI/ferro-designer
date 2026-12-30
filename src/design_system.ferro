@@ -1,0 +1,482 @@
+// Ferro Designer — Claude-Modeled 5-Section Design System, 6 Official Palettes, DTCG/Theme Compiler & WCAG 2.1 AA.
+namespace designer;
+
+@derive(Copy)
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+priv fn hex_nib(b: u8) -> u8 {
+    if b >= 97u8 { b - 87u8 } else { b - 48u8 }
+}
+
+priv fn push_hex_byte(mut out: str, b: u8) {
+    let lut: str = "0123456789abcdef"
+    out.push_byte(lut.byte((b >> 4u8).to_u64()))
+    out.push_byte(lut.byte((b & 15u8).to_u64()))
+}
+
+pub fn rgb_to_hex(c: Rgb) -> str {
+    let out: str = "#"
+    push_hex_byte(mut out, c.r)
+    push_hex_byte(mut out, c.g)
+    push_hex_byte(mut out, c.b)
+    out
+}
+
+@noinline
+priv fn pal_rgb(pal: str, idx: u64) -> Rgb {
+    let p: u64 = idx * 6u64
+    Rgb {
+        r: (hex_nib(pal.byte(p)) << 4u8) | hex_nib(pal.byte(p + 1u64)),
+        g: (hex_nib(pal.byte(p + 2u64)) << 4u8) | hex_nib(pal.byte(p + 3u64)),
+        b: (hex_nib(pal.byte(p + 4u64)) << 4u8) | hex_nib(pal.byte(p + 5u64)),
+    }
+}
+
+// Exact x^2.4 for x in (0, 1] using 6-step Newton fifth-root (zero libm dependency).
+priv fn pow_2_4(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    let y: f64 = x.sqrt().sqrt()
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let y2: f64 = y * y
+        let y4: f64 = y2 * y2
+        y = 0.8 * y + (0.2 * x) / y4
+        i = i + 1u64
+    }
+    x * x * y * y
+}
+
+pub fn srgb_channel_linear(v: u8) -> f64 {
+    let s: f64 = v.to_f64() / 255.0
+    if s <= 0.04045 { return s / 12.92 }
+    pow_2_4((s + 0.055) / 1.055)
+}
+
+pub fn wcag_luminance(c: Rgb) -> f64 {
+    0.2126 * srgb_channel_linear(c.r)
+        + 0.7152 * srgb_channel_linear(c.g)
+        + 0.0722 * srgb_channel_linear(c.b)
+}
+
+pub fn wcag_contrast_x100(a: Rgb, b: Rgb) -> u64 {
+    let la: f64 = wcag_luminance(a)
+    let lb: f64 = wcag_luminance(b)
+    let hi: f64 = if la >= lb { la } else { lb }
+    let lo: f64 = if la >= lb { lb } else { la }
+    let ratio: f64 = (hi + 0.05) / (lo + 0.05)
+    (ratio * 100.0 + 0.000001).to_u64()
+}
+
+pub struct ThemePalette {
+    pub id: str,
+    pub name: str,
+    pub is_dark: bool,
+    pub bg_canvas: Rgb,
+    pub bg_surface: Rgb,
+    pub bg_elevated: Rgb,
+    pub border_subtle: Rgb,
+    pub border_strong: Rgb,
+    pub text_primary: Rgb,
+    pub text_secondary: Rgb,
+    pub text_muted: Rgb,
+    pub accent: Rgb,
+    pub accent_fg: Rgb,
+    pub success: Rgb,
+    pub warning: Rgb,
+    pub danger: Rgb,
+    pub radius_sm: u32,
+}
+
+@noinline
+priv fn mk_palette(id: str, name: str, is_dark: bool, pal: str, r_sm: u32) -> ThemePalette {
+    ThemePalette {
+        id: id,
+        name: name,
+        is_dark: is_dark,
+        bg_canvas: pal_rgb(pal, 0u64),
+        bg_surface: pal_rgb(pal, 1u64),
+        bg_elevated: pal_rgb(pal, 2u64),
+        border_subtle: pal_rgb(pal, 3u64),
+        border_strong: pal_rgb(pal, 4u64),
+        text_primary: pal_rgb(pal, 5u64),
+        text_secondary: pal_rgb(pal, 6u64),
+        text_muted: pal_rgb(pal, 7u64),
+        accent: pal_rgb(pal, 8u64),
+        accent_fg: pal_rgb(pal, 9u64),
+        success: pal_rgb(pal, 10u64),
+        warning: pal_rgb(pal, 11u64),
+        danger: pal_rgb(pal, 12u64),
+        radius_sm: r_sm,
+    }
+}
+
+pub fn official_palette_ids() -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push("ferro")
+    out.push("ferro-light")
+    out.push("obsidian")
+    out.push("paper")
+    out.push("helms")
+    out.push("high-contrast")
+    out
+}
+
+@noinline
+pub fn resolve_palette(id: str) -> ThemePalette {
+    if id == "obsidian" {
+        return mk_palette("obsidian", "Obsidian", true, "0b0f171218261b24362430473b4c6ee6edf39fb0c87c8ea838bdf808121f34d399fbbf24f87171", 4u32)
+    }
+    if id == "paper" {
+        return mk_palette("paper", "Paper", false, "f8fafcfffffff1f5f9e2e8f094a3b80f172a47556964748b1d4ed8ffffff15803db45309b91c1c", 4u32)
+    }
+    if id == "helms" {
+        return mk_palette("helms", "Helms", true, "090d161118271c25382632483f5273f1f5f9a5b4cf7b8ba660a5fa07101f22c55ef59e0bef4444", 4u32)
+    }
+    if id == "high-contrast" {
+        return mk_palette("high-contrast", "High Contrast", true, "0000000a0a0a161616767676ffffffffffffe5e5e5ccccccffd4000000004ade80fde047ff6b6b", 2u32)
+    }
+    if id == "ferro-light" {
+        return mk_palette("ferro-light", "Ferro Light", false, "f8fafcfffffff1f5f9e2e8f094a3b80f172a47556964748bb91c1cffffff15803db45309b91c1c", 4u32)
+    }
+    mk_palette("ferro", "Ferro", true, "0b0d121317201c212e272e3f3e4860f1f5f9a1adbf7c879bdc2626ffffff34d399fbbf24f87171", 4u32)
+}
+
+@derive(Copy)
+pub enum TokenTier {
+    Primitive,
+    Semantic,
+    Component,
+}
+
+pub fn token_tier_name(t: TokenTier) -> str {
+    match t {
+        .Primitive => "primitive",
+        .Semantic => "semantic",
+        .Component => "component",
+    }
+}
+
+pub struct DesignToken {
+    pub tier: TokenTier,
+    pub name: str,
+    pub dtcg_type: str,
+    pub value: str,
+}
+
+pub struct TypeScaleEntry {
+    pub role: str,
+    pub family: str,
+    pub size_px: u32,
+    pub weight: u32,
+    pub line_height_pct: u32,
+}
+
+pub struct ComponentSpec {
+    pub name: str,
+    pub tier_label: str,
+    pub states_csv: str,
+    pub collapse_px: u32,
+    pub role_contract: str,
+}
+
+@derive(Copy)
+pub enum InheritanceMode {
+    Standalone,
+    Fork,
+    LinkedBase,
+}
+
+pub fn inheritance_mode_name(m: InheritanceMode) -> str {
+    match m {
+        .Standalone => "standalone",
+        .Fork => "fork",
+        .LinkedBase => "linked_base",
+    }
+}
+
+pub struct DesignSystemOrigin {
+    pub connector: str,
+    pub source_id: str,
+    pub source_name: str,
+    pub inheritance_mode: InheritanceMode,
+}
+
+pub struct TokenDelta {
+    pub token_name: str,
+    pub before_value: str,
+    pub after_value: str,
+}
+
+pub struct DesignSystemBundle {
+    pub schema_version: u32,
+    pub id: str,
+    pub name: str,
+    pub version: str,
+    pub default_theme: str,
+    pub principles: Vec<str>,
+    pub tokens: Vec<DesignToken>,
+    pub type_scale: Vec<TypeScaleEntry>,
+    pub components: Vec<ComponentSpec>,
+    pub targets: Vec<str>,
+    pub has_origin: bool,
+    pub origin: DesignSystemOrigin,
+}
+
+pub fn all_export_targets() -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push("ferro-ui")
+    out.push("dtcg-json")
+    out.push("tailwind-v4")
+    out.push("react-ts")
+    out.push("swiftui")
+    out.push("three-3d")
+    out.push("html-pdf")
+    out.push("gen-ui-catalog")
+    out
+}
+
+@noinline
+priv fn default_tokens() -> Vec<DesignToken> {
+    let ts: Vec<DesignToken> = Vec.new()
+    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.steel.950", dtcg_type: "color", value: "#0b0d12" })
+    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.steel.900", dtcg_type: "color", value: "#131720" })
+    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.forge.600", dtcg_type: "color", value: "#dc2626" })
+    ts.push(DesignToken { tier: TokenTier.Primitive, name: "scale.space.4", dtcg_type: "dimension", value: "16px" })
+    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.canvas", dtcg_type: "color", value: "#0b0d12" })
+    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.surface", dtcg_type: "color", value: "#131720" })
+    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.text.primary", dtcg_type: "color", value: "#f1f5f9" })
+    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.accent", dtcg_type: "color", value: "#dc2626" })
+    ts.push(DesignToken { tier: TokenTier.Component, name: "button.primary.bg", dtcg_type: "color", value: "{color.accent}" })
+    ts.push(DesignToken { tier: TokenTier.Component, name: "input.border", dtcg_type: "color", value: "#272e3f" })
+    ts.push(DesignToken { tier: TokenTier.Component, name: "card.radius", dtcg_type: "dimension", value: "8px" })
+    ts
+}
+
+@noinline
+priv fn default_type_scale() -> Vec<TypeScaleEntry> {
+    let out: Vec<TypeScaleEntry> = Vec.new()
+    out.push(TypeScaleEntry { role: "Display", family: "Syne", size_px: 32u32, weight: 700u32, line_height_pct: 115u32 })
+    out.push(TypeScaleEntry { role: "Heading 1", family: "Syne", size_px: 24u32, weight: 600u32, line_height_pct: 120u32 })
+    out.push(TypeScaleEntry { role: "Heading 2", family: "System UI", size_px: 18u32, weight: 600u32, line_height_pct: 130u32 })
+    out.push(TypeScaleEntry { role: "Body", family: "System UI", size_px: 14u32, weight: 400u32, line_height_pct: 150u32 })
+    out.push(TypeScaleEntry { role: "Code", family: "IBM Plex Mono", size_px: 12u32, weight: 400u32, line_height_pct: 145u32 })
+    out
+}
+
+@noinline
+priv fn default_components() -> Vec<ComponentSpec> {
+    let out: Vec<ComponentSpec> = Vec.new()
+    out.push(ComponentSpec { name: "Button", tier_label: "atom", states_csv: "default,hover,focus,disabled", collapse_px: 260u32, role_contract: "button" })
+    out.push(ComponentSpec { name: "Input", tier_label: "atom", states_csv: "default,hover,focus,disabled,error", collapse_px: 260u32, role_contract: "textbox" })
+    out.push(ComponentSpec { name: "MetricCard", tier_label: "molecule", states_csv: "default,hover,focus", collapse_px: 360u32, role_contract: "region" })
+    out.push(ComponentSpec { name: "NavBar", tier_label: "organism", states_csv: "default,active,focus", collapse_px: 480u32, role_contract: "navigation" })
+    out
+}
+
+@noinline
+pub fn DesignSystemBundle.ferro_core_default() -> DesignSystemBundle {
+    let principles: Vec<str> = Vec.new()
+    principles.push("At most 1 status badge and 1 category tag per row.")
+    principles.push("Reserve solid primary accent fill for one CTA per surface.")
+    principles.push("Preserve exact technical casing for paths, refs, and contracts.")
+    principles.push("Maintain WCAG 2.1 AA contrast across all 6 official themes.")
+    DesignSystemBundle {
+        schema_version: 1u32,
+        id: "ferro-core",
+        name: "Ferro Core",
+        version: "1.0.0",
+        default_theme: "ferro",
+        principles: principles,
+        tokens: default_tokens(),
+        type_scale: default_type_scale(),
+        components: default_components(),
+        targets: all_export_targets(),
+        has_origin: false,
+        origin: DesignSystemOrigin {
+            connector: "",
+            source_id: "",
+            source_name: "",
+            inheritance_mode: InheritanceMode.Standalone,
+        },
+    }
+}
+
+pub fn DesignSystemBundle.from_claude_base(id: str, name: str, source_id: str, source_name: str, mode: InheritanceMode) -> DesignSystemBundle {
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    b.id = id
+    b.name = name
+    b.has_origin = true
+    b.origin = DesignSystemOrigin {
+        connector: "claude-design",
+        source_id: source_id,
+        source_name: source_name,
+        inheritance_mode: mode,
+    }
+    b
+}
+
+@noinline
+pub fn design_system_meta_json(b: DesignSystemBundle) -> str {
+    let out: str = "{\"schema_version\":1,\"id\":\""
+    push_json_esc(mut out, b.id)
+    out.push("\",\"name\":\"")
+    push_json_esc(mut out, b.name)
+    out.push("\",\"version\":\"")
+    push_json_esc(mut out, b.version)
+    out.push("\",\"default_theme\":\"")
+    push_json_esc(mut out, b.default_theme)
+    out.push("\",\"principles_count\":")
+    out.push_u64(b.principles.len())
+    out.push(",\"tokens_count\":")
+    out.push_u64(b.tokens.len())
+    out.push(",\"type_scale_count\":")
+    out.push_u64(b.type_scale.len())
+    out.push(",\"components_count\":")
+    out.push_u64(b.components.len())
+    out.push(",\"targets_count\":")
+    out.push_u64(b.targets.len())
+    if b.has_origin {
+        out.push(",\"origin\":{\"connector\":\"")
+        push_json_esc(mut out, b.origin.connector)
+        out.push("\",\"source_id\":\"")
+        push_json_esc(mut out, b.origin.source_id)
+        out.push("\",\"source_name\":\"")
+        push_json_esc(mut out, b.origin.source_name)
+        out.push("\",\"inheritance_mode\":\"")
+        out.push(inheritance_mode_name(b.origin.inheritance_mode))
+        out.push("\"}")
+    }
+    out.push(",\"lock_sha256\":\"")
+    out.push(compute_lock_sha256(b))
+    out.push("\"}\n")
+    out
+}
+
+@noinline
+priv fn push_dtcg_tier(mut out: str, b: DesignSystemBundle, want: str) {
+    let first: bool = true
+    let i: u64 = 0u64
+    while i < b.tokens.len() {
+        let tk: DesignToken = b.tokens[i]
+        if token_tier_name(tk.tier) == want {
+            if !first { out.push(",") }
+            first = false
+            out.push("\"")
+            push_json_esc(mut out, tk.name)
+            out.push("\":{\"")
+            out.push_byte(36u8)
+            out.push("type\":\"")
+            push_json_esc(mut out, tk.dtcg_type)
+            out.push("\",\"")
+            out.push_byte(36u8)
+            out.push("value\":\"")
+            push_json_esc(mut out, tk.value)
+            out.push("\"}")
+        }
+        i = i + 1u64
+    }
+}
+
+@noinline
+pub fn compile_dtcg_json(b: DesignSystemBundle) -> str {
+    let out: str = "{\"schema_version\":1,\""
+    out.push_byte(36u8)
+    out.push("description\":\"")
+    push_json_esc(mut out, b.name)
+    out.push("\",\"primitive\":{")
+    push_dtcg_tier(mut out, b, "primitive")
+    out.push("},\"semantic\":{")
+    push_dtcg_tier(mut out, b, "semantic")
+    out.push("},\"component\":{")
+    push_dtcg_tier(mut out, b, "component")
+    out.push("}}\n")
+    out
+}
+
+@noinline
+pub fn compile_ferro_theme_source(p: ThemePalette) -> str {
+    let out: str = "// Generated @ferro/theme@1 provider for \""
+    out.push(p.id)
+    out.push("\"\nnamespace theme;\n\npub fn ")
+    out.push("resolve_")
+    let i: u64 = 0u64
+    while i < p.id.len() {
+        let b: u8 = p.id.byte(i)
+        if b == 45u8 { out.push_byte(95u8) } else { out.push_byte(b) }
+        i = i + 1u64
+    }
+    out.push("_tokens() -> ThemeTokens {\n")
+    out.push("    // bg_canvas: ")
+    out.push(rgb_to_hex(p.bg_canvas))
+    out.push(" · bg_surface: ")
+    out.push(rgb_to_hex(p.bg_surface))
+    out.push(" · accent: ")
+    out.push(rgb_to_hex(p.accent))
+    out.push("\n    resolve_theme_by_id(\"")
+    out.push(p.id)
+    out.push("\")\n}\n")
+    out
+}
+
+@noinline
+pub fn compute_lock_sha256(b: DesignSystemBundle) -> str {
+    let canon: str = "ferro-ds-lock-v1|"
+    canon.push(b.id)
+    canon.push("|")
+    canon.push(b.version)
+    canon.push("|")
+    canon.push(b.default_theme)
+    if b.has_origin {
+        canon.push("|origin:")
+        canon.push(b.origin.connector)
+        canon.push(":")
+        canon.push(b.origin.source_id)
+        canon.push(":")
+        canon.push(inheritance_mode_name(b.origin.inheritance_mode))
+    }
+    let i: u64 = 0u64
+    while i < b.tokens.len() {
+        let tk: DesignToken = b.tokens[i]
+        canon.push("|")
+        canon.push(token_tier_name(tk.tier))
+        canon.push(":")
+        canon.push(tk.name)
+        canon.push("=")
+        canon.push(tk.value)
+        i = i + 1u64
+    }
+    sha256_hex(canon)
+}
+
+pub fn verify_lock_sha256(b: DesignSystemBundle, expected: str) -> bool {
+    if expected.len() != 64u64 { return false }
+    compute_lock_sha256(b) == expected
+}
+
+@noinline
+pub fn diff_design_systems(base: DesignSystemBundle, updated: DesignSystemBundle) -> Vec<TokenDelta> {
+    let out: Vec<TokenDelta> = Vec.new()
+    let i: u64 = 0u64
+    while i < base.tokens.len() {
+        let bt: DesignToken = base.tokens[i]
+        let j: u64 = 0u64
+        while j < updated.tokens.len() {
+            let ut: DesignToken = updated.tokens[j]
+            if ut.name == bt.name && ut.value != bt.value {
+                out.push(TokenDelta {
+                    token_name: bt.name,
+                    before_value: bt.value,
+                    after_value: ut.value,
+                })
+            }
+            j = j + 1u64
+        }
+        i = i + 1u64
+    }
+    out
+}
