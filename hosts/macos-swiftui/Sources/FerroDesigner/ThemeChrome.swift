@@ -1,0 +1,124 @@
+import SwiftUI
+import AppKit
+import FerroDesignerKit
+
+extension Color {
+    init(rgb: PaletteRGB) {
+        self.init(
+            red: Double(rgb.r) / 255.0,
+            green: Double(rgb.g) / 255.0,
+            blue: Double(rgb.b) / 255.0
+        )
+    }
+}
+
+extension NSColor {
+    convenience init(rgb: PaletteRGB) {
+        self.init(
+            srgbRed: CGFloat(rgb.r) / 255.0,
+            green: CGFloat(rgb.g) / 255.0,
+            blue: CGFloat(rgb.b) / 255.0,
+            alpha: 1.0
+        )
+    }
+}
+
+struct BezierBrandMark: View {
+    let accent: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color(rgb: PaletteRGB(hex: "#181d28")))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
+            Path { path in
+                path.move(to: CGPoint(x: 6, y: 18))
+                path.addCurve(to: CGPoint(x: 18, y: 6), control1: CGPoint(x: 8, y: 8), control2: CGPoint(x: 13, y: 6))
+                path.move(to: CGPoint(x: 7, y: 18))
+                path.addLine(to: CGPoint(x: 7, y: 6))
+                path.addLine(to: CGPoint(x: 15, y: 6))
+            }
+            .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+            Circle()
+                .fill(accent)
+                .frame(width: 5, height: 5)
+                .offset(x: 5, y: -5)
+        }
+        .frame(width: 24, height: 24)
+    }
+}
+
+struct StatusTag: View {
+    let text: String
+    let tone: Color
+    let isStatus: Bool
+
+    init(_ text: String, tone: Color, isStatus: Bool = true) {
+        self.text = text
+        self.tone = tone
+        self.isStatus = isStatus
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if isStatus {
+                Circle()
+                    .fill(tone)
+                    .frame(width: 6, height: 6)
+            }
+            Text(text)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isStatus ? tone : tone.opacity(0.92))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(tone.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+struct FerroPrimaryButton: View {
+    let title: String
+    let palette: ThemePalette
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(rgb: palette.accentFg))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color(rgb: palette.accent))
+                .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct FerroSecondaryButton: View {
+    let title: String
+    let palette: ThemePalette
+    var isActive: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isActive ? Color(rgb: palette.textPrimary) : Color(rgb: palette.textSecondary))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(isActive ? Color(rgb: palette.bgElevated) : Color.clear)
+                .overlay(
+                    RoundedRectangle(cornerRadius: palette.radiusSm)
+                        .stroke(isActive ? Color(rgb: palette.borderStrong) : Color(rgb: palette.borderSubtle), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm))
+        }
+        .buttonStyle(.plain)
+    }
+}

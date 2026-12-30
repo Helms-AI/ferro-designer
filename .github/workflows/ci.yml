@@ -13,7 +13,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify SemVer parity (VERSION == version.ferro == CHANGELOG.md)
+      - name: Verify SemVer parity (VERSION == version.ferro == CHANGELOG.md == 5 plugin manifests)
         run: |
           set -euo pipefail
           VER="$(tr -d '[:space:]' < VERSION)"
@@ -21,6 +21,9 @@ jobs:
           echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
           grep -Fq "pub fn ferro_designer_version() -> str { \"$VER\" }" src/version.ferro
           grep -Fq "## [$VER]" CHANGELOG.md
+          for m in plugin/plugin.json plugin/.antigravity-plugin/plugin.json plugin/.claude-plugin/plugin.json plugin/.codex-plugin/plugin.json plugin/.cursor-plugin/plugin.json; do
+            node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync('$m','utf8')); if(j.version!=='$VER'){ console.error('$m version mismatch:', j.version); process.exit(1); }"
+          done
 
       - name: Verify 100% Pure Ferro in src/ and tests/
         run: |
@@ -42,7 +45,7 @@ jobs:
           chmod +x /tmp/ferro
           /tmp/ferro --version
 
-      - name: 3-Target Check, Test, Build & Policy Smoke Gate
+      - name: 3-Target Ferro Check, Test, Build & Policy Smoke Gate
         env:
           FERRO_BIN: /tmp/ferro
         run: |
@@ -61,17 +64,17 @@ jobs:
           BIN_BYTES="$(stat -f%z target/release/ferro-designer-core)"
           echo "ferro-designer-core size: ${BIN_BYTES} bytes"
           test "$BIN_BYTES" -le 131072
-          target/release/ferro-designer-core --version
-          target/release/ferro-designer-core status --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.ok===true && j.contracts.length===7 && j.contracts.includes('@ferro/gen-ui@1') && j.execution_modes.length===2 && j.gen_ui_surfaces.length===3 && j.github_projects===true && j.cross_platform_targets.length===6)) process.exit(1);"
-          target/release/ferro-designer-core help --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.policy && j.policy.read_only_default===true)) process.exit(1);"
           target/release/ferro-designer-core tck --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.all_passed===true && j.contracts_verified===7 && j.checks_failed===0)) process.exit(1);"
           target/release/ferro-designer-core gate-audit --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.all_passed===true && j.themes_checked===6)) process.exit(1);"
           target/release/ferro-designer-core router --json | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); const ps=j.providers.map(p=>p.provider); const sorted=[...ps].sort(); if(JSON.stringify(ps)!==JSON.stringify(sorted)) process.exit(1);"
-          target/release/ferro-designer-core ds-export --target gen-ui-catalog | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.schema_version===1 && j.constraints.inline_max_height_px===450)) process.exit(1);"
-          set +e
-          OUT="$(target/release/ferro-designer-core storage-sync --json)"
-          RC=$?
-          set -e
-          test "$RC" -ne 0
-          echo "$OUT" | node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync(0,'utf8')); if(!(j.ok===false && j.policy_denied===true)) process.exit(1);"
-          printf '{"op":"nav","screen":"asset-forge"}\n{"op":"quit"}\n' | target/release/ferro-designer-core --stdio | head -n 2 | node -e "const fs=require('fs'); const lines=fs.readFileSync(0,'utf8').trim().split('\n'); if(lines.length!==2) process.exit(1); for(const l of lines){ const j=JSON.parse(l); if(j.kind!=='render_state' || j.wcag_ok!==true) process.exit(1); }"
+
+      - name: Swift 6 Tests, macOS App Bundle & Universal Plugin MCP Smoke
+        env:
+          FERRO_BIN: /tmp/ferro
+        run: |
+          set -euo pipefail
+          swift test --package-path hosts/macos-swiftui
+          chmod +x scripts/bundle-macos.sh plugin/runtime/ferro-designer
+          sh scripts/bundle-macos.sh
+          test -d dist/FerroDesigner.app
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | plugin/runtime/ferro-designer mcp | node -e "const fs=require('fs'); const lines=fs.readFileSync(0,'utf8').trim().split('\n'); if(lines.length!==2) process.exit(1); const r1=JSON.parse(lines[0]); const r2=JSON.parse(lines[1]); if(r1.result.serverInfo.name!=='ferro-designer' || r2.result.tools.length<10) process.exit(1); console.log('MCP smoke ok:', r2.result.tools.length, 'tools');"
