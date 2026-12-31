@@ -23,6 +23,14 @@ public protocol ProcessRunning: Sendable {
         cwd: URL?,
         timeoutSeconds: TimeInterval
     ) async -> ProcessResult
+    func runStreaming(
+        executable: String,
+        args: [String],
+        stdinData: Data?,
+        cwd: URL?,
+        timeoutSeconds: TimeInterval,
+        onStdoutLine: @escaping @Sendable (String) -> Void
+    ) async -> ProcessResult
 }
 
 public extension ProcessRunning {
@@ -34,6 +42,22 @@ public extension ProcessRunning {
         timeoutSeconds: TimeInterval = 30
     ) async -> ProcessResult {
         await run(executable: executable, args: args, stdinData: stdinData, cwd: cwd, timeoutSeconds: timeoutSeconds)
+    }
+
+    func runStreaming(
+        executable: String,
+        args: [String],
+        stdinData: Data? = nil,
+        cwd: URL? = nil,
+        timeoutSeconds: TimeInterval = 30,
+        onStdoutLine: @escaping @Sendable (String) -> Void
+    ) async -> ProcessResult {
+        let res = await run(executable: executable, args: args, stdinData: stdinData, cwd: cwd, timeoutSeconds: timeoutSeconds)
+        for line in res.stdout.split(separator: "\n", omittingEmptySubsequences: false) {
+            let s = String(line)
+            if !s.isEmpty { onStdoutLine(s) }
+        }
+        return res
     }
 }
 
@@ -157,6 +181,148 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
             exitCode: timedOut ? 124 : proc.terminationStatus,
             stdout: String(decoding: outBox.data, as: UTF8.self),
             stderr: String(decoding: errBox.data, as: UTF8.self),
+            timedOut: timedOut
+        )
+    }
+
+    private final class StreamingProcessBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        func set(_ p: Process) { lock.withLock { process = p } }
+        func terminate() { lock.withLock { if process?.isRunning == true { process?.terminate() } } }
+    }
+
+    public func runStreaming(
+        executable: String,
+        args: [String],
+        stdinData: Data?,
+        cwd: URL?,
+        timeoutSeconds: TimeInterval,
+        onStdoutLine: @escaping @Sendable (String) -> Void
+    ) async -> ProcessResult {
+        let procBox = StreamingProcessBox()
+        return await withTaskCancellationHandler {
+            await Task.detached(priority: .userInitiated) {
+                Self.runStreamingBlocking(
+                    executable: executable,
+                    args: args,
+                    stdinData: stdinData,
+                    cwd: cwd,
+                    timeoutSeconds: timeoutSeconds,
+                    procBox: procBox,
+                    onStdoutLine: onStdoutLine
+                )
+            }.value
+        } onCancel: {
+            procBox.terminate()
+        }
+    }
+
+    private static func runStreamingBlocking(
+        executable: String,
+        args: [String],
+        stdinData: Data?,
+        cwd: URL?,
+        timeoutSeconds: TimeInterval,
+        procBox: StreamingProcessBox,
+        onStdoutLine: @escaping @Sendable (String) -> Void
+    ) -> ProcessResult {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = args
+        if let cwd {
+            proc.currentDirectoryURL = cwd
+        }
+        procBox.set(proc)
+
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardInput = inPipe
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
+        let doneSem = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in doneSem.signal() }
+
+        do {
+            try proc.run()
+        } catch {
+            return ProcessResult(exitCode: 127, stdout: "", stderr: error.localizedDescription)
+        }
+
+        if let stdinData {
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? inPipe.fileHandleForWriting.write(contentsOf: stdinData)
+                try? inPipe.fileHandleForWriting.close()
+            }
+        } else {
+            try? inPipe.fileHandleForWriting.close()
+        }
+
+        final class StreamCollector: @unchecked Sendable {
+            let lock = NSLock()
+            var outAll = Data()
+            var errAll = Data()
+            var lineBuf = Data()
+        }
+        let collector = StreamCollector()
+        let outDone = DispatchSemaphore(value: 0)
+        let errDone = DispatchSemaphore(value: 0)
+
+        outPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                var trailing: String?
+                collector.lock.withLock {
+                    if !collector.lineBuf.isEmpty {
+                        trailing = String(decoding: collector.lineBuf, as: UTF8.self)
+                        collector.lineBuf.removeAll()
+                    }
+                }
+                if let trailing, !trailing.isEmpty { onStdoutLine(trailing) }
+                outDone.signal()
+                return
+            }
+            var linesToEmit: [String] = []
+            collector.lock.withLock {
+                collector.outAll.append(chunk)
+                collector.lineBuf.append(chunk)
+                while let nl = collector.lineBuf.firstIndex(of: 10) {
+                    let lineData = collector.lineBuf[collector.lineBuf.startIndex..<nl]
+                    linesToEmit.append(String(decoding: lineData, as: UTF8.self))
+                    collector.lineBuf.removeSubrange(collector.lineBuf.startIndex...nl)
+                }
+            }
+            for line in linesToEmit {
+                onStdoutLine(line)
+            }
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            collector.lock.withLock { collector.errAll = data }
+            errDone.signal()
+        }
+
+        let waitResult = doneSem.wait(timeout: .now() + max(0.1, timeoutSeconds))
+        let timedOut = (waitResult == .timedOut)
+        if timedOut {
+            proc.terminate()
+            _ = doneSem.wait(timeout: .now() + 2.0)
+        }
+        _ = outDone.wait(timeout: .now() + 2.0)
+        outPipe.fileHandleForReading.readabilityHandler = nil
+        _ = errDone.wait(timeout: .now() + 2.0)
+
+        let (stdout, stderr) = collector.lock.withLock {
+            (String(decoding: collector.outAll, as: UTF8.self), String(decoding: collector.errAll, as: UTF8.self))
+        }
+        return ProcessResult(
+            exitCode: timedOut ? 124 : proc.terminationStatus,
+            stdout: stdout,
+            stderr: stderr,
             timedOut: timedOut
         )
     }

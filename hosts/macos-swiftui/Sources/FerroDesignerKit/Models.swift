@@ -2101,7 +2101,7 @@ public enum AssistantAccessMode: String, CaseIterable, Codable, Equatable, Senda
     public var summary: String {
         switch self {
         case .unrestricted:
-            return "Full harness tool & shell access with approval/sandbox bypass and active repo working directory."
+            return "Full studio & harness tool access with zero approval prompts (all changes remain undoable)."
         case .workspace:
             return "Allows edits inside the active project repository while keeping harness sandboxing active."
         case .readOnly:
@@ -2400,9 +2400,9 @@ public struct AssistantCitation: Identifiable, Codable, Equatable, Sendable {
 public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let isUser: Bool
-    public let author: String
-    public let modelLabel: String
-    public let text: String
+    public var author: String
+    public var modelLabel: String
+    public var text: String
     public var proposal: DesignProposal?
     public let timestamp: String?
     public var toolTraces: [AssistantToolTrace]
@@ -2410,6 +2410,11 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
     public var thinkingText: String?
     public var latencyMs: Int?
     public var feedback: String?
+    // Transient live streaming state (not persisted on disk).
+    public var isStreaming: Bool
+    public var streamState: String // "complete" | "thinking" | "streaming" | "cancelled" | "error"
+    public var thinkingMs: Int
+    public var errorMessage: String?
 
     public init(
         id: String,
@@ -2423,7 +2428,11 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         citations: [AssistantCitation] = [],
         thinkingText: String? = nil,
         latencyMs: Int? = nil,
-        feedback: String? = nil
+        feedback: String? = nil,
+        isStreaming: Bool = false,
+        streamState: String = "complete",
+        thinkingMs: Int = 0,
+        errorMessage: String? = nil
     ) {
         self.id = id
         self.isUser = isUser
@@ -2437,6 +2446,10 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         self.thinkingText = thinkingText
         self.latencyMs = latencyMs
         self.feedback = feedback
+        self.isStreaming = isStreaming
+        self.streamState = streamState
+        self.thinkingMs = thinkingMs
+        self.errorMessage = errorMessage
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2458,6 +2471,10 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         self.thinkingText = try? c.decodeIfPresent(String.self, forKey: .thinkingText)
         self.latencyMs = try? c.decodeIfPresent(Int.self, forKey: .latencyMs)
         self.feedback = try? c.decodeIfPresent(String.self, forKey: .feedback)
+        self.isStreaming = false
+        self.streamState = "complete"
+        self.thinkingMs = 0
+        self.errorMessage = nil
     }
 }
 

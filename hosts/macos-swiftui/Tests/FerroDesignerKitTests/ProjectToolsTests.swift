@@ -128,6 +128,7 @@ final class ProjectToolsTests: XCTestCase {
         res = await h.call(.projectBindDesignSystem, ["system": "nope"])
         XCTAssertTrue(res.isError)
 
+        h.store.assistantConfig.accessMode = .workspace
         res = await h.call(.projectDelete, ["project": "other"])
         XCTAssertEqual(res.body["confirmation_required"], true)
         XCTAssertNotNil(project("other"))

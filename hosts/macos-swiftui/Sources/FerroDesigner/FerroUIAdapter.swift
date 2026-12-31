@@ -101,6 +101,15 @@ extension AssistantMessage {
         default: mappedFeedback = .none
         }
 
+        let mappedStreamState: FerroStreamState
+        switch streamState {
+        case "thinking": mappedStreamState = .thinking
+        case "streaming": mappedStreamState = .streaming
+        case "cancelled": mappedStreamState = .cancelled
+        case "error": mappedStreamState = .error
+        default: mappedStreamState = .complete
+        }
+
         return FerroChatMessage(
             id: id,
             role: isUser ? .user : .assistant,
@@ -108,12 +117,14 @@ extension AssistantMessage {
             timestamp: timestamp ?? "",
             bodyMarkdown: text,
             modelLabel: modelLabel,
-            streamState: .complete,
-            streaming: false,
+            streamState: mappedStreamState,
+            streaming: isStreaming,
             thinkingMarkdown: thinkingText ?? "",
+            thinkingMs: UInt32(max(0, thinkingMs)),
             toolCalls: mappedTraces,
             citations: mappedCitations,
             latencyMs: UInt32(max(0, latencyMs ?? 0)),
+            errorMessage: errorMessage ?? "",
             feedback: mappedFeedback
         )
     }

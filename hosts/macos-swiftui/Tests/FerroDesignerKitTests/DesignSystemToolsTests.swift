@@ -171,6 +171,8 @@ final class DesignSystemToolsTests: XCTestCase {
     }
 
     func testTokenDeleteNeedsConfirmationAndClearsOverrides() async throws {
+        h.store.assistantConfig.accessMode = .workspace
+        h.store.persistSettings()
         await ok(.dsUpdateToken, ["name": "color.accent", "dark_value": "#112233", "light_value": "#445566"])
         let body = await fails(.dsTokenDelete, ["token": "color.accent"], "confirm")
         XCTAssertEqual(body["confirmation_required"], true)
