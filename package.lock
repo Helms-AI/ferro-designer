@@ -1,0 +1,128 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "charts"
+      url: "https://github.com/Helms-AI/ferro-charts.git"
+      version: "0.5.1"
+      ref: "refs/tags/v0.5.1"
+      commit: "f2ff9ef5e3adeb2917b8f6620fd07281b3d9bdbe"
+      hash: "blake3:b4961c0de9cf25699a10c8c18a03f6e3d60ce817bb7f722cdf0100c2c07898e2"
+      path: "src/charts"
+      deps: ["theme"]
+    }
+    LockedDep {
+      name: "theme"
+      url: "https://github.com/Helms-AI/ferro-theme.git"
+      version: "0.3.1"
+      ref: "refs/tags/v0.3.1"
+      commit: "e71d330620bd3bfac2e18bce4f5603406ca23dd8"
+      hash: "blake3:d7ca27f9c9324a7fa06e9c0d3571e0517672aee0db110bbc7a88cb8275cb7b4c"
+    }
+    LockedDep {
+      name: "ui.atoms"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:7e8b9aa067e460226da6920f790c2887eb12373568badb36f602e86d9bbf1ec7"
+      path: "src/ui/atoms"
+      deps: ["ui.core"]
+    }
+    LockedDep {
+      name: "ui.core"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:9db3276f787b8a9c3be1826c4753e6055661a65d4101afee7e9a2933a5738ff3"
+      path: "src/ui/core"
+      deps: ["theme"]
+      caps: [.Fs, .Process]
+    }
+    LockedDep {
+      name: "ui.docs"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      ref: "refs/tags/v0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:c59765ce824777d168fd16220d0dd5bda896a28b1f92301a62d71f581b9a3ff5"
+      path: "src/ui/docs"
+      deps: ["ui.core", "ui.genui"]
+      caps: [.Fs, .Process]
+    }
+    LockedDep {
+      name: "ui.genui"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:6097f3e146bac1a7010c2b7e8dd90605d150a201a9e2b22ca860d8d5e14f81b4"
+      path: "src/ui/genui"
+      deps: ["ui.core"]
+      caps: [.Env, .Fs, .Process]
+    }
+    LockedDep {
+      name: "ui.molecules"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:beb9563604cfb776eb99e8cd91fa98009dc5c51d8a5bdd4fe88743b32ac983ab"
+      path: "src/ui/molecules"
+      deps: ["ui.atoms", "ui.core"]
+    }
+    LockedDep {
+      name: "ui.organisms"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:18d105347bee091468e52e8b410718eafdb58b3acea6b4fd24df56dee659addd"
+      path: "src/ui/organisms"
+      deps: ["ui.atoms", "ui.core", "ui.molecules"]
+    }
+    LockedDep {
+      name: "ui.pages"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      ref: "refs/tags/v0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:eda4164365fc3298e819465e5d226ff8d920dced451b0f8ea91746c5781b9d12"
+      path: "src/ui/pages"
+      deps: ["ui.atoms", "ui.core", "ui.molecules", "ui.organisms", "ui.templates"]
+    }
+    LockedDep {
+      name: "ui.real_time"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      ref: "refs/tags/v0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:a1f88c349fe9f989941a5720585cf374ffab790a443bc216cc49c568fe1c1d91"
+      path: "src/ui/real-time"
+      deps: ["ui.genui"]
+    }
+    LockedDep {
+      name: "ui.renderers"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      ref: "refs/tags/v0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:483effa5e82fedafd9e2030438889bbe563a53ec3d935c196635a3ff748b9a36"
+      path: "src/ui/renderers"
+      deps: ["ui.core"]
+    }
+    LockedDep {
+      name: "ui.sys_controls"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      ref: "refs/tags/v0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:e25194590f7a4210d4d33bdf60992d528f6c0315cf709ea3970df399def5a4d0"
+      path: "src/ui/sys_controls"
+    }
+    LockedDep {
+      name: "ui.templates"
+      url: "https://github.com/Helms-AI/ferro-ui.git"
+      version: "0.6.2"
+      commit: "8e68687118e292632159546224b25f755820bf6a"
+      hash: "blake3:05a58a2cd8fc68388195dbe96bb3dcb6a31fff7fdd590eda3979d60463ec6e4b"
+      path: "src/ui/templates"
+      deps: ["ui.atoms", "ui.core", "ui.molecules", "ui.organisms"]
+    }
+  ]
+}
