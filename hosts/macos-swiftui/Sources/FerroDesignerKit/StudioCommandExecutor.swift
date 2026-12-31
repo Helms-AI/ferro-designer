@@ -64,6 +64,36 @@ public enum StudioCommandExecutor {
         case .designerTck:
             let r = bridge.run(args: ["tck", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .dsGet:
+            let systems = persistence.loadDesignSystems()
+            let settings = persistence.loadSettings()
+            let matchedDS: DesignSystemModel? = {
+                if let systemID, !systemID.isEmpty {
+                    return systems.first(where: { $0.id == systemID })
+                }
+                if let activeID = settings.activeDesignSystemID,
+                   let active = systems.first(where: { $0.id == activeID }) {
+                    return active
+                }
+                return systems.first
+            }()
+            if let ds = matchedDS {
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "id": ds.id,
+                    "name": ds.name,
+                    "version": ds.version,
+                    "default_theme": ds.defaultTheme,
+                    "lock_sha256": ds.computeLockSha256(),
+                    "principles_count": ds.principles.count,
+                    "tokens_count": ds.tokens.count,
+                    "light_overrides_count": ds.lightTokenOverrides.count,
+                    "type_scale_count": ds.typeScale.count,
+                    "components_count": ds.components.count,
+                    "component_names": ds.components.map(\.name),
+                    "assets_count": ds.assets.count
+                ])
+            }
             var args = ["ds-inspect", "--json"]
             if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
             if let systemID { args.append(contentsOf: ["--system", systemID]) }
@@ -293,15 +323,45 @@ public enum StudioCommandExecutor {
             return encode(["schema_version": 1, "ok": true, "patch_id": patch.id, "repo": repo, "relative_path": relPath])
 
         case .projectLinkRepos:
-            let names = (arguments["repos"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let rawRepos = (arguments["repos"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let names: [String]
+            if rawRepos.hasPrefix("["),
+               let data = rawRepos.data(using: .utf8),
+               let parsedArray = try? JSONSerialization.jsonObject(with: data) as? [String] {
+                names = parsedArray.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            } else {
+                names = rawRepos.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            }
             guard !names.isEmpty else { return fail("missing required argument: repos") }
             var projects = persistence.loadProjects()
             let projID = arguments["project"]
             guard let pIdx = projects.firstIndex(where: { projID == nil ? true : $0.id == projID }) else {
                 return fail("no matching project found")
             }
-            for fullName in names where !projects[pIdx].repos.contains(where: { $0.fullName.lowercased() == fullName.lowercased() }) {
-                projects[pIdx].repos.append(LinkedRepo(fullName: fullName, platformTarget: "web-react", syncPath: "src/theme/tokens.css"))
+            let localPathArg = arguments["local_path"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasLocalPath = (localPathArg != nil && !localPathArg!.isEmpty && names.count == 1)
+            let detectedStack: DetectedRepoStack? = hasLocalPath
+                ? LiveGitHubService().detectRepoStack(at: URL(fileURLWithPath: localPathArg!, isDirectory: true))
+                : nil
+            for fullName in names {
+                if let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == fullName.lowercased() }) {
+                    if hasLocalPath {
+                        projects[pIdx].repos[rIdx].localPath = localPathArg
+                        projects[pIdx].repos[rIdx].syncStatus = "Cloned"
+                        if let detectedStack {
+                            projects[pIdx].repos[rIdx].platformTarget = detectedStack.platformTarget
+                            projects[pIdx].repos[rIdx].syncPath = detectedStack.syncPath
+                        }
+                    }
+                } else {
+                    projects[pIdx].repos.append(LinkedRepo(
+                        fullName: fullName,
+                        platformTarget: detectedStack?.platformTarget ?? "web-react",
+                        syncPath: detectedStack?.syncPath ?? "src/theme/tokens.css",
+                        localPath: hasLocalPath ? localPathArg : nil,
+                        syncStatus: hasLocalPath ? "Cloned" : "Pending check"
+                    ))
+                }
             }
             do { try persistence.saveProjects(projects) } catch { return fail(error.localizedDescription) }
             return encode(["schema_version": 1, "ok": true, "project_id": projects[pIdx].id, "linked_count": names.count])
@@ -518,18 +578,32 @@ public enum StudioCommandExecutor {
 
     /// Generates complete Dark & Light CSS custom properties safe for direct web consumption.
     public static func generateWebCSS(for ds: DesignSystemModel) -> String {
+        func formatCSSFontStack(role: String, rawFamily: String) -> String {
+            let trimmed = rawFamily.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.contains(",") { return trimmed }
+            let lower = trimmed.lowercased()
+            if lower == "system ui" || lower == "system-ui" || lower == "sf pro" {
+                return #"-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif"#
+            }
+            let isMono = (role.lowercased() == "mono") || lower.contains("mono") || lower.contains("code") || lower.contains("courier")
+            let quoted = trimmed.contains(" ") ? "\"\(trimmed)\"" : trimmed
+            return isMono ? "\(quoted), ui-monospace, SFMono-Regular, Menlo, monospace" : "\(quoted), sans-serif"
+        }
+
         func buildBlock(selector: String, lightMode: Bool) -> String {
             var lines = ["\(selector) {"]
             var seen = Set<String>()
+            var resolvedByName: [String: String] = [:]
             for tok in ds.tokens {
                 let cssName = "--" + tok.name.replacingOccurrences(of: ".", with: "-")
                 guard seen.insert(cssName).inserted else { continue }
                 let resolved = ds.resolvedTokenValue(named: tok.name, lightMode: lightMode, fallback: tok.value)
                     .replacingOccurrences(of: "{", with: "")
                     .replacingOccurrences(of: "}", with: "")
+                resolvedByName[tok.name] = resolved
                 lines.append("  \(cssName): \(resolved);")
             }
-            // Ensure canonical font, spacing, radius, and elevation variables are always present
+            // Ensure canonical font stacks are valid CSS with sensible fallbacks
             var resolvedFonts = ds.fontFamilies
             if resolvedFonts["display"] == nil, let f = ds.typeScale.first(where: { $0.role.lowercased().contains("display") })?.family {
                 resolvedFonts["display"] = f
@@ -543,13 +617,22 @@ public enum StudioCommandExecutor {
             for (role, family) in resolvedFonts.sorted(by: { $0.key < $1.key }) {
                 let key = "--font-\(role)"
                 if seen.insert(key).inserted {
-                    lines.append("  \(key): \(family);")
+                    lines.append("  \(key): \(formatCSSFontStack(role: role, rawFamily: family));")
                 }
             }
+            // Mirror resolved canvas/surface/elevated onto elevation variables so Light/Dark polarity never diverges
             for step in ds.surfaceElevation {
                 let key = "--elevation-\(step.level)-bg"
                 if seen.insert(key).inserted {
-                    lines.append("  \(key): \(lightMode ? step.lightHex : step.darkHex);")
+                    let mirror: String?
+                    switch step.level {
+                    case 0: mirror = resolvedByName["color.canvas"]
+                    case 1: mirror = resolvedByName["color.surface"]
+                    case 2: mirror = resolvedByName["color.elevated"]
+                    default: mirror = nil
+                    }
+                    let val = mirror ?? (lightMode ? step.lightHex : step.darkHex)
+                    lines.append("  \(key): \(val);")
                 }
             }
             if !seen.contains("--radius-sm") { lines.append("  --radius-sm: 4px;") }

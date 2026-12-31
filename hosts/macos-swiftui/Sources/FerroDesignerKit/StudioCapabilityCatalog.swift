@@ -176,7 +176,8 @@ public enum StudioCapabilityCatalog {
         ]),
         StudioCapabilityDescriptor(id: .projectLinkRepos, cliVerb: "project", cliSubverb: "link-repos", category: "projects", summary: "Link one or more repositories to a persisted project in projects.json", mutatesDisk: true, inputProperties: [
             "project": prop("Project slug ID"),
-            "repos": prop("Comma-separated owner/repo names"),
+            "repos": prop("Repository full name(s): JSON array or comma-separated owner/repo list"),
+            "local_path": prop("Optional local checkout path when linking an already-cloned repository"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
 

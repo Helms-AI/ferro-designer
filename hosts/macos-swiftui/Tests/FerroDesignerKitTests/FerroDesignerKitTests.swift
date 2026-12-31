@@ -4196,6 +4196,101 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertTrue(store.messages.contains(where: { ($0.proposal?.title ?? "").lowercased().contains("drift") }), "Expected non-intrusive drift fix proposal card")
         XCTAssertGreaterThan(store.healAllProjectDrift().count, 0)
     }
+
+    // MARK: - MCP Dogfooding Regression Fixes
+
+    func testDogfoodFixesDsGetLiveBundleLockHashWebCssAndMaskScanner() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-dogfood-fixes-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let repoDir = tmp.appendingPathComponent("ferro-website", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: repoDir.appendingPathComponent("package.json"))
+
+        let store = DiskPersistenceStore(rootURL: dataDir)
+        var ds = DesignSystemModel.ferroCoreDefault()
+        ds.id = "ferro-web"
+        ds.name = "Ferro Web"
+        ds.fontFamilies = ["display": "Space Grotesk", "sans": "System UI", "mono": "IBM Plex Mono"]
+        ds.lightTokenOverrides = [:] // dark-only system without light overrides
+        _ = try store.saveDesignSystem(ds)
+
+        let bridge = FerroCoreBridge(binaryURL: nil)
+
+        // 1. ds_get returns live persisted ferro-web bundle (not ferro-designer-core fallback)
+        let dsGetRes = StudioCommandExecutor.execute(
+            capabilityID: .dsGet,
+            arguments: ["system": "ferro-web", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(dsGetRes.isError)
+        let dsJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(dsGetRes.json.utf8)) as? [String: Any])
+        XCTAssertEqual(dsJSON["id"] as? String, "ferro-web")
+        XCTAssertEqual(dsJSON["name"] as? String, "Ferro Web")
+        XCTAssertEqual(dsJSON["tokens_count"] as? Int, ds.tokens.count)
+        XCTAssertEqual(dsJSON["components_count"] as? Int, ds.components.count)
+        let lock1 = try XCTUnwrap(dsJSON["lock_sha256"] as? String)
+
+        // Upserting a component changes lock_sha256 deterministically
+        let upRes = StudioCommandExecutor.execute(
+            capabilityID: .dsUpsertComponent,
+            arguments: ["system": "ferro-web", "name": "PricingCard", "tier": "molecule", "role": "region", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(upRes.isError)
+        let upJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(upRes.json.utf8)) as? [String: Any])
+        let lock2 = try XCTUnwrap(upJSON["lock_sha256"] as? String)
+        XCTAssertNotEqual(lock1, lock2, "lock_sha256 must change when components change")
+
+        // 2. project_link_repos accepts JSON array string AND local_path auto-detecting syncPath
+        _ = StudioCommandExecutor.execute(
+            capabilityID: .projectCreate,
+            arguments: ["name": "Site", "system": "ferro-web", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        let linkRes = StudioCommandExecutor.execute(
+            capabilityID: .projectLinkRepos,
+            arguments: ["project": "site", "repos": #"["Helms-AI/ferro-website"]"#, "local_path": repoDir.path, "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(linkRes.isError)
+        let loadedProj = try XCTUnwrap(store.loadProjects().first(where: { $0.id == "site" }))
+        let linked = try XCTUnwrap(loadedProj.repos.first)
+        XCTAssertEqual(linked.fullName, "Helms-AI/ferro-website")
+        XCTAssertEqual(linked.localPath, repoDir.path)
+        XCTAssertEqual(linked.syncStatus, "Cloned")
+
+        // 3. web-css formats font stacks & mirrors canvas/surface/elevated onto elevation vars coherently
+        let cssRes = StudioCommandExecutor.execute(
+            capabilityID: .exportBundle,
+            arguments: ["system": "ferro-web", "target": "web-css", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(cssRes.isError)
+        let cssJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(cssRes.json.utf8)) as? [String: Any])
+        let css = try XCTUnwrap(cssJSON["content"] as? String)
+        XCTAssertTrue(css.contains(#"--font-display: "Space Grotesk", sans-serif;"#), "Expected quoted display font stack in:\n\(css)")
+        XCTAssertTrue(css.contains(#"--font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;"#), "Expected System UI stack")
+        XCTAssertTrue(css.contains(#"--font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;"#), "Expected monospace fallback stack")
+        // Dark-only bundle without lightTokenOverrides must not emit mismatched Light #f8fafc elevation
+        let lightSplit = css.components(separatedBy: #"html[data-theme="light"]"#)
+        XCTAssertEqual(lightSplit.count, 2)
+        XCTAssertTrue(lightSplit[1].contains("--elevation-0-bg: #0b0d12;"), "Light elevation-0 must mirror resolved color.canvas")
+
+        // 4. DesignAdherenceScanner skips hex literals inside CSS mask-image / -webkit-mask-image
+        let maskCSS = """
+        .glyph {
+          mask-image: linear-gradient(#000, #fff);
+          -webkit-mask-image: radial-gradient(circle, #000000 0%, #123456 100%);
+          color: #abcdef;
+        }
+        """
+        try Data(maskCSS.utf8).write(to: repoDir.appendingPathComponent("src/mask.css"))
+        let report = DesignAdherenceScanner.scan(repoRoot: repoDir, repoFullName: "org/mask", syncPath: "", designSystem: ds)
+        let colorHits = report.violations.filter { $0.category == .hardcodedColor }
+        XCTAssertFalse(colorHits.contains(where: { $0.foundValue.lowercased() == "#000" || $0.foundValue.lowercased() == "#fff" || $0.foundValue.lowercased() == "#000000" || $0.foundValue.lowercased() == "#123456" }))
+        XCTAssertTrue(colorHits.contains(where: { $0.foundValue.lowercased() == "#abcdef" }))
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {
