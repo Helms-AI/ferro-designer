@@ -281,7 +281,7 @@ public final class StudioStore {
     public let claudeDiscovery: any ClaudeDesignDiscovering
     public let urlOpener: any URLOpening
     public let processRunner: any ProcessRunning
-    private var forgeTask: Task<Void, Never>?
+    var forgeTask: Task<Void, Never>?
     private var assistantTask: Task<Void, Never>?
     private var connectorAuthTask: Task<Void, Never>?
     /// Result of the most recent sign-in; nil while one is open.
@@ -1409,13 +1409,13 @@ public final class StudioStore {
         performForgeAssetGeneration(prompt: prompt, recordUndoSnapshot: true)
     }
 
-    private func performForgeAssetGeneration(prompt: String, recordUndoSnapshot: Bool) {
+    func performForgeAssetGeneration(prompt: String, recordUndoSnapshot: Bool, modelID requestedModelID: String? = nil) {
         forgeTask?.cancel()
         let classified = CapabilityDispatchResolver.classify(prompt: prompt, screen: .assetForge)
         let specialty = classified.first(where: { $0 == .model3dSpatial || $0 == .mockup2dImage }) ?? .model3dSpatial
         let target = resolvedDispatchTarget(for: specialty)
-        let modelID = target.modelID
-        let modelLabel = target.modelLabel
+        let modelID = requestedModelID ?? target.modelID
+        let modelLabel = requestedModelID ?? target.modelLabel
         let attributionLabel = "\(modelLabel) · \(specialty.title)\(target.usedFallback ? " (fallback)" : "")"
         let palette = activePalette
         let existing = currentForgeAsset
@@ -2509,9 +2509,14 @@ public final class StudioStore {
         )
     }
 
-    public func cutRelease(bump: SemVerBump, syncRepos: Bool) async -> Result<DesignSystemRelease, Error> {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else {
+    /// `systemID` defaults to the active system. Repository sync always sends the active system.
+    public func cutRelease(bump: SemVerBump, syncRepos: Bool, systemID: String? = nil) async -> Result<DesignSystemRelease, Error> {
+        let releaseID = systemID ?? activeDesignSystemID
+        guard let idx = designSystems.firstIndex(where: { $0.id == releaseID }) else {
             return .failure(ValidationError.invalidBundle("No active design system selected."))
+        }
+        guard !syncRepos || releaseID == activeDesignSystemID else {
+            return .failure(ValidationError.invalidBundle("Select \(releaseID) before syncing repositories."))
         }
         let previousVersion = designSystems[idx].version
         let bundleURL = persistence.bundleDirectoryURL(for: designSystems[idx].id)
@@ -2585,7 +2590,7 @@ public final class StudioStore {
         var history = ReleaseManagerService.loadReleases(bundleURL: bundleURL)
         history.insert(release, at: 0)
         try? ReleaseManagerService.saveReleases(history, bundleURL: bundleURL)
-        releasesForActiveSystem = history
+        if releaseID == activeDesignSystemID { releasesForActiveSystem = history }
         log("release", "Cut release \(updatedDS.name) v\(nextVersion) (lock \(lockSha.prefix(12))…)")
         return .success(release)
     }
@@ -3642,7 +3647,8 @@ public final class StudioStore {
         flow: WizardFlowKind,
         goal: String,
         domainTag: String? = nil,
-        initialDraft: WizardAccumulatedDraft? = nil
+        initialDraft: WizardAccumulatedDraft? = nil,
+        present: Bool = true
     ) async -> WizardSession {
         isAdvancingWizard = true
         defer { isAdvancingWizard = false }
@@ -3658,14 +3664,26 @@ public final class StudioStore {
             providerGroups: providerGroups,
             selectedModelID: selectedModelID
         )
-        activeWizardSession = session
+        if present { activeWizardSession = session }
         upsertAndPersistWizardSession(session)
         log("wizard", "Started \(flow.rawValue) session '\(session.id)'")
         return session
     }
 
-    public func advanceWizard(selection: WizardStepSelection) async {
-        guard let current = activeWizardSession else { return }
+    /// The open session, or the saved one with `id`.
+    func wizardSession(id: String?) -> WizardSession? {
+        guard let id else { return activeWizardSession }
+        if let active = activeWizardSession, active.id == id { return active }
+        return wizardSessions.first { $0.id == id }
+    }
+
+    private func storeWizardSession(_ session: WizardSession) {
+        if activeWizardSession?.id == session.id { activeWizardSession = session }
+        upsertAndPersistWizardSession(session)
+    }
+
+    public func advanceWizard(selection: WizardStepSelection, sessionID: String? = nil) async {
+        guard let current = wizardSession(id: sessionID) else { return }
         isAdvancingWizard = true
         defer { isAdvancingWizard = false }
 
@@ -3678,40 +3696,46 @@ public final class StudioStore {
             providerGroups: providerGroups,
             selectedModelID: selectedModelID
         )
-        activeWizardSession = next
-        upsertAndPersistWizardSession(next)
+        storeWizardSession(next)
         log("wizard", "Advanced \(next.flow.rawValue) session to step \(next.currentStepIndex + 1)")
     }
 
-    public func wizardGoBack() {
-        guard let current = activeWizardSession else { return }
-        let prev = AdaptiveWizardEngine.goBack(current)
-        activeWizardSession = prev
-        upsertAndPersistWizardSession(prev)
+    public func wizardGoBack(sessionID: String? = nil) {
+        guard let current = wizardSession(id: sessionID) else { return }
+        storeWizardSession(AdaptiveWizardEngine.goBack(current))
     }
 
-    public func updateWizardControl(key: String, value: String) {
-        guard var current = activeWizardSession else { return }
+    public func updateWizardControl(key: String, value: String, sessionID: String? = nil) {
+        guard var current = wizardSession(id: sessionID) else { return }
         AdaptiveWizardEngine.updateLiveDraft(&current, controlKey: key, value: value)
-        activeWizardSession = current
-        upsertAndPersistWizardSession(current)
+        storeWizardSession(current)
     }
 
     public func applyActiveWizard() {
-        guard var session = activeWizardSession else { return }
+        guard let session = activeWizardSession else { return }
+        do { try applyWizard(session) } catch {
+            log("wizard_error", "Could not apply '\(session.id)': \(error.localizedDescription)")
+        }
+    }
+
+    /// Writes the draft to the active system. Throws, leaving the session unapplied, if that fails.
+    func applyWizard(_ applying: WizardSession) throws {
+        var session = applying
         recordSnapshot()
 
         if let draftDS = session.accumulatedDraft.designSystem {
             var updated = draftDS
+            if let active = activeDesignSystem {
+                updated.id = active.id
+                updated.name = active.name
+            }
+            _ = try persistence.saveDesignSystem(updated)
             if let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
-                updated.id = designSystems[idx].id
-                updated.name = designSystems[idx].name
                 designSystems[idx] = updated
             } else {
                 designSystems.append(updated)
                 activeDesignSystemID = updated.id
             }
-            _ = try? persistence.saveDesignSystem(updated)
 
             if let emblem = session.accumulatedDraft.emblemSVG, !emblem.isEmpty {
                 let bundleURL = persistence.bundleDirectoryURL(for: updated.id)
@@ -3733,8 +3757,7 @@ public final class StudioStore {
 
         session.applied = true
         session.updatedAt = ISO8601DateFormatter().string(from: Date())
-        activeWizardSession = session
-        upsertAndPersistWizardSession(session)
+        storeWizardSession(session)
         persistSettings()
         scheduleMultiRepoRippleRecompute()
         log("wizard", "Applied \(session.flow.rawValue) session '\(session.id)'")

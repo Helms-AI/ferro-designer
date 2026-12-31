@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 // MARK: - Live GitHub Service (via authenticated `gh` & `git` CLIs)
 
@@ -170,6 +171,24 @@ public protocol GitHubServing: Sendable {
         exportedContent: String,
         policy: ProcessPolicy
     ) async -> Result<GitHubPRSummary, GitHubServiceError>
+    /// Opens a pull request that holds exactly the files in `patch`.
+    func createPatchPR(
+        repo: LinkedRepo,
+        patch: RepoDriftPatch,
+        designSystem: DesignSystemModel,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError>
+}
+
+public extension GitHubServing {
+    func createPatchPR(
+        repo: LinkedRepo,
+        patch: RepoDriftPatch,
+        designSystem: DesignSystemModel,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        .failure(.commandFailed("This GitHub service can't open patch pull requests."))
+    }
 }
 
 public struct LiveGitHubService: GitHubServing, Sendable {
@@ -703,6 +722,61 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         guard diff.hasChanges else {
             return .failure(.invalidInput("Repository \(repo.fullName) is already in sync with \(designSystem.name)."))
         }
+        let lockSha = designSystem.computeLockSha256()
+        var files = [repo.syncPath: exportedContent]
+        files["llms.txt"] = DesignAgentContractGenerator.generateLLMsTxt(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
+        files["DESIGN_AGENT.md"] = DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
+        return await publish(
+            files: files,
+            to: repo,
+            localPath: localPath,
+            branch: "design-sync/\(PathValidator.slugify(designSystem.id))-v\(PathValidator.slugify(designSystem.version))",
+            title: "feat(design): sync \(designSystem.name) v\(designSystem.version)",
+            body: "Automated design system sync from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`, lock `\(lockSha)`).",
+            requiresUnchangedBase: false
+        )
+    }
+
+    public func createPatchPR(
+        repo: LinkedRepo,
+        patch: RepoDriftPatch,
+        designSystem: DesignSystemModel,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        guard !policy.readOnlyDefault && policy.allowStorageSync else {
+            return .failure(.policyDenied("Sync PRs require enabling Storage Sync in Settings → CLI / MCP & Audit."))
+        }
+        guard let localPath = repo.localPath, !localPath.isEmpty else {
+            return .failure(.invalidInput("Repository \(repo.fullName) is not cloned locally."))
+        }
+        guard !patch.fileReplacements.isEmpty else {
+            return .failure(.invalidInput("The patch for \(repo.fullName) changes no files."))
+        }
+        // One branch per patch content, so a different patch never overwrites this one.
+        let identity = patch.fileReplacements.sorted { $0.key < $1.key }.map { "\($0.key)\0\($0.value)" }.joined(separator: "\0")
+        let digest = SHA256.hash(data: Data(identity.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+        let paths = patch.fileReplacements.keys.sorted().map { "- `\($0)`" }.joined(separator: "\n")
+        return await publish(
+            files: patch.fileReplacements,
+            to: repo,
+            localPath: localPath,
+            branch: "design-fix/\(PathValidator.slugify(designSystem.id))-\(digest)",
+            title: "fix(design): align with \(designSystem.name) v\(designSystem.version)",
+            body: "Targeted design fixes from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`).\n\n\(paths)",
+            requiresUnchangedBase: true
+        )
+    }
+
+    /// Writes `files` on a fresh branch from the base branch, pushes it and opens a pull request.
+    private func publish(
+        files: [String: String],
+        to repo: LinkedRepo,
+        localPath: String,
+        branch: String,
+        title: String,
+        body: String,
+        requiresUnchangedBase: Bool
+    ) async -> Result<GitHubPRSummary, GitHubServiceError> {
         let validatedRepo: String
         do {
             validatedRepo = try PathValidator.validateRepoFullName(repo.fullName)
@@ -717,12 +791,10 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         }
 
         let repoURL = URL(fileURLWithPath: localPath, isDirectory: true)
-        let targetFile = repoURL.appendingPathComponent(repo.syncPath)
-        guard PathValidator.isContained(child: targetFile, within: repoURL) else {
-            return .failure(.invalidInput("Sync path escapes repository root."))
+        for path in files.keys where !PathValidator.isContained(child: repoURL.appendingPathComponent(path), within: repoURL) {
+            return .failure(.invalidInput("\(path) escapes repository root."))
         }
 
-        let branch = "design-sync/\(PathValidator.slugify(designSystem.id))-v\(PathValidator.slugify(designSystem.version))"
         let status = await processRunner.run(executable: git, args: ["status", "--porcelain"], cwd: repoURL, timeoutSeconds: 10)
         if status.exitCode == 0 && !status.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .failure(.invalidInput("Working tree has uncommitted changes. Commit or stash them before creating a Sync PR."))
@@ -739,6 +811,13 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             }
         }
 
+        // The replacements were built from the files in the checkout. If the base branch holds
+        // other versions, publishing them would undo someone else's work.
+        func currentContents() -> [String: Data] {
+            files.keys.reduce(into: [:]) { $0[$1] = try? Data(contentsOf: repoURL.appendingPathComponent($1)) }
+        }
+        let contentsBefore = currentContents()
+
         _ = await processRunner.run(executable: git, args: ["fetch", "origin", baseBranch], cwd: repoURL, timeoutSeconds: 30)
         let checkoutRemote = await processRunner.run(executable: git, args: ["checkout", "-B", branch, "origin/\(baseBranch)"], cwd: repoURL, timeoutSeconds: 15)
         if checkoutRemote.exitCode != 0 {
@@ -748,34 +827,28 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             }
         }
 
-        do {
-            try FileManager.default.createDirectory(at: targetFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(exportedContent.utf8).write(to: targetFile, options: .atomic)
-        } catch {
-            return .failure(.commandFailed("Failed to write \(repo.syncPath): \(error.localizedDescription)"))
+        if requiresUnchangedBase, currentContents() != contentsBefore {
+            _ = await processRunner.run(executable: git, args: ["checkout", "-"], cwd: repoURL, timeoutSeconds: 15)
+            return .failure(.invalidInput("The checkout differs from origin/\(baseBranch) in the patched files. Update it, then build the patch again."))
         }
 
-        var filesToAdd: [String] = [repo.syncPath]
-        let lockSha = designSystem.computeLockSha256()
-        let llmsURL = repoURL.appendingPathComponent("llms.txt")
-        let agentMDURL = repoURL.appendingPathComponent("DESIGN_AGENT.md")
-        if PathValidator.isContained(child: llmsURL, within: repoURL),
-           PathValidator.isContained(child: agentMDURL, within: repoURL) {
-            let llmsTxt = DesignAgentContractGenerator.generateLLMsTxt(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
-            let agentMd = DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
-            if (try? Data(llmsTxt.utf8).write(to: llmsURL, options: .atomic)) != nil {
-                filesToAdd.append("llms.txt")
+        for (path, content) in files {
+            let target = repoURL.appendingPathComponent(path)
+            guard PathValidator.isContained(child: target, within: repoURL) else {
+                return .failure(.invalidInput("\(path) escapes repository root."))
             }
-            if (try? Data(agentMd.utf8).write(to: agentMDURL, options: .atomic)) != nil {
-                filesToAdd.append("DESIGN_AGENT.md")
+            do {
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(content.utf8).write(to: target, options: .atomic)
+            } catch {
+                return .failure(.commandFailed("Failed to write \(path): \(error.localizedDescription)"))
             }
         }
 
-        let add = await processRunner.run(executable: git, args: ["add", "--"] + filesToAdd, cwd: repoURL, timeoutSeconds: 15)
+        let add = await processRunner.run(executable: git, args: ["add", "--"] + files.keys.sorted(), cwd: repoURL, timeoutSeconds: 15)
         guard add.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(add.stderr))) }
 
-        let commitMsg = "feat(design): sync \(designSystem.name) v\(designSystem.version)"
-        let commit = await processRunner.run(executable: git, args: ["commit", "-m", commitMsg], cwd: repoURL, timeoutSeconds: 15)
+        let commit = await processRunner.run(executable: git, args: ["commit", "-m", title], cwd: repoURL, timeoutSeconds: 15)
         guard commit.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(commit.stderr))) }
 
         let push = await processRunner.run(executable: git, args: ["push", "-u", "origin", branch], cwd: repoURL, timeoutSeconds: 60)
@@ -788,8 +861,8 @@ public struct LiveGitHubService: GitHubServing, Sendable {
                 "--repo", validatedRepo,
                 "--base", baseBranch,
                 "--head", branch,
-                "--title", commitMsg,
-                "--body", "Automated design system sync from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`, lock `\(lockSha)`)."
+                "--title", title,
+                "--body", body
             ],
             cwd: repoURL,
             timeoutSeconds: 30
@@ -815,7 +888,7 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         }
         let urlStr = prRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         let prNum = Int(urlStr.split(separator: "/").last ?? "") ?? 0
-        return .success(GitHubPRSummary(number: prNum, title: commitMsg, url: urlStr))
+        return .success(GitHubPRSummary(number: prNum, title: title, url: urlStr))
     }
 
     // MARK: - Helpers

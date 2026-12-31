@@ -759,7 +759,7 @@ struct StagedRepoPatchSheet: View {
                     if !isPreviewOnly {
                         FerroSecondaryButton(title: "Dismiss Patch", palette: p) {
                             let targetID = active.id
-                            store.stagedRepoPatches.removeAll { $0.id == targetID }
+                            store.dismissStagedPatch(id: targetID)
                             if store.stagedRepoPatches.isEmpty {
                                 dismiss()
                             } else {
@@ -768,7 +768,7 @@ struct StagedRepoPatchSheet: View {
                         }
                         if patches.count > 1 {
                             FerroSecondaryButton(title: "Dismiss All", palette: p) {
-                                store.stagedRepoPatches.removeAll()
+                                store.dismissAllStagedPatches()
                                 dismiss()
                             }
                         }

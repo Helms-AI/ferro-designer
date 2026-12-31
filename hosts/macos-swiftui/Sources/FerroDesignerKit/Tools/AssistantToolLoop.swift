@@ -25,6 +25,19 @@ public struct AssistantToolExchange: Codable, Equatable, Sendable {
     public var result: String
 }
 
+/// Which tools a model may run while it answers.
+enum AssistantToolAccess: Equatable {
+    /// The in-app assistant: every tool, with approval in the app.
+    case full
+    /// `assistant_ask`: read-only tools, with the caller's own limits. No one is there to approve a change.
+    case readOnly(caller: StudioToolOrigin, isLiveApp: Bool)
+
+    func allows(_ descriptor: StudioCapabilityDescriptor) -> Bool {
+        if self == .full { return true }
+        return !descriptor.mutatesDisk && !descriptor.requiresConfirmation && descriptor.category != "assistant"
+    }
+}
+
 public struct PendingToolApproval: Identifiable, Equatable, Sendable {
     public let id: String
     public let calls: [AssistantToolCall]
@@ -84,11 +97,22 @@ public extension StudioStore {
         engine: any AssistantServing,
         prompt: String,
         target: ResolvedDispatchTarget,
-        context: AssistantContext
+        context: AssistantContext,
+        access: AssistantToolAccess = .full
     ) async -> Result<AssistantReply, AssistantError> {
         var context = context
-        context.toolCatalog = StudioCapabilityCatalog.assistantToolCatalog()
-        let dispatcher = StudioToolDispatcher(store: self, isLiveApp: true)
+        let origin: StudioToolOrigin
+        let dispatcher: StudioToolDispatcher
+        switch access {
+        case .full:
+            origin = .assistant
+            dispatcher = StudioToolDispatcher(store: self, isLiveApp: true)
+            context.toolCatalog = StudioCapabilityCatalog.assistantToolCatalog()
+        case .readOnly(let caller, let isLiveApp):
+            origin = caller
+            dispatcher = StudioToolDispatcher(store: self, isLiveApp: isLiveApp)
+            context.toolCatalog = StudioCapabilityCatalog.assistantToolCatalog(where: access.allows)
+        }
 
         for _ in 0..<Self.maxToolRounds {
             let result = await engine.respond(prompt: prompt, modelID: target.modelID, modelLabel: target.modelLabel, context: context)
@@ -104,7 +128,7 @@ public extension StudioStore {
                 ))
             }
 
-            let gated = reply.toolCalls.filter { call in
+            let gated = access != .full ? [] : reply.toolCalls.filter { call in
                 StudioCapabilityCatalog.descriptor(mcpToolName: call.name).map { dispatcher.needsApproval($0.id) } ?? false
             }
             let approved = gated.isEmpty ? true : await requestToolApproval(gated)
@@ -113,12 +137,14 @@ public extension StudioStore {
             for call in reply.toolCalls {
                 let outcome: StudioCommandResult
                 if let descriptor = StudioCapabilityCatalog.descriptor(mcpToolName: call.name) {
-                    if gated.contains(call), !approved {
+                    if !access.allows(descriptor) {
+                        outcome = StudioToolDispatcher.failure("\(call.name) is not available here; answer in text, or name the change in a proposal")
+                    } else if gated.contains(call), !approved {
                         outcome = StudioToolDispatcher.failure("the person declined this change; do not retry it")
                     } else {
                         outcome = await dispatcher.execute(
-                            descriptor.id, arguments: call.arguments, origin: .assistant,
-                            clientName: target.modelLabel, confirmed: approved
+                            descriptor.id, arguments: call.arguments, origin: origin,
+                            clientName: target.modelLabel, confirmed: approved && access == .full
                         )
                     }
                 } else {

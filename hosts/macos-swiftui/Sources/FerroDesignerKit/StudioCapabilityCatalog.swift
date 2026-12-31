@@ -532,8 +532,8 @@ public enum StudioCapabilityCatalog {
     }
 
     /// Compact catalog for the in-app assistant prompt. `*` marks a required input.
-    public static func assistantToolCatalog() -> String {
-        allDescriptors.filter { $0.category != "assistant" }.map { d in
+    public static func assistantToolCatalog(where isIncluded: (StudioCapabilityDescriptor) -> Bool = { _ in true }) -> String {
+        allDescriptors.filter { $0.category != "assistant" && isIncluded($0) }.map { d in
             let inputs = d.inputProperties.keys.filter { !["data_dir", "connectors_dir"].contains($0) }.sorted()
                 .map { d.requiredInputs.contains($0) ? "\($0)*" : $0 }.joined(separator: ", ")
             return "- \(d.mcpToolName)(\(inputs)): \(d.summary)"
