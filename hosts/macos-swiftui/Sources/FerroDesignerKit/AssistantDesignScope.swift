@@ -58,7 +58,11 @@ enum AssistantHarnessAccess {
         case .unrestricted:
             return AssistantHarnessLaunch(arguments: ["--dangerously-skip-permissions"] + claudeEditBan(context), workingDirectory: context.workingDirectory)
         case .workspace:
-            return AssistantHarnessLaunch(arguments: ["--permission-mode", "acceptEdits"] + claudeEditBan(context), workingDirectory: context.workingDirectory)
+            // Without this, a harness that cannot ask the person refuses every call to a design source.
+            let sources = context.designSources.isEmpty ? [] : ["--allowedTools"] + context.designSources.map { "mcp__\($0.serverName)" }
+            return AssistantHarnessLaunch(
+                arguments: ["--permission-mode", "acceptEdits"] + sources + claudeEditBan(context), workingDirectory: context.workingDirectory
+            )
         case .readOnly:
             return AssistantHarnessLaunch(arguments: ["--tools", ""], workingDirectory: nil)
         }

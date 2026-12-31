@@ -48,6 +48,15 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 - On every other screen, and for CLI and MCP callers, a tool without `system` acts on the system that is open.
 - A `system` the caller names is always used.
 
+### Where the assistant looks up design references
+
+- On the Design System and App Designer screens the assistant is told which design sources it can use in the turn.
+- The public DESIGN.md library is always offered (`design_md_library`, `design_md_apply`). It needs no account.
+- Mobbin, getdesign.md and Figma are offered when the harness has an MCP server named `mobbin`, `getdesign` or `figma`. The harness calls the server with the person's own sign-in. Ferro Designer stores no credentials for it.
+- getdesign.md spends the person's credits, so the assistant uses it only when asked.
+- With workspace access the Claude harness may call these servers without asking (`--allowedTools mcp__<server>`). With read-only access it can call none.
+- The assistant records each reference it relies on with `ds_reference_attach`. `source` is `mobbin`, `figma`, `getdesign`, `web` or `local`. Campaign tags (`utm_…`) are removed from the link.
+
 ### What needs approval
 
 - The assistant asks before each change unless auto-apply is on. Director mode always asks.
