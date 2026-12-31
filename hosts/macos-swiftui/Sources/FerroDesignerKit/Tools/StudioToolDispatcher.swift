@@ -64,6 +64,12 @@ public final class StudioToolDispatcher {
             return blocked.result
         }
 
+        // In a design scope the assistant's design tools act on the project's system unless it names another.
+        if origin == .assistant, descriptor.inputProperties["system"] != nil, callArguments.text("system") == nil,
+           let scope = store.assistantDesignScope {
+            callArguments["system"] = .string(scope.systemID)
+        }
+
         guard let tool = StudioToolRegistry.tool(for: id) else {
             return await store.performUndoable {
                 await executeOnDisk(id, arguments: callArguments, origin: origin, clientName: clientName, granted: granted)

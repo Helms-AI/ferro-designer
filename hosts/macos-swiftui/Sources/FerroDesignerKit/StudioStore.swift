@@ -1558,7 +1558,8 @@ public final class StudioStore {
             let targets = specialties.map { resolvedDispatchTarget(for: $0) }
             let primaryTarget = targets.first ?? resolvedDispatchTarget(for: .uiDesignEye)
             let currentProject = activeProject
-            let currentDS = activeDesignSystem
+            let designScope = assistantDesignScope
+            let currentDS = assistantDesignSystem
             let sectionTitle = designSystemSectionTitle(for: designSystemSection)
             let lightMode = designSystemPreviewLightMode
             let selectedRepo: LinkedRepo? = {
@@ -1647,7 +1648,7 @@ public final class StudioStore {
                         returning: [(Int, ResolvedDispatchTarget, Result<AssistantReply, AssistantError>)].self
                     ) { group in
                         for (index, target) in targets.enumerated() {
-                            let ctx = AssistantContext(
+                            var scoped = AssistantContext(
                                 screen: currentScreen,
                                 executionMode: mode,
                                 palette: currentPalette,
@@ -1665,6 +1666,8 @@ public final class StudioStore {
                                 conversationHistory: priorHistory,
                                 timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                             )
+                            scoped.designScope = designScope
+                            let ctx = scoped
                             group.addTask { [weak self] in
                                 // Only the lead route gets tools and live streaming, so parallel routes can't repeat a change or interleave tokens.
                                 guard let self else { return (index, target, .failure(.cancelled)) }
@@ -1766,7 +1769,7 @@ public final class StudioStore {
                         self.persistActiveConversationScope()
                     }
                 } else {
-                    let ctx = AssistantContext(
+                    var ctx = AssistantContext(
                         screen: currentScreen,
                         executionMode: mode,
                         palette: currentPalette,
@@ -1784,6 +1787,7 @@ public final class StudioStore {
                         conversationHistory: priorHistory,
                         timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                     )
+                    ctx.designScope = designScope
                     guard let self else { return }
                     let result = await self.respondUsingTools(
                         engine: engine,
