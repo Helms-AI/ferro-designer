@@ -13,29 +13,26 @@ public enum AppDesignerTools: StudioToolModule {
             ctx.store.navigate(to: .appDesigner)
             return status(ctx.store)
         },
-        // Runs the repo's own dev command, so it is treated as a change.
-        tool(.appPreviewStart, "start", "Run the selected repo's local preview in App Designer and wait for its page", changes: true, inputs: [
+        // Runs the repo's own install, build and start commands, so it is treated as a change.
+        tool(.appPreviewStart, "start", "Install, build and start the selected repo in App Designer. Returns after 30 seconds at the latest; call app_preview_status until the state is running", changes: true, inputs: [
             "repo": ToolInput.text("Linked repository to select first (default: the current source)")
         ]) { ctx in
             let store = ctx.store
             if let name = ctx.arguments.text("repo"), name.lowercased() != store.appPreviewRepo?.fullName.lowercased() {
                 try store.selectAppPreviewSource(name)
             }
-            guard let repo = store.appPreviewRepo, let localPath = repo.localPath else {
+            guard let repo = store.appPreviewRepo else {
                 throw StudioToolError.failed("no repository is selected; pass repo or call app_source_select first")
             }
             store.navigate(to: .appDesigner)
-            switch store.liveRepoState {
-            case .starting, .running: break
-            case .idle, .stopped, .failed:
-                let command = LiveRepoCommandDetector.detect(
-                    repoURL: URL(fileURLWithPath: localPath, isDirectory: true), platformTarget: repo.platformTarget)
-                guard command.kind != .sourceOnly else {
-                    throw StudioToolError.failed("\(repo.fullName) has no runnable preview; use drift scans on its source instead")
+            if !store.isAppPreviewActive {
+                guard let plan = store.runPlan(for: repo), plan.kind != .sourceOnly else {
+                    throw StudioToolError.failed(
+                        "\(repo.fullName) has no runnable preview; set its start command with app_run_setting_set, or use drift scans on its source")
                 }
                 store.startLiveRepoPreview(fullName: repo.fullName)
             }
-            let servesPage = [RepoRunKind.webDevServer, .localHTML].contains(store.activeDetectedRunCommand?.kind)
+            let servesPage = store.activeRunPlan?.kind.surface == .page
             let deadline = Date().addingTimeInterval(startTimeout)
             waiting: while Date() < deadline {
                 switch store.liveRepoState {
@@ -50,11 +47,55 @@ public enum AppDesignerTools: StudioToolModule {
             return status(store)
         },
         tool(.appPreviewStop, "stop", "Stop the running App Designer preview") { ctx in
-            switch ctx.store.liveRepoState {
-            case .starting, .running: ctx.store.stopAppPreview()
-            case .idle, .stopped, .failed: throw StudioToolError.failed("no preview is running")
-            }
+            guard ctx.store.isAppPreviewActive else { throw StudioToolError.failed("no preview is running") }
+            ctx.store.stopAppPreview()
             return status(ctx.store)
+        },
+        tool(.appRunSettingSet, "run-setting", "Change how App Designer runs the selected repo: folder, install, build and start commands, and page. Only the inputs you pass change; pass an empty text to clear one. Stops a running preview", changes: true, inputs: [
+            "repo": ToolInput.text("Linked repository (default: the current source)"),
+            "kind": ToolInput.text("web_dev_server for a page served by a command, local_html for a page file, native_app for an app with its own window"),
+            "folder": ToolInput.text("Folder inside the repository to run in; empty for the root"),
+            "install": ToolInput.text("Install command, such as 'pnpm install'"),
+            "build": ToolInput.text("Build command, run before every start"),
+            "start": ToolInput.text("Command that starts the app"),
+            "page": ToolInput.text("Local address to open, such as http://localhost:3000, or the page file for local_html. Empty reads the address from the output"),
+            "reset": ToolInput.flag("True to drop the saved setting and follow detection again")
+        ]) { ctx in
+            let store = ctx.store
+            let name = ctx.arguments.text("repo") ?? store.appPreviewRepo?.fullName
+            guard let name, let repo = store.activeProject?.repos.first(where: { $0.fullName.lowercased() == name.lowercased() }) else {
+                throw StudioToolError.failed("no repository is selected; pass repo or call app_source_select first")
+            }
+            let fields = ["kind", "folder", "install", "build", "start", "page"]
+            let passed = fields.filter { ctx.arguments[$0]?.textValue != nil }
+            if try ctx.arguments.bool("reset") == true {
+                guard passed.isEmpty else {
+                    throw StudioToolError.invalidArgument(name: "reset", reason: "pass reset alone; it drops every saved field")
+                }
+                try store.resetRunSetting(for: repo.fullName)
+                return status(store)
+            }
+            guard !passed.isEmpty else { throw StudioToolError.missingArgument(fields.joined(separator: ", ") + " or reset") }
+            guard var setting = store.runPlan(for: repo)?.setting else {
+                throw StudioToolError.failed("\(repo.fullName) is not cloned on this Mac; clone it first")
+            }
+            if let kind = try ctx.arguments.choice("kind", RepoRunKind.self) {
+                guard kind != .sourceOnly else {
+                    throw StudioToolError.invalidArgument(name: "kind", reason: "use web_dev_server, local_html or native_app")
+                }
+                setting.kind = kind
+            }
+            if let folder = ctx.arguments["folder"]?.textValue { setting.folder = folder }
+            if let install = ctx.arguments["install"]?.textValue { setting.install = install }
+            if let build = ctx.arguments["build"]?.textValue { setting.build = build }
+            if let start = ctx.arguments["start"]?.textValue { setting.start = start }
+            if let page = ctx.arguments["page"]?.textValue { setting.page = page }
+            do {
+                try store.saveRunSetting(setting, for: repo.fullName)
+            } catch let problem as RunSettingProblem {
+                throw StudioToolError.failed(problem.errorDescription ?? "the run setting is not valid")
+            }
+            return status(store)
         },
         tool(.appPreviewStatus, "status", "Report the App Designer source, preview state, URL, view options, inspector and recent logs", inputs: [
             "log_lines": ToolInput.integer("Recent log lines to return, 0 to 400 (default 40)")
@@ -181,6 +222,18 @@ public enum AppDesignerTools: StudioToolModule {
             handler: handler)
     }
 
+    private static func run(_ plan: RepoRunPlan) -> ToolValue {
+        [
+            "kind": .string(plan.kind.rawValue),
+            "folder": .string(plan.setting.folder),
+            "install": .string(plan.setting.install),
+            "build": .string(plan.setting.build),
+            "start": .string(plan.setting.start),
+            "page": .string(plan.setting.page),
+            "saved": .bool(plan.isSaved)
+        ]
+    }
+
     @MainActor
     private static func renderedSize(_ store: StudioStore) -> ToolValue {
         guard let size = store.appDesigner.surface?.renderedSize else { return .null }
@@ -193,6 +246,8 @@ public enum AppDesignerTools: StudioToolModule {
         var failure: String?
         switch store.liveRepoState {
         case .idle, .stopped: state = "stopped"
+        case .installing: state = "installing"
+        case .building: state = "building"
         case .starting: state = "starting"
         case .running: state = "running"
         case .failed(let reason): state = "failed"; failure = reason
@@ -205,7 +260,9 @@ public enum AppDesignerTools: StudioToolModule {
             "failure": .text(failure),
             "url": .text(store.liveRepoURL?.absoluteString),
             "page_loaded": .bool(view.surface?.isPageLoaded ?? false),
-            "command": .text(store.activeDetectedRunCommand?.displayCommand),
+            "command": .text(store.activeRunPlan?.displayCommand),
+            "run": store.activeRunPlan.map { run($0) } ?? .null,
+            "run_candidates": .array(store.appPreviewRepo.map { store.runCandidates(for: $0).map { run($0) } } ?? []),
             "viewport_px": .int(view.viewport.widthPx),
             "rendered_size": renderedSize(store),
             "target": .string(store.activePreviewTarget),

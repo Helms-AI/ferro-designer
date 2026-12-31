@@ -1429,7 +1429,12 @@ final class LocalPreviewWebController: AppPreviewSurface {
     private var hasFinishedLoading = false
 
     var isPageLoaded: Bool { webView != nil && hasFinishedLoading }
-    var renderedSize: CGSize? { webView?.bounds.size }
+    /// The size the page lays out at. A zoomed page is wider than the view that shows it.
+    var renderedSize: CGSize? {
+        guard let webView else { return nil }
+        let zoom = max(webView.pageZoom, 0.01)
+        return CGSize(width: webView.bounds.width / zoom, height: webView.bounds.height / zoom)
+    }
 
     func pageWillLoad() { hasFinishedLoading = false }
     func pageDidLoad() { hasFinishedLoading = true }
@@ -1477,6 +1482,9 @@ struct AppDesignerView: View {
     @State private var editTokenName: String = "color.accent"
     @State private var editTokenValue: String = ""
     @State private var inspectCommitMessage: String = ""
+    @State private var runSettingRepo: LinkedRepo? = nil
+    @State private var showsRunLog: Bool = false
+    @State private var stageWidth: CGFloat = 0
 
     private var selectedRepo: LinkedRepo? { store.appPreviewRepo }
 
@@ -1484,11 +1492,12 @@ struct AppDesignerView: View {
         ["__sandbox__"] + store.appPreviewRepos.map(\.fullName)
     }
 
-    private var isRepoRunning: Bool {
-        switch store.liveRepoState {
-        case .starting, .running: return true
-        default: return false
-        }
+    /// Progress of one run stage, for the list of steps on the stage.
+    private enum StageProgress {
+        case pending
+        case active
+        case done
+        case failed
     }
 
     var body: some View {
@@ -1523,12 +1532,14 @@ struct AppDesignerView: View {
 
                 if let repo = selectedRepo {
                     let statusInfo = liveStateBadge(store.liveRepoState, palette: p)
-                    if isRepoRunning {
+                    let runKind = store.runPlan(for: repo)?.kind
+                    if store.isAppPreviewActive {
                         FerroSecondaryButton(title: "Stop", palette: p) {
                             store.stopAppPreview()
                         }
                     } else {
-                        FerroSecondaryButton(title: "Run", palette: p) {
+                        // The stage says why there is nothing to run and offers Run Setting.
+                        FerroSecondaryButton(title: "Run", palette: p, isDisabled: runKind == nil || runKind == .sourceOnly) {
                             store.startLiveRepoPreview(fullName: repo.fullName)
                         }
                     }
@@ -1555,15 +1566,18 @@ struct AppDesignerView: View {
                         toggleInspectMode()
                     }
                     Spacer(minLength: 6)
-                    Picker("Viewport", selection: Bindable(store.appDesigner).viewport) {
-                        ForEach(CritiqueViewport.allCases) { vp in
-                            Text(String(vp.widthPx)).tag(vp)
+                    // A native app sizes its own window, so widths apply to pages only.
+                    if runKind?.surface == .page {
+                        Picker("Viewport", selection: Bindable(store.appDesigner).viewport) {
+                            ForEach(CritiqueViewport.allCases) { vp in
+                                Text(String(vp.widthPx)).tag(vp)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 146)
+                        .help("The width the page lays out at. A narrower pane scales the page down.")
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 146)
-                    .help("Switch live preview viewport width (1440 / 820 / 390px)")
                     StatusTag(statusInfo.label, tone: statusInfo.tone, cornerRadius: p.radiusSm)
                     FerroSecondaryButton(
                         title: store.appDesigner.isInspectorOpen ? "Hide Inspector" : "Inspector",
@@ -1677,8 +1691,16 @@ struct AppDesignerView: View {
                 .background(Color(rgb: p.bgCanvas))
             }
         }
-        .onAppear { store.appDesigner.surface = webController }
+        .onAppear {
+            store.appDesigner.surface = webController
+            if let repo = selectedRepo, store.projectDesignSystem != nil, store.adherenceReportsByRepo[repo.fullName] == nil {
+                _ = store.scanRepoAdherence(fullName: repo.fullName)
+            }
+        }
         .onChange(of: store.selectedPreviewRepoFullName) { critiqueError = nil }
+        .sheet(item: $runSettingRepo) { repo in
+            RunSettingSheet(store: store, repo: repo)
+        }
         .onChange(of: store.latestVisualCritique) { critiqueError = nil }
         .sheet(item: $driftPatchRepo) { repo in
             RepoDriftPatchSheet(store: store, repo: repo)
@@ -1749,10 +1771,14 @@ struct AppDesignerView: View {
         switch state {
         case .idle, .stopped:
             return ("Stopped", Color(rgb: p.textMuted))
+        case .installing:
+            return ("Installing", Color(rgb: p.warning))
+        case .building:
+            return ("Building", Color(rgb: p.warning))
         case .starting:
             return ("Starting", Color(rgb: p.warning))
-        case .running(let url, _, _):
-            return url != nil ? ("Running", Color(rgb: p.success)) : ("Active", Color(rgb: p.textSecondary))
+        case .running:
+            return ("Running", Color(rgb: p.success))
         case .failed:
             return ("Failed", Color(rgb: p.danger))
         }
@@ -1760,22 +1786,22 @@ struct AppDesignerView: View {
 
     @ViewBuilder
     private func liveRepoStage(repo: LinkedRepo, palette p: ThemePalette) -> some View {
-        let detected = store.activeDetectedRunCommand
-            ?? repo.localPath.map { LiveRepoCommandDetector.detect(repoURL: URL(fileURLWithPath: $0, isDirectory: true), platformTarget: repo.platformTarget) }
+        let plan = store.runPlan(for: repo)
         let activeCritique = store.latestVisualCritique?.repoFullName == repo.fullName ? store.latestVisualCritique : nil
         let viewportAnnotations = (activeCritique?.annotations ?? [])
-        let constrainedWidth: CGFloat? = store.appDesigner.viewport == .desktop1440 ? nil : CGFloat(store.appDesigner.viewport.widthPx)
 
         VStack(alignment: .leading, spacing: 0) {
             if let url = store.liveRepoURL {
                 GeometryReader { geo in
-                    let targetW = constrainedWidth.map { min($0, max(320, geo.size.width - 24)) } ?? geo.size.width
+                    // The page always lays out at the viewport width. A narrower pane scales it down.
+                    let fit = store.appDesigner.viewport.fit(availableWidth: geo.size.width)
                     ZStack(alignment: .top) {
                         Color(rgb: p.bgCanvas)
                         ZStack(alignment: .topLeading) {
                             LocalPreviewWebView(
                                 url: url,
                                 controller: webController,
+                                pageZoom: fit.zoom,
                                 isInspectMode: store.isLiveInspectMode,
                                 onInspectMessage: { _ = try? store.recordInspectedElement($0) }
                             )
@@ -1843,27 +1869,40 @@ struct AppDesignerView: View {
                                 }
                             }
                         }
-                        .frame(width: targetW, height: geo.size.height)
+                        .frame(width: fit.frameWidth, height: geo.size.height)
                         .overlay(
                             Rectangle()
-                                .stroke(constrainedWidth == nil ? Color.clear : Color(rgb: p.borderStrong), lineWidth: 1)
+                                .stroke(fit.frameWidth < geo.size.width - 1 ? Color(rgb: p.borderStrong) : Color.clear, lineWidth: 1)
                         )
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onChange(of: geo.size.width, initial: true) { _, width in stageWidth = width }
+                }
+
+                if showsRunLog {
+                    runLog(palette: p)
+                        .frame(height: 168)
+                        .overlay(alignment: .top) {
+                            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+                        }
                 }
 
                 HStack(spacing: 8) {
                     if store.isLiveInspectMode {
                         StatusTag("Inspect active — click any element", tone: Color(rgb: p.accent), cornerRadius: p.radiusSm)
                     } else {
-                        Text(detected?.displayCommand ?? "")
+                        Text(plan?.displayCommand ?? "")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(Color(rgb: p.textMuted))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
+                    Button(showsRunLog ? "Hide Log" : "Show Log") { showsRunLog.toggle() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.accent))
                     Spacer()
-                    Text("\(store.appDesigner.viewport.label) · \(url.absoluteString)")
+                    Text("\(store.appDesigner.viewport.fit(availableWidth: stageWidth).label(for: store.appDesigner.viewport)) · \(url.absoluteString)")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                         .lineLimit(1)
@@ -1876,37 +1915,44 @@ struct AppDesignerView: View {
                     Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
                 }
             } else {
+                let isFailed: Bool = { if case .failed = store.liveRepoState { return true } else { return false } }()
                 VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(repo.fullName)
-                            .font(.system(size: 16, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text(detected?.displayCommand ?? "No runnable command detected")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                        Text(stageExplanation(kind: detected?.kind, state: store.liveRepoState))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Color(rgb: p.textMuted))
-                            .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(repo.fullName)
+                                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Text(runSummary(plan))
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                        }
+                        Spacer(minLength: 8)
+                        FerroSecondaryButton(title: "Run Setting…", palette: p) {
+                            runSettingRepo = repo
+                        }
                     }
 
-                    if !store.liveRepoLogs.isEmpty {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 2) {
-                                ForEach(Array(store.liveRepoLogs.enumerated()), id: \.offset) { _, line in
-                                    Text(line)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textSecondary))
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
+                    if let plan, !plan.stages.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(plan.stages) { stage in
+                                stageRow(stage, plan: plan, palette: p)
                             }
-                            .padding(12)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: 320)
-                        .background(Color(rgb: p.bgCanvas))
-                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                    }
+
+                    Text(stageExplanation(plan: plan, state: store.liveRepoState))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(rgb: isFailed ? p.danger : p.textMuted))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+
+                    if !store.liveRepoLogs.isEmpty {
+                        runLog(palette: p)
+                            .frame(maxWidth: .infinity, maxHeight: 320)
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
                     }
 
                     Spacer()
@@ -1918,22 +1964,124 @@ struct AppDesignerView: View {
         }
     }
 
-    private func stageExplanation(kind: RepoRunKind?, state: LiveRepoSessionState) -> String {
-        if case .failed(let reason) = state {
-            return "Preview stopped: \(reason)"
+    /// The output of the run. It follows the newest line.
+    private func runLog(palette p: ThemePalette) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(store.liveRepoLogs.enumerated()), id: \.offset) { index, line in
+                        let isCommand = line.hasPrefix("$ ")
+                        Text(line)
+                            .font(.system(size: 11, weight: isCommand ? .semibold : .regular, design: .monospaced))
+                            .foregroundStyle(Color(rgb: isCommand ? p.textPrimary : p.textSecondary))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(index)
+                    }
+                }
+                .padding(12)
+            }
+            .onChange(of: store.liveRepoLogs.count, initial: true) { _, count in
+                if count > 0 { proxy.scrollTo(count - 1, anchor: .bottom) }
+            }
         }
-        if case .starting = state {
-            return "Starting local preview process — waiting for localhost URL…"
+        .background(Color(rgb: p.bgCanvas))
+    }
+
+    private func runSummary(_ plan: RepoRunPlan?) -> String {
+        guard let plan, plan.kind != .sourceOnly else { return "No app to run was detected." }
+        let origin = plan.isSaved ? "your setting" : "detected"
+        if plan.kind == .localHTML {
+            return "Opens \(plan.setting.page) from \(plan.folderLabel) · \(origin)"
         }
-        switch kind {
+        return "Runs in \(plan.folderLabel) · \(origin)"
+    }
+
+    private func progress(of stage: RunStage, in plan: RepoRunPlan) -> StageProgress {
+        let order = plan.stages
+        func isBefore(_ other: RunStage) -> Bool {
+            (order.firstIndex(of: stage) ?? 0) < (order.firstIndex(of: other) ?? 0)
+        }
+        let current: RunStage
+        switch store.liveRepoState {
+        case .idle, .stopped: return .pending
+        case .running: return .done
+        case .failed:
+            guard let failed = store.liveRepoFailedStage else { return .pending }
+            if stage == failed { return .failed }
+            return isBefore(failed) ? .done : .pending
+        case .installing: current = .install
+        case .building: current = .build
+        case .starting: current = .start
+        }
+        if stage == current { return .active }
+        return isBefore(current) ? .done : .pending
+    }
+
+    private func stageRow(_ stage: RunStage, plan: RepoRunPlan, palette p: ThemePalette) -> some View {
+        let state = progress(of: stage, in: plan)
+        return HStack(spacing: 8) {
+            Group {
+                switch state {
+                case .pending:
+                    Image(systemName: "circle").foregroundStyle(Color(rgb: p.textMuted))
+                case .active:
+                    ProgressView().controlSize(.mini)
+                case .done:
+                    Image(systemName: "checkmark").foregroundStyle(Color(rgb: p.textSecondary))
+                case .failed:
+                    Image(systemName: "xmark").foregroundStyle(Color(rgb: p.danger))
+                }
+            }
+            .font(.system(size: 10, weight: .semibold))
+            .frame(width: 14, height: 14)
+            Text(stage.label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(rgb: p.textMuted))
+                .frame(width: 44, alignment: .leading)
+            Text(plan.setting.command(for: stage))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            if stage == .install, state == .pending, let marker = plan.satisfiedInstallMarker() {
+                Text("skipped while \(marker) is present")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stageExplanation(plan: RepoRunPlan?, state: LiveRepoSessionState) -> String {
+        let showsWindow = plan?.kind.surface == .window
+        switch state {
+        case .failed(let reason):
+            return reason
+        case .installing:
+            return "Installing what the app needs. The first time can take a few minutes."
+        case .building:
+            return "Building the app."
+        case .starting:
+            if showsWindow { return "Starting the app." }
+            if let page = plan?.fixedPageURL { return "Waiting for \(page.absoluteString) to answer." }
+            return "Waiting for the app to print its local address. If it prints none, set the page in Run Setting."
+        case .running:
+            return "The app is running in its own window. Its output is below."
+        case .idle, .stopped:
+            break
+        }
+        switch plan?.kind {
         case .webDevServer:
-            return "Click Run to start the local dev server and render it inside the sandboxed preview."
+            return "Run starts the app and shows its page here."
         case .localHTML:
-            return "Click Run to preview the repository's local HTML entry file with JS restricted to local origins."
-        case .swiftExecutable, .ferroExecutable:
-            return "Native executable detected — click Run to stream process output while auditing design drift."
+            return "Run opens the page here. Scripts run only for pages on this Mac."
+        case .swiftExecutable, .ferroExecutable, .nativeApp:
+            return "Run starts the app. It opens in its own window, and its output shows here."
         case .sourceOnly, .none:
-            return "Source-only repository — no dev server detected. Use the Drift Inspector to review and patch violations."
+            return "Add a start command in Run Setting, or use the Drift inspector to review the source."
         }
     }
 
@@ -2464,6 +2612,8 @@ struct AppDesignerView: View {
 struct LocalPreviewWebView: NSViewRepresentable {
     let url: URL
     var controller: LocalPreviewWebController? = nil
+    /// Below 1 the page lays out wider than the view and is scaled down to fit it.
+    var pageZoom: CGFloat = 1
     var isInspectMode: Bool = false
     var onInspectMessage: ((String) -> Void)? = nil
 
@@ -2541,6 +2691,9 @@ struct LocalPreviewWebView: NSViewRepresentable {
         context.coordinator.controller = controller
         context.coordinator.onInspectMessage = onInspectMessage
         controller?.webView = web
+        if abs(web.pageZoom - pageZoom) > 0.001 {
+            web.pageZoom = pageZoom
+        }
         if context.coordinator.lastURL != url {
             context.coordinator.lastURL = url
             controller?.pageWillLoad()

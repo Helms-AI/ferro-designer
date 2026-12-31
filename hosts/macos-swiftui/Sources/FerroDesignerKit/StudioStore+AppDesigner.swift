@@ -66,9 +66,27 @@ public extension StudioStore {
         (activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
     }
 
-    /// The repo shown in App Designer; nil means the design system sandbox.
+    /// The repo shown in App Designer; nil means the design system sandbox. A project opens
+    /// on the source the person chose last, and on its first cloned repository before that.
     var appPreviewRepo: LinkedRepo? {
-        appPreviewRepos.first { $0.fullName == selectedPreviewRepoFullName }
+        let cloned = appPreviewRepos
+        switch activeProject?.previewSource {
+        case GitHubProject.sandboxPreviewSource?: return nil
+        case let name?: return cloned.first { $0.fullName == name } ?? cloned.first
+        case nil: return cloned.first
+        }
+    }
+
+    /// The full name of `appPreviewRepo`. Setting it is remembered with the project; nil chooses the sandbox.
+    var selectedPreviewRepoFullName: String? {
+        get { appPreviewRepo?.fullName }
+        set {
+            guard let index = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+            let source = newValue ?? GitHubProject.sandboxPreviewSource
+            guard projects[index].previewSource != source else { return }
+            projects[index].previewSource = source
+            try? persistence.saveProjects(projects)
+        }
     }
 
     /// Shows a cloned repo, or the sandbox when `fullName` is nil. Stops any running preview.
@@ -87,12 +105,8 @@ public extension StudioStore {
         stopAppPreview()
         selectedPreviewRepoFullName = selected?.fullName
         appDesigner.selectedAnnotationID = nil
-        guard let selected, let localPath = selected.localPath else {
-            activeDetectedRunCommand = nil
-            return
-        }
-        activeDetectedRunCommand = LiveRepoCommandDetector.detect(
-            repoURL: URL(fileURLWithPath: localPath, isDirectory: true), platformTarget: selected.platformTarget)
+        guard let selected else { return }
+        runPlanCache[selected.fullName] = nil
         _ = scanRepoAdherence(fullName: selected.fullName)
     }
 

@@ -1941,7 +1941,7 @@ final class FerroDesignerKitTests: XCTestCase {
         let viteDir = try makeDir("vite", files: ["package.json": #"{"scripts":{"dev":"vite"}}"#])
         let viteCmd = LiveRepoCommandDetector.detect(repoURL: viteDir, platformTarget: "web-react")
         XCTAssertEqual(viteCmd.kind, .webDevServer)
-        XCTAssertEqual(viteCmd.args, ["run", "dev"])
+        XCTAssertEqual(viteCmd.setting.start, "npm run dev")
 
         let htmlDir = try makeDir("html", files: ["index.html": "<html></html>"])
         let htmlCmd = LiveRepoCommandDetector.detect(repoURL: htmlDir, platformTarget: "web-react")

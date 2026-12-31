@@ -60,9 +60,9 @@ final class AppDesignerToolsTests: XCTestCase {
         return String(decoding: try JSONEncoder().encode([metric]), as: UTF8.self)
     }
 
-    func testAllThirteenToolsAreRegisteredAndNeedTheApp() async {
+    func testAllFourteenToolsAreRegisteredAndNeedTheApp() async {
         let ids: Set<StudioCapabilityID> = [
-            .appSourceSelect, .appPreviewStart, .appPreviewStop, .appPreviewStatus, .appViewportSet, .appPreviewOptionsSet,
+            .appSourceSelect, .appPreviewStart, .appPreviewStop, .appPreviewStatus, .appRunSettingSet, .appViewportSet, .appPreviewOptionsSet,
             .appSnapshot, .appDomProbe, .appCritiqueRun, .appCritiqueFix, .appInspectElement, .appCssOverride, .appInspectorSet
         ]
         XCTAssertEqual(Set(AppDesignerTools.tools.map(\.descriptor.id)), ids)
@@ -80,14 +80,17 @@ final class AppDesignerToolsTests: XCTestCase {
         res = await h.call(.appSourceSelect, ["source": "Example-Org/Sample"])
         XCTAssertFalse(res.isError)
         XCTAssertEqual(h.store.appPreviewRepo?.fullName, repoName)
-        XCTAssertEqual(h.store.activeDetectedRunCommand?.kind, .localHTML)
+        XCTAssertEqual(h.store.activeRunPlan?.kind, .localHTML)
         res = await h.call(.appSourceSelect, ["source": "sandbox"])
         XCTAssertFalse(res.isError)
         XCTAssertNil(h.store.appPreviewRepo)
     }
 
     func testPreviewStartStatusAndStop() async {
-        var res = await h.call(.appPreviewStart)
+        // A project opens on its cloned repository, so "no source" now means the sandbox was chosen.
+        var res = await h.call(.appSourceSelect, ["source": "sandbox"])
+        XCTAssertFalse(res.isError)
+        res = await h.call(.appPreviewStart)
         XCTAssertTrue(res.isError, "no source selected")
         res = await h.call(.appPreviewStart, ["repo": .string(repoName)])
         XCTAssertFalse(res.isError, message(res.body))
@@ -128,6 +131,7 @@ final class AppDesignerToolsTests: XCTestCase {
     }
 
     func testWebToolsExplainWhyThePageIsUnavailable() async {
+        h.store.selectedPreviewRepoFullName = nil
         var res = await h.call(.appSnapshot)
         XCTAssertTrue(message(res.body).contains("app_source_select"))
         h.store.selectedPreviewRepoFullName = repoName

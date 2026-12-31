@@ -3,11 +3,13 @@ import Darwin
 
 // MARK: - Live Repo Preview Detection, Process-Group Manager & Drift Patching
 
-public enum RepoRunKind: String, Codable, Equatable, Sendable {
+public enum RepoRunKind: String, Codable, Equatable, Sendable, CaseIterable {
     case webDevServer = "web_dev_server"
     case localHTML = "local_html"
     case swiftExecutable = "swift_executable"
     case ferroExecutable = "ferro_executable"
+    /// Any other app that opens its own window, such as an Xcode project or a custom command.
+    case nativeApp = "native_app"
     case sourceOnly = "source_only"
 }
 
@@ -18,6 +20,8 @@ public struct DetectedRunCommand: Equatable, Sendable {
     public let displayCommand: String
     public let workingDirectory: URL
     public let entryFileURL: URL?
+    /// Variables set on top of this app's own environment.
+    public let environment: [String: String]
 
     public init(
         kind: RepoRunKind,
@@ -25,7 +29,8 @@ public struct DetectedRunCommand: Equatable, Sendable {
         args: [String],
         displayCommand: String,
         workingDirectory: URL,
-        entryFileURL: URL? = nil
+        entryFileURL: URL? = nil,
+        environment: [String: String] = [:]
     ) {
         self.kind = kind
         self.executable = executable
@@ -33,11 +38,14 @@ public struct DetectedRunCommand: Equatable, Sendable {
         self.displayCommand = displayCommand
         self.workingDirectory = workingDirectory
         self.entryFileURL = entryFileURL
+        self.environment = environment
     }
 }
 
 public enum LiveRepoSessionState: Equatable, Sendable {
     case idle
+    case installing(command: String)
+    case building(command: String)
     case starting(command: String)
     case running(url: URL?, pid: Int32?, command: String)
     case failed(String)
@@ -76,85 +84,6 @@ public enum LiveRepoCommandDetector {
         options: [.caseInsensitive]
     )
 
-    public static func detect(repoURL: URL, platformTarget: String?) -> DetectedRunCommand {
-        let fm = FileManager.default
-        let resolved = repoURL.resolvingSymlinksInPath().standardizedFileURL
-
-        // 1. Node/Web package.json scripts: dev -> preview -> start
-        let pkgURL = resolved.appendingPathComponent("package.json")
-        if let data = try? Data(contentsOf: pkgURL),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let scripts = json["scripts"] as? [String: String] {
-            for script in ["dev", "preview", "start"] {
-                if let val = scripts[script], !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let npmBin = resolveExecutable("npm") ?? "/usr/bin/env"
-                    let args = npmBin == "/usr/bin/env" ? ["npm", "run", script] : ["run", script]
-                    return DetectedRunCommand(
-                        kind: .webDevServer,
-                        executable: npmBin,
-                        args: args,
-                        displayCommand: "npm run \(script)",
-                        workingDirectory: resolved,
-                        entryFileURL: nil
-                    )
-                }
-            }
-        }
-
-        // 2. Direct static HTML entry
-        for candidate in ["index.html", "public/index.html"] {
-            let htmlURL = resolved.appendingPathComponent(candidate)
-            if fm.fileExists(atPath: htmlURL.path) {
-                return DetectedRunCommand(
-                    kind: .localHTML,
-                    executable: "",
-                    args: [],
-                    displayCommand: "Preview \(candidate)",
-                    workingDirectory: resolved,
-                    entryFileURL: htmlURL
-                )
-            }
-        }
-
-        // 3. Swift executable package
-        let swiftPkgURL = resolved.appendingPathComponent("Package.swift")
-        if let content = try? String(contentsOf: swiftPkgURL, encoding: .utf8),
-           content.contains(".executableTarget") || content.contains(".executable(") {
-            let swiftBin = resolveExecutable("swift") ?? "/usr/bin/swift"
-            return DetectedRunCommand(
-                kind: .swiftExecutable,
-                executable: swiftBin,
-                args: ["run"],
-                displayCommand: "swift run",
-                workingDirectory: resolved,
-                entryFileURL: nil
-            )
-        }
-
-        // 4. Ferro workspace
-        let ferroURL = resolved.appendingPathComponent("workspace.ferro")
-        if fm.fileExists(atPath: ferroURL.path) {
-            let ferroBin = resolveExecutable("ferro") ?? "ferro"
-            return DetectedRunCommand(
-                kind: .ferroExecutable,
-                executable: ferroBin,
-                args: ["run"],
-                displayCommand: "ferro run",
-                workingDirectory: resolved,
-                entryFileURL: nil
-            )
-        }
-
-        return DetectedRunCommand(
-            kind: .sourceOnly,
-            executable: "",
-            args: [],
-            displayCommand: "Source only (no runnable target detected)",
-            workingDirectory: resolved,
-            entryFileURL: nil
-        )
-    }
-
     public static func extractLocalURL(from logLine: String) -> URL? {
         let range = NSRange(logLine.startIndex..<logLine.endIndex, in: logLine)
         guard let match = localURLRegex.firstMatch(in: logLine, range: range),
@@ -164,19 +93,6 @@ public enum LiveRepoCommandDetector {
         var raw = String(logLine[swiftRange])
         raw = raw.replacingOccurrences(of: "http://0.0.0.0:", with: "http://127.0.0.1:", options: [.caseInsensitive])
         return URL(string: raw)
-    }
-
-    private static func resolveExecutable(_ name: String) -> String? {
-        let fm = FileManager.default
-        let searchPaths = (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin")
-            .split(separator: ":").map(String.init)
-        for dir in searchPaths {
-            let full = "\(dir)/\(name)"
-            if fm.isExecutableFile(atPath: full) {
-                return full
-            }
-        }
-        return nil
     }
 }
 
@@ -246,12 +162,61 @@ private final class LiveRepoProcessRegistry: @unchecked Sendable {
     }
 }
 
+/// Tells when a process has ended and its exit has been collected. Until then its id still
+/// answers to `kill`, so "ended" here means the process is really gone.
+final class ProcessEnd: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ended = false
+    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+
+    func signal() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Bool, Never>] in
+            ended = true
+            defer { waiters.removeAll() }
+            return Array(waiters.values)
+        }
+        for waiter in waiting { waiter.resume(returning: true) }
+    }
+
+    /// True once the process has ended. False when it still runs after `seconds`.
+    /// The wait does not depend on the caller's task: a cancelled caller still waits.
+    func wait(seconds: TimeInterval) async -> Bool {
+        let id = UUID()
+        return await withCheckedContinuation { continuation in
+            let alreadyEnded = lock.withLock { () -> Bool in
+                if ended { return true }
+                waiters[id] = continuation
+                return false
+            }
+            if alreadyEnded {
+                continuation.resume(returning: true)
+                return
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+                lock.withLock { waiters.removeValue(forKey: id) }?.resume(returning: false)
+            }
+        }
+    }
+}
+
 public actor LiveRepoSessionManager {
+    /// What belongs to one started app. It is taken as a whole, so a stop that is still
+    /// waiting never touches the app that was started after it.
+    private struct RunningApp {
+        let pgid: Int32
+        let end: ProcessEnd
+        let output: DispatchSourceRead
+    }
+
     private let pgidBox = PGIDBox()
-    private var pgid: Int32? = nil
-    private var stdoutSource: DispatchSourceRead? = nil
-    private var stdoutReadFD: Int32 = -1
-    private var waitTask: Task<Void, Never>? = nil
+    private var running: RunningApp? = nil
+    /// The app a stop is ending right now. A second stop waits for the same end.
+    private var ending: ProcessEnd? = nil
+
+    /// How long an app gets to end on the quit signal before it is ended by force.
+    private static let quitGrace: TimeInterval = 0.4
+    /// A forced end cannot be ignored. This bound only guards against a stuck system.
+    private static let forcedEndBound: TimeInterval = 5
 
     private final class PGIDBox: @unchecked Sendable {
         private let lock = NSLock()
@@ -268,8 +233,8 @@ public actor LiveRepoSessionManager {
 
     public init() {}
 
-    public var activePID: Int32? { pgid }
-    public var activePGID: Int32? { pgid }
+    public var activePID: Int32? { running?.pgid }
+    public var activePGID: Int32? { running?.pgid }
 
     public static func terminateAllRegisteredSync() {
         LiveRepoProcessRegistry.shared.terminateAllSync()
@@ -320,8 +285,17 @@ public actor LiveRepoSessionManager {
         var spawnAttrs: posix_spawnattr_t? = nil
         posix_spawnattr_init(&spawnAttrs)
         defer { posix_spawnattr_destroy(&spawnAttrs) }
-        posix_spawnattr_setflags(&spawnAttrs, Int16(POSIX_SPAWN_SETPGROUP))
         posix_spawnattr_setpgroup(&spawnAttrs, 0)
+        // A new process inherits which signals its starting thread blocks, and Swift's task
+        // threads block the quit signal. Without this reset the app never receives it, cannot
+        // shut down in its own way, and every stop ends it by force.
+        var noSignals = sigset_t()
+        sigemptyset(&noSignals)
+        posix_spawnattr_setsigmask(&spawnAttrs, &noSignals)
+        var everySignal = sigset_t()
+        sigfillset(&everySignal)
+        posix_spawnattr_setsigdefault(&spawnAttrs, &everySignal)
+        posix_spawnattr_setflags(&spawnAttrs, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
 
         let argvStrings = [command.executable] + command.args
         var cArgs: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) }
@@ -332,9 +306,20 @@ public actor LiveRepoSessionManager {
             }
         }
 
+        let variables = ProcessInfo.processInfo.environment.merging(command.environment) { _, override in override }
+        var cEnvironment: [UnsafeMutablePointer<CChar>?] = variables.map { strdup("\($0.key)=\($0.value)") }
+        cEnvironment.append(nil)
+        defer {
+            for ptr in cEnvironment where ptr != nil {
+                free(ptr)
+            }
+        }
+
         var childPID: pid_t = 0
         let spawnStatus = cArgs.withUnsafeMutableBufferPointer { buf in
-            posix_spawn(&childPID, command.executable, &fileActions, &spawnAttrs, buf.baseAddress, environ)
+            cEnvironment.withUnsafeMutableBufferPointer { env in
+                posix_spawn(&childPID, command.executable, &fileActions, &spawnAttrs, buf.baseAddress, env.baseAddress)
+            }
         }
         close(writeFD)
         guard spawnStatus == 0, childPID > 0 else {
@@ -342,10 +327,8 @@ public actor LiveRepoSessionManager {
             throw NSError(domain: "LiveRepoSessionManager", code: Int(spawnStatus), userInfo: [NSLocalizedDescriptionKey: "Failed to spawn '\(command.displayCommand)' (errno \(spawnStatus))."])
         }
 
-        self.pgid = childPID
         self.pgidBox.set(childPID)
         LiveRepoProcessRegistry.shared.register(childPID)
-        self.stdoutReadFD = readFD
 
         final class LineAccumulator: @unchecked Sendable {
             private let lock = NSLock()
@@ -373,7 +356,34 @@ public actor LiveRepoSessionManager {
             }
         }
 
+        /// Opens once the output is read to its end, so the exit is reported after the last line.
+        final class OutputEnd: @unchecked Sendable {
+            private let condition = NSCondition()
+            private var reached = false
+            func signal() {
+                condition.lock()
+                reached = true
+                condition.broadcast()
+                condition.unlock()
+            }
+            func wait(seconds: TimeInterval) {
+                let deadline = Date().addingTimeInterval(seconds)
+                condition.lock()
+                while !reached, condition.wait(until: deadline) {}
+                condition.unlock()
+            }
+        }
+
         let acc = LineAccumulator()
+        let outputEnd = OutputEnd()
+        let report: @Sendable (String) -> Void = { raw in
+            let line = RunLog.clean(raw)
+            guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+            onLog(line)
+            if let url = LiveRepoCommandDetector.extractLocalURL(from: line) {
+                onURLDetected(url)
+            }
+        }
         let queue = DispatchQueue(label: "ferro.designer.live-repo.\(childPID)")
         let source = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: queue)
         source.setEventHandler {
@@ -382,33 +392,36 @@ public actor LiveRepoSessionManager {
             if n > 0 {
                 let data = Data(bytes: temp, count: n)
                 for line in acc.append(data) {
-                    onLog(line)
-                    if let url = LiveRepoCommandDetector.extractLocalURL(from: line) {
-                        onURLDetected(url)
-                    }
+                    report(line)
                 }
             } else {
                 if let tail = acc.flush() {
-                    onLog(tail)
-                    if let url = LiveRepoCommandDetector.extractLocalURL(from: tail) {
-                        onURLDetected(url)
-                    }
+                    report(tail)
                 }
+                outputEnd.signal()
                 source.cancel()
             }
         }
         source.setCancelHandler {
+            outputEnd.signal()
             close(readFD)
         }
-        self.stdoutSource = source
         source.resume()
 
         let pidToWait = childPID
-        self.waitTask = Task.detached { [weak self] in
+        let processEnd = ProcessEnd()
+        self.running = RunningApp(pgid: childPID, end: processEnd, output: source)
+        // The wait blocks until the app ends, which can be hours. It gets its own thread, so it
+        // does not hold one of Swift's task threads. When it returns the app is gone, and
+        // `stop()` learns that through `processEnd`.
+        Thread.detachNewThread { [weak self] in
+            Thread.current.name = "ferro.designer.live-repo.wait.\(pidToWait)"
             var status: Int32 = 0
+            var collected = false
             while true {
                 let waited = waitpid(pidToWait, &status, 0)
                 if waited == pidToWait {
+                    collected = true
                     break
                 }
                 if waited == -1 && errno != EINTR {
@@ -416,62 +429,74 @@ public actor LiveRepoSessionManager {
                 }
             }
             let exitCode: Int32
-            if (status & 0x7f) == 0 {
+            if collected, (status & 0x7f) == 0 {
                 exitCode = (status >> 8) & 0xff
             } else {
+                // Ended by a signal, or a synchronous stop collected the exit first.
                 exitCode = -1
             }
-            await self?.clearIfMatching(pid: pidToWait)
-            onExit(exitCode)
+            processEnd.signal()
+            // A child that outlives the command can hold the output open, so the wait is short.
+            outputEnd.wait(seconds: 0.5)
+            Task {
+                await self?.clearIfMatching(pid: pidToWait)
+                onExit(exitCode)
+            }
         }
 
         return pidToWait
     }
 
+    /// Runs a command that ends by itself, such as an install or a build, and returns its exit
+    /// status. `stop()` ends it early; the status is then not zero.
+    public func runToExit(
+        command: DetectedRunCommand,
+        onLog: @escaping @Sendable (String) -> Void
+    ) async throws -> Int32 {
+        let (exits, exit) = AsyncStream<Int32>.makeStream()
+        try await start(
+            command: command,
+            onLog: onLog,
+            onURLDetected: { _ in },
+            onExit: { code in
+                exit.yield(code)
+                exit.finish()
+            }
+        )
+        for await code in exits { return code }
+        return -1
+    }
+
     private func clearIfMatching(pid: Int32) {
         LiveRepoProcessRegistry.shared.unregister(pid)
-        if self.pgid == pid {
-            self.pgid = nil
-            self.pgidBox.set(nil)
-            self.stdoutSource?.cancel()
-            self.stdoutSource = nil
-            self.stdoutReadFD = -1
-            self.waitTask = nil
+        if let app = running, app.pgid == pid {
+            running = nil
+            pgidBox.set(nil)
+            app.output.cancel()
         }
     }
 
+    /// Ends the running app and returns once it is gone. The app first gets the quit signal;
+    /// one that does not end in time is ended by force.
     public func stop() async {
-        waitTask?.cancel()
-        waitTask = nil
-        let targetPGID = pgidBox.take() ?? pgid
-        pgid = nil
-        if let targetPGID, targetPGID > 0 {
-            LiveRepoProcessRegistry.shared.unregister(targetPGID)
-            _ = kill(-targetPGID, SIGTERM)
-            // Poll up to 400ms for graceful process-group exit, then escalate to SIGKILL.
-            var exited = false
-            for _ in 0..<20 {
-                var status: Int32 = 0
-                let res = waitpid(targetPGID, &status, WNOHANG)
-                if res == targetPGID || res == -1 {
-                    exited = true
-                    break
-                }
-                try? await Task.sleep(nanoseconds: 20_000_000)
-            }
-            if !exited {
-                _ = kill(-targetPGID, SIGKILL)
-                var status: Int32 = 0
-                _ = waitpid(targetPGID, &status, WNOHANG)
-            }
-            // Ensure no stragglers remain in the process group.
-            _ = kill(-targetPGID, SIGKILL)
+        guard let app = running else {
+            // Another stop is ending the app right now. Return when it is gone, like that stop.
+            if let ending { _ = await ending.wait(seconds: Self.quitGrace + Self.forcedEndBound) }
+            return
         }
-        if let source = stdoutSource {
-            source.cancel()
-            stdoutSource = nil
+        running = nil
+        pgidBox.set(nil)
+        ending = app.end
+        LiveRepoProcessRegistry.shared.unregister(app.pgid)
+        _ = kill(-app.pgid, SIGTERM)
+        if await !app.end.wait(seconds: Self.quitGrace) {
+            _ = kill(-app.pgid, SIGKILL)
+            _ = await app.end.wait(seconds: Self.forcedEndBound)
         }
-        stdoutReadFD = -1
+        // Processes the app started can outlive it; end the whole group.
+        _ = kill(-app.pgid, SIGKILL)
+        app.output.cancel()
+        if ending === app.end { ending = nil }
     }
 }
 
