@@ -169,7 +169,8 @@ struct AssistantDockView: View {
                     .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                 }
                 .menuStyle(.borderlessButton)
-                .fixedSize()
+                .frame(minWidth: 64, maxWidth: compact ? 150 : 240, alignment: .leading)
+                .layoutPriority(0)
 
                 if !compact {
                     filterStrip(palette: p)
@@ -184,6 +185,8 @@ struct AssistantDockView: View {
                 FerroExecutionAccessBadge(mode: store.assistantConfig.accessMode, palette: p) {
                     store.navigate(to: .cliMcp)
                 }
+                .fixedSize()
+                .layoutPriority(1)
 
                 // Dock Edge Menu
                 Menu {

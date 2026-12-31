@@ -379,6 +379,7 @@ struct DesignSystemStudioView: View {
                                     : (tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning)),
                                 cornerRadius: stagePalette.radiusSm
                             )
+                            .fixedSize()
                             FerroPrimaryButton(title: "Save Bundle", palette: p) {
                                 store.saveActiveDesignSystemToDisk()
                             }
