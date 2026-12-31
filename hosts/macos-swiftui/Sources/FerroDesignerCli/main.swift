@@ -50,7 +50,7 @@ enum FerroDesignerCLI {
         // Check unified StudioCapabilityCatalog verbs & subverbs (100% parity)
         let subverb: String? = (args.count > 1 && !args[1].hasPrefix("-")) ? args[1] : nil
         if let desc = StudioCapabilityCatalog.descriptor(cliVerb: cmd, subverb: subverb),
-           !["status", "tck", "router", "gate-audit", "projects", "ds-inspect", "storage-sync", "connector-connect"].contains(cmd) {
+           subverb != nil || !["status", "tck", "router", "gate-audit", "projects", "ds-inspect"].contains(cmd) {
             var execArgs: [String: String] = [:]
             var i = (subverb == nil) ? 1 : 2
             while i < args.count {
@@ -123,16 +123,6 @@ enum FerroDesignerCLI {
             if let dataDir { coreArgs.append(contentsOf: ["--data-dir", dataDir]) }
             if let systemID { coreArgs.append(contentsOf: ["--system", systemID]) }
             if let templateName { coreArgs.append(contentsOf: ["--template", templateName]) }
-            return emitCore(bridge, args: coreArgs)
-        case "storage-sync":
-            var coreArgs = ["storage-sync"]
-            if jsonMode { coreArgs.append("--json") }
-            if allowStorage { coreArgs.append("--allow-storage-sync") }
-            return emitCore(bridge, args: coreArgs)
-        case "connector-connect":
-            var coreArgs = ["connector-connect"]
-            if jsonMode { coreArgs.append("--json") }
-            if allowConnector { coreArgs.append("--allow-connector-network") }
             return emitCore(bridge, args: coreArgs)
         case "help", "--help", "-h":
             return emitCore(bridge, args: jsonMode ? ["help", "--json"] : ["help", "--llms"])

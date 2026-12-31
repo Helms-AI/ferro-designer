@@ -157,6 +157,18 @@ public struct StudioToolContext {
     public let origin: StudioToolOrigin
     /// False when no app window is running and the store was loaded only for this call.
     public let isLiveApp: Bool
+    /// The saved policy, widened by the flags of an external caller.
+    public let allowances: StudioToolAllowances
+
+    /// Policy for services that check it themselves. Never saved.
+    public var effectivePolicy: ProcessPolicy {
+        var policy = store.policy
+        policy.allowStorageSync = allowances.storageSync
+        policy.allowConnectorNetwork = allowances.connectorNetwork
+        policy.allowLocal3dTools = allowances.localAssetGeneration
+        policy.readOnlyDefault = !(allowances.storageSync || allowances.connectorNetwork || allowances.localAssetGeneration)
+        return policy
+    }
 
     /// Resolves `system`, or the active system when omitted. An unknown ID is an error, never a fallback.
     public func designSystem() throws -> DesignSystemModel {

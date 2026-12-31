@@ -7,7 +7,7 @@ import FerroDesignerKit
 
 struct CapabilityRouterView: View {
     @Bindable var store: StudioStore
-    private let candidateProviders = ["claude", "codex", "antigravity", "gemini-cli", "ollama", "mobbin"]
+    private let candidateProviders = StudioStore.routableProviderIDs
 
     var body: some View {
         let p = store.activePalette
@@ -31,8 +31,7 @@ struct CapabilityRouterView: View {
                     Picker("Mode", selection: Binding(
                         get: { store.executionMode },
                         set: { mode in
-                            store.executionMode = mode
-                            store.persistSettings()
+                            store.setExecutionMode(mode)
                         }
                     )) {
                         ForEach(ExecutionMode.allCases) { m in
