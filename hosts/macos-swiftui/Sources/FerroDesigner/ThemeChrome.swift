@@ -189,3 +189,40 @@ struct StudioMenuPicker<T: Hashable>: View {
         .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
     }
 }
+
+struct StudioActionMenu<MenuContent: View>: View {
+    let title: String
+    let palette: ThemePalette
+    @ViewBuilder let menuContent: () -> MenuContent
+
+    var body: some View {
+        Menu {
+            menuContent()
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(rgb: palette.textSecondary))
+                .lineLimit(1)
+                .padding(.leading, 10)
+                .padding(.trailing, 24)
+                .padding(.vertical, 6)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .background(Color(rgb: palette.bgElevated))
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(Color(rgb: palette.textMuted))
+                .padding(.trailing, 9)
+                .allowsHitTesting(false)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: palette.radiusSm + 2)
+                .stroke(Color(rgb: palette.borderSubtle), lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
+    }
+}

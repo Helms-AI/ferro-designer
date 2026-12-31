@@ -168,29 +168,14 @@ struct ConnectorsView: View {
                     FerroSecondaryButton(title: "Refresh", palette: p) {
                         Task { await store.refreshConnectorsAndStorageAsync() }
                     }
-                    Menu {
+                    StudioActionMenu(title: "Import", palette: p) {
                         Button("Import from Claude Design…") {
                             store.showClaudeImportSheet = true
                         }
                         Button("Import Local Bundle…") {
                             importLocalFile()
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("Import")
-                                .font(.system(size: 12, weight: .medium))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
                     FerroPrimaryButton(title: "Add Service", palette: p) {
                         showAddServiceSheet = true
                     }
@@ -283,7 +268,7 @@ struct ConnectorsView: View {
             Spacer(minLength: 8)
 
             if !conn.accounts.isEmpty {
-                Menu {
+                StudioActionMenu(title: conn.defaultAccountLabel ?? "Account", palette: p) {
                     ForEach(conn.accounts) { account in
                         Button {
                             store.setDefaultConnectorAccount(handleID: account.accountHandleID)
@@ -301,21 +286,7 @@ struct ConnectorsView: View {
                             store.disconnectConnectorAccount(handleID: active.accountHandleID, providerID: conn.id)
                         }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(conn.defaultAccountLabel ?? "Account")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
-                    }
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
             }
 
             StatusTag(
