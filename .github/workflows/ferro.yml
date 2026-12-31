@@ -16,7 +16,7 @@ jobs:
     uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.2.0
     with:
       ferro-version: "0.3.0"
-      deps: "Helms-AI/ferro-theme@v0.1.0"
+      deps: "Helms-AI/ferro-theme@v0.2.0"
       atomic-guard: true
       architect-version: "0.5.0"
       workflows-ref: v1.2.0

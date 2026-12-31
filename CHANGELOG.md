@@ -5,10 +5,10 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [0.2.0] — 2026-12-30
 
 ### Changed
-- **Unified onto Standalone `Helms-AI/ferro-theme` `v0.1.0` (`@ferro/theme@2`):** Added `../ferro-theme/src/theme` to `workspace.ferro` and deleted all duplicated `Rgb`, hex encoding, sRGB linearization, WCAG 2.1 luminance/contrast math, `ThemePalette`, and hardcoded palette hex strings from `src/design_system.ferro`.
+- **Unified onto Standalone `Helms-AI/ferro-theme` `v0.2.0` (`@ferro/theme@2`):** Added `../ferro-theme/src/theme` to `workspace.ferro` and deleted all duplicated `Rgb`, hex encoding, sRGB linearization, WCAG 2.1 luminance/contrast math, `ThemePalette`, and hardcoded palette hex strings from `src/design_system.ferro`.
 - **Direct Layer-0 Delegation:** Delegated theme resolution (`resolve_theme_by_id`, `list_official_theme_ids`), WCAG 2.1 AA/AAA compliance (`wcag_luminance`, `wcag_contrast_x100`, `run_theme_tck`, `run_theme_tck_aaa`), W3C DTCG JSON export (`export_theme_dtcg_json`), and CSS custom property emission (`emit_theme_css_vars`) directly to `Helms-AI/ferro-theme`.
 - **7 Brand-Neutral Official Themes:** Replaced the org-branded built-in preset with the 7 brand-neutral themes from `ferro-theme` (`ferro`, `ferro-light`, `obsidian`, `paper`, `cobalt`, `cobalt-light`, `high-contrast`) across the pure-Ferro core and native SwiftUI studio.
-- **CI, Atomic Guard & Rulebook Sync:** Upgraded `.github/workflows/ferro.yml` to `Helms-AI/ferro-workflows@v1.2.0` (`ferro-version: "0.3.0"`, `deps: "Helms-AI/ferro-theme@v0.1.0"`, `atomic-guard: true`, `architect-version: "0.5.0"`) and synced `.rules/` from `Helms-AI/ferro-rulebook-hub` (picking up locked `cli-domains-and-no-scripts.md` and `atomic-ui-architecture.md`).
+- **CI, Atomic Guard & Rulebook Sync:** Upgraded `.github/workflows/ferro.yml` to `Helms-AI/ferro-workflows@v1.2.0` (`ferro-version: "0.3.0"`, `deps: "Helms-AI/ferro-theme@v0.2.0"`, `atomic-guard: true`, `architect-version: "0.5.0"`) and synced `.rules/` from `Helms-AI/ferro-rulebook-hub` (picking up locked `cli-domains-and-no-scripts.md` and `atomic-ui-architecture.md`).
 
 ## [0.1.0] - 2026-12-29
 
