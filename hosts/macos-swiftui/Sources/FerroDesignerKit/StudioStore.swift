@@ -282,7 +282,7 @@ public final class StudioStore {
     public let claudeDiscovery: any ClaudeDesignDiscovering
     public let urlOpener: any URLOpening
     public let processRunner: any ProcessRunning
-    var forgeTask: Task<Void, Never>?
+    var forgeTask: Task<Result<ForgeAsset, ForgeGenerationError>, Never>?
     private var assistantTask: Task<Void, Never>?
     private var connectorAuthTask: Task<Void, Never>?
     /// Result of the most recent sign-in; nil while one is open.
@@ -1414,7 +1414,14 @@ public final class StudioStore {
         performForgeAssetGeneration(prompt: prompt, recordUndoSnapshot: true)
     }
 
-    func performForgeAssetGeneration(prompt: String, recordUndoSnapshot: Bool, modelID requestedModelID: String? = nil) {
+    /// Refines `base`, or the current asset when nil. The task ends with the saved asset.
+    @discardableResult
+    func performForgeAssetGeneration(
+        prompt: String,
+        recordUndoSnapshot: Bool,
+        base: ForgeAsset? = nil,
+        modelID requestedModelID: String? = nil
+    ) -> Task<Result<ForgeAsset, ForgeGenerationError>, Never> {
         forgeTask?.cancel()
         let classified = CapabilityDispatchResolver.classify(prompt: prompt, screen: .assetForge)
         let specialty = classified.first(where: { $0 == .model3dSpatial || $0 == .mockup2dImage }) ?? .model3dSpatial
@@ -1423,7 +1430,7 @@ public final class StudioStore {
         let modelLabel = requestedModelID ?? target.modelLabel
         let attributionLabel = "\(modelLabel) · \(specialty.title)\(target.usedFallback ? " (fallback)" : "")"
         let palette = activePalette
-        let existing = currentForgeAsset
+        let existing = base ?? currentForgeAsset
         let generator = assetGenerator
         let activeDS = activeDesignSystem
         let lightMode = designSystemPreviewLightMode
@@ -1432,7 +1439,7 @@ public final class StudioStore {
         activeForgePrompt = prompt
         log("asset_forge", "Generating '\(prompt)' via \(specialty.rawValue) -> \(modelID.isEmpty ? "default" : modelID)")
 
-        forgeTask = Task { [weak self] in
+        let task = Task { [weak self] () -> Result<ForgeAsset, ForgeGenerationError> in
             let result = await generator.generate(
                 prompt: prompt,
                 modelID: modelID,
@@ -1442,19 +1449,24 @@ public final class StudioStore {
                 designSystem: activeDS,
                 lightMode: lightMode
             )
-            if Task.isCancelled { return }
-            await MainActor.run {
-                guard let self else { return }
+            if Task.isCancelled { return .failure(.cancelled) }
+            return await MainActor.run {
+                guard let self else { return .failure(.cancelled) }
                 self.isForging = false
                 switch result {
-                case .success(let generated):
+                case .success(var generated):
+                    // History files use lowercase IDs; keep the same ID in memory.
+                    let slug = PathValidator.slugify(generated.id)
+                    if !slug.isEmpty { generated.id = slug }
                     if recordUndoSnapshot {
                         self.recordSnapshot()
                     }
                     self.currentForgeAsset = generated
                     self.forgeHistory.removeAll { $0.id == generated.id }
                     self.forgeHistory.insert(generated, at: 0)
-                    try? self.persistence.saveForgeAsset(generated)
+                    do { try self.persistence.saveForgeAsset(generated) } catch {
+                        self.log("asset_forge_error", "Could not save '\(generated.title)': \(error.localizedDescription)")
+                    }
                     self.messages.append(AssistantMessage(
                         id: UUID().uuidString,
                         isUser: false,
@@ -1464,6 +1476,7 @@ public final class StudioStore {
                         proposal: nil
                     ))
                     self.log("asset_forge", "Displayed '\(generated.title)' (\(generated.kind.rawValue))")
+                    return .success(generated)
                 case .failure(let error):
                     let message = error.errorDescription ?? "Generation failed."
                     self.forgeError = message
@@ -1476,9 +1489,12 @@ public final class StudioStore {
                         proposal: nil
                     ))
                     self.log("asset_forge_error", message)
+                    return .failure(error)
                 }
             }
         }
+        forgeTask = task
+        return task
     }
 
     public func cancelForge() {
@@ -1495,166 +1511,6 @@ public final class StudioStore {
         recordSnapshot()
         currentForgeAsset = asset
         forgeError = nil
-    }
-
-    public func exportCurrentForgeAsset(to url: URL) throws {
-        guard let asset = currentForgeAsset else { return }
-        if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
-            try Data(SVGSanitizer.sanitize(svg).utf8).write(to: url, options: .atomic)
-        } else {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(asset)
-            try data.write(to: url, options: .atomic)
-        }
-        log("asset_forge", "Exported '\(asset.title)' to \(url.lastPathComponent)")
-    }
-
-    public func promoteCurrentForgeAssetToDesignSystem(variant: String? = nil) -> Result<DesignAssetEntry, Error> {
-        guard let asset = currentForgeAsset else {
-            return .failure(ValidationError.invalidBundle("No generated asset available to promote."))
-        }
-        guard let ds = activeDesignSystem else {
-            return .failure(ValidationError.invalidBundle("No active design system selected."))
-        }
-
-        let baseSlug = PathValidator.slugify(asset.title).isEmpty ? PathValidator.slugify(asset.id) : PathValidator.slugify(asset.title)
-        let safeBase = baseSlug.isEmpty ? "forge-asset" : baseSlug
-        let variantSlug = variant.map { PathValidator.slugify($0) }.flatMap { $0.isEmpty ? nil : $0 }
-        let fullSlug = variantSlug.map { "\(safeBase)-\($0)" } ?? safeBase
-
-        let bundleRoot = persistence.bundleDirectoryURL(for: ds.id)
-        let assetsDir = bundleRoot.appendingPathComponent("assets", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let entry: DesignAssetEntry
-            if asset.kind == .visual2d, let rawSVG = asset.svgOrHtml {
-                let sanitized = SVGSanitizer.sanitize(rawSVG)
-                let rel = "assets/\(fullSlug).svg"
-                let destURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(rel), within: bundleRoot)
-                try Data(sanitized.utf8).write(to: destURL, options: .atomic)
-                entry = DesignAssetEntry(
-                    id: fullSlug,
-                    name: variantSlug.map { "\(asset.title) (\($0.capitalized))" } ?? asset.title,
-                    relativePath: rel,
-                    mimeType: "image/svg+xml",
-                    category: "visual2d"
-                )
-            } else {
-                let jsonRel = "assets/\(fullSlug).json"
-                let jsonURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(jsonRel), within: bundleRoot)
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(asset).write(to: jsonURL, options: .atomic)
-
-                let previewRel = "assets/\(fullSlug)-preview.svg"
-                let previewURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(previewRel), within: bundleRoot)
-                let previewSVG = SVGSanitizer.sanitize(Self.renderScene3DPreviewSVG(asset: asset, palette: activePalette))
-                try Data(previewSVG.utf8).write(to: previewURL, options: .atomic)
-
-                entry = DesignAssetEntry(
-                    id: fullSlug,
-                    name: variantSlug.map { "\(asset.title) (\($0.capitalized))" } ?? asset.title,
-                    relativePath: previewRel,
-                    mimeType: "image/svg+xml",
-                    category: "scene3d"
-                )
-            }
-
-            updateActiveDesignSystem { model in
-                model.assets.removeAll { $0.id == entry.id || $0.relativePath == entry.relativePath }
-                model.assets.append(entry)
-            }
-            lastExportStatus = "Promoted '\(asset.title)' to \(ds.name) (\(entry.relativePath))"
-            log("asset_forge", lastExportStatus)
-            return .success(entry)
-        } catch {
-            lastExportStatus = "Promote failed: \(error.localizedDescription)"
-            log("asset_forge_error", lastExportStatus)
-            return .failure(error)
-        }
-    }
-
-    public func detectRepoAssetDirectory(for repoURL: URL) -> URL {
-        let fm = FileManager.default
-        let resolvedRoot = repoURL.resolvingSymlinksInPath().standardizedFileURL
-        for rel in ["public/assets", "src/assets", "Resources/Assets"] {
-            let candidate = resolvedRoot.appendingPathComponent(rel, isDirectory: true)
-            var isDir: ObjCBool = false
-            if fm.fileExists(atPath: candidate.path, isDirectory: &isDir),
-               isDir.boolValue,
-               PathValidator.isContained(child: candidate, within: resolvedRoot) {
-                return candidate
-            }
-        }
-        return resolvedRoot.appendingPathComponent("assets", isDirectory: true)
-    }
-
-    public func exportCurrentForgeAssetToLinkedRepo(fullName: String) -> Result<URL, Error> {
-        guard let asset = currentForgeAsset else {
-            return .failure(ValidationError.invalidBundle("No generated asset available to export."))
-        }
-        guard let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
-            return .failure(ValidationError.invalidRepoName("Linked repository not found: \(fullName)"))
-        }
-        guard let localPath = repo.localPath, !localPath.isEmpty else {
-            return .failure(ValidationError.invalidBundle("Repository '\(repo.fullName)' is not cloned locally."))
-        }
-        let repoRoot = URL(fileURLWithPath: localPath, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
-        guard FileManager.default.fileExists(atPath: repoRoot.path) else {
-            return .failure(ValidationError.invalidBundle("Local checkout missing at \(localPath)."))
-        }
-
-        let slugBase = PathValidator.slugify(asset.title)
-        let safeSlug = slugBase.isEmpty ? "forge-asset" : slugBase
-        let targetDir = detectRepoAssetDirectory(for: repoRoot)
-        do {
-            let containedDir = try PathValidator.ensureContained(child: targetDir, within: repoRoot)
-            try FileManager.default.createDirectory(at: containedDir, withIntermediateDirectories: true)
-            let destURL: URL
-            if asset.kind == .visual2d, let svg = asset.svgOrHtml {
-                destURL = try PathValidator.ensureContained(child: containedDir.appendingPathComponent("\(safeSlug).svg"), within: repoRoot)
-                try Data(SVGSanitizer.sanitize(svg).utf8).write(to: destURL, options: .atomic)
-            } else {
-                destURL = try PathValidator.ensureContained(child: containedDir.appendingPathComponent("\(safeSlug).json"), within: repoRoot)
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(asset).write(to: destURL, options: .atomic)
-            }
-            lastExportStatus = "Exported '\(asset.title)' → \(repo.fullName)/\(destURL.lastPathComponent)"
-            log("asset_forge", lastExportStatus)
-            return .success(destURL)
-        } catch {
-            lastExportStatus = "Export failed: \(error.localizedDescription)"
-            log("asset_forge_error", lastExportStatus)
-            return .failure(error)
-        }
-    }
-
-    private static func renderScene3DPreviewSVG(asset: ForgeAsset, palette: ThemePalette) -> String {
-        let parts = asset.scene3d?.parts ?? []
-        let bg = palette.bgSurface.hexString
-        var shapes: [String] = []
-        let count = max(parts.count, 1)
-        for (idx, part) in parts.prefix(12).enumerated() {
-            let cx = 64.0 + Double(idx) * (128.0 / Double(count))
-            let posY = part.position.count > 1 ? part.position[1] : 0.0
-            let cy = max(44.0, min(146.0, 100.0 - posY * 18.0))
-            let r = max(14.0, min(42.0, part.radius * 36.0))
-            let fill = part.colorHex.hasPrefix("#") ? part.colorHex : palette.accent.hexString
-            if part.shape == .sphere || part.shape == .torus || part.shape == .cylinder || part.shape == .capsule {
-                shapes.append("<circle cx=\"\(Int(cx))\" cy=\"\(Int(cy))\" r=\"\(Int(r))\" fill=\"\(fill)\" opacity=\"0.92\"/>")
-            } else {
-                let size = Int(r * 1.6)
-                shapes.append("<rect x=\"\(Int(cx) - size / 2)\" y=\"\(Int(cy) - size / 2)\" width=\"\(size)\" height=\"\(size)\" rx=\"\(part.chamfer <= 0.01 ? 0 : 6)\" fill=\"\(fill)\" opacity=\"0.92\"/>")
-            }
-        }
-        return """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 192">
-          <rect width="256" height="192" fill="\(bg)"/>
-          \(shapes.joined(separator: "\n  "))
-        </svg>
-        """
     }
 
     // MARK: - Bottom AI Assistant (All Screens)
