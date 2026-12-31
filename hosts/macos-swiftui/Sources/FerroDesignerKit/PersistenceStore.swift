@@ -228,11 +228,16 @@ public protocol PersistenceStoring: Sendable {
 
     func loadAdherenceBaselines() -> [String: Int]
     func saveAdherenceBaselines(_ baselines: [String: Int]) throws
+
+    func loadWizardSessions() -> [WizardSession]
+    func saveWizardSessions(_ sessions: [WizardSession]) throws
 }
 
 public extension PersistenceStoring {
     func loadAdherenceBaselines() -> [String: Int] { [:] }
     func saveAdherenceBaselines(_ baselines: [String: Int]) throws {}
+    func loadWizardSessions() -> [WizardSession] { [] }
+    func saveWizardSessions(_ sessions: [WizardSession]) throws {}
 }
 
 public final class DiskPersistenceStore: PersistenceStoring, Sendable {
@@ -251,6 +256,7 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
     private var dlqURL: URL { rootURL.appendingPathComponent("dlq.json") }
     private var forgeHistoryURL: URL { rootURL.appendingPathComponent("forge-history.json") }
     private var adherenceBaselinesURL: URL { rootURL.appendingPathComponent("adherence-baselines.json") }
+    private var wizardSessionsURL: URL { rootURL.appendingPathComponent("wizard-sessions.json") }
 
     public init(rootURL: URL? = nil) {
         if let rootURL {
@@ -508,5 +514,20 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
 
     public func saveAdherenceBaselines(_ baselines: [String: Int]) throws {
         try atomicWrite(encodeJSON(AdherenceBaselinesEnvelope(baselines: baselines)), to: adherenceBaselinesURL)
+    }
+
+    // MARK: - Adaptive Wizard Sessions
+
+    private struct WizardSessionsEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var sessions: [WizardSession]
+    }
+
+    public func loadWizardSessions() -> [WizardSession] {
+        decodeJSON(WizardSessionsEnvelope.self, from: wizardSessionsURL)?.sessions ?? []
+    }
+
+    public func saveWizardSessions(_ sessions: [WizardSession]) throws {
+        try atomicWrite(encodeJSON(WizardSessionsEnvelope(sessions: sessions)), to: wizardSessionsURL)
     }
 }

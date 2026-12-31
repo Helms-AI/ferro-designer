@@ -3802,6 +3802,170 @@ final class FerroDesignerKitTests: XCTestCase {
         let writtenURL = try store.writePagePatternScaffold(patPreview, overwrite: true).get()
         XCTAssertTrue(FileManager.default.fileExists(atPath: writtenURL.path))
     }
+
+    // MARK: - Wave 4B: Self-Building Adaptive Iterative Wizard Core
+
+    @MainActor
+    func testAdaptiveWizardIterativeSynthesisGoBackUndoAndNoPresetNames() async throws {
+        let forbidden = ["Surgical Neutral", "Ember Ledger", "High-Contrast Signal", "Warm Editorial"]
+
+        // ArtDirectionExplorerService must never emit hardcoded preset names
+        let explored = await ArtDirectionExplorerService.explore(
+            brief: "Dense telemetry console for maritime routing",
+            baseSystem: .ferroCoreDefault(),
+            assistantEngine: MockFailingAssistant()
+        )
+        XCTAssertEqual(explored.candidates.count, 3)
+        for cand in explored.candidates {
+            for bad in forbidden {
+                XCTAssertFalse(cand.title.localizedCaseInsensitiveContains(bad), "Forbidden preset name '\(bad)' leaked into \(cand.title)")
+            }
+        }
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4b-wizard-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: MockFailingAssistant(),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Adaptive Base")
+        let originalAccent = store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: "")
+
+        // Start creativeDirection session
+        let s0 = await store.startWizard(flow: .creativeDirection, goal: "Oceanic command workbench with high readability", domainTag: nil, initialDraft: nil)
+        XCTAssertEqual(s0.currentStepIndex, 0)
+        XCTAssertEqual(s0.steps.count, 1)
+        guard case .visualOptions(_, _, _, let step0Opts) = s0.steps[0].blocks.first(where: { if case .visualOptions = $0 { return true }; return false }) else {
+            return XCTFail("Expected visualOptions block on step 0")
+        }
+        XCTAssertGreaterThanOrEqual(step0Opts.count, 2)
+        for opt in step0Opts {
+            XCTAssertLessThanOrEqual(opt.metrics.count, 2)
+            for bad in forbidden {
+                XCTAssertFalse(opt.title.localizedCaseInsensitiveContains(bad), "Forbidden preset '\(bad)' in wizard option")
+            }
+        }
+
+        // Branch A: pick option 0 -> advance -> check Step 1 reflects option 0
+        let chosen0 = step0Opts[0]
+        await store.advanceWizard(selection: WizardStepSelection(selectedOptionIds: [chosen0.id], controlOverrides: [:], freeformText: "sharper borders"))
+        let s1A = try XCTUnwrap(store.activeWizardSession)
+        XCTAssertEqual(s1A.currentStepIndex, 1)
+        XCTAssertFalse(s1A.accumulatedDraft.summaryTrail.isEmpty)
+        let accentAfterBranchA = s1A.accumulatedDraft.designSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: "")
+        XCTAssertEqual(accentAfterBranchA, chosen0.stateDelta.brandHex.map { ColorScience.deriveThemeTwins(brandHex: $0).dark["color.accent"] ?? "" } ?? accentAfterBranchA)
+
+        // Go back restores Step 0 draft non-destructively
+        store.wizardGoBack()
+        let backSession = try XCTUnwrap(store.activeWizardSession)
+        XCTAssertEqual(backSession.currentStepIndex, 0)
+        XCTAssertEqual(backSession.decisions.count, 0)
+
+        // Branch B: pick option 1 -> Step 1 must differ measurably from Branch A
+        let chosen1 = step0Opts[1]
+        await store.advanceWizard(selection: WizardStepSelection(selectedOptionIds: [chosen1.id], controlOverrides: [:], freeformText: "airy spacing"))
+        let s1B = try XCTUnwrap(store.activeWizardSession)
+        XCTAssertNotEqual(
+            s1B.accumulatedDraft.designSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""),
+            accentAfterBranchA,
+            "Different Step 0 choices must yield distinct Step 1 accumulated drafts"
+        )
+        XCTAssertNotEqual(s1B.steps[1].question, s1A.steps[1].question, "Step 1 must dynamically adapt to prior choice and steer")
+
+        // Live control tweak mutates draft immediately
+        store.updateWizardControl(key: "radiusPx", value: "0")
+        XCTAssertEqual(store.activeWizardSession?.accumulatedDraft.controlValues["radiusPx"], "0")
+        XCTAssertEqual(store.activeWizardSession?.accumulatedDraft.designSystem?.prefersSquareGeometry, true)
+
+        // Advance to Step 2 (apply-ready) with freeform steer
+        await store.advanceWizard(selection: WizardStepSelection(selectedOptionIds: [], controlOverrides: ["radiusPx": "0"], freeformText: "lock precision corners"))
+        let s2 = try XCTUnwrap(store.activeWizardSession)
+        XCTAssertEqual(s2.currentStepIndex, 2)
+        XCTAssertTrue(s2.steps[2].canApply)
+
+        // Apply commits atomically with undo snapshot & persists wizard-sessions.json
+        store.applyActiveWizard()
+        XCTAssertEqual(store.activeDesignSystem?.prefersSquareGeometry, true)
+        XCTAssertFalse(persistence.loadWizardSessions().isEmpty)
+
+        // Undo rolls back DesignSystem atomically
+        store.undo()
+        XCTAssertEqual(store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), originalAccent)
+    }
+
+    @MainActor
+    func testAllTenWizardFlowsInitializeAdvancePersistAndSuggestAssetRefinements() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4b-flows-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: MockFailingAssistant(),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Flow Test")
+
+        XCTAssertEqual(WizardFlowKind.allCases.count, 10)
+        for flow in WizardFlowKind.allCases {
+            let session = await store.startWizard(flow: flow, goal: "Goal for \(flow.rawValue)", domainTag: "iconography", initialDraft: nil)
+            XCTAssertEqual(session.flow, flow)
+            XCTAssertFalse(session.steps.isEmpty)
+            // Freeform placeholders must obey <= 40 chars
+            for block in session.steps[0].blocks {
+                if case .freeformSteer(_, _, let placeholder) = block {
+                    XCTAssertLessThanOrEqual(placeholder.count, 40, "Placeholder too long in \(flow.rawValue): '\(placeholder)'")
+                }
+            }
+            let prop = AdaptiveWizardEngine.buildProposal(from: session)
+            XCTAssertFalse(prop.title.isEmpty)
+            await store.advanceWizard(selection: WizardStepSelection(selectedOptionIds: [], controlOverrides: [:], freeformText: "tighten"))
+            XCTAssertEqual(store.activeWizardSession?.currentStepIndex, 1)
+        }
+
+        let persisted = persistence.loadWizardSessions()
+        XCTAssertEqual(persisted.count, 10)
+
+        // Asset Forge contextual next-step refinements
+        let asset = ForgeAsset(
+            id: "gear-icon",
+            prompt: "minimal gear icon",
+            title: "Settings Gear",
+            summary: "Simple 24px gear icon",
+            providerLabel: "Test",
+            kind: .visual2d,
+            svgOrHtml: "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"6\" stroke-width=\"2\"/></svg>"
+        )
+        store.currentForgeAsset = asset
+        await store.refreshAssetForgeRefinements()
+        XCTAssertGreaterThanOrEqual(store.assetForgeRefinements.count, 2)
+        XCTAssertLessThanOrEqual(store.assetForgeRefinements.count, 3)
+
+        // Regression: whole-word questions/previews (zero mid-word slicing) and clean fallback summary copy
+        let copySession = await store.startWizard(flow: .creativeDirection, goal: "Explore an evolved visual direction for Ferro Core", domainTag: nil, initialDraft: nil)
+        XCTAssertTrue(copySession.steps[0].question.contains("Ferro Core"), "Question must not slice 'Ferro Core' mid-word: \(copySession.steps[0].question)")
+        if case .visualOptions(_, _, _, let opts) = copySession.steps[0].blocks.first(where: { if case .visualOptions = $0 { return true }; return false }) {
+            for opt in opts {
+                XCTAssertFalse(opt.previewText?.contains("visua") == true, "Option previewText sliced mid-word: \(opt.previewText ?? "")")
+            }
+        }
+        await store.advanceWizard(selection: WizardStepSelection(selectedOptionIds: [], controlOverrides: [:], freeformText: ""))
+        XCTAssertFalse(store.activeWizardSession?.steps[1].question.contains("Kept defaults") == true)
+        XCTAssertFalse(store.activeWizardSession?.accumulatedDraft.summaryTrail.contains("Kept defaults") == true)
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {

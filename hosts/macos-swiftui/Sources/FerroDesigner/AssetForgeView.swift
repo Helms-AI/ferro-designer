@@ -56,6 +56,14 @@ struct AssetForgeView: View {
                                 }
                             }
                             if let asset = store.currentForgeAsset {
+                                forgeBarButton(title: "Refine…", palette: p) {
+                                    Task {
+                                        _ = await store.startWizard(
+                                            flow: .refineAssetForge,
+                                            goal: "Refine \(asset.title) to align with \(store.activeDesignSystem?.name ?? "the active system")"
+                                        )
+                                    }
+                                }
                                 forgeBarButton(
                                     title: "Promote to System",
                                     palette: p,
@@ -169,9 +177,41 @@ struct AssetForgeView: View {
                     .padding(18)
                 }
             }
+            // Dynamic contextual refinement chips beneath the asset viewport
+            if store.currentForgeAsset != nil && !store.isForging && !store.assetForgeRefinements.isEmpty && store.forgeError == nil && actionNotice == nil {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 8) {
+                        ForEach(store.assetForgeRefinements.prefix(3)) { chip in
+                            forgeBarButton(title: chip.label, palette: p) {
+                                switch chip.actionKind {
+                                case .regenerate:
+                                    let combined = [store.activeForgePrompt, chip.promptDelta].filter { !$0.isEmpty }.joined(separator: " — ")
+                                    store.generateForgeAsset(prompt: combined)
+                                case .promote:
+                                    promoteCurrentAsset()
+                                case .export:
+                                    if let asset = store.currentForgeAsset { exportAsset(asset) }
+                                }
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(rgb: p.bgCanvas))
+        .onAppear {
+            if store.currentForgeAsset != nil {
+                Task { await store.refreshAssetForgeRefinements() }
+            }
+        }
+        .onChange(of: store.currentForgeAsset?.id) { _, newID in
+            if newID != nil {
+                Task { await store.refreshAssetForgeRefinements() }
+            }
+        }
     }
 
     private func forgeBarButton(title: String, palette p: ThemePalette, isDisabled: Bool = false, action: @escaping () -> Void) -> some View {

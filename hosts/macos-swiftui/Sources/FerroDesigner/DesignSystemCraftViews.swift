@@ -122,6 +122,7 @@ struct StudioSwitchRow: View {
     }
 }
 
+@MainActor
 private func sectionCardHeader(title: String, subtitle: String, palette p: ThemePalette) -> some View {
     VStack(alignment: .leading, spacing: 2) {
         Text(title)

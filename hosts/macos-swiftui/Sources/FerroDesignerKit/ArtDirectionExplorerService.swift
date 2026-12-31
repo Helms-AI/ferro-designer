@@ -113,7 +113,7 @@ public enum ArtDirectionExplorerService {
         let axes: [DirectionAxis] = [
             DirectionAxis(
                 slot: 0,
-                title: "Surgical Neutral",
+                title: AdaptiveWizardEngine.dynamicDirectionTitle(hueDeg: baseHue, chroma: 0.11, radiusPx: 2, keyword: nil),
                 specialty: .uiDesignEye,
                 hueOffset: 0.0,
                 chromaScale: 0.65,
@@ -127,7 +127,7 @@ public enum ArtDirectionExplorerService {
             ),
             DirectionAxis(
                 slot: 1,
-                title: "Warm Editorial",
+                title: AdaptiveWizardEngine.dynamicDirectionTitle(hueDeg: (baseHue + 118.0).truncatingRemainder(dividingBy: 360.0), chroma: 0.15, radiusPx: 10, keyword: nil),
                 specialty: .tokenArchitecture,
                 hueOffset: 118.0,
                 chromaScale: 0.90,
@@ -141,7 +141,7 @@ public enum ArtDirectionExplorerService {
             ),
             DirectionAxis(
                 slot: 2,
-                title: "High-Contrast Signal",
+                title: AdaptiveWizardEngine.dynamicDirectionTitle(hueDeg: (baseHue + 224.0).truncatingRemainder(dividingBy: 360.0), chroma: 0.19, radiusPx: 6, keyword: nil),
                 specialty: .mockup2dImage,
                 hueOffset: 224.0,
                 chromaScale: 1.15,
