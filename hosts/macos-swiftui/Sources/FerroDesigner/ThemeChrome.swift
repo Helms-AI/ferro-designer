@@ -125,10 +125,10 @@ struct FerroSecondaryButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle((isActive ? Color(rgb: palette.textPrimary) : Color(rgb: palette.textSecondary)).opacity(isDisabled ? 0.5 : 1.0))
+                .foregroundStyle(isDisabled ? Color(rgb: palette.textMuted) : (isActive ? Color(rgb: palette.textPrimary) : Color(rgb: palette.textSecondary)))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(isActive ? Color(rgb: palette.bgElevated) : Color.clear)
+                .background(isDisabled ? Color(rgb: palette.bgElevated).opacity(0.6) : (isActive ? Color(rgb: palette.bgElevated) : Color.clear))
                 .overlay(
                     RoundedRectangle(cornerRadius: palette.radiusSm)
                         .stroke(isActive ? Color(rgb: palette.borderStrong) : Color(rgb: palette.borderSubtle), lineWidth: 1)

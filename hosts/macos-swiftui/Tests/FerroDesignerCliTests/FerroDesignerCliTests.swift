@@ -117,4 +117,41 @@ final class FerroDesignerCliTests: XCTestCase {
         let auditEvents = AuditLogger(fileURL: dataDir.appendingPathComponent("audit.jsonl")).loadRecent(limit: 20)
         XCTAssertGreaterThanOrEqual(auditEvents.count, 4)
     }
+
+    func testAuditSubcommandReportsGuardrailViolations() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-cli-guardrails-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+        let swiftSample = """
+        import SwiftUI
+        struct Demo: View {
+            @State var choice = "a"
+            var filePath = "a/b/c.swift"
+            var body: some View {
+                VStack {
+                    Picker("Sort", selection: $choice) { Text("A").tag("a") }
+                    Text(filePath.uppercased())
+                }
+            }
+        }
+        """
+        try Data(swiftSample.utf8).write(to: tmp.appendingPathComponent("Sources/Demo.swift"))
+
+        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let cliURL = productsDir.appendingPathComponent("ferro-designer")
+        let proc = Process()
+        proc.executableURL = cliURL
+        proc.arguments = ["audit", "--repo", tmp.path, "--data-dir", tmp.appendingPathComponent("data").path, "--json"]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = outPipe
+        try proc.run()
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0)
+
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let violations = try XCTUnwrap(parsed["violations"] as? [[String: Any]])
+        XCTAssertTrue(violations.contains(where: { ($0["category"] as? String) == "guardrail_violation" }))
+    }
 }

@@ -316,6 +316,9 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
     public var usage: String
     public var isUppercase: Bool
     public var fontCategory: String
+    public var fluidClamp: String
+    public var tabularNums: Bool
+    public var maxMeasureCh: Int?
 
     public init(
         role: String,
@@ -327,7 +330,10 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
         tracking: String = "",
         usage: String = "",
         isUppercase: Bool = false,
-        fontCategory: String = "sans"
+        fontCategory: String = "sans",
+        fluidClamp: String = "",
+        tabularNums: Bool = false,
+        maxMeasureCh: Int? = nil
     ) {
         self.role = role
         self.family = family
@@ -339,6 +345,9 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
         self.usage = usage
         self.isUppercase = isUppercase
         self.fontCategory = fontCategory
+        self.fluidClamp = fluidClamp
+        self.tabularNums = tabularNums
+        self.maxMeasureCh = maxMeasureCh
     }
 
     public init(from decoder: Decoder) throws {
@@ -353,6 +362,40 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
         self.usage = (try? c.decodeIfPresent(String.self, forKey: .usage)) ?? ""
         self.isUppercase = (try? c.decodeIfPresent(Bool.self, forKey: .isUppercase)) ?? false
         self.fontCategory = (try? c.decodeIfPresent(String.self, forKey: .fontCategory)) ?? "sans"
+        self.fluidClamp = (try? c.decodeIfPresent(String.self, forKey: .fluidClamp)) ?? ""
+        self.tabularNums = (try? c.decodeIfPresent(Bool.self, forKey: .tabularNums)) ?? false
+        self.maxMeasureCh = try? c.decodeIfPresent(Int.self, forKey: .maxMeasureCh)
+    }
+
+    /// Generates a CSS `clamp(minRem, interceptRem + slopeVw, maxRem)` fluid type expression.
+    public static func fluidClampExpression(
+        minPx: Double,
+        maxPx: Double,
+        minViewportPx: Double = 360,
+        maxViewportPx: Double = 1440
+    ) -> String {
+        func format(_ value: Double) -> String {
+            let rounded = (value * 1000.0).rounded() / 1000.0
+            if rounded == rounded.rounded() {
+                return String(Int(rounded))
+            }
+            var str = String(format: "%.3f", rounded)
+            while str.hasSuffix("0") { str.removeLast() }
+            if str.hasSuffix(".") { str.removeLast() }
+            return str
+        }
+        let low = min(minPx, maxPx)
+        let high = max(minPx, maxPx)
+        let minRem = low / 16.0
+        let maxRem = high / 16.0
+        guard maxViewportPx > minViewportPx, high > low else {
+            return "\(format(minRem))rem"
+        }
+        let slope = (high - low) / (maxViewportPx - minViewportPx)
+        let interceptRem = (low - slope * minViewportPx) / 16.0
+        let slopeVw = slope * 100.0
+        let sign = interceptRem >= 0 ? "+" : "-"
+        return "clamp(\(format(minRem))rem, \(format(abs(interceptRem)))rem \(sign) \(format(slopeVw))vw, \(format(maxRem))rem)"
     }
 }
 
@@ -801,6 +844,12 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var exportTargets: [String]
     public var origin: DesignSystemOrigin?
     public var references: [DesignReferenceAttachment]
+    public var surfaceElevation: [SurfaceElevationStep]
+    public var zIndexLayers: [ZIndexLayerToken]
+    public var layoutGrid: LayoutGridSpec
+    public var densityProfile: DensityProfile
+    public var interactionStates: InteractionStateSpec
+    public var guardrails: DesignGuardrailsPolicy
 
     public init(
         schemaVersion: Int = 1,
@@ -828,7 +877,13 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         coverArtRelativePath: String? = nil,
         exportTargets: [String] = ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"],
         origin: DesignSystemOrigin? = nil,
-        references: [DesignReferenceAttachment] = []
+        references: [DesignReferenceAttachment] = [],
+        surfaceElevation: [SurfaceElevationStep] = SurfaceElevationStep.defaults,
+        zIndexLayers: [ZIndexLayerToken] = ZIndexLayerToken.defaults,
+        layoutGrid: LayoutGridSpec = .defaults,
+        densityProfile: DensityProfile = .default,
+        interactionStates: InteractionStateSpec = .defaults,
+        guardrails: DesignGuardrailsPolicy = .defaults
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -856,6 +911,12 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.exportTargets = exportTargets
         self.origin = origin
         self.references = references
+        self.surfaceElevation = surfaceElevation
+        self.zIndexLayers = zIndexLayers
+        self.layoutGrid = layoutGrid
+        self.densityProfile = densityProfile
+        self.interactionStates = interactionStates
+        self.guardrails = guardrails
     }
 
     public init(from decoder: Decoder) throws {
@@ -886,6 +947,12 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.exportTargets = (try? c.decodeIfPresent([String].self, forKey: .exportTargets)) ?? ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"]
         self.origin = try? c.decodeIfPresent(DesignSystemOrigin.self, forKey: .origin)
         self.references = (try? c.decodeIfPresent([DesignReferenceAttachment].self, forKey: .references)) ?? []
+        self.surfaceElevation = (try? c.decodeIfPresent([SurfaceElevationStep].self, forKey: .surfaceElevation)) ?? SurfaceElevationStep.defaults
+        self.zIndexLayers = (try? c.decodeIfPresent([ZIndexLayerToken].self, forKey: .zIndexLayers)) ?? ZIndexLayerToken.defaults
+        self.layoutGrid = (try? c.decodeIfPresent(LayoutGridSpec.self, forKey: .layoutGrid)) ?? .defaults
+        self.densityProfile = (try? c.decodeIfPresent(DensityProfile.self, forKey: .densityProfile)) ?? .default
+        self.interactionStates = (try? c.decodeIfPresent(InteractionStateSpec.self, forKey: .interactionStates)) ?? .defaults
+        self.guardrails = (try? c.decodeIfPresent(DesignGuardrailsPolicy.self, forKey: .guardrails)) ?? .defaults
     }
 
     public var isDefaultLight: Bool {

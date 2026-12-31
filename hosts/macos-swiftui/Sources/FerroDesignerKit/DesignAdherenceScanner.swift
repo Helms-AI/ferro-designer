@@ -14,6 +14,7 @@ public enum AdherenceCategory: String, Codable, Equatable, Sendable, CaseIterabl
     case offScaleRadius = "off_scale_radius"
     case contrastFailure = "contrast_failure"
     case tokenFileDrift = "token_file_drift"
+    case guardrailViolation = "guardrail_violation"
 }
 
 public struct AdherenceViolation: Identifiable, Codable, Equatable, Sendable {
@@ -248,7 +249,8 @@ public enum DesignAdherenceScanner {
                     allowedHexes: allowedHexes,
                     spacingScale: spacingScale,
                     radiusScale: radiusScale,
-                    prefersSquareGeometry: designSystem.prefersSquareGeometry
+                    prefersSquareGeometry: designSystem.prefersSquareGeometry,
+                    guardrails: designSystem.guardrails
                 )
                 violations.append(contentsOf: fileViolations)
             }
@@ -280,6 +282,11 @@ public enum DesignAdherenceScanner {
     private static let swiftRadiusRegex = try! NSRegularExpression(pattern: #"\bcornerRadius\s*:\s*([0-9]+(?:\.[0-9]+)?)\b"#)
     private static let fgColorRegex = try! NSRegularExpression(pattern: #"(?:^|[;\s{])color\s*:\s*(#[0-9a-fA-F]{3,6})\b"#, options: [.caseInsensitive])
     private static let bgColorRegex = try! NSRegularExpression(pattern: #"\bbackground(?:-color)?\s*:\s*(#[0-9a-fA-F]{3,6})\b"#, options: [.caseInsensitive])
+    private static let swiftPickerRegex = try! NSRegularExpression(pattern: #"\bPicker\s*\("#)
+    private static let swiftPrimaryCtaRegex = try! NSRegularExpression(pattern: #"\.buttonStyle\(\s*\.borderedProminent\s*\)"#)
+    private static let webPrimaryCtaRegex = try! NSRegularExpression(pattern: #"\bvariant\s*=\s*["']primary["']"#)
+    private static let swiftFrameSizeRegex = try! NSRegularExpression(pattern: #"\.frame\([^)]*\b(?:width|height)\s*:\s*([0-9]+(?:\.[0-9]+)?)\b"#)
+    private static let technicalUpperRegex = try! NSRegularExpression(pattern: #"\b([A-Za-z_][A-Za-z0-9_.]*(?:path|id|slug|ref|sha|flag|code|contract|url|branch|commit|token|key|version|cmd|cli|file|dir)[A-Za-z0-9_]*)\.(?:uppercased|toUpperCase)\(\)"#, options: [.caseInsensitive])
 
     private static func scanFile(
         content: String,
@@ -289,10 +296,12 @@ public enum DesignAdherenceScanner {
         allowedHexes: Set<String>,
         spacingScale: [ScaleTokenEntry],
         radiusScale: [ScaleTokenEntry],
-        prefersSquareGeometry: Bool
+        prefersSquareGeometry: Bool,
+        guardrails: DesignGuardrailsPolicy
     ) -> [AdherenceViolation] {
         var out: [AdherenceViolation] = []
         let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var primaryCtaCount = 0
 
         // Track fg/bg color pair inside simple CSS rule blocks for contrast checking
         var blockFG: (hex: String, line: Int, col: Int, snippet: String)? = nil
@@ -532,6 +541,127 @@ public enum DesignAdherenceScanner {
                             }
                         }
                     }
+                }
+            }
+
+            // Guardrails: forbid unstyled macOS Picker double-arrow popups
+            if isSwift && guardrails.forbidDoubleArrowPickers,
+               let match = swiftPickerRegex.firstMatch(in: rawLine, range: nsRange),
+               let r = Range(match.range, in: rawLine) {
+                let lookaheadEnd = min(lines.count, zeroLine + 6)
+                let window = lines[zeroLine..<lookaheadEnd].joined(separator: "\n")
+                let hasAllowedStyle = window.contains(".pickerStyle(.segmented)")
+                    || window.contains(".pickerStyle(.radioGroup)")
+                    || window.contains(".pickerStyle(.inline)")
+                    || window.contains(".pickerStyle(.palette)")
+                    || window.contains(".pickerStyle(SegmentedPickerStyle")
+                if !hasAllowedStyle {
+                    let col = rawLine.distance(from: rawLine.startIndex, to: r.lowerBound) + 1
+                    out.append(AdherenceViolation(
+                        filePath: relPath,
+                        line: lineNum,
+                        column: col,
+                        category: .guardrailViolation,
+                        severity: .warning,
+                        snippet: snippet,
+                        foundValue: "Picker(",
+                        suggestedToken: "StudioMenuPicker",
+                        suggestedValue: nil,
+                        message: "Unstyled SwiftUI Picker renders double-arrow popup chrome; use a custom menu picker or explicit .pickerStyle(.segmented)."
+                    ))
+                }
+            }
+
+            // Guardrails: single solid primary CTA per surface
+            if guardrails.singlePrimaryCtaPerSurface {
+                let ctaRegex = isSwift ? swiftPrimaryCtaRegex : (["tsx", "jsx"].contains(ext) ? webPrimaryCtaRegex : nil)
+                if let ctaRegex {
+                    for match in ctaRegex.matches(in: rawLine, range: nsRange) {
+                        guard let r = Range(match.range, in: rawLine) else { continue }
+                        primaryCtaCount += 1
+                        if primaryCtaCount > 1 {
+                            let col = rawLine.distance(from: rawLine.startIndex, to: r.lowerBound) + 1
+                            out.append(AdherenceViolation(
+                                filePath: relPath,
+                                line: lineNum,
+                                column: col,
+                                category: .guardrailViolation,
+                                severity: .warning,
+                                snippet: snippet,
+                                foundValue: String(rawLine[r]),
+                                suggestedToken: "secondary",
+                                suggestedValue: nil,
+                                message: "Multiple solid primary CTA buttons in the same view; reserve primary fill for one action per surface."
+                            ))
+                        }
+                    }
+                }
+            }
+
+            // Guardrails: minimum desktop hit target size on interactive controls
+            if isSwift {
+                let frameMatches = swiftFrameSizeRegex.matches(in: rawLine, range: nsRange)
+                if !frameMatches.isEmpty {
+                    var chainStart = zeroLine
+                    var steps = 0
+                    while chainStart > 0 && steps < 6 {
+                        let curTrimmed = lines[chainStart].trimmingCharacters(in: .whitespaces)
+                        if curTrimmed.hasPrefix(".") {
+                            chainStart -= 1
+                            steps += 1
+                        } else {
+                            break
+                        }
+                    }
+                    let contextWindow = lines[chainStart...zeroLine].joined(separator: " ")
+                    let isInteractive = contextWindow.contains("Button(")
+                        || contextWindow.contains("Button {")
+                        || contextWindow.contains(".onTapGesture")
+                        || contextWindow.contains("Toggle(")
+                    if isInteractive {
+                        for match in frameMatches {
+                            guard let r = Range(match.range(at: 1), in: rawLine),
+                                  let px = Double(rawLine[r]),
+                                  px > 0,
+                                  px < Double(guardrails.minDesktopHitTargetPx) else { continue }
+                            let col = rawLine.distance(from: rawLine.startIndex, to: r.lowerBound) + 1
+                            out.append(AdherenceViolation(
+                                filePath: relPath,
+                                line: lineNum,
+                                column: col,
+                                category: .guardrailViolation,
+                                severity: .warning,
+                                snippet: snippet,
+                                foundValue: "\(formatPxNumber(px))px",
+                                suggestedToken: "hitTarget.desktop.min",
+                                suggestedValue: "\(guardrails.minDesktopHitTargetPx)",
+                                message: "Interactive hit target \(formatPxNumber(px))px is below minimum desktop target (\(guardrails.minDesktopHitTargetPx)px)."
+                            ))
+                            break
+                        }
+                    }
+                }
+            }
+
+            // Guardrails: preserve technical casing on identifiers/paths/codes
+            if guardrails.preserveTechnicalCasing && (isSwift || isStyleOrWeb) {
+                for match in technicalUpperRegex.matches(in: rawLine, range: nsRange) {
+                    guard let r = Range(match.range, in: rawLine),
+                          let identRange = Range(match.range(at: 1), in: rawLine) else { continue }
+                    let ident = String(rawLine[identRange])
+                    let col = rawLine.distance(from: rawLine.startIndex, to: r.lowerBound) + 1
+                    out.append(AdherenceViolation(
+                        filePath: relPath,
+                        line: lineNum,
+                        column: col,
+                        category: .guardrailViolation,
+                        severity: .warning,
+                        snippet: snippet,
+                        foundValue: String(rawLine[r]),
+                        suggestedToken: ident,
+                        suggestedValue: ident,
+                        message: "Avoid uppercasing technical identifier '\(ident)'; preserve original casing."
+                    ))
                 }
             }
         }

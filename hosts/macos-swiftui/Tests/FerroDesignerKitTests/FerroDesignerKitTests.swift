@@ -2738,6 +2738,327 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(store.activeProject?.repos.count, 2)
         XCTAssertFalse(store.messages[0].proposal?.applied == true)
     }
+
+    // MARK: - Wave 1: Color Science (OKLCH, Gamut, APCA, Contrast Auto-Fix)
+
+    func testOklchRoundTripAccuracyAcrossPrimariesAndNeutrals() {
+        let hexes = ["#000000", "#ffffff", "#808080", "#dc2626", "#1d4ed8", "#15803d", "#fbbf24", "#0b0d12", "#38bdf8", "#b91c1c"]
+        for hex in hexes {
+            let original = PaletteRGB(hex: hex)
+            let oklch = original.toOklch()
+            let roundTrip = oklch.toPaletteRGB()
+            XCTAssertLessThanOrEqual(abs(Int(original.r) - Int(roundTrip.r)), 1, "Red channel mismatch for \(hex): \(roundTrip.hexString)")
+            XCTAssertLessThanOrEqual(abs(Int(original.g) - Int(roundTrip.g)), 1, "Green channel mismatch for \(hex): \(roundTrip.hexString)")
+            XCTAssertLessThanOrEqual(abs(Int(original.b) - Int(roundTrip.b)), 1, "Blue channel mismatch for \(hex): \(roundTrip.hexString)")
+            XCTAssertEqual(OklchColor(hex: hex).l, oklch.l, accuracy: 0.0001)
+            XCTAssertGreaterThanOrEqual(oklch.h, 0.0)
+            XCTAssertLessThan(oklch.h, 360.0)
+        }
+    }
+
+    func testOklchGamutSafeClampingPreservesLightnessAndHue() {
+        let outOfGamut = OklchColor(l: 0.65, c: 0.45, h: 145.0)
+        let clampedRGB = outOfGamut.toPaletteRGB()
+        let recovered = clampedRGB.toOklch()
+        // Gamut-safe binary search must yield a valid sRGB color preserving lightness and hue
+        XCTAssertEqual(recovered.l, outOfGamut.l, accuracy: 0.03)
+        let hueDiff = min(abs(recovered.h - outOfGamut.h), 360.0 - abs(recovered.h - outOfGamut.h))
+        XCTAssertLessThan(hueDiff, 4.0)
+        XCTAssertLessThan(recovered.c, outOfGamut.c)
+
+        // Boundary lightness clamps
+        XCTAssertEqual(OklchColor(l: 0.0, c: 0.2, h: 30.0).hexString, "#000000")
+        XCTAssertEqual(OklchColor(l: 1.0, c: 0.2, h: 240.0).hexString, "#ffffff")
+    }
+
+    func testApcaContrastPolaritySignAndThresholds() {
+        let black = PaletteRGB(hex: "#000000")
+        let white = PaletteRGB(hex: "#ffffff")
+        let darkOnLight = PaletteRGB.apcaContrast(text: black, background: white)
+        let lightOnDark = PaletteRGB.apcaContrast(text: white, background: black)
+        let identical = PaletteRGB.apcaContrast(text: PaletteRGB(hex: "#777777"), background: PaletteRGB(hex: "#777777"))
+
+        // SAPC-APCA 0.0.98G-4g: BoW positive ~+106.0, WoB negative ~-107.9
+        XCTAssertGreaterThan(darkOnLight, 100.0)
+        XCTAssertLessThan(darkOnLight, 110.0)
+        XCTAssertLessThan(lightOnDark, -100.0)
+        XCTAssertGreaterThan(lightOnDark, -112.0)
+        XCTAssertEqual(identical, 0.0, accuracy: 0.001)
+        XCTAssertEqual(ColorScience.apcaContrast(text: black, background: white), darkOnLight, accuracy: 0.0001)
+    }
+
+    func testGenerateTonalRampProduces11MonotonicStopsAndDeltaE() {
+        let ramp = ColorScience.generateTonalRamp(seedHex: "#3b82f6")
+        XCTAssertEqual(ramp.map(\.step), [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950])
+        for i in 0..<(ramp.count - 1) {
+            XCTAssertGreaterThan(ramp[i].oklch.l, ramp[i + 1].oklch.l, "Ramp should strictly decrease in lightness")
+            XCTAssertGreaterThan(ColorScience.deltaE(a: ramp[i].oklch, b: ramp[i + 1].oklch), 0.02)
+            XCTAssertTrue(ramp[i].hex.hasPrefix("#") && ramp[i].hex.count == 7)
+        }
+        XCTAssertEqual(ColorScience.deltaE(a: ramp[0].oklch, b: ramp[0].oklch), 0.0, accuracy: 0.00001)
+    }
+
+    func testDeriveThemeTwinsProducesAccessibleDarkLightAndHighContrastMaps() {
+        // Test with a notoriously tricky bright yellow seed
+        let twins = ColorScience.deriveThemeTwins(brandHex: "#facc15", neutralSeedHex: "#1e293b")
+        let requiredKeys = ["color.canvas", "color.surface", "color.elevated", "color.border", "color.text.primary", "color.text.secondary", "color.accent", "color.on.accent"]
+        for key in requiredKeys {
+            XCTAssertNotNil(twins.dark[key], "Missing dark key \(key)")
+            XCTAssertNotNil(twins.light[key], "Missing light key \(key)")
+            XCTAssertNotNil(twins.highContrast[key], "Missing highContrast key \(key)")
+        }
+
+        let darkTextCanvas = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: twins.dark["color.text.primary"]!), PaletteRGB(hex: twins.dark["color.canvas"]!))
+        let lightTextCanvas = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: twins.light["color.text.primary"]!), PaletteRGB(hex: twins.light["color.canvas"]!))
+        let hcTextCanvas = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: twins.highContrast["color.text.primary"]!), PaletteRGB(hex: twins.highContrast["color.canvas"]!))
+        let hcAccentBtn = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: twins.highContrast["color.on.accent"]!), PaletteRGB(hex: twins.highContrast["color.accent"]!))
+
+        XCTAssertGreaterThanOrEqual(darkTextCanvas, 4.5)
+        XCTAssertGreaterThanOrEqual(lightTextCanvas, 4.5)
+        XCTAssertGreaterThanOrEqual(hcTextCanvas, 7.0)
+        XCTAssertGreaterThanOrEqual(hcAccentBtn, 7.0)
+    }
+
+    func testSuggestFixedHexAndAutoFixContrastMatrixConverges() {
+        let fg = PaletteRGB(hex: "#64748b")
+        let bg = PaletteRGB(hex: "#1e293b")
+        let originalH = fg.toOklch().h
+        let fixedHex = ColorScience.suggestFixedHex(foreground: fg, background: bg, minWcag: 4.5, minApcaLc: 60.0)
+        let fixedRGB = PaletteRGB(hex: fixedHex)
+        XCTAssertGreaterThanOrEqual(PaletteRGB.wcagContrastRatio(fixedRGB, bg), 4.5)
+        XCTAssertGreaterThanOrEqual(abs(ColorScience.apcaContrast(text: fixedRGB, background: bg)), 60.0)
+        let hueDiff = min(abs(fixedRGB.toOklch().h - originalH), 360.0 - abs(fixedRGB.toOklch().h - originalH))
+        XCTAssertLessThan(hueDiff, 6.0)
+
+        var ds = DesignSystemModel.ferroCoreDefault()
+        ds.tokens = ds.tokens.map { tok in
+            if tok.name == "color.text.secondary" {
+                var t = tok; t.value = "#2b3242"; return t
+            }
+            return tok
+        }
+        let beforeAudit = ColorScience.auditContrastMatrix(for: ds, lightMode: false)
+        XCTAssertTrue(beforeAudit.contains(where: { $0.foregroundToken == "color.text.secondary" && (!$0.passesWCAG || !$0.passesAPCA) }))
+
+        let fixedCount = ColorScience.autoFixFailingPairs(in: &ds, lightMode: false)
+        XCTAssertGreaterThan(fixedCount, 0)
+
+        let afterAudit = ColorScience.auditContrastMatrix(for: ds, lightMode: false)
+        let secondaryAfter = afterAudit.filter { $0.foregroundToken == "color.text.secondary" }
+        XCTAssertFalse(secondaryAfter.isEmpty)
+        for pair in secondaryAfter {
+            XCTAssertTrue(pair.passesWCAG, "Expected WCAG pass for \(pair.id), got \(pair.wcagRatio)")
+            XCTAssertTrue(pair.passesAPCA, "Expected APCA pass for \(pair.id), got \(pair.apcaLc)")
+        }
+
+        // Calling auto-fix a second time is idempotent
+        XCTAssertEqual(ColorScience.autoFixFailingPairs(in: &ds, lightMode: false), 0)
+    }
+
+    // MARK: - Wave 1: Craft Models, Fluid Type & Backward-Compatible Codable
+
+    func testCraftModelsDefaultsAndLegacyBundleBackwardCompatibility() throws {
+        // Legacy JSON bundle lacking all Wave 1 craft fields must decode with defaults
+        let legacyDSJSON = """
+        {
+          "id": "legacy-ds",
+          "name": "Legacy DS",
+          "version": "1.0.0",
+          "defaultTheme": "ferro",
+          "principles": [],
+          "tokens": [{"tier": "semantic", "name": "color.canvas", "dtcgType": "color", "value": "#0b0d12"}],
+          "typeScale": [{"role": "Body", "family": "System UI", "sizePx": 14, "weight": 400, "lineHeightPct": 150}],
+          "components": []
+        }
+        """
+        let decoded = try JSONDecoder().decode(DesignSystemModel.self, from: Data(legacyDSJSON.utf8))
+        XCTAssertEqual(decoded.surfaceElevation, SurfaceElevationStep.defaults)
+        XCTAssertEqual(decoded.zIndexLayers, ZIndexLayerToken.defaults)
+        XCTAssertEqual(decoded.zIndexLayers.map(\.name), ["base", "sticky", "dropdown", "popover", "modal", "toast"])
+        XCTAssertEqual(decoded.zIndexLayers.map(\.value), [0, 100, 200, 300, 400, 500])
+        XCTAssertEqual(decoded.layoutGrid, LayoutGridSpec.defaults)
+        XCTAssertEqual(decoded.densityProfile, .default)
+        XCTAssertEqual(decoded.interactionStates, InteractionStateSpec.defaults)
+        XCTAssertEqual(decoded.guardrails, DesignGuardrailsPolicy.defaults)
+        XCTAssertEqual(decoded.typeScale[0].fluidClamp, "")
+        XCTAssertFalse(decoded.typeScale[0].tabularNums)
+        XCTAssertNil(decoded.typeScale[0].maxMeasureCh)
+
+        // Fluid clamp expression generation
+        let clampExpr = TypeScaleEntry.fluidClampExpression(minPx: 16, maxPx: 32, minViewportPx: 360, maxViewportPx: 1440)
+        XCTAssertTrue(clampExpr.hasPrefix("clamp(1rem,"))
+        XCTAssertTrue(clampExpr.hasSuffix("2rem)"))
+        XCTAssertTrue(clampExpr.contains("vw"))
+
+        // Round-trip persistence through bundle save/load
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-craft-ds-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        var modified = decoded
+        modified.densityProfile = .compact
+        modified.guardrails.minDesktopHitTargetPx = 28
+        modified.typeScale[0].fluidClamp = clampExpr
+        modified.typeScale[0].tabularNums = true
+        modified.typeScale[0].maxMeasureCh = 65
+        _ = try modified.saveBundle(to: tmp)
+        let reloaded = try DesignSystemModel.loadBundle(from: tmp)
+        XCTAssertEqual(reloaded.densityProfile, .compact)
+        XCTAssertEqual(reloaded.guardrails.minDesktopHitTargetPx, 28)
+        XCTAssertEqual(reloaded.typeScale[0].fluidClamp, clampExpr)
+        XCTAssertTrue(reloaded.typeScale[0].tabularNums)
+        XCTAssertEqual(reloaded.typeScale[0].maxMeasureCh, 65)
+    }
+
+    func testGuardrailScannerDetectsPickerArrowsMultiplePrimaryCTAsTinyTargetsAndUppercasedIdentifiers() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-guardrail-scan-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+
+        let swiftSource = """
+        import SwiftUI
+        struct SampleView: View {
+            @State var selection = "a"
+            var filePath = "src/main.ferro"
+            var body: some View {
+                VStack {
+                    Picker("Mode", selection: $selection) {
+                        Text("A").tag("a")
+                    }
+                    Picker("View", selection: $selection) {
+                        Text("B").tag("b")
+                    }
+                    .pickerStyle(.segmented)
+                    Button("Save") {}
+                        .buttonStyle(.borderedProminent)
+                    Button("Publish") {}
+                        .buttonStyle(.borderedProminent)
+                    Button("x") {}
+                        .frame(width: 14, height: 14)
+                    Text(filePath.uppercased())
+                }
+            }
+        }
+        """
+        try Data(swiftSource.utf8).write(to: tmp.appendingPathComponent("Sources/SampleView.swift"))
+
+        let ds = DesignSystemModel.ferroCoreDefault()
+        let report = DesignAdherenceScanner.scan(repoRoot: tmp, repoFullName: "org/sample", syncPath: "", designSystem: ds)
+        let guardrails = report.violations.filter { $0.category == .guardrailViolation }
+
+        XCTAssertTrue(guardrails.contains(where: { $0.message.lowercased().contains("picker") }), "Expected double-arrow picker violation")
+        XCTAssertFalse(guardrails.contains(where: { $0.snippet.contains("View") && $0.message.lowercased().contains("picker") }), "Segmented picker should not trigger double-arrow violation")
+        XCTAssertTrue(guardrails.contains(where: { $0.message.lowercased().contains("primary") }), "Expected multiple primary CTA violation")
+        XCTAssertTrue(guardrails.contains(where: { $0.message.lowercased().contains("hit target") }), "Expected tiny hit target violation")
+        XCTAssertTrue(guardrails.contains(where: { $0.message.lowercased().contains("casing") || $0.message.lowercased().contains("uppercase") }), "Expected technical casing violation")
+    }
+
+    func testGuardrailScannerDetectsTinyHitTargetAcrossChainedModifiers() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-guardrail-chain-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+
+        let swiftSource = """
+        import SwiftUI
+        struct ChainedView: View {
+            var body: some View {
+                VStack {
+                    Button("Save") {}
+                        .buttonStyle(.borderedProminent)
+                        .padding(.horizontal, 4)
+                        .frame(width: 18, height: 18)
+                    Text("Caption")
+                        .frame(height: 12)
+                }
+            }
+        }
+        """
+        try Data(swiftSource.utf8).write(to: tmp.appendingPathComponent("Sources/ChainedView.swift"))
+
+        let ds = DesignSystemModel.ferroCoreDefault()
+        let report = DesignAdherenceScanner.scan(repoRoot: tmp, repoFullName: "org/chained", syncPath: "", designSystem: ds)
+        let hitTargets = report.violations.filter {
+            $0.category == .guardrailViolation && $0.message.lowercased().contains("hit target")
+        }
+        XCTAssertEqual(hitTargets.count, 1, "Expected exactly 1 hit target violation on chained Button, got \(hitTargets)")
+        XCTAssertEqual(hitTargets.first?.line, 8)
+        XCTAssertEqual(hitTargets.first?.foundValue, "18px")
+    }
+
+    @MainActor
+    func testStudioStoreWave1CraftMutationsSupportUndoAndPersist() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave1-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Craft Lab")
+
+        // OKLCH tonal ramp + undo
+        store.applyOklchTonalRamp(prefix: "brand", seedHex: "#3b82f6")
+        XCTAssertNotNil(store.activeDesignSystem?.tokens.first(where: { $0.name == "palette.brand.500" }))
+        store.undo()
+        XCTAssertNil(store.activeDesignSystem?.tokens.first(where: { $0.name == "palette.brand.500" }))
+
+        // Theme twins + undo
+        store.applyDerivedThemeTwins(brandHex: "#2563eb", neutralSeedHex: "#334155")
+        XCTAssertNotNil(store.activeDesignSystem?.lightTokenOverrides["color.canvas"])
+        store.undo()
+
+        // Contrast auto-fix
+        store.updateActiveDesignSystem { ds in
+            if let i = ds.tokens.firstIndex(where: { $0.name == "color.text.secondary" }) {
+                ds.tokens[i].value = "#252b36"
+            }
+        }
+        let fixed = store.autoFixContrastMatrix(lightMode: false)
+        XCTAssertGreaterThan(fixed, 0)
+
+        // Density, guardrails, z-index, layout grid, interaction states, surface elevation
+        store.setDensityProfile(.compact)
+        XCTAssertEqual(store.activeDesignSystem?.densityProfile, DensityProfile.compact)
+        store.undo()
+        XCTAssertEqual(store.activeDesignSystem?.densityProfile, DensityProfile.default)
+
+        var policy = DesignGuardrailsPolicy.defaults
+        policy.maxBadgesPerRow = 1
+        store.updateGuardrails(policy)
+        XCTAssertEqual(store.activeDesignSystem?.guardrails.maxBadgesPerRow, 1)
+
+        var layers = ZIndexLayerToken.defaults
+        layers.append(ZIndexLayerToken(id: "tooltip", name: "tooltip", value: 600, usage: "Tooltips"))
+        store.updateZIndexLayers(layers)
+        XCTAssertEqual(store.activeDesignSystem?.zIndexLayers.count, 7)
+
+        var grid = LayoutGridSpec.defaults
+        grid.columns = 16
+        store.updateLayoutGrid(grid)
+        XCTAssertEqual(store.activeDesignSystem?.layoutGrid.columns, 16)
+
+        var states = InteractionStateSpec.defaults
+        states.disabledOpacity = 0.45
+        store.updateInteractionStates(states)
+        XCTAssertEqual(store.activeDesignSystem?.interactionStates.disabledOpacity, 0.45)
+
+        var steps = SurfaceElevationStep.defaults
+        steps[0].blurPx = 12
+        store.updateSurfaceElevation(steps)
+        XCTAssertEqual(store.activeDesignSystem?.surfaceElevation[0].blurPx, 12)
+
+        // Verify persisted on disk
+        let reloaded = persistence.loadDesignSystems().first { $0.id == store.activeDesignSystemID }
+        XCTAssertEqual(reloaded?.guardrails.maxBadgesPerRow, 1)
+        XCTAssertEqual(reloaded?.zIndexLayers.count, 7)
+        XCTAssertEqual(reloaded?.layoutGrid.columns, 16)
+        XCTAssertEqual(reloaded?.interactionStates.disabledOpacity, 0.45)
+        XCTAssertEqual(reloaded?.surfaceElevation[0].blurPx, 12)
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {

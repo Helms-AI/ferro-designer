@@ -845,6 +845,7 @@ private struct AdherenceViolationRow: View {
         case .offScaleRadius: return "Off-scale radius"
         case .contrastFailure: return "Contrast failure"
         case .tokenFileDrift: return "Token file drift"
+        case .guardrailViolation: return "Guardrail violation"
         }
     }
 
@@ -1113,28 +1114,41 @@ struct AppDesignerView: View {
                         }
                     }
                 } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(targets, id: \.self) { target in
-                                FerroSecondaryButton(
-                                    title: target,
-                                    palette: p,
-                                    isActive: store.activePreviewTarget == target
-                                ) {
-                                    store.activePreviewTarget = target
-                                    store.persistSettings()
-                                }
+                    StudioMenuPicker(
+                        selection: Binding(
+                            get: { store.activePreviewTarget },
+                            set: { newTarget in
+                                store.activePreviewTarget = newTarget
+                                store.persistSettings()
+                            }
+                        ),
+                        options: targets,
+                        label: { $0 },
+                        palette: p
+                    )
+                    .frame(width: 158)
+                    Spacer(minLength: 8)
+                    if let ds {
+                        Picker("Density", selection: Binding(
+                            get: { ds.densityProfile },
+                            set: { store.setDensityProfile($0) }
+                        )) {
+                            ForEach(DensityProfile.allCases) { profile in
+                                Text(profile.label).tag(profile)
                             }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 244)
+                        .help("Live density profile shared with Design System Studio")
                     }
-                    Spacer(minLength: 8)
                     Picker("Theme", selection: $store.designSystemPreviewLightMode) {
                         Text("Dark").tag(false)
                         Text("Light").tag(true)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 112)
+                    .frame(width: 108)
                     StatusTag(
                         String(format: "%.1f:1 %@", contrastRatio, grade),
                         tone: contrastRatio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.warning),
@@ -1173,6 +1187,7 @@ struct AppDesignerView: View {
                     .padding(store.activePreviewTarget == "macOS · SwiftUI" ? 20 : 28)
                 }
                 .background(tokens.canvasDeep)
+                .environment(\.colorScheme, isLight ? .light : .dark)
             } else {
                 VStack(spacing: 10) {
                     Text("No design system loaded")
@@ -1393,7 +1408,11 @@ struct AppDesignerView: View {
 
     private func liveAppFrame(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, target: String) -> some View {
         let isCompact = target == "Chat Inline 360px" || target == "iOS / Android"
+        let mult = CGFloat(t.density.spacingMultiplier)
         let frameRadius: CGFloat = t.prefersSquareGeometry ? 0 : (target == "macOS · SwiftUI" ? 8 : 12)
+        let sectionSpacing: CGFloat = round((isCompact ? 12 : 18) * mult)
+        let framePadding: CGFloat = round((isCompact ? 14 : 20) * mult)
+        let colSpacing: CGFloat = round(16 * mult)
         let headerSpec = ComponentSpec(name: "SiteHeader", tierLabel: "organism", states: [], collapsePx: 360, roleContract: "navigation", group: "Navigation", ferroUIControlId: "SiteHeader")
         let metricsSpec = ComponentSpec(name: "Metrics", tierLabel: "molecule", states: [], collapsePx: 320, roleContract: "region", group: "Data", ferroUIControlId: "SplitMetricStripFrame")
         let tableSpec = ComponentSpec(name: "DataTable", tierLabel: "organism", states: [], collapsePx: 360, roleContract: "table", group: "Data", ferroUIControlId: "DataTable")
@@ -1410,17 +1429,17 @@ struct AppDesignerView: View {
                 lastAction = evt
             }
 
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: sectionSpacing) {
                 // Hero banner inside live app frame
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("\(target.uppercased()) · \(ds.name.uppercased()) v\(ds.version)")
+                VStack(alignment: .leading, spacing: round(6 * mult)) {
+                    Text("\(target.uppercased()) · \(ds.name.uppercased()) v\(ds.version) · \(t.density.label.uppercased())")
                         .font(t.monoFont(size: 10.5, weight: .medium))
                         .tracking(1.0)
                         .foregroundStyle(t.accentText)
                     Text(ds.tagline.isEmpty ? ds.name : ds.tagline)
                         .font(t.displayFont(size: isCompact ? 18 : 24, weight: .semibold))
                         .foregroundStyle(t.textPrimary)
-                    Text("\(ds.tokens.count) tokens · \(ds.typeScale.count) type styles · \(ds.components.count) components · \(t.prefersSquareGeometry ? "square 0px" : "rounded \(Int(t.radiusControl))px")")
+                    Text("\(ds.tokens.count) tokens · \(ds.typeScale.count) type styles · \(t.density.label) (\(t.density.rowHeightPx)px rows · \(String(format: "%.2g×", t.density.spacingMultiplier)) spacing) · \(t.prefersSquareGeometry ? "square 0px" : "rounded \(Int(t.radiusControl))px")")
                         .font(t.monoFont(size: 11.5))
                         .foregroundStyle(t.textSecondary)
                 }
@@ -1443,13 +1462,13 @@ struct AppDesignerView: View {
                     FerroUIDynamicControl(controlId: "DataTable", spec: tableSpec, tokens: t) { evt in lastAction = evt }
                     FerroUIDynamicControl(controlId: "InlineConfirm", spec: confirmSpec, tokens: t) { evt in lastAction = evt }
                 } else {
-                    HStack(alignment: .top, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top, spacing: colSpacing) {
+                        VStack(alignment: .leading, spacing: round(14 * mult)) {
                             FerroUIDynamicControl(controlId: "DataTable", spec: tableSpec, tokens: t) { evt in lastAction = evt }
                             FerroUIDynamicControl(controlId: "InlineConfirm", spec: confirmSpec, tokens: t) { evt in lastAction = evt }
                         }
                         .frame(maxWidth: .infinity)
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: round(14 * mult)) {
                             FerroUIDynamicControl(controlId: "FormField", spec: fieldSpec, tokens: t) { evt in lastAction = evt }
                             FerroUIDynamicControl(controlId: "PromptComposer", spec: composerSpec, tokens: t) { evt in lastAction = evt }
                         }
@@ -1470,7 +1489,7 @@ struct AppDesignerView: View {
                 }
                 .padding(.top, 4)
             }
-            .padding(isCompact ? 14 : 20)
+            .padding(framePadding)
 
             // Bottom live status bar
             FerroUIDynamicControl(controlId: "StatusBar", spec: statusBarSpec, tokens: t) { evt in
