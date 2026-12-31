@@ -155,7 +155,7 @@ public extension StudioStore {
     /// Checks the page on screen and shows the findings in the inspector.
     func runAppPreviewCritique() async throws -> VisualCritiqueReport {
         guard !isRunningVisualCritique else { throw StudioToolError.failed("a critique is already running") }
-        guard activeDesignSystem != nil else { throw StudioToolError.failed("select a design system first") }
+        guard projectDesignSystem != nil else { throw StudioToolError.failed("select a design system first") }
         if isLiveInspectMode {
             // Hide the hover highlight now, so the probe doesn't report it as page content.
             isLiveInspectMode = false
@@ -204,7 +204,7 @@ public extension StudioStore {
     /// Maps an element reported by the page to design tokens and shows it in the inspector.
     @discardableResult
     func recordInspectedElement(_ rawJSON: String) throws -> InspectedElementSnapshot {
-        guard let ds = activeDesignSystem else { throw StudioToolError.failed("select a design system first") }
+        guard let ds = projectDesignSystem else { throw StudioToolError.failed("select a design system first") }
         guard let snapshot = LiveInspectBridge.resolveSnapshot(
             from: rawJSON, designSystem: ds, lightMode: designSystemPreviewLightMode) else {
             throw StudioToolError.failed("the page returned an unreadable element")

@@ -1140,7 +1140,7 @@ public final class StudioStore {
     }
 
     public func syncRepo(_ fullName: String) async {
-        guard let ds = activeDesignSystem,
+        guard let ds = projectDesignSystem,
               let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
               let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName == fullName }) else { return }
         let repo = projects[pIdx].repos[rIdx]
@@ -2312,7 +2312,7 @@ public final class StudioStore {
     }
 
     public func previewDriftPatch(for fullName: String) -> RepoDriftPatch? {
-        guard let ds = activeDesignSystem,
+        guard let ds = projectDesignSystem,
               let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
             return nil
         }
@@ -2437,7 +2437,7 @@ public final class StudioStore {
 
     public func recomputeMultiRepoRippleNow() {
         defer { isRecomputingRipple = false }
-        guard let ds = activeDesignSystem,
+        guard let ds = projectDesignSystem,
               let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else {
             rippleSummary = MultiRepoRippleSummary()
             return
@@ -2460,7 +2460,11 @@ public final class StudioStore {
                 _ = scanRepoAdherence(fullName: repo.fullName)
             }
         }
-        rippleSummary = MultiRepoRippleSummary(affectedRepos: affected, totalChangedLines: totalLines)
+        // Each repository's status is against its project's system. The ripple is about edits to
+        // the open system, which reach these repositories only when the project follows it.
+        rippleSummary = openSystemReachesProjectRepos
+            ? MultiRepoRippleSummary(affectedRepos: affected, totalChangedLines: totalLines)
+            : MultiRepoRippleSummary()
     }
 
     public func openBatchSyncPRs(repoFullNames: [String], projectID: String? = nil) async -> [BatchSyncOutcome] {
@@ -2525,7 +2529,7 @@ public final class StudioStore {
     // MARK: - Phase 4: Component Parity, Upstream Drift, Unified Releases & File Watcher
 
     public func refreshComponentParity() {
-        guard let ds = activeDesignSystem, let proj = activeProject else {
+        guard let ds = projectDesignSystem, let proj = activeProject else {
             componentParityRows = []
             return
         }
@@ -3127,6 +3131,9 @@ public final class StudioStore {
             persistActiveConversationScope()
         }
         activeProjectID = id
+        if let own = projectDesignSystem, own.id != activeDesignSystemID {
+            selectDesignSystem(id: own.id)
+        }
         loadConversationsForEffectiveScope()
         persistSettings()
         inspectRepoDiffs()
@@ -3486,7 +3493,7 @@ public final class StudioStore {
         snapshotPaths: [String] = [],
         viewport: CritiqueViewport = .desktop1440
     ) async -> VisualCritiqueReport? {
-        guard let ds = activeDesignSystem else { return nil }
+        guard let ds = projectDesignSystem else { return nil }
         isRunningVisualCritique = true
         defer { isRunningVisualCritique = false }
 
@@ -3509,7 +3516,7 @@ public final class StudioStore {
 
     public func buildCritiqueFixPatch(for fullName: String) -> RepoDriftPatch? {
         guard let report = latestVisualCritique,
-              let ds = activeDesignSystem,
+              let ds = projectDesignSystem,
               let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
             return nil
         }
@@ -3517,7 +3524,8 @@ public final class StudioStore {
     }
 
     public func commitLiveTokenOverride(tokenName: String, value: String, lightMode: Bool) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        guard let target = projectDesignSystem,
+              let idx = designSystems.firstIndex(where: { $0.id == target.id }) else { return }
         let trimmedName = tokenName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedVal = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !trimmedVal.isEmpty else { return }

@@ -48,7 +48,7 @@ struct ProjectsView: View {
                         FerroPrimaryButton(
                             title: "Sync Design to Repos",
                             palette: p,
-                            isDisabled: (store.activeProject?.repos.isEmpty ?? true) || store.activeDesignSystem == nil
+                            isDisabled: (store.activeProject?.repos.isEmpty ?? true) || store.projectDesignSystem == nil
                         ) {
                             Task { await store.syncActiveProjectToRepos() }
                         }
@@ -128,7 +128,7 @@ struct ProjectsView: View {
                         Spacer()
                         if let proj = store.activeProject, !proj.repos.isEmpty {
                             let hasCloned = proj.repos.contains(where: { !($0.localPath ?? "").isEmpty })
-                            if hasCloned && store.activeDesignSystem != nil {
+                            if hasCloned && store.projectDesignSystem != nil {
                                 Button(store.isScanningAdherence ? "Scanning…" : "Scan Adherence") {
                                     _ = store.scanAllProjectReposAdherence()
                                 }
@@ -468,7 +468,7 @@ struct ProjectsView: View {
             StatusTag(repo.syncStatus, tone: statusTone, cornerRadius: p.radiusSm)
 
             if isCloned {
-                FerroSecondaryButton(title: "Diff", palette: p, isDisabled: store.activeDesignSystem == nil || !isDetected) {
+                FerroSecondaryButton(title: "Diff", palette: p, isDisabled: store.projectDesignSystem == nil || !isDetected) {
                     diffSheetRepo = repo
                 }
             } else {
@@ -490,7 +490,7 @@ struct ProjectsView: View {
                 }
             }
 
-            if isCloned && store.activeDesignSystem == nil {
+            if isCloned && store.projectDesignSystem == nil {
                 FerroSecondaryButton(title: "Extract DS", palette: p) {
                     extractRepoTarget = repo
                 }
@@ -501,7 +501,7 @@ struct ProjectsView: View {
                     _ = store.urlOpener.open(prURL)
                 }
             } else {
-                FerroSecondaryButton(title: "Sync PR", palette: p, isDisabled: store.activeDesignSystem == nil || !isCloned || !isDetected) {
+                FerroSecondaryButton(title: "Sync PR", palette: p, isDisabled: store.projectDesignSystem == nil || !isCloned || !isDetected) {
                     Task { await store.syncRepo(repo.fullName) }
                 }
             }
@@ -517,7 +517,7 @@ struct ProjectsView: View {
                     Button("Scan Adherence") {
                         _ = store.scanRepoAdherence(fullName: repo.fullName)
                     }
-                    .disabled(store.activeDesignSystem == nil)
+                    .disabled(store.projectDesignSystem == nil)
                     Button("Reveal in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: local)])
                     }
@@ -694,7 +694,7 @@ private struct RepoDiffPreviewSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
 
                 HStack(spacing: 8) {
-                    FerroSecondaryButton(title: store.isScanningAdherence ? "Scanning…" : (report == nil ? "Scan Now" : "Rescan"), palette: p, isDisabled: store.activeDesignSystem == nil || store.isScanningAdherence) {
+                    FerroSecondaryButton(title: store.isScanningAdherence ? "Scanning…" : (report == nil ? "Scan Now" : "Rescan"), palette: p, isDisabled: store.projectDesignSystem == nil || store.isScanningAdherence) {
                         _ = store.scanRepoAdherence(fullName: repo.fullName)
                     }
                     Spacer()
@@ -1334,7 +1334,7 @@ struct AppDesignerView: View {
     var body: some View {
         let p = store.activePalette
         let isLight = store.designSystemPreviewLightMode
-        let ds = store.activeDesignSystem
+        let ds = store.projectDesignSystem
         let bundleURL = ds.map { store.persistence.bundleDirectoryURL(for: $0.id) }
         let tokens = ds.map { ResolvedDesignTokens(system: $0, fallback: p, lightMode: isLight, bundleURL: bundleURL) }
         let contrastRatio = tokens?.contrastRatio ?? p.textOnCanvasContrast
@@ -1375,14 +1375,14 @@ struct AppDesignerView: View {
                     FerroSecondaryButton(
                         title: store.isScanningAdherence ? "Scanning…" : "Rescan",
                         palette: p,
-                        isDisabled: store.activeDesignSystem == nil || store.isScanningAdherence
+                        isDisabled: store.projectDesignSystem == nil || store.isScanningAdherence
                     ) {
                         _ = store.scanRepoAdherence(fullName: repo.fullName)
                     }
                     FerroSecondaryButton(
                         title: store.isRunningVisualCritique ? "Critiquing…" : "Visual Critique",
                         palette: p,
-                        isDisabled: store.liveRepoURL == nil || store.activeDesignSystem == nil || store.isRunningVisualCritique
+                        isDisabled: store.liveRepoURL == nil || store.projectDesignSystem == nil || store.isRunningVisualCritique
                     ) {
                         Task { await runCritique() }
                     }
@@ -1390,7 +1390,7 @@ struct AppDesignerView: View {
                         title: "Inspect",
                         palette: p,
                         isActive: store.isLiveInspectMode,
-                        isDisabled: store.liveRepoURL == nil || store.activeDesignSystem == nil
+                        isDisabled: store.liveRepoURL == nil || store.projectDesignSystem == nil
                     ) {
                         toggleInspectMode()
                     }
@@ -1802,7 +1802,7 @@ struct AppDesignerView: View {
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     } else {
-                        Text(store.activeDesignSystem == nil ? "Select a design system to scan." : "Click Rescan to audit this repo.")
+                        Text(store.projectDesignSystem == nil ? "Select a design system to scan." : "Click Rescan to audit this repo.")
                             .font(.system(size: 11))
                             .foregroundStyle(Color(rgb: p.textMuted))
                     }
@@ -1907,7 +1907,7 @@ struct AppDesignerView: View {
                     FerroSecondaryButton(
                         title: "Heal Drift…",
                         palette: p,
-                        isDisabled: store.activeDesignSystem == nil
+                        isDisabled: store.projectDesignSystem == nil
                     ) {
                         let count = report?.violationCount ?? 0
                         let summary = "\(count) violation\(count == 1 ? "" : "s") in \(repo.fullName)"
@@ -1916,7 +1916,7 @@ struct AppDesignerView: View {
                                 flow: .healAppDrift,
                                 goal: "Heal \(summary)",
                                 initialDraft: WizardAccumulatedDraft(
-                                    designSystem: store.activeDesignSystem,
+                                    designSystem: store.projectDesignSystem,
                                     repoFullNames: [repo.fullName],
                                     summaryTrail: [summary]
                                 )
@@ -1926,7 +1926,7 @@ struct AppDesignerView: View {
                     FerroPrimaryButton(
                         title: "Patch Drift",
                         palette: p,
-                        isDisabled: store.activeDesignSystem == nil || (report?.violationCount ?? 0) == 0
+                        isDisabled: store.projectDesignSystem == nil || (report?.violationCount ?? 0) == 0
                     ) {
                         driftPatchRepo = repo
                     }
@@ -1934,7 +1934,7 @@ struct AppDesignerView: View {
                     FerroPrimaryButton(
                         title: "Auto-Fix",
                         palette: p,
-                        isDisabled: store.activeDesignSystem == nil || (critique?.annotations.isEmpty ?? true)
+                        isDisabled: store.projectDesignSystem == nil || (critique?.annotations.isEmpty ?? true)
                     ) {
                         if let patch = store.buildCritiqueFixPatch(for: repo.fullName) {
                             critiquePatchTarget = CritiquePatchTarget(repo: repo, patch: patch)
@@ -1944,7 +1944,7 @@ struct AppDesignerView: View {
                     FerroPrimaryButton(
                         title: "Commit to Design System",
                         palette: p,
-                        isDisabled: store.activeDesignSystem == nil || editTokenName.trimmingCharacters(in: .whitespaces).isEmpty || editTokenValue.trimmingCharacters(in: .whitespaces).isEmpty
+                        isDisabled: store.projectDesignSystem == nil || editTokenName.trimmingCharacters(in: .whitespaces).isEmpty || editTokenValue.trimmingCharacters(in: .whitespaces).isEmpty
                     ) {
                         let name = editTokenName.trimmingCharacters(in: .whitespacesAndNewlines)
                         let val = editTokenValue.trimmingCharacters(in: .whitespacesAndNewlines)
