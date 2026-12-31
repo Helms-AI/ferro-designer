@@ -175,4 +175,40 @@ final class FerroDesignerCliTests: XCTestCase {
         let caps = try XCTUnwrap(parsed["capabilities"] as? [[String: Any]])
         XCTAssertEqual(caps.count, StudioCapabilityID.allCases.count)
     }
+
+    func testMcpProjectLinkReposAcceptsJsonArrayAndLocalPath() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-cli-linkarray-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let repoDir = tmp.appendingPathComponent("site", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: repoDir.appendingPathComponent("package.json"))
+
+        let store = DiskPersistenceStore(rootURL: dataDir)
+        _ = try store.saveDesignSystem(DesignSystemModel.ferroCoreDefault())
+        try store.saveProjects([GitHubProject(id: "web", name: "Web", designSystemId: "ferro-core", repos: [])])
+
+        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let cliURL = productsDir.appendingPathComponent("ferro-designer")
+        let proc = Process()
+        proc.executableURL = cliURL
+        proc.arguments = ["mcp"]
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        proc.standardInput = inPipe
+        proc.standardOutput = outPipe
+        try proc.run()
+
+        let req = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"project_link_repos","arguments":{"project":"web","repos":["example-org/site"],"local_path":"\#(repoDir.path)","data_dir":"\#(dataDir.path)"}}}"#
+        inPipe.fileHandleForWriting.write(Data((req + "\n").utf8))
+        inPipe.fileHandleForWriting.closeFile()
+        proc.waitUntilExit()
+
+        let out = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertTrue(out.contains(#""isError":false"#), "Expected success MCP response, got: \(out)")
+        let loaded = try XCTUnwrap(store.loadProjects().first)
+        XCTAssertEqual(loaded.repos.first?.fullName, "example-org/site")
+        XCTAssertEqual(loaded.repos.first?.localPath, repoDir.path)
+        XCTAssertEqual(loaded.repos.first?.syncStatus, "Cloned")
+    }
 }

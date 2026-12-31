@@ -281,6 +281,7 @@ enum FerroDesignerCLI {
                 if let s = v as? String { stringArgs[k] = s }
                 else if let b = v as? Bool { stringArgs[k] = b ? "true" : "false" }
                 else if let n = v as? NSNumber { stringArgs[k] = n.stringValue }
+                else if let arr = v as? [String] { stringArgs[k] = arr.joined(separator: ",") }
             }
             if let desc = StudioCapabilityCatalog.descriptor(mcpToolName: name) {
                 let res = StudioCommandExecutor.execute(

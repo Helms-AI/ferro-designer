@@ -380,28 +380,32 @@ public enum DesignAdherenceScanner {
                 }
             }
 
-            // Hardcoded hex colors
-            for match in hexRegex.matches(in: rawLine, range: nsRange) {
-                guard let range = Range(match.range, in: rawLine) else { continue }
-                let rawHex = String(rawLine[range])
-                let norm = normalizeHex(rawHex)
-                if !allowedHexes.isEmpty && !allowedHexes.contains(norm) {
-                    let col = rawLine.distance(from: rawLine.startIndex, to: range.lowerBound) + 1
-                    let nearest = nearestColorToken(to: norm, in: colorTokens)
-                    out.append(AdherenceViolation(
-                        filePath: relPath,
-                        line: lineNum,
-                        column: col,
-                        category: .hardcodedColor,
-                        severity: .warning,
-                        snippet: snippet,
-                        foundValue: rawHex,
-                        suggestedToken: nearest?.name,
-                        suggestedValue: nearest?.hex,
-                        message: nearest.map {
-                            "Hardcoded color \(rawHex) not in active design system; nearest token is \($0.name) (\($0.hex))."
-                        } ?? "Hardcoded color \(rawHex) not in active design system."
-                    ))
+            // Hardcoded hex colors (skip geometric CSS alpha mask declarations)
+            let lowerLine = rawLine.lowercased()
+            let isCSSAlphaMaskLine = lowerLine.contains("mask-image:") || lowerLine.contains("-webkit-mask-image:")
+            if !isCSSAlphaMaskLine {
+                for match in hexRegex.matches(in: rawLine, range: nsRange) {
+                    guard let range = Range(match.range, in: rawLine) else { continue }
+                    let rawHex = String(rawLine[range])
+                    let norm = normalizeHex(rawHex)
+                    if !allowedHexes.isEmpty && !allowedHexes.contains(norm) {
+                        let col = rawLine.distance(from: rawLine.startIndex, to: range.lowerBound) + 1
+                        let nearest = nearestColorToken(to: norm, in: colorTokens)
+                        out.append(AdherenceViolation(
+                            filePath: relPath,
+                            line: lineNum,
+                            column: col,
+                            category: .hardcodedColor,
+                            severity: .warning,
+                            snippet: snippet,
+                            foundValue: rawHex,
+                            suggestedToken: nearest?.name,
+                            suggestedValue: nearest?.hex,
+                            message: nearest.map {
+                                "Hardcoded color \(rawHex) not in active design system; nearest token is \($0.name) (\($0.hex))."
+                            } ?? "Hardcoded color \(rawHex) not in active design system."
+                        ))
+                    }
                 }
             }
 

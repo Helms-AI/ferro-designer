@@ -1139,6 +1139,21 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         for tok in tokens {
             canonical += "|\(tok.tier.rawValue):\(tok.name)=\(tok.value)"
         }
+        for key in lightTokenOverrides.keys.sorted() {
+            if let v = lightTokenOverrides[key] { canonical += "|light:\(key)=\(v)" }
+        }
+        for key in darkTokenOverrides.keys.sorted() {
+            if let v = darkTokenOverrides[key] { canonical += "|dark:\(key)=\(v)" }
+        }
+        for entry in typeScale {
+            canonical += "|type:\(entry.role):\(entry.family):\(entry.sizePx):\(entry.weight)"
+        }
+        for comp in components {
+            canonical += "|comp:\(comp.name):\(comp.tierLabel):\(comp.roleContract)"
+        }
+        for asset in assets {
+            canonical += "|asset:\(asset.id):\(asset.relativePath)"
+        }
         let digest = SHA256.hash(data: Data(canonical.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
