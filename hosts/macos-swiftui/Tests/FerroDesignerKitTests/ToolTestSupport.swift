@@ -15,6 +15,12 @@ struct OfflineHarnessDiscovery: HarnessDiscovering {
     }
 }
 
+/// A design library that is never reached, so no test touches the network.
+struct OfflineDesignMarkdownLibrary: DesignMarkdownLibrary {
+    func entries() async throws -> [DesignMarkdownLibraryEntry] { throw DesignMarkdownLibraryProblem.unreadableIndex }
+    func text(of entry: DesignMarkdownLibraryEntry) async throws -> String { throw DesignMarkdownLibraryProblem.unreadableIndex }
+}
+
 /// Replays scripted replies and records each context it was given.
 final class ScriptedAssistant: AssistantServing, @unchecked Sendable {
     private let lock = NSLock()
@@ -43,7 +49,8 @@ struct ToolHarness {
         assistantEngine: any AssistantServing = ScriptedAssistant([]),
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(processRunner: OfflineProcessRunner()),
         githubService: any GitHubServing = LiveGitHubService(processRunner: OfflineProcessRunner()),
-        processRunner: any ProcessRunning = OfflineProcessRunner()
+        processRunner: any ProcessRunning = OfflineProcessRunner(),
+        designMarkdownLibrary: any DesignMarkdownLibrary = OfflineDesignMarkdownLibrary()
     ) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-tools-\(UUID().uuidString)", isDirectory: true)
         let persistence = DiskPersistenceStore(rootURL: root)
@@ -59,6 +66,7 @@ struct ToolHarness {
             assistantEngine: assistantEngine,
             githubService: githubService,
             webConnectorRegistry: WebConnectorRegistryBridge(configDirectory: root.appendingPathComponent("connectors", isDirectory: true)),
+            designMarkdownLibrary: designMarkdownLibrary,
             claudeDiscovery: LiveClaudeDesignDiscoveryService(
                 claudeRootURL: root.appendingPathComponent("claude", isDirectory: true),
                 processRunner: OfflineProcessRunner()

@@ -297,6 +297,7 @@ public final class StudioStore {
     public let connectorService: any ConnectorServing
     public let webConnectorRegistry: WebConnectorRegistryBridge
     public let mobbinBridge: MobbinBridgeService
+    public let designMarkdownLibrary: any DesignMarkdownLibrary
     public let storageSyncService: any StorageSyncing
     public let claudeDiscovery: any ClaudeDesignDiscovering
     public let urlOpener: any URLOpening
@@ -321,6 +322,7 @@ public final class StudioStore {
         connectorService: (any ConnectorServing)? = nil,
         webConnectorRegistry: WebConnectorRegistryBridge = WebConnectorRegistryBridge(),
         mobbinBridge: MobbinBridgeService? = nil,
+        designMarkdownLibrary: any DesignMarkdownLibrary = PublicDesignMarkdownLibrary(),
         storageSyncService: any StorageSyncing = LiveStorageSyncService(),
         claudeDiscovery: any ClaudeDesignDiscovering = LiveClaudeDesignDiscoveryService(),
         urlOpener: any URLOpening = WorkspaceURLOpener(),
@@ -341,6 +343,7 @@ public final class StudioStore {
         self.webConnectorRegistry = webConnectorRegistry
         self.connectorService = connectorService ?? LiveConnectorService(processRunner: processRunner, registry: webConnectorRegistry)
         self.mobbinBridge = mobbinBridge ?? MobbinBridgeService(registry: webConnectorRegistry)
+        self.designMarkdownLibrary = designMarkdownLibrary
         self.connectorWatcher = webConnectorRegistry.makeWatcher()
         self.storageSyncService = storageSyncService
         self.claudeDiscovery = claudeDiscovery

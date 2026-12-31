@@ -90,3 +90,38 @@ Consuming products (`ferro-capture`, `ferro-desktop`, `ferro-ui`, or external ap
 1. **Export Packs** generated inside Ferro Designer.
 2. **Explicit Consumer Pull:** `ferro-designer pull --from <storage-backend> --system <id>@<semver> --target <format>` verifies `lock.sha256` before writing locally.
 3. **Live MCP Queries:** Coding agents call `ds_get_tokens`, `ds_get_component`, `ds_audit_screen`, `forge_mockup_2d`, and `forge_object_3d`.
+
+## 7. DESIGN.md Files
+
+A DESIGN.md file describes a design in one text file: tokens in the front matter between two `---` lines, prose below. Ferro Designer reads the format that [getdesign.md](https://getdesign.md) publishes.
+
+### What applying a file does
+
+`design_md_apply` (CLI: `ferro-designer design-md apply`) maps the file's roles onto the token values of one design system. `design_md_plan` shows the same changes and saves nothing.
+
+| Layer | From the file | Sets in the design system |
+| :--- | :--- | :--- |
+| `colors` | `colors:` roles such as `primary`, `canvas`, `ink`, `hairline` | `color.accent`, `color.canvas`, `color.text.primary`, `color.border` and the other semantic colours |
+| `typography` | `typography:` styles | `font.display`, `font.sans`, `font.mono` and the type scale |
+| `shape` | `rounded:` and `spacing:` | `radius.*` by name, `space.1` to `space.8` by step |
+| `guidance` | the Do's and Don'ts section | the system's principles |
+
+Colours, type and shape apply unless `layers` says otherwise. Four rules decide the result:
+
+1. **A file describes one side.** A light file sets the light values. The dark values are worked out from the file's primary and canvas colours, and the plan marks them `derived`. A dark file works the other way round.
+2. **Basic colours are created, further colours are not.** Canvas, surface, elevated, border, primary and secondary text, accent and on-accent are added when the system lacks them. Other tokens, such as `color.text.tertiary`, are set only where the system already has them.
+3. **Component tokens keep their link.** A component token that had the value of a changed token now points at that token.
+4. **Nothing is guessed silently.** The plan lists each change with its old value and the role it came from, the roles that found no place, and any text colour below the system's contrast floor.
+
+The system records the file under its references. One undo step takes an applied file back.
+
+### Where a file comes from
+
+- `name`: a design from the public library. `design_md_library` lists the names. The list and the files need no account. A file is used only when it comes from the library's own host over HTTPS and matches the checksum the list gives. CLI and MCP callers need the connector network switch for this.
+- `path`: a file on this Mac.
+- `content`: the text itself.
+
+### Limits
+
+- Files without front matter are refused. Eight of the 135 library files use that older prose-only form.
+- A file names its fonts but does not ship them. A page shows a font only if the page loads it.
