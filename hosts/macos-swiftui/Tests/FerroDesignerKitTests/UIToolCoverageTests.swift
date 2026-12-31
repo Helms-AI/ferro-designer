@@ -322,7 +322,6 @@ final class UIToolCoverageTests: XCTestCase {
         "showLinkRepoSheet =": .excluded(presentation),
         "showClaudeImportSheet =": .excluded(presentation),
         "bootstrap()": .excluded(lifecycle),
-        "startToolBridge()": .excluded(lifecycle),
         "stopToolBridge()": .excluded(lifecycle),
         "stopWorkspaceWatcher()": .excluded(lifecycle),
         "stopLiveRepoPreviewSync()": .excluded(lifecycle),

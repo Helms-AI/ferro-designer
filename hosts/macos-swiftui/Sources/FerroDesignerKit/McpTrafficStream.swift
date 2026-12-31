@@ -175,6 +175,9 @@ public struct McpTrafficCluster: Identifiable, Equatable, Sendable {
 // MARK: - Conversational Narrator
 
 public enum McpTrafficNarrator {
+    /// Shown for tool calls made by the in-app assistant, whichever model it uses.
+    public static let assistantClientName = "Ferro Assistant"
+
     public static func normalizeClientName(_ raw: String?) -> String {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return "MCP Client" }

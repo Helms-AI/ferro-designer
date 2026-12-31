@@ -448,8 +448,10 @@ public final class StudioStore {
         }
     }
 
-    public func bootstrap() async {
+    /// `servingTools` answers CLI and MCP calls as soon as saved data is loaded, before the slow probes.
+    public func bootstrap(servingTools: Bool = false) async {
         loadPersistedState()
+        if servingTools { startToolBridge() }
         await refreshHarnesses()
         await refreshConnectorsAndStorageAsync()
         refreshDiscoveredClaudeSystems()

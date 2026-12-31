@@ -144,7 +144,7 @@ public extension StudioStore {
                     } else {
                         outcome = await dispatcher.execute(
                             descriptor.id, arguments: call.arguments, origin: origin,
-                            clientName: target.modelLabel, confirmed: approved && access == .full
+                            clientName: McpTrafficNarrator.assistantClientName, confirmed: approved && access == .full
                         )
                     }
                 } else {

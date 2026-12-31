@@ -79,8 +79,7 @@ struct FerroDesignerApp: App {
                     store.specimenRenderer = { [weak store] ds, lightMode in
                         store.flatMap { ReleaseSpecimenRenderer.png(for: ds, palette: $0.activePalette, lightMode: lightMode) }
                     }
-                    await store.bootstrap()
-                    store.startToolBridge()
+                    await store.bootstrap(servingTools: true)
                 }
         }
         .windowStyle(.hiddenTitleBar)

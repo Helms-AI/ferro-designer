@@ -37,6 +37,7 @@ final class ToolFoundationTests: XCTestCase {
         let exchanges = try XCTUnwrap(engine.contexts.last).toolExchanges
         XCTAssertEqual(exchanges.map(\.isError), [false, true])
         XCTAssertTrue(exchanges[0].result.contains("ferro-core"))
+        XCTAssertEqual(h.store.mcpTrafficStore.loadRecent(limit: 5).first?.clientName, "Ferro Assistant")
     }
 
     func testChangeWaitsForApprovalAndDeclineLeavesStateAlone() async throws {

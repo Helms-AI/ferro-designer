@@ -12,6 +12,32 @@ struct ToolApprovalCard: View {
             Text("Approve \(approval.calls.count) change\(approval.calls.count == 1 ? "" : "s")?")
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(Color(rgb: palette.textPrimary))
+            if estimatedLines > 14 {
+                ScrollView { changeList }.frame(height: 220)
+            } else {
+                changeList
+            }
+            HStack(spacing: 8) {
+                FerroPrimaryButton(title: "Approve", palette: palette) { store.resolveToolApproval(approved: true) }
+                FerroSecondaryButton(title: "Decline", palette: palette) { store.resolveToolApproval(approved: false) }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: palette.bgCanvas))
+        .overlay(RoundedRectangle(cornerRadius: palette.radiusSm + 2).stroke(Color(rgb: palette.borderStrong), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
+    }
+
+    /// Rough height of the list, so a short one takes only the room it needs.
+    private var estimatedLines: Int {
+        approval.calls.reduce(0) { total, call in
+            total + 2 + call.arguments.values.values.reduce(0) { $0 + min(6, 1 + ($1.textValue?.count ?? 0) / 40) }
+        }
+    }
+
+    private var changeList: some View {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(approval.calls.enumerated()), id: \.offset) { _, call in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(StudioCapabilityCatalog.descriptor(mcpToolName: call.name)?.summary ?? call.name)
@@ -28,15 +54,7 @@ struct ToolApprovalCard: View {
                     }
                 }
             }
-            HStack(spacing: 8) {
-                FerroPrimaryButton(title: "Approve", palette: palette) { store.resolveToolApproval(approved: true) }
-                FerroSecondaryButton(title: "Decline", palette: palette) { store.resolveToolApproval(approved: false) }
-            }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(rgb: palette.bgCanvas))
-        .overlay(RoundedRectangle(cornerRadius: palette.radiusSm + 2).stroke(Color(rgb: palette.borderStrong), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
     }
 }

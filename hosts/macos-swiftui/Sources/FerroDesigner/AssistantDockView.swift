@@ -370,14 +370,11 @@ struct AssistantDockView: View {
                                     .id(msg.id)
                                 }
                             }
-                            if let approval = store.pendingToolApproval {
-                                ToolApprovalCard(store: store, approval: approval, palette: p)
-                            }
                             if drawerFilter != 1 && !store.mcpTrafficClusters.isEmpty {
                                 ForEach(store.mcpTrafficClusters.suffix(8)) { cluster in
                                     HStack {
                                         VStack(alignment: .leading, spacing: 4) {
-                                            Text("\(cluster.clientName) · MCP · \(cluster.totalDurationMs)ms")
+                                            Text("\(cluster.clientName)\(cluster.clientName == McpTrafficNarrator.assistantClientName ? "" : " · MCP") · \(cluster.totalDurationMs)ms")
                                                 .font(.system(size: 10.5))
                                                 .foregroundStyle(Color(rgb: p.textMuted))
                                             HStack(spacing: 8) {
@@ -407,6 +404,12 @@ struct AssistantDockView: View {
                         }
                         .padding(12)
                     }
+                    .onChange(of: store.pendingToolApproval?.id) { _, id in
+                        // The card takes room from the list, so bring the request back into view.
+                        if id != nil, let lastID = store.messages.last?.id {
+                            DispatchQueue.main.async { proxy.scrollTo(lastID, anchor: .bottom) }
+                        }
+                    }
                     .onChange(of: store.messages.count) { _, _ in
                         if let lastID = store.messages.last?.id {
                             withAnimation(.easeOut(duration: 0.15)) {
@@ -416,6 +419,13 @@ struct AssistantDockView: View {
                     }
                 }
                 .background(Color(rgb: p.bgSurface))
+
+                if let approval = store.pendingToolApproval {
+                    ToolApprovalCard(store: store, approval: approval, palette: p)
+                        .padding(12)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(Color(rgb: p.bgSurface))
+                }
             }
         }
     }
