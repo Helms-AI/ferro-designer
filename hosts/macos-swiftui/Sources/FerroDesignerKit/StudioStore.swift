@@ -124,7 +124,12 @@ public final class StudioStore {
     public var forgeError: String? = nil
 
     // Global Workshop-Style Bottom AI Assistant
-    public var aiDrawerOpen: Bool = true
+    public var aiDrawerOpen: Bool = true {
+        didSet {
+            // A dock that opens shows the Assistant, whatever tab it closed on.
+            if aiDrawerOpen, !oldValue { appDesigner.dockPanel = .assistant }
+        }
+    }
     public var aiInput: String = ""
     public var providerGroups: [DetectedProviderGroup] = []
     public var detectedHarnessIDs: [String] = []
@@ -1521,6 +1526,7 @@ public final class StudioStore {
         guard !prompt.isEmpty else { return }
         aiInput = ""
         aiDrawerOpen = true
+        appDesigner.dockPanel = .assistant
         let priorHistory = assistantConfig.maxHistoryTurns > 0
             ? Array(messages.suffix(assistantConfig.maxHistoryTurns))
             : []

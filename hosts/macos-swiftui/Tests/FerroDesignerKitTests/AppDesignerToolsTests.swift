@@ -53,6 +53,43 @@ final class AppDesignerToolsTests: XCTestCase {
 
     private func message(_ body: ToolValue) -> String { body["error"]?.textValue ?? "" }
 
+    // MARK: - Live override in the Inspect tab
+
+    /// Picking an element fills the override fields. Only an edit by the person changes the page.
+    func testPickingAnElementFillsTheOverrideButLeavesThePageAlone() throws {
+        let surface = FakePreviewSurface()
+        showPage(surface)
+        try h.store.recordInspectedElement("""
+        {"selector":"#buy","tag":"button","text":"Buy","computedColorHex":"#112233","computedBackgroundHex":"#445566","computedRadiusPx":4,"computedPadding":"8px"}
+        """)
+        XCTAssertEqual(h.store.appDesigner.overrideDraft.value, "#112233")
+        XCTAssertTrue(surface.scripts.isEmpty)
+    }
+
+    func testEditingTheOverrideValueShowsItOnThePage() async throws {
+        let surface = FakePreviewSurface()
+        surface.replies = ["--color-accent": "#ff0000"]
+        showPage(surface)
+        _ = await h.store.editOverrideValue("#ff0000")?.value
+        XCTAssertEqual(h.store.appDesigner.overrideDraft.value, "#ff0000")
+        XCTAssertEqual(surface.scripts.count, 1)
+        XCTAssertTrue(surface.scripts.first?.contains("--color-accent") ?? false)
+    }
+
+    func testAnOverrideThePageCannotTakeStaysInTheField() async throws {
+        let surface = FakePreviewSurface()
+        showPage(surface)
+        XCTAssertNil(h.store.editOverrideValue("   "), "an empty value is not sent")
+        h.store.appDesigner.overrideDraft.variable = "color-accent"
+        XCTAssertNil(h.store.editOverrideValue("#ff0000"), "only a CSS variable can be changed on the page")
+        XCTAssertEqual(h.store.appDesigner.overrideDraft.value, "#ff0000")
+        h.store.appDesigner.overrideDraft.variable = "--color-accent"
+        h.store.liveRepoURL = nil
+        XCTAssertNil(h.store.editOverrideValue("#00ff00"), "no page is showing")
+        XCTAssertTrue(surface.scripts.isEmpty)
+    }
+
+
     private func metricsJSON() throws -> String {
         let metric = DOMElementMetric(
             selector: "#buy", tag: "button", text: "Buy", xPct: 10, yPct: 10, widthPx: 12, heightPx: 12,

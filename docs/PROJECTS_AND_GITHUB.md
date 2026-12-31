@@ -57,6 +57,8 @@ App Designer opens on the project's first cloned repository and remembers the so
 - **Commands run in a login shell** in the chosen folder, so they find the same tools as in Terminal. A dev server is told not to open a browser.
 - **Viewport widths are real:** `1440`, `820` and `390` set the width the page lays out at. A pane narrower than the width scales the page down and says so (`1440px at 61%`).
 - **Stop asks the app to quit first.** A dev server gets the quit signal and can shut down in its own way. An app that still runs after 0.4 seconds is ended by force, together with every process it started. When a named page never answers, the app is stopped before the failure shows.
+- **The inspector shares the Assistant's dock.** While the Assistant is open at the left or right, `Drift`, `Critique` and `Inspect` are the `Inspector` tab of that dock. It uses the dock's pin, side and width, and collapsing the dock hides both. `Rescan`, `Visual Critique` and `Inspect` bring the `Inspector` tab forward; a prompt you send or an approval that waits brings `Assistant` forward. With the Assistant closed or docked at the bottom, the inspector has its own pane and the toolbar button `Inspector` shows or hides it.
+- **Picking an element does not change the page.** `Inspect` fills the live override with the element's variable and value. The page changes when you edit the value, and `Commit to Design System` saves it as a token.
 - **Apps with their own window** (Swift, Xcode, Ferro) start and stop from the tab. Showing their window inside the tab is not built yet.
 
 ## 5. 1:1 CLI == stdio MCP Surface

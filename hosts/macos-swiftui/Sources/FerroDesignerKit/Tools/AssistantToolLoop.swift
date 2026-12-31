@@ -235,6 +235,8 @@ public extension StudioStore {
             toolApprovalContinuation = continuation
             pendingToolApproval = PendingToolApproval(id: UUID().uuidString, calls: calls)
             aiDrawerOpen = true
+            // The question shows in the Assistant, so it must not wait behind the inspector's tab.
+            appDesigner.dockPanel = .assistant
         }
     }
 
