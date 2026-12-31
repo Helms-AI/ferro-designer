@@ -696,6 +696,8 @@ private struct RepoDiffPreviewSheet: View {
 private struct RepoDriftPatchSheet: View {
     @Bindable var store: StudioStore
     let repo: LinkedRepo
+    var overridePatch: RepoDriftPatch? = nil
+    var titlePrefix: String = "Patch Drift"
     @Environment(\.dismiss) private var dismiss
     @State private var selectedFile: String? = nil
     @State private var copied: Bool = false
@@ -725,14 +727,14 @@ private struct RepoDriftPatchSheet: View {
 
     var body: some View {
         let p = store.activePalette
-        let patch = store.previewDriftPatch(for: repo.fullName)
+        let patch = overridePatch ?? store.previewDriftPatch(for: repo.fullName)
         let canSyncPR = !store.policy.readOnlyDefault && store.policy.allowStorageSync
         let activeDiffText = patch.map { filteredDiff(fullDiff: $0.diffPreview, file: selectedFile) } ?? ""
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Patch Drift — \(repo.fullName)")
+                    Text("\(titlePrefix) — \(repo.fullName)")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(Color(rgb: p.textPrimary))
                     if let patch {
@@ -1022,12 +1024,91 @@ struct DesignSystemView: View {
 
 // MARK: - App Designer (Live Interactive Token & Control Preview, Zero Static HTML)
 
+private enum AppInspectorTab: String, CaseIterable, Identifiable {
+    case drift
+    case critique
+    case inspect
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .drift: return "Drift"
+        case .critique: return "Critique"
+        case .inspect: return "Inspect"
+        }
+    }
+}
+
+private struct CritiquePatchTarget: Identifiable {
+    let id = UUID()
+    let repo: LinkedRepo
+    let patch: RepoDriftPatch
+}
+
+@MainActor
+final class LocalPreviewWebController {
+    weak var webView: WKWebView?
+    private var inspectScriptInjected = false
+
+    func resetForNewPage() {
+        inspectScriptInjected = false
+    }
+
+    func probeDOMMetrics() async -> [DOMElementMetric] {
+        guard let webView else { return [] }
+        do {
+            let result = try await webView.evaluateJavaScript(LiveInspectBridge.DOMProbeScript)
+            guard let json = result as? String, let data = json.data(using: .utf8) else {
+                return []
+            }
+            return (try? JSONDecoder().decode([DOMElementMetric].self, from: data)) ?? []
+        } catch {
+            return []
+        }
+    }
+
+    func captureSnapshotPNG() async -> Data? {
+        guard let webView, webView.bounds.width > 10, webView.bounds.height > 10 else { return nil }
+        let config = WKSnapshotConfiguration()
+        guard let image = try? await webView.takeSnapshot(configuration: config),
+              let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff) else {
+            return nil
+        }
+        return bitmap.representation(using: .png, properties: [:])
+    }
+
+    func setInspectMode(enabled: Bool) {
+        guard let webView else { return }
+        if enabled && !inspectScriptInjected {
+            inspectScriptInjected = true
+            webView.evaluateJavaScript(LiveInspectBridge.ClickInspectScript) { _, _ in }
+        }
+        webView.evaluateJavaScript(LiveInspectBridge.clickInspectToggleScript(enabled: enabled)) { _, _ in }
+    }
+
+    func applyCSSOverride(varName: String, value: String) {
+        guard let webView else { return }
+        let script = LiveInspectBridge.cssOverrideScript(varName: varName, value: value)
+        webView.evaluateJavaScript(script) { _, _ in }
+    }
+}
+
 struct AppDesignerView: View {
     @Bindable var store: StudioStore
     @State private var lastAction = "Interact with any control to verify live dispatch."
     @State private var selectedSource: String = "__sandbox__"
     @State private var inspectorOpen: Bool = true
+    @State private var inspectorTab: AppInspectorTab = .drift
     @State private var driftPatchRepo: LinkedRepo? = nil
+    @State private var critiquePatchTarget: CritiquePatchTarget? = nil
+    @State private var previewViewport: CritiqueViewport = .desktop1440
+    @State private var showCritiquePins: Bool = true
+    @State private var selectedAnnotationID: String? = nil
+    @State private var webController = LocalPreviewWebController()
+    @State private var editVarName: String = "--color-accent"
+    @State private var editTokenName: String = "color.accent"
+    @State private var editTokenValue: String = ""
+    @State private var inspectCommitMessage: String = ""
 
     private let targets = [
         "macOS · SwiftUI", "Windows · WinUI 3", "Linux · GTK4",
@@ -1072,14 +1153,14 @@ struct AppDesignerView: View {
 
         VStack(spacing: 0) {
             // Single clean toolbar (Anti-AI Slop: <= 2 horizontal bars)
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 StudioMenuPicker(
                     selection: $selectedSource,
                     options: sourceOptions,
                     label: { id in id == "__sandbox__" ? "Design System Sandbox" : id },
                     palette: p
                 )
-                .frame(width: 230)
+                .frame(width: 210)
                 .onChange(of: selectedSource) { _, newValue in
                     handleSourceChange(newValue)
                 }
@@ -1088,6 +1169,8 @@ struct AppDesignerView: View {
                     let statusInfo = liveStateBadge(store.liveRepoState, palette: p)
                     if isRepoRunning {
                         FerroSecondaryButton(title: "Stop", palette: p) {
+                            store.isLiveInspectMode = false
+                            webController.setInspectMode(enabled: false)
                             store.stopLiveRepoPreview()
                         }
                     } else {
@@ -1102,10 +1185,34 @@ struct AppDesignerView: View {
                     ) {
                         _ = store.scanRepoAdherence(fullName: repo.fullName)
                     }
-                    Spacer(minLength: 8)
+                    FerroSecondaryButton(
+                        title: store.isRunningVisualCritique ? "Critiquing…" : "Visual Critique",
+                        palette: p,
+                        isDisabled: store.liveRepoURL == nil || store.activeDesignSystem == nil || store.isRunningVisualCritique
+                    ) {
+                        Task { await runCritiqueForActiveRepo(repo: repo) }
+                    }
+                    FerroSecondaryButton(
+                        title: "Inspect",
+                        palette: p,
+                        isActive: store.isLiveInspectMode,
+                        isDisabled: store.liveRepoURL == nil || store.activeDesignSystem == nil
+                    ) {
+                        toggleInspectMode()
+                    }
+                    Spacer(minLength: 6)
+                    Picker("Viewport", selection: $previewViewport) {
+                        ForEach(CritiqueViewport.allCases) { vp in
+                            Text(String(vp.widthPx)).tag(vp)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 146)
+                    .help("Switch live preview viewport width (1440 / 820 / 390px)")
                     StatusTag(statusInfo.label, tone: statusInfo.tone, cornerRadius: p.radiusSm)
                     FerroSecondaryButton(
-                        title: inspectorOpen ? "Hide Drift" : "Drift Inspector",
+                        title: inspectorOpen ? "Hide Inspector" : "Inspector",
                         palette: p,
                         isActive: inspectorOpen
                     ) {
@@ -1210,9 +1317,94 @@ struct AppDesignerView: View {
         .sheet(item: $driftPatchRepo) { repo in
             RepoDriftPatchSheet(store: store, repo: repo)
         }
+        .sheet(item: $critiquePatchTarget) { target in
+            RepoDriftPatchSheet(
+                store: store,
+                repo: target.repo,
+                overridePatch: target.patch,
+                titlePrefix: "Auto-Fix Visual Critique"
+            )
+        }
+        .onChange(of: store.liveRepoURL) { _, newURL in
+            if newURL == nil {
+                store.isLiveInspectMode = false
+                webController.resetForNewPage()
+            }
+        }
+        .onChange(of: store.inspectedElement) { _, newSnap in
+            guard let newSnap else { return }
+            syncInspectEditorFields(from: newSnap)
+            inspectorTab = .inspect
+            inspectorOpen = true
+        }
+    }
+
+    private func toggleInspectMode() {
+        let next = !store.isLiveInspectMode
+        store.isLiveInspectMode = next
+        webController.setInspectMode(enabled: next)
+        if next {
+            inspectorTab = .inspect
+            inspectorOpen = true
+            inspectCommitMessage = ""
+        }
+    }
+
+    private func syncInspectEditorFields(from snap: InspectedElementSnapshot) {
+        if let cssVar = snap.suggestedCssVar, !cssVar.isEmpty {
+            editVarName = cssVar
+        } else {
+            editVarName = "--color-accent"
+        }
+        if let tokName = snap.suggestedTokenName, !tokName.isEmpty {
+            editTokenName = tokName
+        } else if let firstMatch = snap.matchedTokens.keys.sorted().first {
+            editTokenName = firstMatch
+        } else {
+            editTokenName = "color.accent"
+        }
+        if !snap.computedColorHex.isEmpty {
+            editTokenValue = snap.computedColorHex
+        } else if !snap.computedBackgroundHex.isEmpty {
+            editTokenValue = snap.computedBackgroundHex
+        }
+        inspectCommitMessage = ""
+    }
+
+    private func runCritiqueForActiveRepo(repo: LinkedRepo) async {
+        // Temporarily turn off inspect mode so clicks/probes read clean page state
+        if store.isLiveInspectMode {
+            store.isLiveInspectMode = false
+            webController.setInspectMode(enabled: false)
+        }
+        let metrics = await webController.probeDOMMetrics()
+        var snapshotPaths: [String] = []
+        if let png = await webController.captureSnapshotPNG() {
+            let tmp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ferro-critique-\(UUID().uuidString.prefix(8)).png")
+            if (try? png.write(to: tmp)) != nil {
+                snapshotPaths.append(tmp.path)
+            }
+        }
+        let report = await store.runVisualCritique(
+            repoFullName: repo.fullName,
+            domMetrics: metrics,
+            lightMode: store.designSystemPreviewLightMode,
+            snapshotPaths: snapshotPaths,
+            viewport: previewViewport
+        )
+        if let first = report?.annotations.first {
+            selectedAnnotationID = first.id
+        }
+        showCritiquePins = true
+        inspectorTab = .critique
+        inspectorOpen = true
     }
 
     private func handleSourceChange(_ newValue: String) {
+        store.isLiveInspectMode = false
+        webController.setInspectMode(enabled: false)
+        store.inspectedElement = nil
         if newValue == "__sandbox__" {
             store.stopLiveRepoPreview()
             store.selectedPreviewRepoFullName = nil
@@ -1248,19 +1440,117 @@ struct AppDesignerView: View {
     private func liveRepoStage(repo: LinkedRepo, palette p: ThemePalette) -> some View {
         let detected = store.activeDetectedRunCommand
             ?? repo.localPath.map { LiveRepoCommandDetector.detect(repoURL: URL(fileURLWithPath: $0, isDirectory: true), platformTarget: repo.platformTarget) }
+        let activeCritique = store.latestVisualCritique?.repoFullName == repo.fullName ? store.latestVisualCritique : nil
+        let viewportAnnotations = (activeCritique?.annotations ?? [])
+        let constrainedWidth: CGFloat? = previewViewport == .desktop1440 ? nil : CGFloat(previewViewport.widthPx)
+
         VStack(alignment: .leading, spacing: 0) {
             if let url = store.liveRepoURL {
-                LocalPreviewWebView(url: url)
+                GeometryReader { geo in
+                    let targetW = constrainedWidth.map { min($0, max(320, geo.size.width - 24)) } ?? geo.size.width
+                    ZStack(alignment: .top) {
+                        Color(rgb: p.bgCanvas)
+                        ZStack(alignment: .topLeading) {
+                            LocalPreviewWebView(
+                                url: url,
+                                controller: webController,
+                                isInspectMode: store.isLiveInspectMode,
+                                onInspectMessage: { rawJSON in
+                                    guard let ds = store.activeDesignSystem,
+                                          let snap = LiveInspectBridge.resolveSnapshot(
+                                              from: rawJSON,
+                                              designSystem: ds,
+                                              lightMode: store.designSystemPreviewLightMode
+                                          ) else { return }
+                                    store.inspectedElement = snap
+                                }
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                            // Clustered numbered defect pins overlay (yields completely during Inspect mode)
+                            if showCritiquePins && !store.isLiveInspectMode && !viewportAnnotations.isEmpty {
+                                GeometryReader { webGeo in
+                                    let clusters = clusterCritiquePins(viewportAnnotations, in: webGeo.size)
+                                    ForEach(clusters) { cluster in
+                                        let isSelected = cluster.annotations.contains(where: { $0.id == selectedAnnotationID })
+                                        let displayAnn = cluster.annotations.first(where: { $0.id == selectedAnnotationID }) ?? cluster.annotations[0]
+                                        let extraCount = cluster.annotations.count - 1
+                                        let pinBg: Color = {
+                                            if cluster.hasError { return Color(rgb: p.danger) }
+                                            if cluster.hasWarning { return Color(rgb: p.warning) }
+                                            return Color(rgb: p.accent)
+                                        }()
+                                        let pinFg: Color = {
+                                            let bgRGB: PaletteRGB = cluster.hasError ? p.danger : (cluster.hasWarning ? p.warning : p.accent)
+                                            return PaletteRGB.wcagContrastRatio(PaletteRGB(hex: "#ffffff"), bgRGB) >= 4.5
+                                                ? .white
+                                                : Color(rgb: PaletteRGB(hex: "#0b0d12"))
+                                        }()
+                                        Button {
+                                            if let currentIdx = cluster.annotations.firstIndex(where: { $0.id == selectedAnnotationID }), cluster.annotations.count > 1 {
+                                                let next = cluster.annotations[(currentIdx + 1) % cluster.annotations.count]
+                                                selectedAnnotationID = next.id
+                                            } else {
+                                                selectedAnnotationID = displayAnn.id
+                                            }
+                                            inspectorTab = .critique
+                                            inspectorOpen = true
+                                        } label: {
+                                            Group {
+                                                if extraCount > 0 {
+                                                    Text("\(displayAnn.index)+\(extraCount)")
+                                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                                        .monospacedDigit()
+                                                        .foregroundStyle(pinFg)
+                                                        .padding(.horizontal, 6)
+                                                        .frame(height: isSelected ? 24 : 20)
+                                                        .background(pinBg)
+                                                        .overlay(Capsule().stroke(.white, lineWidth: isSelected ? 2.5 : 1.5))
+                                                        .clipShape(Capsule())
+                                                } else {
+                                                    Text("\(displayAnn.index)")
+                                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                                        .monospacedDigit()
+                                                        .foregroundStyle(pinFg)
+                                                        .frame(width: isSelected ? 24 : 20, height: isSelected ? 24 : 20)
+                                                        .background(pinBg)
+                                                        .overlay(Circle().stroke(.white, lineWidth: isSelected ? 2.5 : 1.5))
+                                                        .clipShape(Circle())
+                                                }
+                                            }
+                                            .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .position(x: cluster.center.x, y: cluster.center.y)
+                                        .zIndex(isSelected ? 10 : (extraCount > 0 ? 5 : 1))
+                                        .help(extraCount > 0
+                                            ? "\(cluster.annotations.count) issues at this element — click to cycle"
+                                            : "#\(displayAnn.index): \(displayAnn.title)")
+                                    }
+                                }
+                            }
+                        }
+                        .frame(width: targetW, height: geo.size.height)
+                        .overlay(
+                            Rectangle()
+                                .stroke(constrainedWidth == nil ? Color.clear : Color(rgb: p.borderStrong), lineWidth: 1)
+                        )
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(rgb: p.bgCanvas))
+                }
+
                 HStack(spacing: 8) {
-                    Text(detected?.displayCommand ?? "")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textMuted))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    if store.isLiveInspectMode {
+                        StatusTag("Inspect active — click any element", tone: Color(rgb: p.accent), cornerRadius: p.radiusSm)
+                    } else {
+                        Text(detected?.displayCommand ?? "")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                     Spacer()
-                    Text(url.absoluteString)
+                    Text("\(previewViewport.label) · \(url.absoluteString)")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                         .lineLimit(1)
@@ -1336,27 +1626,66 @@ struct AppDesignerView: View {
 
     private func driftInspectorPane(repo: LinkedRepo, palette p: ThemePalette) -> some View {
         let report = store.adherenceReportsByRepo[repo.fullName]
+        let critique = store.latestVisualCritique?.repoFullName == repo.fullName ? store.latestVisualCritique : nil
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Design System Drift")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Color(rgb: p.textPrimary))
-                if let report {
-                    let deltaPart: String = {
-                        if report.delta < 0 { return " · ↓ \(-report.delta)" }
-                        if report.delta > 0 { return " · ↑ \(report.delta)" }
-                        return report.baselineCount > 0 ? " · baseline \(report.baselineCount)" : ""
-                    }()
-                    Text("\(report.violationCount) violation\(report.violationCount == 1 ? "" : "s") across \(report.scannedFiles) files\(deltaPart)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                } else {
-                    Text(store.activeDesignSystem == nil ? "Select a design system to scan." : "Click Rescan to audit this repo.")
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Inspector", selection: $inspectorTab) {
+                    ForEach(AppInspectorTab.allCases) { tab in
+                        Text(tab.label).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                switch inspectorTab {
+                case .drift:
+                    if let report {
+                        let deltaPart: String = {
+                            if report.delta < 0 { return " · ↓ \(-report.delta)" }
+                            if report.delta > 0 { return " · ↑ \(report.delta)" }
+                            return report.baselineCount > 0 ? " · baseline \(report.baselineCount)" : ""
+                        }()
+                        Text("\(report.violationCount) violation\(report.violationCount == 1 ? "" : "s") across \(report.scannedFiles) file\(report.scannedFiles == 1 ? "" : "s")\(deltaPart)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    } else {
+                        Text(store.activeDesignSystem == nil ? "Select a design system to scan." : "Click Rescan to audit this repo.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                case .critique:
+                    HStack(spacing: 8) {
+                        if let critique {
+                            Text("\(critique.annotations.count) issue\(critique.annotations.count == 1 ? "" : "s") · \(critique.aiModelLabel)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        } else {
+                            Text("Click Visual Critique to inspect DOM & contrast.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        if critique != nil {
+                            Button {
+                                showCritiquePins.toggle()
+                            } label: {
+                                Text(showCritiquePins ? "Pins On" : "Pins Off")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(Color(rgb: showCritiquePins ? p.textPrimary : p.textMuted))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                case .inspect:
+                    Text(store.isLiveInspectMode ? "Click any element in the live preview." : "Toggle Inspect to pick an element.")
                         .font(.system(size: 11))
                         .foregroundStyle(Color(rgb: p.textMuted))
                 }
             }
-            .padding(14)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(rgb: p.bgSurface))
             .overlay(alignment: .bottom) {
@@ -1365,22 +1694,48 @@ struct AppDesignerView: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    if let report {
-                        if report.violations.isEmpty {
-                            Text("Zero drift violations detected.")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color(rgb: p.success))
-                                .padding(.vertical, 8)
-                        } else {
-                            ForEach(report.violations) { v in
-                                AdherenceViolationRow(violation: v, palette: p, isCompact: true)
+                    switch inspectorTab {
+                    case .drift:
+                        if let report {
+                            if report.violations.isEmpty {
+                                Text("Zero drift violations detected.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color(rgb: p.success))
+                                    .padding(.vertical, 8)
+                            } else {
+                                ForEach(report.violations) { v in
+                                    AdherenceViolationRow(violation: v, palette: p, isCompact: true)
+                                }
                             }
+                        } else {
+                            Text("No adherence report yet for \(repo.fullName).")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                                .padding(.vertical, 8)
                         }
-                    } else {
-                        Text("No adherence report yet for \(repo.fullName).")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color(rgb: p.textMuted))
-                            .padding(.vertical, 8)
+                    case .critique:
+                        if let critique {
+                            if critique.annotations.isEmpty {
+                                Text("No visual defects detected at \(previewViewport.label).")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color(rgb: p.success))
+                                    .padding(.vertical, 8)
+                            } else {
+                                ForEach(critique.annotations) { ann in
+                                    critiqueAnnotationRow(ann, isSelected: selectedAnnotationID == ann.id, palette: p)
+                                        .onTapGesture {
+                                            selectedAnnotationID = ann.id
+                                        }
+                                }
+                            }
+                        } else {
+                            Text("Run Visual Critique while the preview is running to check clipping, contrast, hit targets, and geometry.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                                .padding(.vertical, 8)
+                        }
+                    case .inspect:
+                        liveInspectPanel(palette: p)
                     }
                 }
                 .padding(12)
@@ -1388,13 +1743,37 @@ struct AppDesignerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(rgb: p.bgCanvas))
 
-            HStack {
-                FerroPrimaryButton(
-                    title: "Patch Drift",
-                    palette: p,
-                    isDisabled: store.activeDesignSystem == nil || (report?.violationCount ?? 0) == 0
-                ) {
-                    driftPatchRepo = repo
+            HStack(spacing: 8) {
+                switch inspectorTab {
+                case .drift:
+                    FerroPrimaryButton(
+                        title: "Patch Drift",
+                        palette: p,
+                        isDisabled: store.activeDesignSystem == nil || (report?.violationCount ?? 0) == 0
+                    ) {
+                        driftPatchRepo = repo
+                    }
+                case .critique:
+                    FerroPrimaryButton(
+                        title: "Auto-Fix",
+                        palette: p,
+                        isDisabled: store.activeDesignSystem == nil || (critique?.annotations.isEmpty ?? true)
+                    ) {
+                        if let patch = store.buildCritiqueFixPatch(for: repo.fullName) {
+                            critiquePatchTarget = CritiquePatchTarget(repo: repo, patch: patch)
+                        }
+                    }
+                case .inspect:
+                    FerroPrimaryButton(
+                        title: "Commit to Design System",
+                        palette: p,
+                        isDisabled: store.activeDesignSystem == nil || editTokenName.trimmingCharacters(in: .whitespaces).isEmpty || editTokenValue.trimmingCharacters(in: .whitespaces).isEmpty
+                    ) {
+                        let name = editTokenName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let val = editTokenValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        store.commitLiveTokenOverride(tokenName: name, value: val, lightMode: store.designSystemPreviewLightMode)
+                        inspectCommitMessage = "Committed \(name) = \(val)"
+                    }
                 }
                 Spacer()
             }
@@ -1403,6 +1782,195 @@ struct AppDesignerView: View {
             .overlay(alignment: .top) {
                 Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
             }
+        }
+    }
+
+    private func critiqueAnnotationRow(_ ann: VisualCritiqueAnnotation, isSelected: Bool, palette p: ThemePalette) -> some View {
+        let toneRGB: PaletteRGB = {
+            switch ann.severity {
+            case .error: return p.danger
+            case .warning: return p.warning
+            case .info: return p.textSecondary
+            }
+        }()
+        let tone = Color(rgb: toneRGB)
+        let pinFg: Color = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: "#ffffff"), toneRGB) >= 4.5
+            ? .white
+            : Color(rgb: PaletteRGB(hex: "#0b0d12"))
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("\(ann.index)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(pinFg)
+                    .frame(width: 18, height: 18)
+                    .background(tone)
+                    .clipShape(Circle())
+                StatusTag(ann.severity.rawValue.capitalized, tone: tone, cornerRadius: p.radiusSm)
+                Spacer(minLength: 4)
+                Text(Self.humanCritiqueCategory(ann.category))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .lineLimit(1)
+            }
+            Text(ann.title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+            Text(ann.detail)
+                .font(.system(size: 11))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .fixedSize(horizontal: false, vertical: true)
+            if !ann.cssSelector.isEmpty {
+                Text(ann.cssSelector)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if !ann.suggestedFix.isEmpty {
+                Text("Fix: \(ann.suggestedFix)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: isSelected ? p.bgElevated : p.bgSurface))
+        .overlay(
+            RoundedRectangle(cornerRadius: p.radiusSm + 2)
+                .stroke(isSelected ? tone : Color(rgb: p.borderSubtle), lineWidth: isSelected ? 1.5 : 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+    }
+
+    @ViewBuilder
+    private func liveInspectPanel(palette p: ThemePalette) -> some View {
+        if let snap = store.inspectedElement {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("<\(snap.tag)>")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text(snap.selector)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    if !snap.text.isEmpty {
+                        Text("\"\(snap.text)\"")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .lineLimit(2)
+                    }
+                }
+
+                // Computed style summary
+                VStack(alignment: .leading, spacing: 4) {
+                    inspectKeyValue("Color", snap.computedColorHex, swatch: snap.computedColorHex, palette: p)
+                    inspectKeyValue("Background", snap.computedBackgroundHex, swatch: snap.computedBackgroundHex, palette: p)
+                    inspectKeyValue("Radius", "\(Int(snap.computedRadiusPx))px", swatch: nil, palette: p)
+                    inspectKeyValue("Padding", snap.computedPadding, swatch: nil, palette: p)
+                }
+                .padding(8)
+                .background(Color(rgb: p.bgSurface))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+
+                if !snap.violatedProperties.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("VIOLATIONS")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.warning))
+                        ForEach(snap.violatedProperties, id: \.self) { prop in
+                            Text("• \(prop)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                        }
+                    }
+                }
+
+                if !snap.matchedTokens.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("MATCHED TOKENS")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        ForEach(snap.matchedTokens.keys.sorted(), id: \.self) { key in
+                            inspectKeyValue(key, snap.matchedTokens[key] ?? "", swatch: snap.matchedTokens[key], palette: p)
+                        }
+                    }
+                }
+
+                Divider().overlay(Color(rgb: p.borderSubtle))
+
+                // Live CSS Custom-Property editor
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("LIVE OVERRIDE")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("CSS variable").font(.system(size: 10.5)).foregroundStyle(Color(rgb: p.textSecondary))
+                        TextField("--color-accent", text: $editVarName)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Design token").font(.system(size: 10.5)).foregroundStyle(Color(rgb: p.textSecondary))
+                        TextField("color.accent", text: $editTokenName)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Value").font(.system(size: 10.5)).foregroundStyle(Color(rgb: p.textSecondary))
+                        HStack(spacing: 6) {
+                            if editTokenValue.hasPrefix("#") {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Color(rgb: PaletteRGB(hex: editTokenValue)))
+                                    .frame(width: 22, height: 22)
+                                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(rgb: p.borderStrong), lineWidth: 1))
+                            }
+                            TextField("#347cff", text: $editTokenValue)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .onChange(of: editTokenValue) { _, newVal in
+                                    let v = editVarName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let val = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if v.hasPrefix("--"), !val.isEmpty {
+                                        webController.applyCSSOverride(varName: v, value: val)
+                                    }
+                                }
+                        }
+                    }
+                    if !inspectCommitMessage.isEmpty {
+                        Text(inspectCommitMessage)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.success))
+                    }
+                }
+            }
+        } else {
+            Text("Enable Inspect and click any rendered element in the live preview to see computed styles, matched tokens, and live CSS overrides.")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(rgb: p.textMuted))
+                .padding(.vertical, 8)
+        }
+    }
+
+    private func inspectKeyValue(_ key: String, _ value: String, swatch: String?, palette p: ThemePalette) -> some View {
+        HStack(spacing: 6) {
+            Text(key)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(Color(rgb: p.textMuted))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if let swatch, swatch.hasPrefix("#"), swatch.count >= 4 {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color(rgb: PaletteRGB(hex: swatch)))
+                    .frame(width: 11, height: 11)
+                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(rgb: p.borderStrong), lineWidth: 0.7))
+            }
+            Text(value.isEmpty ? "—" : value)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .lineLimit(1)
         }
     }
 
@@ -1501,6 +2069,50 @@ struct AppDesignerView: View {
         .clipShape(RoundedRectangle(cornerRadius: frameRadius))
     }
 
+    private struct CritiquePinCluster: Identifiable {
+        let id: String
+        var center: CGPoint
+        var annotations: [VisualCritiqueAnnotation]
+        var hasError: Bool { annotations.contains { $0.severity == .error } }
+        var hasWarning: Bool { annotations.contains { $0.severity == .warning } }
+    }
+
+    private func clusterCritiquePins(_ annotations: [VisualCritiqueAnnotation], in size: CGSize) -> [CritiquePinCluster] {
+        let radius: CGFloat = 28
+        var clusters: [CritiquePinCluster] = []
+        for ann in annotations {
+            let px = max(20, min(max(20, size.width - 20), CGFloat(ann.xPct / 100.0) * size.width))
+            let py = max(16, min(max(16, size.height - 16), CGFloat(ann.yPct / 100.0) * size.height))
+            let pt = CGPoint(x: px, y: py)
+            if let idx = clusters.firstIndex(where: { hypot($0.center.x - pt.x, $0.center.y - pt.y) <= radius }) {
+                clusters[idx].annotations.append(ann)
+                let count = CGFloat(clusters[idx].annotations.count)
+                clusters[idx].center = CGPoint(
+                    x: (clusters[idx].center.x * (count - 1) + pt.x) / count,
+                    y: (clusters[idx].center.y * (count - 1) + pt.y) / count
+                )
+            } else {
+                clusters.append(CritiquePinCluster(id: ann.id, center: pt, annotations: [ann]))
+            }
+        }
+        return clusters
+    }
+
+    private static func humanCritiqueCategory(_ raw: String) -> String {
+        switch raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "off_system_color", "off-system-color", "color": return "Off-system color"
+        case "off_scale_radius", "off-scale-radius", "radius", "square_geometry": return "Off-scale radius"
+        case "clipped_text", "clipping", "overflow": return "Clipped text"
+        case "contrast", "contrast_failure", "low_contrast": return "Low contrast"
+        case "hit_target", "tiny_hit_target": return "Small hit target"
+        case "multiple_primary_ctas", "duplicate_cta", "cta": return "Multiple CTAs"
+        case "guardrail_violation": return "Guardrail violation"
+        default:
+            let cleaned = raw.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+            return cleaned.prefix(1).uppercased() + cleaned.dropFirst()
+        }
+    }
+
     public static func escapeHTML(_ text: String) -> String {
         text
             .replacingOccurrences(of: "&", with: "&amp;")
@@ -1513,9 +2125,38 @@ struct AppDesignerView: View {
 
 struct LocalPreviewWebView: NSViewRepresentable {
     let url: URL
+    var controller: LocalPreviewWebController? = nil
+    var isInspectMode: Bool = false
+    var onInspectMessage: ((String) -> Void)? = nil
+
+    final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+        weak var target: Coordinator?
+        init(target: Coordinator) { self.target = target }
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            target?.handleScriptMessage(message)
+        }
+    }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var lastURL: URL? = nil
+        var lastInspectMode: Bool = false
+        var onInspectMessage: ((String) -> Void)? = nil
+        weak var controller: LocalPreviewWebController? = nil
+
+        func handleScriptMessage(_ message: WKScriptMessage) {
+            guard message.name == "ferroInspect",
+                  let body = message.body as? String else { return }
+            Task { @MainActor in
+                onInspectMessage?(body)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            controller?.resetForNewPage()
+            if lastInspectMode {
+                controller?.setInspectMode(enabled: true)
+            }
+        }
 
         func webView(
             _ webView: WKWebView,
@@ -1548,20 +2189,37 @@ struct LocalPreviewWebView: NSViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
         cfg.defaultWebpagePreferences.allowsContentJavaScript = Coordinator.isAllowedLocalURL(url)
+        let contentController = WKUserContentController()
+        let handler = WeakScriptHandler(target: context.coordinator)
+        contentController.add(handler, name: "ferroInspect")
+        cfg.userContentController = contentController
+
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = context.coordinator
         web.setValue(false, forKey: "drawsBackground")
+        context.coordinator.controller = controller
+        context.coordinator.onInspectMessage = onInspectMessage
+        controller?.webView = web
         return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
-        guard context.coordinator.lastURL != url else { return }
-        context.coordinator.lastURL = url
-        guard Coordinator.isAllowedLocalURL(url) else { return }
-        if url.isFileURL {
-            web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        } else {
-            web.load(URLRequest(url: url))
+        context.coordinator.controller = controller
+        context.coordinator.onInspectMessage = onInspectMessage
+        controller?.webView = web
+        if context.coordinator.lastURL != url {
+            context.coordinator.lastURL = url
+            controller?.resetForNewPage()
+            guard Coordinator.isAllowedLocalURL(url) else { return }
+            if url.isFileURL {
+                web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            } else {
+                web.load(URLRequest(url: url))
+            }
+        }
+        if context.coordinator.lastInspectMode != isInspectMode {
+            context.coordinator.lastInspectMode = isInspectMode
+            controller?.setInspectMode(enabled: isInspectMode)
         }
     }
 }

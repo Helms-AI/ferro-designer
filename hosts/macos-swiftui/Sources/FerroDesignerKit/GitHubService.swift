@@ -861,18 +861,12 @@ public extension DesignSystemModel {
             return dtcgJSON()
         case "tailwind-v4":
             var lines = ["@import \"tailwindcss\";", "@theme {"]
-            for tok in tokens {
-                let cssName = tok.name.replacingOccurrences(of: ".", with: "-")
-                lines.append("  --\(cssName): \(tok.value);")
-            }
+            lines.append(contentsOf: cssCustomPropertyDeclarations())
             lines.append("}")
             return lines.joined(separator: "\n") + "\n"
         case "react-ts", "linux-gtk4", "web-react":
             var lines = [":root {"]
-            for tok in tokens {
-                let cssName = tok.name.replacingOccurrences(of: ".", with: "-")
-                lines.append("  --\(cssName): \(tok.value);")
-            }
+            lines.append(contentsOf: cssCustomPropertyDeclarations())
             lines.append("}")
             return lines.joined(separator: "\n") + "\n"
         case "swiftui", "macos-swiftui":
@@ -944,6 +938,41 @@ public extension DesignSystemModel {
             return String(decoding: data, as: UTF8.self) + "\n"
         default:
             return dtcgJSON()
+        }
+    }
+
+    private func cssCustomPropertyDeclarations() -> [String] {
+        var declaredCSSNames = Set<String>()
+        var order: [String] = []
+        var values: [String: String] = [:]
+
+        for tok in tokens {
+            let cssName = "--" + tok.name.replacingOccurrences(of: ".", with: "-")
+            declaredCSSNames.insert(cssName)
+            if values[cssName] == nil {
+                order.append(cssName)
+            }
+            let raw = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw.hasPrefix("{"), raw.hasSuffix("}") {
+                let ref = String(raw.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+                let refCSS = "--" + ref.replacingOccurrences(of: ".", with: "-")
+                if declaredCSSNames.contains(refCSS) || tokens.contains(where: { $0.name == ref }) {
+                    values[cssName] = "var(\(refCSS))"
+                } else {
+                    values[cssName] = resolvedTokenValue(named: tok.name, fallback: raw)
+                        .replacingOccurrences(of: "{", with: "")
+                        .replacingOccurrences(of: "}", with: "")
+                }
+            } else {
+                values[cssName] = raw
+                    .replacingOccurrences(of: "{", with: "")
+                    .replacingOccurrences(of: "}", with: "")
+            }
+        }
+
+        return order.compactMap { name in
+            guard let val = values[name] else { return nil }
+            return "  \(name): \(val);"
         }
     }
 }
