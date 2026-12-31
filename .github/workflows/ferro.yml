@@ -13,13 +13,13 @@ permissions:
 
 jobs:
   ferro:
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.2.0
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.3.1
     with:
-      ferro-version: "0.3.0"
-      deps: "Helms-AI/ferro-theme@v0.3.0 Helms-AI/ferro-ui@v0.6.0 Helms-AI/ferro-charts@v0.5.0 Helms-AI/ferro-web@v0.1.0"
+      ferro-version: "0.4.2"
+      deps: "Helms-AI/ferro-web@v0.1.0"
       atomic-guard: true
       architect-version: "0.5.0"
-      workflows-ref: v1.2.0
+      workflows-ref: v1.3.1
       plugin-path: plugin
       marketplace: Helms-AI/ferro-marketplace
       pure-ferro-dirs: "src tests"
