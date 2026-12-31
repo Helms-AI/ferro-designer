@@ -65,6 +65,13 @@
 - **Excludes:** Do not add compiler internals (belongs in `Helms-AI/ferro`), desktop UI automation (`Helms-AI/ferro-desktop`), or screen/media capture (`Helms-AI/ferro-capture`); hand off upstream needs to dedicated repo sessions.
 - **Verification:** Run `ferro check --json .`, `ferro test .`, and `node .rules/sync.mjs --check` before committing or opening PRs.
 
+# Assistant ↔ CLI ↔ MCP Parity & Live Hot-Reload
+
+- **Single source of truth:** Every Studio, Assistant, Background Design Ops, and Wizard capability MUST be declared once in `StudioCapabilityCatalog` (`StudioCapabilityID` + `StudioCapabilityDescriptor`). CLI subcommands and MCP `tools/list` definitions MUST be generated or routed directly from this catalog—never hand-duplicated.
+- **Exhaustive action mapping:** `ProposalAction.capabilityID` MUST use an exhaustive `switch self` with **zero `default:`** branch so adding any new Assistant proposal action fails to compile until mapped to a CLI verb and MCP tool.
+- **Headless disk persistence & live sync:** Every mutating CLI/MCP invocation executes through `StudioCommandExecutor` against `DiskPersistenceStore` (`settings.json`, `projects.json`, `systems/<id>.ferro-ds/`, `staged-patches.json`, `wizard-sessions.json`, `audit.jsonl`) so any running Studio instance hot-reloads changes automatically via `WorkspaceFileWatcher` (watching parent directories for atomic renames, with content-signature self-write suppression).
+- **Required verification gates:** Keep `testCompleteAssistantCliAndMcpParityContract`, `testExternalCliAndMcpMutationLiveReloadsRunningStudioStore`, `testWizardSessionDrivenViaMcpLiveSyncsToStudio`, and `ferro-designer capabilities --json` (`parity_percent: 100`) green on every change.
+
 ## Modular Rules Index
 
 For harnesses without native path or topic rule loading (such as Codex), read the relevant file in `.rules/` before working on matching paths or topics:

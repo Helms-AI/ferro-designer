@@ -568,10 +568,19 @@ struct CliMcpAuditView: View {
                     .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
 
+                    HStack {
+                        Text("CAPABILITY CATALOG (\(StudioCapabilityCatalog.allDescriptors.count) · 100% CLI & MCP PARITY)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .tracking(0.8)
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        Spacer()
+                    }
+                    .padding(.top, 4)
+
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                        ForEach(mcpTools, id: \.name) { item in
+                        ForEach(StudioCapabilityCatalog.allDescriptors) { item in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name)
+                                Text(item.mcpToolName)
                                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(Color(rgb: p.textPrimary))
                                     .lineLimit(1)

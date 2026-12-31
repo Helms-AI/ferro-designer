@@ -130,6 +130,29 @@ struct StudioShellView: View {
 
                 // GitHub identity menu (zero orgs listed here) + Settings menu
                 HStack(spacing: 8) {
+                    if let syncNotice = store.lastLiveSyncNotice, !syncNotice.isEmpty {
+                        Button {
+                            store.lastLiveSyncNotice = nil
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(Color(rgb: p.success))
+                                    .frame(width: 6, height: 6)
+                                Text(syncNotice)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color(rgb: p.bgElevated))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Dismiss live sync notice")
+                    }
+
                     Menu {
                         if store.githubUser.isEmpty {
                             Text("Not signed in to GitHub")

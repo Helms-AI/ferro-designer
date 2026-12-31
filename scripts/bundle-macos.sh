@@ -4,10 +4,15 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -n "${FERRO_BIN:-}" ]; then
   FERRO_COMPILER="$FERRO_BIN"
+elif [ -x "$ROOT/../ferro/target/release/ferro" ]; then
+  FERRO_COMPILER="$ROOT/../ferro/target/release/ferro"
+elif [ -x "$ROOT/../ferro/ferro/target/release/ferro" ]; then
+  FERRO_COMPILER="$ROOT/../ferro/ferro/target/release/ferro"
 elif command -v ferro >/dev/null 2>&1; then
   FERRO_COMPILER="$(command -v ferro)"
 else
-  FERRO_COMPILER="/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro"
+  echo "error: ferro compiler not found (set FERRO_BIN or build ../ferro/target/release/ferro)" >&2
+  exit 1
 fi
 PKG="$ROOT/hosts/macos-swiftui"
 APP="$ROOT/dist/FerroDesigner.app"

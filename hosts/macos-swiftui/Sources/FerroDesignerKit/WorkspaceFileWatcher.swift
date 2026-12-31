@@ -28,6 +28,7 @@ public final class WorkspaceFileWatcher: @unchecked Sendable {
     public func start(
         auditLogURL: URL,
         repoDirectories: [URL],
+        additionalDirectories: [URL] = [],
         onChange: @escaping @Sendable (Set<String>) -> Void
     ) {
         stop()
@@ -41,20 +42,30 @@ public final class WorkspaceFileWatcher: @unchecked Sendable {
         if !fm.fileExists(atPath: auditDir.path) {
             try? fm.createDirectory(at: auditDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
-        // Watch audit.jsonl directly if present, plus its parent directory so first-write creation fires too.
+        // Watch audit.jsonl directly if present, plus its parent directory so atomic renames and first-write creation fire.
         if fm.fileExists(atPath: auditLogURL.path) {
             watchPath(auditLogURL.path, tag: "audit", mask: [.write, .extend, .rename, .attrib])
         }
-        watchPath(auditDir.path, tag: "audit-dir", mask: [.write, .extend, .rename])
+        watchPath(auditDir.path, tag: "store-dir", mask: [.write, .extend, .rename, .delete])
 
-        var seenDirs = Set<String>()
+        var seenDirs = Set<String>([auditDir.resolvingSymlinksInPath().standardizedFileURL.path])
+        for extraURL in additionalDirectories {
+            let resolved = extraURL.resolvingSymlinksInPath().standardizedFileURL
+            if !fm.fileExists(atPath: resolved.path) {
+                try? fm.createDirectory(at: resolved, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
+            guard fm.fileExists(atPath: resolved.path), !seenDirs.contains(resolved.path) else { continue }
+            seenDirs.insert(resolved.path)
+            watchPath(resolved.path, tag: "store-sub:\(resolved.path)", mask: [.write, .extend, .rename, .delete])
+        }
+
         for repoURL in repoDirectories {
             let resolved = repoURL.resolvingSymlinksInPath().standardizedFileURL
             guard fm.fileExists(atPath: resolved.path) else { continue }
             for candidate in [resolved, resolved.appendingPathComponent("src", isDirectory: true)] {
                 guard fm.fileExists(atPath: candidate.path), !seenDirs.contains(candidate.path) else { continue }
                 seenDirs.insert(candidate.path)
-                watchPath(candidate.path, tag: resolved.path, mask: [.write, .extend, .rename, .delete])
+                watchPath(candidate.path, tag: "repo:\(resolved.path)", mask: [.write, .extend, .rename, .delete])
             }
         }
     }

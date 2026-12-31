@@ -154,4 +154,25 @@ final class FerroDesignerCliTests: XCTestCase {
         let violations = try XCTUnwrap(parsed["violations"] as? [[String: Any]])
         XCTAssertTrue(violations.contains(where: { ($0["category"] as? String) == "guardrail_violation" }))
     }
+
+    func testCapabilitiesVerbAndMcpToolsParityAt100Percent() throws {
+        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let cliURL = productsDir.appendingPathComponent("ferro-designer")
+        let proc = Process()
+        proc.executableURL = cliURL
+        proc.arguments = ["capabilities", "--json"]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = outPipe
+        try proc.run()
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0)
+
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(parsed["schema_version"] as? Int, 1)
+        XCTAssertEqual(parsed["parity_percent"] as? Int, 100)
+        let caps = try XCTUnwrap(parsed["capabilities"] as? [[String: Any]])
+        XCTAssertEqual(caps.count, StudioCapabilityID.allCases.count)
+    }
 }

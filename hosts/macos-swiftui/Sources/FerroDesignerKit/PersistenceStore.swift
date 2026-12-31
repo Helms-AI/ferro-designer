@@ -231,6 +231,9 @@ public protocol PersistenceStoring: Sendable {
 
     func loadWizardSessions() -> [WizardSession]
     func saveWizardSessions(_ sessions: [WizardSession]) throws
+
+    func loadStagedPatches() -> [StagedRepoPatch]
+    func saveStagedPatches(_ patches: [StagedRepoPatch]) throws
 }
 
 public extension PersistenceStoring {
@@ -238,6 +241,8 @@ public extension PersistenceStoring {
     func saveAdherenceBaselines(_ baselines: [String: Int]) throws {}
     func loadWizardSessions() -> [WizardSession] { [] }
     func saveWizardSessions(_ sessions: [WizardSession]) throws {}
+    func loadStagedPatches() -> [StagedRepoPatch] { [] }
+    func saveStagedPatches(_ patches: [StagedRepoPatch]) throws {}
 }
 
 public final class DiskPersistenceStore: PersistenceStoring, Sendable {
@@ -257,6 +262,7 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
     private var forgeHistoryURL: URL { rootURL.appendingPathComponent("forge-history.json") }
     private var adherenceBaselinesURL: URL { rootURL.appendingPathComponent("adherence-baselines.json") }
     private var wizardSessionsURL: URL { rootURL.appendingPathComponent("wizard-sessions.json") }
+    private var stagedPatchesURL: URL { rootURL.appendingPathComponent("staged-patches.json") }
 
     public init(rootURL: URL? = nil) {
         if let rootURL {
@@ -529,5 +535,20 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
 
     public func saveWizardSessions(_ sessions: [WizardSession]) throws {
         try atomicWrite(encodeJSON(WizardSessionsEnvelope(sessions: sessions)), to: wizardSessionsURL)
+    }
+
+    // MARK: - Staged Repository Patches
+
+    private struct StagedPatchesEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var patches: [StagedRepoPatch]
+    }
+
+    public func loadStagedPatches() -> [StagedRepoPatch] {
+        decodeJSON(StagedPatchesEnvelope.self, from: stagedPatchesURL)?.patches ?? []
+    }
+
+    public func saveStagedPatches(_ patches: [StagedRepoPatch]) throws {
+        try atomicWrite(encodeJSON(StagedPatchesEnvelope(patches: patches)), to: stagedPatchesURL)
     }
 }

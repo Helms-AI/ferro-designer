@@ -180,6 +180,10 @@ public final class StudioStore {
     public var isAdvancingWizard: Bool = false
     public var assetForgeRefinements: [WizardAssetRefinement] = []
 
+    // Wave 4C: Live Bidirectional Hot-Reload & Autonomous Background Drift
+    public var lastLiveSyncNotice: String? = nil
+    private var lastSurfacerDriftCountByRepo: [String: Int] = [:]
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -358,6 +362,7 @@ public final class StudioStore {
         self.deadLetterQueue = persistence.loadDeadLetters()
         self.forgeHistory = persistence.loadForgeHistory()
         self.wizardSessions = persistence.loadWizardSessions()
+        self.stagedRepoPatches = persistence.loadStagedPatches()
         self.currentForgeAsset = forgeHistory.first
 
         if let savedModel = settings.selectedModelID {
@@ -2160,18 +2165,57 @@ public final class StudioStore {
             guard let path = repo.localPath, !path.isEmpty else { return nil }
             return URL(fileURLWithPath: path, isDirectory: true)
         }
-        workspaceWatcher.start(auditLogURL: auditLogger.fileURL, repoDirectories: clonedRepoURLs) { [weak self] changed in
+        var extraDirs: [URL] = [persistence.systemsDirectoryURL]
+        for ds in designSystems {
+            extraDirs.append(persistence.bundleDirectoryURL(for: ds.id))
+        }
+        workspaceWatcher.start(
+            auditLogURL: auditLogger.fileURL,
+            repoDirectories: clonedRepoURLs,
+            additionalDirectories: extraDirs
+        ) { [weak self] changed in
             Task { @MainActor in
                 guard let self else { return }
-                if changed.contains("audit") || changed.contains("audit-dir") {
+                let hasStoreChange = changed.contains { $0 == "store-dir" || $0.hasPrefix("store-sub:") }
+                if hasStoreChange {
+                    self.reloadPersistedStateFromDisk()
+                }
+                if changed.contains("audit") {
                     self.auditEvents = self.auditLogger.loadRecent(limit: 60)
                 }
-                let hasRepoChange = changed.contains { $0 != "audit" && $0 != "audit-dir" }
-                if hasRepoChange {
+                let changedRepoPaths = changed.compactMap { tag -> String? in
+                    tag.hasPrefix("repo:") ? String(tag.dropFirst("repo:".count)) : nil
+                }
+                if !changedRepoPaths.isEmpty {
                     self.recomputeMultiRepoRippleNow()
                     self.refreshComponentParity()
-                    if let activePreview = self.selectedPreviewRepoFullName {
-                        _ = self.scanRepoAdherence(fullName: activePreview)
+                    for repo in (self.activeProject?.repos ?? []) {
+                        guard let local = repo.localPath, !local.isEmpty else { continue }
+                        let stdLocal = URL(fileURLWithPath: local).resolvingSymlinksInPath().standardizedFileURL.path
+                        if changedRepoPaths.contains(stdLocal) {
+                            guard let report = self.scanRepoAdherence(fullName: repo.fullName) else { continue }
+                            let prevCount = self.lastSurfacerDriftCountByRepo[repo.fullName] ?? 0
+                            if report.violationCount > 0 && report.violationCount != prevCount {
+                                self.lastSurfacerDriftCountByRepo[repo.fullName] = report.violationCount
+                                let prop = DesignProposal(
+                                    id: "drift-\(PathValidator.slugify(repo.fullName))-\(report.violationCount)",
+                                    title: "Fix \(report.violationCount) new drift item\(report.violationCount == 1 ? "" : "s") in \(repo.fullName)",
+                                    detail: "Detected automatically by live workspace watcher across adherence, guardrail, and microcopy rules.",
+                                    actions: [.runAdherenceScan(repoFullName: repo.fullName)],
+                                    capabilityTag: CapabilitySpecialty.uiDesignEye.rawValue
+                                )
+                                if !self.messages.contains(where: { $0.proposal?.id == prop.id }) {
+                                    self.messages.append(AssistantMessage(
+                                        id: "msg-\(prop.id)",
+                                        isUser: false,
+                                        author: "Ferro Assistant",
+                                        modelLabel: "Live Watcher",
+                                        text: "Detected \(report.violationCount) drift item\(report.violationCount == 1 ? "" : "s") in \(repo.fullName) after recent edits.",
+                                        proposal: prop
+                                    ))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2179,8 +2223,79 @@ public final class StudioStore {
         isWatchingWorkspace = workspaceWatcher.isWatching
         let count = clonedRepoURLs.count
         workspaceWatcherStatus = isWatchingWorkspace
-            ? "Watching \(count) repo\(count == 1 ? "" : "s") + audit.jsonl"
+            ? "Watching \(count) repo\(count == 1 ? "" : "s") + live store"
             : "Idle"
+    }
+
+    /// Hot-reloads externally persisted CLI/MCP state when it differs from in-memory state.
+    public func reloadPersistedStateFromDisk(reason: String = "Synced live from CLI/MCP") {
+        let diskSettings = persistence.loadSettings()
+        let diskSystems = persistence.loadDesignSystems()
+        let diskProjects = persistence.loadProjects()
+        let diskPatches = persistence.loadStagedPatches()
+        let diskWizards = persistence.loadWizardSessions()
+        let diskAudit = auditLogger.loadRecent(limit: 60)
+
+        var didChange = false
+        if diskSettings.paletteID != paletteID {
+            paletteID = diskSettings.paletteID
+            didChange = true
+        }
+        if !diskSystems.isEmpty && diskSystems != designSystems {
+            designSystems = diskSystems
+            didChange = true
+        }
+        if let targetDSID = diskSettings.activeDesignSystemID, !targetDSID.isEmpty,
+           targetDSID != activeDesignSystemID,
+           designSystems.contains(where: { $0.id == targetDSID }) {
+            activeDesignSystemID = targetDSID
+            restoreLightModeForActiveDesignSystem()
+            didChange = true
+        }
+        if diskProjects != projects {
+            projects = diskProjects
+            didChange = true
+        }
+        if let targetProjID = diskSettings.activeProjectID, !targetProjID.isEmpty,
+           targetProjID != activeProjectID,
+           projects.contains(where: { $0.id == targetProjID }) {
+            activeProjectID = targetProjID
+            didChange = true
+        }
+        if diskPatches != stagedRepoPatches {
+            stagedRepoPatches = diskPatches
+            didChange = true
+        }
+        if diskWizards != wizardSessions {
+            wizardSessions = diskWizards
+            didChange = true
+        }
+        if diskAudit != auditEvents {
+            auditEvents = diskAudit
+        }
+        if didChange {
+            lastLiveSyncNotice = reason
+            scheduleMultiRepoRippleRecompute()
+        }
+    }
+
+    /// Builds drift/adherence fix patches for every linked cloned repository in the active project.
+    @discardableResult
+    public func healAllProjectDrift() -> [RepoDriftPatch] {
+        guard let ds = activeDesignSystem, let proj = activeProject else { return [] }
+        var patches: [RepoDriftPatch] = []
+        for repo in proj.repos {
+            guard let local = repo.localPath, !local.isEmpty else { continue }
+            guard let report = scanRepoAdherence(fullName: repo.fullName) else { continue }
+            let patch = RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
+            if !patch.patchedFiles.isEmpty {
+                patches.append(patch)
+            }
+        }
+        if !patches.isEmpty {
+            log("drift", "Prepared heal patches for \(patches.count) repo\(patches.count == 1 ? "" : "s")")
+        }
+        return patches
     }
 
     public func stopWorkspaceWatcher() {

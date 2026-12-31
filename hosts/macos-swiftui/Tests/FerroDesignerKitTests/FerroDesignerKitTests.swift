@@ -3966,6 +3966,236 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertFalse(store.activeWizardSession?.steps[1].question.contains("Kept defaults") == true)
         XCTAssertFalse(store.activeWizardSession?.accumulatedDraft.summaryTrail.contains("Kept defaults") == true)
     }
+
+    // MARK: - Wave 4C: 100% Assistant <-> CLI <-> MCP Parity & Live Hot-Reload
+
+    func testCompleteAssistantCliAndMcpParityContract() {
+        let allIDs = Set(StudioCapabilityID.allCases)
+        let descriptors = StudioCapabilityCatalog.allDescriptors
+        let descriptorIDs = Set(descriptors.map(\.id))
+
+        XCTAssertEqual(descriptorIDs, allIDs, "Every StudioCapabilityID must have a descriptor in StudioCapabilityCatalog")
+        XCTAssertEqual(descriptors.count, allIDs.count, "Duplicate descriptor detected")
+
+        // Verify unique MCP tool names and valid CLI verbs
+        let mcpNames = Set(descriptors.map(\.mcpToolName))
+        XCTAssertEqual(mcpNames.count, descriptors.count, "Every capability must have a unique MCP tool name")
+        for d in descriptors {
+            XCTAssertFalse(d.cliVerb.isEmpty, "Missing CLI verb for \(d.id.rawValue)")
+            XCTAssertFalse(d.mcpToolName.isEmpty, "Missing MCP tool name for \(d.id.rawValue)")
+            XCTAssertFalse(d.summary.isEmpty, "Missing summary for \(d.id.rawValue)")
+        }
+
+        // Verify every ProposalAction maps cleanly via exhaustive switch (zero default:)
+        let sampleActions: [ProposalAction] = [
+            .setPalette(.obsidian),
+            .updateToken(name: "color.accent", darkValue: "#38bdf8", lightValue: "#0284c7"),
+            .upsertComponent(ComponentSpec(name: "Chip", tierLabel: "atom", states: ["default"], collapsePx: 200, roleContract: "status")),
+            .triggerAssetForge(prompt: "logo"),
+            .runAdherenceScan(repoFullName: nil),
+            .stageRepoPatch(repoFullName: "org/repo", relativePath: "src/tokens.css", summary: "Sync", patchContent: ""),
+            .linkRecommendedRepos(fullNames: ["org/repo"])
+        ]
+        for action in sampleActions {
+            XCTAssertNotNil(StudioCapabilityCatalog.descriptor(for: action.capabilityID))
+        }
+    }
+
+    func testExportBundleWebCssProducesCompleteDarkAndLightTokens() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4c-webcss-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = DiskPersistenceStore(rootURL: tmp)
+        let ds = DesignSystemModel.ferroCoreDefault()
+        _ = try store.saveDesignSystem(ds)
+
+        let res = StudioCommandExecutor.execute(
+            capabilityID: .exportBundle,
+            arguments: ["system": ds.id, "target": "web-css", "data_dir": tmp.path],
+            bridge: FerroCoreBridge(binaryURL: nil),
+            allowStorage: false,
+            allowConnector: false,
+            allowLocal3d: false
+        )
+        XCTAssertFalse(res.isError, "web-css export failed: \(res.json)")
+        XCTAssertTrue(res.json.contains("html[data-theme=\\\"dark\\\"]") || res.json.contains("html[data-theme=\"dark\"]"))
+        XCTAssertTrue(res.json.contains("html[data-theme=\\\"light\\\"]") || res.json.contains("html[data-theme=\"light\"]"))
+        XCTAssertTrue(res.json.contains("--color-accent"))
+        XCTAssertTrue(res.json.contains("--font-"))
+        XCTAssertTrue(res.json.contains("--radius-"))
+        XCTAssertTrue(res.json.contains("--space-"))
+        XCTAssertFalse(res.json.contains("{color.accent}"), "Raw DTCG alias leaked into web-css export")
+    }
+
+    @MainActor
+    func testExternalCliAndMcpMutationLiveReloadsRunningStudioStore() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4c-hotreload-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let dataDir = tmp.appendingPathComponent("store", isDirectory: true)
+        let persistence = DiskPersistenceStore(rootURL: dataDir)
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: dataDir.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: MockFailingAssistant(),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Primary DS")
+        let primaryID = store.activeDesignSystemID
+        store.startWorkspaceWatcher()
+        defer { store.stopWorkspaceWatcher() }
+
+        // External MCP/CLI mutations against disk store
+        let bridge = FerroCoreBridge(binaryURL: nil)
+        let paletteRes = StudioCommandExecutor.execute(
+            capabilityID: .studioSetPalette,
+            arguments: ["palette": "obsidian", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(paletteRes.isError)
+
+        let tokenRes = StudioCommandExecutor.execute(
+            capabilityID: .dsUpdateToken,
+            arguments: ["system": primaryID, "name": "color.accent", "dark_value": "#22d3ee", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(tokenRes.isError)
+
+        let patchRes = StudioCommandExecutor.execute(
+            capabilityID: .repoStagePatch,
+            arguments: ["repo": "org/app", "relative_path": "src/tokens.css", "summary": "Sync tokens", "patch_content": ":root{}", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(patchRes.isError)
+
+        let createRes = StudioCommandExecutor.execute(
+            capabilityID: .dsCreate,
+            arguments: ["name": "Dogfood DS", "select": "true", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(createRes.isError)
+
+        // Wait up to 2s for DispatchSource hot-reload
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            if store.paletteID == .obsidian
+                && store.activeDesignSystemID == "dogfood-ds"
+                && store.designSystems.first(where: { $0.id == primaryID })?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: "") == "#22d3ee"
+                && !store.stagedRepoPatches.isEmpty {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        XCTAssertEqual(store.paletteID, .obsidian)
+        XCTAssertEqual(store.activeDesignSystemID, "dogfood-ds")
+        XCTAssertEqual(store.designSystems.first(where: { $0.id == primaryID })?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), "#22d3ee")
+        XCTAssertEqual(store.stagedRepoPatches.count, 1)
+        XCTAssertNotNil(store.lastLiveSyncNotice)
+    }
+
+    @MainActor
+    func testWizardSessionDrivenViaMcpLiveSyncsToStudio() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4c-wizmcp-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let dataDir = tmp.appendingPathComponent("store", isDirectory: true)
+        let persistence = DiskPersistenceStore(rootURL: dataDir)
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: dataDir.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: MockFailingAssistant(),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Wizard Target")
+        store.startWorkspaceWatcher()
+        defer { store.stopWorkspaceWatcher() }
+
+        let bridge = FerroCoreBridge(binaryURL: nil)
+        let startRes = StudioCommandExecutor.execute(
+            capabilityID: .wizardStart,
+            arguments: ["flow": "creativeDirection", "goal": "Calm oceanic studio", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(startRes.isError)
+        let startJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(startRes.json.utf8)) as? [String: Any])
+        let sessionID = try XCTUnwrap(startJSON["session_id"] as? String)
+
+        let stepRes = StudioCommandExecutor.execute(
+            capabilityID: .wizardStep,
+            arguments: ["session_id": sessionID, "freeform_text": "sharp square corners", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(stepRes.isError)
+
+        let applyRes = StudioCommandExecutor.execute(
+            capabilityID: .wizardApply,
+            arguments: ["session_id": sessionID, "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(applyRes.isError)
+
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            if store.wizardSessions.contains(where: { $0.id == sessionID && $0.applied })
+                && store.activeDesignSystem?.prefersSquareGeometry == true {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(store.wizardSessions.contains(where: { $0.id == sessionID && $0.applied }))
+        XCTAssertEqual(store.activeDesignSystem?.prefersSquareGeometry, true)
+    }
+
+    @MainActor
+    func testWorkspaceFileWatcherRepoEditSurfacesNonIntrusiveDriftFixProposal() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4c-driftprop-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let dataDir = tmp.appendingPathComponent("store", isDirectory: true)
+        let repoDir = tmp.appendingPathComponent("repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data("/* clean */\n".utf8).write(to: repoDir.appendingPathComponent("src/app.tsx"))
+
+        let persistence = DiskPersistenceStore(rootURL: dataDir)
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: dataDir.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: MockFailingAssistant(),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Watcher DS")
+        store.createProject(name: "WatchProj", designSystemId: store.activeDesignSystemID)
+        store.projects[0].repos = [LinkedRepo(fullName: "org/watched", platformTarget: "web-react", syncPath: "src/tokens.css", localPath: repoDir.path)]
+        try persistence.saveProjects(store.projects)
+        store.startWorkspaceWatcher()
+        defer { store.stopWorkspaceWatcher() }
+
+        // Simulate external repo edit (atomic save, matching editors/tools) introducing hardcoded hex + vague microcopy
+        try Data("export function Foo() { return <button style={{color: '#12ab34'}}>Click here!</button>; }\n".utf8)
+            .write(to: repoDir.appendingPathComponent("src/app.tsx"), options: .atomic)
+
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            if store.messages.contains(where: { ($0.proposal?.title ?? "").lowercased().contains("drift") }) {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(store.messages.contains(where: { ($0.proposal?.title ?? "").lowercased().contains("drift") }), "Expected non-intrusive drift fix proposal card")
+        XCTAssertGreaterThan(store.healAllProjectDrift().count, 0)
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {

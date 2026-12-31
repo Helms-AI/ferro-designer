@@ -1702,7 +1702,7 @@ struct DesignSystemStudioView: View {
     private func exportExt(for target: String) -> String {
         switch target {
         case "dtcg-json", "dtcg-2025", "three-3d", "widget-catalog": return "json"
-        case "tailwind-v4", "react-ts": return "css"
+        case "tailwind-v4", "react-ts", "web-css": return "css"
         case "swiftui": return "swift"
         case "ferro-ui": return "ferro"
         case "html-pdf": return "html"
