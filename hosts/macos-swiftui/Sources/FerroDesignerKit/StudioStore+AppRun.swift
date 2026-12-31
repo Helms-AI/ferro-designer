@@ -305,8 +305,14 @@ public extension StudioStore {
             try? await Task.sleep(nanoseconds: pageProbeInterval)
         }
         guard liveRepoRunID == runID else { return }
-        failRun("The page at \(page.absoluteString) did not answer. Check the page in Run Setting.", in: .start)
+        // The app is stopped before the failure shows, so nothing keeps running behind it.
+        // The run gets a new id for the stop: the exit of the stopped app then no longer
+        // counts as this run's, and "ended by a signal" cannot replace the real reason.
+        let closing = UUID()
+        liveRepoRunID = closing
         await liveRepoManager.stop()
+        guard liveRepoRunID == closing else { return }
+        failRun("The page at \(page.absoluteString) did not answer. Check the page in Run Setting.", in: .start)
     }
 
     private static func ending(_ status: Int32) -> String {

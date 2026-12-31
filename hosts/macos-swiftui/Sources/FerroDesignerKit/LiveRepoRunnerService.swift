@@ -162,12 +162,61 @@ private final class LiveRepoProcessRegistry: @unchecked Sendable {
     }
 }
 
+/// Tells when a process has ended and its exit has been collected. Until then its id still
+/// answers to `kill`, so "ended" here means the process is really gone.
+final class ProcessEnd: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ended = false
+    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+
+    func signal() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Bool, Never>] in
+            ended = true
+            defer { waiters.removeAll() }
+            return Array(waiters.values)
+        }
+        for waiter in waiting { waiter.resume(returning: true) }
+    }
+
+    /// True once the process has ended. False when it still runs after `seconds`.
+    /// The wait does not depend on the caller's task: a cancelled caller still waits.
+    func wait(seconds: TimeInterval) async -> Bool {
+        let id = UUID()
+        return await withCheckedContinuation { continuation in
+            let alreadyEnded = lock.withLock { () -> Bool in
+                if ended { return true }
+                waiters[id] = continuation
+                return false
+            }
+            if alreadyEnded {
+                continuation.resume(returning: true)
+                return
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+                lock.withLock { waiters.removeValue(forKey: id) }?.resume(returning: false)
+            }
+        }
+    }
+}
+
 public actor LiveRepoSessionManager {
+    /// What belongs to one started app. It is taken as a whole, so a stop that is still
+    /// waiting never touches the app that was started after it.
+    private struct RunningApp {
+        let pgid: Int32
+        let end: ProcessEnd
+        let output: DispatchSourceRead
+    }
+
     private let pgidBox = PGIDBox()
-    private var pgid: Int32? = nil
-    private var stdoutSource: DispatchSourceRead? = nil
-    private var stdoutReadFD: Int32 = -1
-    private var waitTask: Task<Void, Never>? = nil
+    private var running: RunningApp? = nil
+    /// The app a stop is ending right now. A second stop waits for the same end.
+    private var ending: ProcessEnd? = nil
+
+    /// How long an app gets to end on the quit signal before it is ended by force.
+    private static let quitGrace: TimeInterval = 0.4
+    /// A forced end cannot be ignored. This bound only guards against a stuck system.
+    private static let forcedEndBound: TimeInterval = 5
 
     private final class PGIDBox: @unchecked Sendable {
         private let lock = NSLock()
@@ -184,8 +233,8 @@ public actor LiveRepoSessionManager {
 
     public init() {}
 
-    public var activePID: Int32? { pgid }
-    public var activePGID: Int32? { pgid }
+    public var activePID: Int32? { running?.pgid }
+    public var activePGID: Int32? { running?.pgid }
 
     public static func terminateAllRegisteredSync() {
         LiveRepoProcessRegistry.shared.terminateAllSync()
@@ -236,8 +285,17 @@ public actor LiveRepoSessionManager {
         var spawnAttrs: posix_spawnattr_t? = nil
         posix_spawnattr_init(&spawnAttrs)
         defer { posix_spawnattr_destroy(&spawnAttrs) }
-        posix_spawnattr_setflags(&spawnAttrs, Int16(POSIX_SPAWN_SETPGROUP))
         posix_spawnattr_setpgroup(&spawnAttrs, 0)
+        // A new process inherits which signals its starting thread blocks, and Swift's task
+        // threads block the quit signal. Without this reset the app never receives it, cannot
+        // shut down in its own way, and every stop ends it by force.
+        var noSignals = sigset_t()
+        sigemptyset(&noSignals)
+        posix_spawnattr_setsigmask(&spawnAttrs, &noSignals)
+        var everySignal = sigset_t()
+        sigfillset(&everySignal)
+        posix_spawnattr_setsigdefault(&spawnAttrs, &everySignal)
+        posix_spawnattr_setflags(&spawnAttrs, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
 
         let argvStrings = [command.executable] + command.args
         var cArgs: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) }
@@ -269,10 +327,8 @@ public actor LiveRepoSessionManager {
             throw NSError(domain: "LiveRepoSessionManager", code: Int(spawnStatus), userInfo: [NSLocalizedDescriptionKey: "Failed to spawn '\(command.displayCommand)' (errno \(spawnStatus))."])
         }
 
-        self.pgid = childPID
         self.pgidBox.set(childPID)
         LiveRepoProcessRegistry.shared.register(childPID)
-        self.stdoutReadFD = readFD
 
         final class LineAccumulator: @unchecked Sendable {
             private let lock = NSLock()
@@ -350,15 +406,22 @@ public actor LiveRepoSessionManager {
             outputEnd.signal()
             close(readFD)
         }
-        self.stdoutSource = source
         source.resume()
 
         let pidToWait = childPID
-        self.waitTask = Task.detached { [weak self] in
+        let processEnd = ProcessEnd()
+        self.running = RunningApp(pgid: childPID, end: processEnd, output: source)
+        // The wait blocks until the app ends, which can be hours. It gets its own thread, so it
+        // does not hold one of Swift's task threads. When it returns the app is gone, and
+        // `stop()` learns that through `processEnd`.
+        Thread.detachNewThread { [weak self] in
+            Thread.current.name = "ferro.designer.live-repo.wait.\(pidToWait)"
             var status: Int32 = 0
+            var collected = false
             while true {
                 let waited = waitpid(pidToWait, &status, 0)
                 if waited == pidToWait {
+                    collected = true
                     break
                 }
                 if waited == -1 && errno != EINTR {
@@ -366,15 +429,19 @@ public actor LiveRepoSessionManager {
                 }
             }
             let exitCode: Int32
-            if (status & 0x7f) == 0 {
+            if collected, (status & 0x7f) == 0 {
                 exitCode = (status >> 8) & 0xff
             } else {
+                // Ended by a signal, or a synchronous stop collected the exit first.
                 exitCode = -1
             }
+            processEnd.signal()
             // A child that outlives the command can hold the output open, so the wait is short.
             outputEnd.wait(seconds: 0.5)
-            await self?.clearIfMatching(pid: pidToWait)
-            onExit(exitCode)
+            Task {
+                await self?.clearIfMatching(pid: pidToWait)
+                onExit(exitCode)
+            }
         }
 
         return pidToWait
@@ -402,48 +469,34 @@ public actor LiveRepoSessionManager {
 
     private func clearIfMatching(pid: Int32) {
         LiveRepoProcessRegistry.shared.unregister(pid)
-        if self.pgid == pid {
-            self.pgid = nil
-            self.pgidBox.set(nil)
-            self.stdoutSource?.cancel()
-            self.stdoutSource = nil
-            self.stdoutReadFD = -1
-            self.waitTask = nil
+        if let app = running, app.pgid == pid {
+            running = nil
+            pgidBox.set(nil)
+            app.output.cancel()
         }
     }
 
+    /// Ends the running app and returns once it is gone. The app first gets the quit signal;
+    /// one that does not end in time is ended by force.
     public func stop() async {
-        waitTask?.cancel()
-        waitTask = nil
-        let targetPGID = pgidBox.take() ?? pgid
-        pgid = nil
-        if let targetPGID, targetPGID > 0 {
-            LiveRepoProcessRegistry.shared.unregister(targetPGID)
-            _ = kill(-targetPGID, SIGTERM)
-            // Poll up to 400ms for graceful process-group exit, then escalate to SIGKILL.
-            var exited = false
-            for _ in 0..<20 {
-                var status: Int32 = 0
-                let res = waitpid(targetPGID, &status, WNOHANG)
-                if res == targetPGID || res == -1 {
-                    exited = true
-                    break
-                }
-                try? await Task.sleep(nanoseconds: 20_000_000)
-            }
-            if !exited {
-                _ = kill(-targetPGID, SIGKILL)
-                var status: Int32 = 0
-                _ = waitpid(targetPGID, &status, WNOHANG)
-            }
-            // Ensure no stragglers remain in the process group.
-            _ = kill(-targetPGID, SIGKILL)
+        guard let app = running else {
+            // Another stop is ending the app right now. Return when it is gone, like that stop.
+            if let ending { _ = await ending.wait(seconds: Self.quitGrace + Self.forcedEndBound) }
+            return
         }
-        if let source = stdoutSource {
-            source.cancel()
-            stdoutSource = nil
+        running = nil
+        pgidBox.set(nil)
+        ending = app.end
+        LiveRepoProcessRegistry.shared.unregister(app.pgid)
+        _ = kill(-app.pgid, SIGTERM)
+        if await !app.end.wait(seconds: Self.quitGrace) {
+            _ = kill(-app.pgid, SIGKILL)
+            _ = await app.end.wait(seconds: Self.forcedEndBound)
         }
-        stdoutReadFD = -1
+        // Processes the app started can outlive it; end the whole group.
+        _ = kill(-app.pgid, SIGKILL)
+        app.output.cancel()
+        if ending === app.end { ending = nil }
     }
 }
 

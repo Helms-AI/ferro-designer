@@ -56,6 +56,7 @@ App Designer opens on the project's first cloned repository and remembers the so
 - **The run shows each step:** `Installing`, `Building`, `Starting`, then `Running`. Install is skipped while `node_modules` is present. A step that fails stops the run, names the command and its exit status, and keeps the log. **`Show Log`** opens the log under the page.
 - **Commands run in a login shell** in the chosen folder, so they find the same tools as in Terminal. A dev server is told not to open a browser.
 - **Viewport widths are real:** `1440`, `820` and `390` set the width the page lays out at. A pane narrower than the width scales the page down and says so (`1440px at 61%`).
+- **Stop asks the app to quit first.** A dev server gets the quit signal and can shut down in its own way. An app that still runs after 0.4 seconds is ended by force, together with every process it started. When a named page never answers, the app is stopped before the failure shows.
 - **Apps with their own window** (Swift, Xcode, Ferro) start and stop from the tab. Showing their window inside the tab is not built yet.
 
 ## 5. 1:1 CLI == stdio MCP Surface

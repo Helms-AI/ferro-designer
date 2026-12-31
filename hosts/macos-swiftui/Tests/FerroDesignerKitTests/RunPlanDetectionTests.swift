@@ -28,6 +28,21 @@ struct RunFixture {
 
     func cleanUp() { try? FileManager.default.removeItem(at: root) }
 
+    /// The process id a command wrote with `echo $$ > pid.txt`. Waits until the number is there,
+    /// because a slow shell start must not decide a test. Nil when it never arrives.
+    func startedPID(within seconds: TimeInterval = 20) async -> Int32? {
+        let file = root.appendingPathComponent("pid.txt")
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if let text = try? String(contentsOf: file, encoding: .utf8),
+               let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return pid
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return nil
+    }
+
     func detect(_ platform: String = "undetected") -> RepoRunPlan {
         LiveRepoCommandDetector.detect(repoURL: root, platformTarget: platform)
     }
@@ -461,6 +476,113 @@ final class RunProcessTests: XCTestCase {
     func testTheLocalAddressIsReadThroughColorCodes() {
         let line = RunLog.clean("  Local: http://localhost:\u{1B}[1m5173\u{1B}[22m/")
         XCTAssertEqual(LiveRepoCommandDetector.extractLocalURL(from: line)?.absoluteString, "http://localhost:5173/")
+    }
+
+    /// The quit signal reaches the app, so a dev server can shut down in its own way.
+    func testStopLetsTheAppShutDownByItself() async throws {
+        let repo = try RunFixture()
+        defer { repo.cleanUp() }
+        let script = "trap 'echo quit > quit.txt; exit 0' TERM; echo $$ > pid.txt; while :; do sleep 0.05; done"
+        let command = DetectedRunCommand(
+            kind: .webDevServer, executable: "/bin/sh", args: ["-c", script],
+            displayCommand: "tidy", workingDirectory: repo.root)
+        let manager = LiveRepoSessionManager()
+        try await manager.start(command: command, onLog: { _ in }, onURLDetected: { _ in }, onExit: { _ in })
+        let found = await repo.startedPID()
+        let pid = try XCTUnwrap(found)
+        await manager.stop()
+        XCTAssertTrue(repo.exists("quit.txt"), "the app got the quit signal and ran its own shutdown")
+        XCTAssertNotEqual(kill(pid, 0), 0)
+    }
+
+    /// `stop()` returns only once the process is gone, also when it had to be ended by force.
+    func testStopEndsAnAppThatIgnoresTheQuitSignal() async throws {
+        let repo = try RunFixture()
+        defer { repo.cleanUp() }
+        let command = DetectedRunCommand(
+            kind: .webDevServer, executable: "/bin/zsh", args: ["-c", "trap '' TERM; echo $$ > pid.txt; sleep 30"],
+            displayCommand: "stubborn", workingDirectory: repo.root)
+        let manager = LiveRepoSessionManager()
+        try await manager.start(command: command, onLog: { _ in }, onURLDetected: { _ in }, onExit: { _ in })
+        let found = await repo.startedPID()
+        let pid = try XCTUnwrap(found)
+        XCTAssertEqual(kill(pid, 0), 0, "the app runs before the stop")
+        await manager.stop()
+        XCTAssertNotEqual(kill(pid, 0), 0, "stop returns after the app has ended")
+    }
+
+    /// Two callers can stop the same app. Each returns only once it is gone.
+    func testASecondStopAlsoWaitsForTheAppToEnd() async throws {
+        let repo = try RunFixture()
+        defer { repo.cleanUp() }
+        let command = DetectedRunCommand(
+            kind: .webDevServer, executable: "/bin/sh", args: ["-c", "trap '' TERM; echo $$ > pid.txt; sleep 30"],
+            displayCommand: "stubborn", workingDirectory: repo.root)
+        let manager = LiveRepoSessionManager()
+        try await manager.start(command: command, onLog: { _ in }, onURLDetected: { _ in }, onExit: { _ in })
+        let found = await repo.startedPID()
+        let pid = try XCTUnwrap(found)
+        let first = Task { await manager.stop() }
+        // The first stop now waits for the app to end on the quit signal, which it ignores.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await manager.stop()
+        XCTAssertNotEqual(kill(pid, 0), 0, "the second stop returns after the app has ended")
+        await first.value
+    }
+
+    /// A new app can start while the old one is still being stopped. Its output keeps arriving
+    /// after that stop has finished.
+    func testTheOutputOfANewAppSurvivesTheStopOfTheOldOne() async throws {
+        let repo = try RunFixture()
+        defer { repo.cleanUp() }
+        final class Lines: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [String] = []
+            func add(_ line: String) { lock.withLock { items.append(line) } }
+            var all: [String] { lock.withLock { items } }
+        }
+        let manager = LiveRepoSessionManager()
+        let old = DetectedRunCommand(
+            kind: .webDevServer, executable: "/bin/sh", args: ["-c", "trap '' TERM; echo $$ > pid.txt; sleep 30"],
+            displayCommand: "old", workingDirectory: repo.root)
+        try await manager.start(command: old, onLog: { _ in }, onURLDetected: { _ in }, onExit: { _ in })
+        _ = await repo.startedPID()
+        let stopOfTheOld = Task { await manager.stop() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        let lines = Lines()
+        let new = DetectedRunCommand(
+            kind: .webDevServer, executable: "/bin/sh", args: ["-c", "echo first; sleep 1; echo second; sleep 30"],
+            displayCommand: "new", workingDirectory: repo.root)
+        try await manager.start(command: new, onLog: { lines.add($0) }, onURLDetected: { _ in }, onExit: { _ in })
+        await stopOfTheOld.value
+        let deadline = Date().addingTimeInterval(15)
+        while !lines.all.contains("second"), Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(lines.all, ["first", "second"])
+        await manager.stop()
+    }
+
+    /// Waiting for an app to end must not hold one of Swift's task threads. There are only as
+    /// many of those as the Mac has cores, so held threads would stall all other async work.
+    func testRunningAppsLeaveOtherAsyncWorkFree() async throws {
+        let repo = try RunFixture()
+        defer { repo.cleanUp() }
+        let command = DetectedRunCommand(
+            kind: .webDevServer, executable: "/bin/sleep", args: ["4"],
+            displayCommand: "sleep 4", workingDirectory: repo.root)
+        let began = Date()
+        var managers: [LiveRepoSessionManager] = []
+        for _ in 0..<(ProcessInfo.processInfo.activeProcessorCount + 2) {
+            let manager = LiveRepoSessionManager()
+            try await manager.start(command: command, onLog: { _ in }, onURLDetected: { _ in }, onExit: { _ in })
+            managers.append(manager)
+        }
+        await Task.detached {}.value
+        let elapsed = Date().timeIntervalSince(began)
+        for manager in managers { manager.stopSync() }
+        XCTAssertLessThan(elapsed, 2, "other async work ran while every app was still running")
     }
 
     func testTheEnvironmentReachesTheProcessAndEveryLineArrivesBeforeTheExit() async throws {

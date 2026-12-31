@@ -178,18 +178,42 @@ final class AppRunPipelineTests: XCTestCase {
         XCTAssertEqual(probe.count, 3)
     }
 
+    /// A page probe that never finds the page. It answers only after the app has written its
+    /// process id, so the failure cannot come before the app is up.
+    private func neverAnswering() -> @Sendable (URL) async -> Bool {
+        { [repo] _ in
+            _ = await repo?.startedPID()
+            return false
+        }
+    }
+
     func testANamedPageThatNeverAnswersFailsAndStopsTheApp() async throws {
-        h.store.pageProbe = { _ in false }
+        h.store.pageProbe = neverAnswering()
         h.store.pageProbeInterval = 10_000_000
-        h.store.pageProbeAttempts = 5
+        h.store.pageProbeAttempts = 2
         try save(RepoRunSetting(kind: .webDevServer, start: "echo $$ > pid.txt; sleep 30", page: "http://localhost:4992/"))
         h.store.startLiveRepoPreview(fullName: repoName)
-        let state = await wait("the failure") { self.isFailed($0) }
+        let state = await wait("the failure", seconds: 40) { self.isFailed($0) }
         guard case .failed(let reason) = state else { return }
         XCTAssertTrue(reason.contains("http://localhost:4992/"), reason)
-        try await Task.sleep(nanoseconds: 600_000_000)
-        let pid = try XCTUnwrap(Int32(String(contentsOf: repo.root.appendingPathComponent("pid.txt"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
-        XCTAssertNotEqual(kill(pid, 0), 0, "the app must not keep running after the run failed")
+        XCTAssertEqual(h.store.liveRepoFailedStage, .start)
+        let found = await repo.startedPID()
+        XCTAssertNotEqual(kill(try XCTUnwrap(found), 0), 0, "the failure shows only after the app has stopped")
+    }
+
+    /// An app can ignore the quit signal. It is then ended by force, and the failure waits for
+    /// that. The reason stays the page, not the way the app was ended.
+    func testAnAppThatIgnoresTheQuitSignalIsStoppedBeforeTheFailureShows() async throws {
+        h.store.pageProbe = neverAnswering()
+        h.store.pageProbeInterval = 10_000_000
+        h.store.pageProbeAttempts = 2
+        try save(RepoRunSetting(kind: .webDevServer, start: "trap '' TERM; echo $$ > pid.txt; sleep 30", page: "http://localhost:4991/"))
+        h.store.startLiveRepoPreview(fullName: repoName)
+        let state = await wait("the failure", seconds: 40) { self.isFailed($0) }
+        guard case .failed(let reason) = state else { return }
+        XCTAssertTrue(reason.contains("http://localhost:4991/"), reason)
+        let found = await repo.startedPID()
+        XCTAssertNotEqual(kill(try XCTUnwrap(found), 0), 0, "the failure shows only after the app has stopped")
     }
 
     // MARK: - Kinds without a page
