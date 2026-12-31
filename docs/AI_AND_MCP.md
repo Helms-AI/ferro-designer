@@ -42,6 +42,12 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 2. **CLI or MCP with the app open:** sends the call to the app over a private socket for that data folder. The change shows at once.
 3. **CLI or MCP with the app closed:** loads the saved data, runs the tool, and saves. App Designer, undo and other tools that need the open app return an error.
 
+### Which design system the assistant changes
+
+- While App Designer shows a repository of the project, a design-system tool the assistant calls without `system` acts on the **project's** design system. The page's After side shows the change at once.
+- On every other screen, and for CLI and MCP callers, a tool without `system` acts on the system that is open.
+- A `system` the caller names is always used.
+
 ### What needs approval
 
 - The assistant asks before each change unless auto-apply is on. Director mode always asks.

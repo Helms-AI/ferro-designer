@@ -1,0 +1,141 @@
+import Foundation
+
+/// What the assistant may change while it works on how an application looks.
+public struct AssistantDesignScope: Equatable, Sendable {
+    /// The design system that takes every design change.
+    public let systemID: String
+    public let systemName: String
+    /// The repository on screen. The assistant reads it and does not change it.
+    public let repositoryName: String
+    public let repositoryPath: String?
+
+    public init(systemID: String, systemName: String, repositoryName: String, repositoryPath: String?) {
+        self.systemID = systemID
+        self.systemName = systemName
+        self.repositoryName = repositoryName
+        self.repositoryPath = repositoryPath
+    }
+
+    /// The lines that tell the model where design changes go.
+    var instruction: String {
+        var lines = [
+            "Design scope: change how \(repositoryName) looks only through the design system \(systemName) (\(systemID)).",
+            "The design-system tools act on \(systemName) unless you name another system. The After side of the page shows each change at once.",
+            "To follow a known brand, find its file with design_md_library and apply it with design_md_apply."
+        ]
+        if let repositoryPath {
+            lines.append("Do not create, edit or delete files in \(repositoryPath). Read them when you need to.")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+public extension StudioStore {
+    /// Set while App Designer shows a repository of the active project. The assistant then changes
+    /// the look of that application through the project's design system and leaves the repository alone.
+    var assistantDesignScope: AssistantDesignScope? {
+        guard screen == .appDesigner, let repo = appPreviewRepo, let system = projectDesignSystem else { return nil }
+        return AssistantDesignScope(systemID: system.id, systemName: system.name, repositoryName: repo.fullName, repositoryPath: repo.localPath)
+    }
+
+    /// The design system the assistant works on: the project's inside a design scope, the open one elsewhere.
+    var assistantDesignSystem: DesignSystemModel? {
+        guard let scope = assistantDesignScope else { return activeDesignSystem }
+        return designSystems.first { $0.id == scope.systemID } ?? activeDesignSystem
+    }
+}
+
+/// How a command-line harness is started: its permission arguments and the folder it runs in.
+struct AssistantHarnessLaunch: Equatable, Sendable {
+    let arguments: [String]
+    let workingDirectory: URL?
+}
+
+/// The permission arguments of each harness for an access mode and a design scope.
+enum AssistantHarnessAccess {
+    static func claude(for context: AssistantContext) -> AssistantHarnessLaunch {
+        switch context.accessMode {
+        case .unrestricted:
+            return AssistantHarnessLaunch(arguments: ["--dangerously-skip-permissions"] + claudeEditBan(context), workingDirectory: context.workingDirectory)
+        case .workspace:
+            return AssistantHarnessLaunch(arguments: ["--permission-mode", "acceptEdits"] + claudeEditBan(context), workingDirectory: context.workingDirectory)
+        case .readOnly:
+            return AssistantHarnessLaunch(arguments: ["--tools", ""], workingDirectory: nil)
+        }
+    }
+
+    static func codex(for context: AssistantContext) -> AssistantHarnessLaunch {
+        // In a design scope the model reads the repository and changes nothing in it.
+        if context.designScope?.repositoryPath != nil, context.accessMode != .readOnly {
+            return AssistantHarnessLaunch(arguments: ["-s", "read-only"], workingDirectory: context.workingDirectory)
+        }
+        switch context.accessMode {
+        case .unrestricted:
+            return AssistantHarnessLaunch(arguments: ["--dangerously-bypass-approvals-and-sandbox"], workingDirectory: context.workingDirectory)
+        case .workspace:
+            return AssistantHarnessLaunch(arguments: ["-s", "workspace-write"], workingDirectory: context.workingDirectory)
+        case .readOnly:
+            return AssistantHarnessLaunch(arguments: ["-s", "read-only"], workingDirectory: nil)
+        }
+    }
+
+    /// A rule that stops the file-editing tools inside the repository of the design scope.
+    /// It holds even when all other permission checks are skipped.
+    private static func claudeEditBan(_ context: AssistantContext) -> [String] {
+        guard let path = context.designScope?.repositoryPath, path.hasPrefix("/") else { return [] }
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let folders = (resolved == path ? [path] : [path, resolved]).filter { !$0.contains("(") && !$0.contains(")") }
+        return folders.isEmpty ? [] : ["--disallowedTools"] + folders.map { "Edit(/\($0)/**)" }
+    }
+}
+
+/// The uncommitted changes of a checkout at one moment.
+struct RepositoryChanges: Equatable, Sendable {
+    /// Each changed path with its status and its count of added and deleted lines.
+    private let marks: [String: String]
+
+    init(status: String, numstat: String) {
+        var marks: [String: String] = [:]
+        for line in status.split(separator: "\n") where line.count > 3 {
+            marks[Self.path(String(line.dropFirst(3))), default: ""] += String(line.prefix(2))
+        }
+        for line in numstat.split(separator: "\n") {
+            let fields = line.split(separator: "\t", maxSplits: 2).map(String.init)
+            guard fields.count == 3 else { continue }
+            marks[Self.path(fields[2]), default: ""] += " +\(fields[0]) -\(fields[1])"
+        }
+        self.marks = marks
+    }
+
+    /// Paths that are changed now and were not changed, or were changed differently, before.
+    func files(changedSince earlier: RepositoryChanges) -> [String] {
+        marks.filter { earlier.marks[$0.key] != $0.value }.keys.sorted()
+    }
+
+    /// Reads the changes of a checkout, or nil when the folder is not one or Git is missing.
+    static func read(at path: String, runner: any ProcessRunning) async -> RepositoryChanges? {
+        guard let git = runner.resolveExecutable("git") else { return nil }
+        let status = await runner.run(executable: git, args: ["-C", path, "status", "--porcelain"], stdinData: nil, cwd: nil, timeoutSeconds: 15)
+        guard status.exitCode == 0 else { return nil }
+        let numstat = await runner.run(executable: git, args: ["-C", path, "diff", "HEAD", "--numstat"], stdinData: nil, cwd: nil, timeoutSeconds: 15)
+        return RepositoryChanges(status: status.stdout, numstat: numstat.exitCode == 0 ? numstat.stdout : "")
+    }
+
+    /// The new path of a rename, without the quotes Git puts around unusual names.
+    private static func path(_ raw: String) -> String {
+        let name = raw.components(separatedBy: " -> ").last ?? raw
+        return name.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+    }
+}
+
+extension AssistantDesignScope {
+    /// What to tell the person when a turn changed files in the repository after all.
+    func notice(forChanged files: [String]) -> String {
+        let shown = files.prefix(6).joined(separator: ", ")
+        let rest = files.count > 6 ? " and \(files.count - 6) more" : ""
+        let one = files.count == 1
+        return "This turn changed \(files.count) file\(one ? "" : "s") in \(repositoryName): \(shown)\(rest). "
+            + "In App Designer the assistant should change only the design system \(systemName). "
+            + "Review \(one ? "this file" : "these files") in the repository before you keep \(one ? "it" : "them")."
+    }
+}

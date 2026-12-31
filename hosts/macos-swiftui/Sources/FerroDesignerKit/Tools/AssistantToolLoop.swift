@@ -96,7 +96,8 @@ enum AssistantToolPrompt {
 public extension StudioStore {
     static let maxToolRounds = 12
 
-    /// Asks the model, runs the tools it requests, feeds back the results, and repeats until it answers.
+    /// Runs one turn with tools. In a design scope it also checks afterwards that the repository
+    /// on screen is as it was, and says so in the conversation when it is not.
     internal func respondUsingTools(
         engine: any AssistantServing,
         prompt: String,
@@ -104,6 +105,33 @@ public extension StudioStore {
         context: AssistantContext,
         access: AssistantToolAccess = .full,
         onStreamEvent: (@Sendable (FerroAssistantStreamEvent) -> Void)? = nil
+    ) async -> Result<AssistantReply, AssistantError> {
+        guard access == .full, let scope = context.designScope, let path = scope.repositoryPath,
+              let before = await RepositoryChanges.read(at: path, runner: processRunner) else {
+            return await runToolRounds(engine: engine, prompt: prompt, target: target, context: context, access: access, onStreamEvent: onStreamEvent)
+        }
+        let result = await runToolRounds(engine: engine, prompt: prompt, target: target, context: context, access: access, onStreamEvent: onStreamEvent)
+        if let after = await RepositoryChanges.read(at: path, runner: processRunner) {
+            let files = after.files(changedSince: before)
+            if !files.isEmpty {
+                messages.append(AssistantMessage(
+                    id: UUID().uuidString, isUser: false, author: "Ferro Designer", modelLabel: "Notice",
+                    text: scope.notice(forChanged: files), proposal: nil, timestamp: ConversationPersistenceStore.isoTimestamp()
+                ))
+                log("assistant_scope", "A turn changed \(files.count) file(s) in \(scope.repositoryName)")
+            }
+        }
+        return result
+    }
+
+    /// Asks the model, runs the tools it requests, feeds back the results, and repeats until it answers.
+    private func runToolRounds(
+        engine: any AssistantServing,
+        prompt: String,
+        target: ResolvedDispatchTarget,
+        context: AssistantContext,
+        access: AssistantToolAccess,
+        onStreamEvent: (@Sendable (FerroAssistantStreamEvent) -> Void)?
     ) async -> Result<AssistantReply, AssistantError> {
         var context = context
         let origin: StudioToolOrigin

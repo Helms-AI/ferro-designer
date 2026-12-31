@@ -24,6 +24,8 @@ public struct AssistantContext: Sendable {
     public var toolCatalog: String = ""
     /// Calls already made for this request, oldest first.
     public var toolExchanges: [AssistantToolExchange] = []
+    /// Set when design changes go to one design system and the repository on screen stays unchanged.
+    public var designScope: AssistantDesignScope?
 
     public init(
         screen: StudioScreen,
@@ -258,6 +260,9 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
             surfaceLines.append("References: \(context.references.joined(separator: ", "))")
         }
         surfaceLines.append("Execution access mode: \(context.accessMode.label) (\(context.accessMode.rawValue))")
+        if let scope = context.designScope {
+            surfaceLines.append(scope.instruction)
+        }
         if let cwd = context.workingDirectory {
             surfaceLines.append("Working directory: \(cwd.path)")
         }
@@ -418,18 +423,9 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         else { alias = "sonnet" }
 
         var args = ["-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-        let cwd: URL?
-        switch context.accessMode {
-        case .unrestricted:
-            args.append("--dangerously-skip-permissions")
-            cwd = context.workingDirectory
-        case .workspace:
-            args.append(contentsOf: ["--permission-mode", "acceptEdits"])
-            cwd = context.workingDirectory
-        case .readOnly:
-            args.append(contentsOf: ["--tools", ""])
-            cwd = nil
-        }
+        let launch = AssistantHarnessAccess.claude(for: context)
+        args.append(contentsOf: launch.arguments)
+        let cwd = launch.workingDirectory
         args.append(contentsOf: ["--model", alias])
 
         final class Accumulator: @unchecked Sendable {
@@ -518,18 +514,9 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         defer { try? FileManager.default.removeItem(at: outFile) }
 
         var args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral"]
-        let cwd: URL?
-        switch context.accessMode {
-        case .unrestricted:
-            args.append("--dangerously-bypass-approvals-and-sandbox")
-            cwd = context.workingDirectory
-        case .workspace:
-            args.append(contentsOf: ["-s", "workspace-write"])
-            cwd = context.workingDirectory
-        case .readOnly:
-            args.append(contentsOf: ["-s", "read-only"])
-            cwd = nil
-        }
+        let launch = AssistantHarnessAccess.codex(for: context)
+        args.append(contentsOf: launch.arguments)
+        let cwd = launch.workingDirectory
         if !modelID.isEmpty { args.append(contentsOf: ["-m", modelID]) }
         args.append(contentsOf: ["-o", outFile.path, "-"])
 
@@ -675,18 +662,9 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         else { alias = "sonnet" }
 
         var args = ["-p", "--no-session-persistence"]
-        let cwd: URL?
-        switch context.accessMode {
-        case .unrestricted:
-            args.append("--dangerously-skip-permissions")
-            cwd = context.workingDirectory
-        case .workspace:
-            args.append(contentsOf: ["--permission-mode", "acceptEdits"])
-            cwd = context.workingDirectory
-        case .readOnly:
-            args.append(contentsOf: ["--tools", ""])
-            cwd = nil
-        }
+        let launch = AssistantHarnessAccess.claude(for: context)
+        args.append(contentsOf: launch.arguments)
+        let cwd = launch.workingDirectory
         args.append(contentsOf: ["--model", alias])
 
         let res = await processRunner.run(
@@ -717,18 +695,9 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         defer { try? FileManager.default.removeItem(at: outFile) }
 
         var args = ["exec", "--skip-git-repo-check", "--ephemeral"]
-        let cwd: URL?
-        switch context.accessMode {
-        case .unrestricted:
-            args.append("--dangerously-bypass-approvals-and-sandbox")
-            cwd = context.workingDirectory
-        case .workspace:
-            args.append(contentsOf: ["-s", "workspace-write"])
-            cwd = context.workingDirectory
-        case .readOnly:
-            args.append(contentsOf: ["-s", "read-only"])
-            cwd = nil
-        }
+        let launch = AssistantHarnessAccess.codex(for: context)
+        args.append(contentsOf: launch.arguments)
+        let cwd = launch.workingDirectory
         if !modelID.isEmpty { args.append(contentsOf: ["-m", modelID]) }
         args.append(contentsOf: ["-o", outFile.path, "-"])
 
