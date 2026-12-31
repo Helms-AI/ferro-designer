@@ -6,7 +6,7 @@ public enum RepairedTools: StudioToolModule {
     public static let tools: [StudioTool] = [
         getDesignSystem, upsertComponent, cutRelease, generateAsset, askAssistant,
         startWizard, getWizard, stepWizard, setWizardControl, goBackInWizard, applyWizard,
-        listPatches, dismissPatch, openPatchPR
+        listPatches, dismissPatch, applyPatch, openPatchPR
     ]
 
     // MARK: Design system
@@ -459,6 +459,17 @@ public enum RepairedTools: StudioToolModule {
         let repo = context.arguments.text("repo")?.lowercased()
         let patches = context.store.stagedRepoPatches.filter { repo == nil || $0.repoFullName.lowercased() == repo }
         return ["count": .int(patches.count), "patches": try ToolValue(encoding: patches)]
+    }
+
+    private static let applyPatch = StudioTool(StudioCapabilityDescriptor(
+        id: .repoPatchApply, cliVerb: "repo", cliSubverb: "apply-patch", category: "repos",
+        summary: "Apply one staged patch to its file in the local clone. It doesn't commit or push", mutatesDisk: true,
+        inputProperties: ["patch_id": ToolInput.text("Patch ID from repo_patch_list")],
+        requiredInputs: ["patch_id"], requiresConfirmation: true
+    )) { context in
+        let id = try context.arguments.requiredText("patch_id")
+        let url = try await context.store.applyStagedPatch(id: id).get()
+        return ["patch_id": .string(id), "path": .string(url.path), "remaining": .int(context.store.stagedRepoPatches.count)]
     }
 
     private enum PatchSource: String, CaseIterable { case drift, critique }

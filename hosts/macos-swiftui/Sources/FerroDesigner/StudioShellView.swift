@@ -664,6 +664,8 @@ struct StagedRepoPatchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedID: String? = nil
     @State private var copiedFeedback: Bool = false
+    @State private var isApplying: Bool = false
+    @State private var applyError: String? = nil
 
     private var patches: [StagedRepoPatch] {
         if let previewPatch { return [previewPatch] }
@@ -717,6 +719,7 @@ struct StagedRepoPatchSheet: View {
                                 Button {
                                     selectedID = patch.id
                                     copiedFeedback = false
+                                    applyError = nil
                                 } label: {
                                     Text(patch.relativePath)
                                         .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .monospaced))
@@ -755,11 +758,19 @@ struct StagedRepoPatchSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
 
+                if let applyError {
+                    Text(applyError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.danger))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 HStack(spacing: 8) {
                     if !isPreviewOnly {
                         FerroSecondaryButton(title: "Dismiss Patch", palette: p) {
                             let targetID = active.id
                             store.dismissStagedPatch(id: targetID)
+                            applyError = nil
                             if store.stagedRepoPatches.isEmpty {
                                 dismiss()
                             } else {
@@ -782,6 +793,25 @@ struct StagedRepoPatchSheet: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(active.patchContent, forType: .string)
                         copiedFeedback = true
+                    }
+                    if !isPreviewOnly {
+                        FerroPrimaryButton(
+                            title: isApplying ? "Applying…" : "Apply to Clone", palette: p,
+                            isDisabled: isApplying || active.patchContent.isEmpty
+                        ) {
+                            isApplying = true
+                            applyError = nil
+                            Task {
+                                let result = await store.applyStagedPatch(id: active.id)
+                                isApplying = false
+                                switch result {
+                                case .success:
+                                    if store.stagedRepoPatches.isEmpty { dismiss() } else { selectedID = store.stagedRepoPatches.first?.id }
+                                case .failure(let error):
+                                    applyError = error.errorDescription
+                                }
+                            }
+                        }
                     }
                 }
             } else {

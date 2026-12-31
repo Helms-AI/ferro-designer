@@ -351,6 +351,51 @@ final class RepairedToolsTests: XCTestCase {
         XCTAssertEqual(res.body["files"]?.arrayValue?.compactMap(\.textValue).sorted(), changed.sorted())
     }
 
+    func testApplyingAStagedPatchChangesOnlyItsFile() async throws {
+        let git = try GitFixture()
+        defer { git.cleanUp() }
+        let h = try ToolHarness(processRunner: git.runner)
+        defer { h.cleanUp() }
+        h.store.projects[0].repos = [LinkedRepo(fullName: "o/r", platformTarget: "web-react", syncPath: "tokens.css", localPath: git.checkout.path)]
+        func stage(_ path: String, _ diff: String, repo: String = "o/r") -> String {
+            let patch = StagedRepoPatch(proposalID: "p", repoFullName: repo, relativePath: path, summary: "s", patchContent: diff)
+            h.store.stagedRepoPatches.append(patch)
+            return patch.id
+        }
+        func file(_ path: String) -> String? { try? String(contentsOf: git.checkout.appendingPathComponent(path), encoding: .utf8) }
+        let original = "a { color: red; }\n"
+
+        let edit = stage("app.css", UnifiedDiff.make(path: "app.css", old: original, new: "a { color: blue; }\n"))
+        let create = stage("src/new.css", UnifiedDiff.make(path: "src/new.css", old: "", new: "b {}\n"))
+        var res = await h.call(.repoPatchApply, ["patch_id": .string(edit)])
+        XCTAssertEqual(res.body["confirmation_required"], true)
+        XCTAssertEqual(file("app.css"), original)
+        for id in [edit, create] {
+            res = await h.call(.repoPatchApply, ["patch_id": .string(id)], confirmed: true)
+            XCTAssertFalse(res.isError, res.body.jsonString)
+        }
+        XCTAssertEqual(file("app.css"), "a { color: blue; }\n")
+        XCTAssertEqual(file("src/new.css"), "b {}\n")
+        XCTAssertTrue(h.store.stagedRepoPatches.isEmpty, "an applied patch leaves the list")
+
+        let refused = [
+            stage("app.css", UnifiedDiff.make(path: "app.css", old: original, new: "stale\n")),
+            stage("app.css", UnifiedDiff.make(path: "other.css", old: "", new: "x\n")),
+            stage("../out.css", UnifiedDiff.make(path: "../out.css", old: "", new: "x\n")),
+            stage("link", "diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+/etc/hosts\n\\ No newline at end of file"),
+            stage("app.css", "@@ nonsense"),
+            stage("app.css", UnifiedDiff.make(path: "app.css", old: "", new: "x\n"), repo: "not/linked")
+        ]
+        for id in refused {
+            res = await h.call(.repoPatchApply, ["patch_id": .string(id)], confirmed: true)
+            XCTAssertTrue(res.isError, res.body.jsonString)
+        }
+        XCTAssertEqual(h.store.stagedRepoPatches.map(\.id), refused, "a refused patch stays staged")
+        XCTAssertEqual(file("app.css"), "a { color: blue; }\n")
+        XCTAssertEqual(try git.run("status", "--porcelain", "-uall"), "M app.css\n?? src/new.css")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: git.root.appendingPathComponent("out.css").path))
+    }
+
     func testOpenPatchPRRefusesToOverwriteNewerUpstreamWork() async throws {
         let git = try GitFixture()
         defer { git.cleanUp() }

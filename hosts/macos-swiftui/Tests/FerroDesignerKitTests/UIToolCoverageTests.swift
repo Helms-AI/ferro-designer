@@ -191,6 +191,7 @@ final class UIToolCoverageTests: XCTestCase {
         "githubService.detectRepoStack()": .excluded(readHelper),
         "urlOpener.open()": .excluded(opensBrowser),
 
+        "applyStagedPatch()": .tool(.repoPatchApply),
         "dismissStagedPatch()": .tool(.repoPatchDismiss),
         "dismissAllStagedPatches()": .tool(.repoPatchDismiss),
         "openPatchPR()": .tool(.repoPatchOpenPR),

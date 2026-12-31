@@ -42,7 +42,8 @@ struct ToolHarness {
     init(
         assistantEngine: any AssistantServing = ScriptedAssistant([]),
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(processRunner: OfflineProcessRunner()),
-        githubService: any GitHubServing = LiveGitHubService(processRunner: OfflineProcessRunner())
+        githubService: any GitHubServing = LiveGitHubService(processRunner: OfflineProcessRunner()),
+        processRunner: any ProcessRunning = OfflineProcessRunner()
     ) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-tools-\(UUID().uuidString)", isDirectory: true)
         let persistence = DiskPersistenceStore(rootURL: root)
@@ -62,7 +63,7 @@ struct ToolHarness {
                 claudeRootURL: root.appendingPathComponent("claude", isDirectory: true),
                 processRunner: OfflineProcessRunner()
             ),
-            processRunner: OfflineProcessRunner()
+            processRunner: processRunner
         )
         store.loadPersistedState()
     }

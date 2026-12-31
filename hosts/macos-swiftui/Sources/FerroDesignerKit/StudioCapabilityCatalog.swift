@@ -162,6 +162,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case wizardControlSet = "wizard_control_set"
     case repoPatchList = "repo_patch_list"
     case repoPatchDismiss = "repo_patch_dismiss"
+    case repoPatchApply = "repo_patch_apply"
     case repoPatchOpenPR = "repo_patch_open_pr"
     case connectorConfigure = "connector_configure"
     case connectorDisconnect = "connector_disconnect"

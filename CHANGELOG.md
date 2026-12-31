@@ -5,9 +5,10 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
-- **100 assistant tools:** the assistant, CLI and MCP server can now do what the studio's buttons do in Projects, Design System, App Designer, Asset Forge, routing, connectors, storage and the wizard. The catalog has 146 tools.
+- **101 assistant tools:** the assistant, CLI and MCP server can now do what the studio's buttons do in Projects, Design System, App Designer, Asset Forge, routing, connectors, storage and the wizard. The catalog has 147 tools.
 - **Assistant tool loop:** the in-app assistant runs tools, reads the results and continues. Changes wait for approval in the chat unless auto-apply is on.
 - **Live app connection:** CLI and MCP calls act on the open app, and fall back to saved data when it is closed.
+- **Apply staged patches:** Apply to Clone, or `repo_patch_apply`, writes a staged patch to the local clone. It refuses when the file has changed.
 - **UI coverage test:** the suite fails when a UI action has no tool.
 
 ### Changed
