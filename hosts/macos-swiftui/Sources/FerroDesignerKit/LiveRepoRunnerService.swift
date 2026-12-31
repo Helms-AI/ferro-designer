@@ -538,7 +538,7 @@ public enum RepoDriftPatchBuilder {
         )
     }
 
-    private static func unifiedDiff(path: String, old: String, new: String) -> String {
+    static func unifiedDiff(path: String, old: String, new: String, maxLines: Int = 120) -> String {
         let oldLines = old.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let newLines = new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var out: [String] = ["--- a/\(path)", "+++ b/\(path)"]
@@ -554,9 +554,9 @@ public enum RepoDriftPatchBuilder {
         }
         if !changedChunks.isEmpty {
             out.append("@@ -1,\(oldLines.count) +1,\(newLines.count) @@")
-            out.append(contentsOf: changedChunks.prefix(120))
-            if changedChunks.count > 120 {
-                out.append("... (\(changedChunks.count - 120) more changed lines)")
+            out.append(contentsOf: changedChunks.prefix(maxLines))
+            if changedChunks.count > maxLines {
+                out.append("... (\(changedChunks.count - maxLines) more changed lines)")
             }
         }
         return out.joined(separator: "\n")
