@@ -4129,27 +4129,15 @@ final class FerroDesignerKitTests: XCTestCase {
         defer { store.stopWorkspaceWatcher() }
 
         let bridge = FerroCoreBridge(binaryURL: nil)
-        let startRes = StudioCommandExecutor.execute(
-            capabilityID: .wizardStart,
-            arguments: ["flow": "creativeDirection", "goal": "Calm oceanic studio", "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let startRes = await externalToolCall(.wizardStart, ["flow": "creativeDirection", "goal": "Calm oceanic studio"], root: dataDir)
         XCTAssertFalse(startRes.isError)
         let startJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(startRes.json.utf8)) as? [String: Any])
         let sessionID = try XCTUnwrap(startJSON["session_id"] as? String)
 
-        let stepRes = StudioCommandExecutor.execute(
-            capabilityID: .wizardStep,
-            arguments: ["session_id": sessionID, "freeform_text": "sharp square corners", "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let stepRes = await externalToolCall(.wizardStep, ["session_id": sessionID, "freeform_text": "sharp square corners"], root: dataDir)
         XCTAssertFalse(stepRes.isError)
 
-        let applyRes = StudioCommandExecutor.execute(
-            capabilityID: .wizardApply,
-            arguments: ["session_id": sessionID, "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let applyRes = await externalToolCall(.wizardApply, ["session_id": sessionID], root: dataDir)
         XCTAssertFalse(applyRes.isError)
 
         let deadline = Date().addingTimeInterval(2.5)
@@ -4209,7 +4197,8 @@ final class FerroDesignerKitTests: XCTestCase {
 
     // MARK: - MCP Dogfooding Regression Fixes
 
-    func testDogfoodFixesDsGetLiveBundleLockHashWebCssAndMaskScanner() throws {
+    @MainActor
+    func testDogfoodFixesDsGetLiveBundleLockHashWebCssAndMaskScanner() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-dogfood-fixes-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
@@ -4228,11 +4217,7 @@ final class FerroDesignerKitTests: XCTestCase {
         let bridge = FerroCoreBridge(binaryURL: nil)
 
         // 1. ds_get returns live persisted ferro-web bundle (not ferro-designer-core fallback)
-        let dsGetRes = StudioCommandExecutor.execute(
-            capabilityID: .dsGet,
-            arguments: ["system": "ferro-web", "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let dsGetRes = await externalToolCall(.dsGet, ["system": "ferro-web"], root: dataDir)
         XCTAssertFalse(dsGetRes.isError)
         let dsJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(dsGetRes.json.utf8)) as? [String: Any])
         XCTAssertEqual(dsJSON["id"] as? String, "ferro-web")
@@ -4242,11 +4227,7 @@ final class FerroDesignerKitTests: XCTestCase {
         let lock1 = try XCTUnwrap(dsJSON["lock_sha256"] as? String)
 
         // Upserting a component changes lock_sha256 deterministically
-        let upRes = StudioCommandExecutor.execute(
-            capabilityID: .dsUpsertComponent,
-            arguments: ["system": "ferro-web", "name": "PricingCard", "tier": "molecule", "role": "region", "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let upRes = await externalToolCall(.dsUpsertComponent, ["system": "ferro-web", "name": "PricingCard", "tier": "molecule", "role": "region"], root: dataDir)
         XCTAssertFalse(upRes.isError)
         let upJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(upRes.json.utf8)) as? [String: Any])
         let lock2 = try XCTUnwrap(upJSON["lock_sha256"] as? String)
@@ -4791,11 +4772,7 @@ final class FerroDesignerKitTests: XCTestCase {
         let createObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(createRes.json.utf8)) as? [String: Any])
         let threadID = try XCTUnwrap(createObj["thread_id"] as? String)
 
-        let askRes = StudioCommandExecutor.execute(
-            capabilityID: .assistantAsk,
-            arguments: ["data_dir": tmp.path, "scope": "global", "prompt": "Check spacing"],
-            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let askRes = await externalToolCall(.assistantAsk, ["scope": "global", "prompt": "Check spacing"], root: tmp)
         XCTAssertFalse(askRes.isError)
 
         let listRes = StudioCommandExecutor.execute(

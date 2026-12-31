@@ -296,7 +296,7 @@ struct AssistantDockView: View {
             .buttonStyle(.plain)
             .help("Inspect staged repository patches")
             Button {
-                store.stagedRepoPatches.removeAll()
+                store.dismissAllStagedPatches()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .semibold))

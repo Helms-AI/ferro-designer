@@ -727,6 +727,8 @@ private struct RepoDriftPatchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedFile: String? = nil
     @State private var copied: Bool = false
+    @State private var isOpeningPR: Bool = false
+    @State private var prError: String? = nil
 
     private func filteredDiff(fullDiff: String, file: String?) -> String {
         guard let file else { return fullDiff }
@@ -811,6 +813,11 @@ private struct RepoDriftPatchSheet: View {
                     Text("Read-only policy active — enable Storage Sync to open a PR.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color(rgb: p.textMuted))
+                } else if let prError {
+                    Text(prError)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.danger))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 FerroSecondaryButton(title: copied ? "Copied" : "Copy Diff", palette: p, isDisabled: activeDiffText.isEmpty) {
@@ -819,13 +826,20 @@ private struct RepoDriftPatchSheet: View {
                     copied = true
                 }
                 FerroPrimaryButton(
-                    title: "Open Sync PR",
+                    title: isOpeningPR ? "Opening…" : "Open Sync PR",
                     palette: p,
-                    isDisabled: !canSyncPR || (patch?.diffPreview.isEmpty ?? true)
+                    isDisabled: !canSyncPR || isOpeningPR || (patch?.fileReplacements.isEmpty ?? true)
                 ) {
+                    guard let patch else { return }
+                    isOpeningPR = true
+                    prError = nil
                     Task {
-                        await store.syncRepo(repo.fullName)
-                        dismiss()
+                        let result = await store.openPatchPR(patch)
+                        isOpeningPR = false
+                        switch result {
+                        case .success: dismiss()
+                        case .failure(let error): prError = error.errorDescription
+                        }
                     }
                 }
             }

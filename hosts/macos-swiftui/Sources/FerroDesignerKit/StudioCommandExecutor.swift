@@ -153,50 +153,16 @@ public enum StudioCommandExecutor {
             encode(["schema_version": 1, "ok": false, "error": msg], isError: true)
         }
 
+        // An ID that doesn't exist is an error; falling back would act on the wrong system.
+        if case .failure = resolveExplicitDS() {
+            return fail("design system not found: \(systemID ?? "")")
+        }
+
         switch capabilityID {
         case .designerStatus:
             let r = bridge.run(args: ["status", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .designerTck:
             let r = bridge.run(args: ["tck", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
-        case .dsGet:
-            let systems = persistence.loadDesignSystems()
-            let settings = persistence.loadSettings()
-            let matchedDS: DesignSystemModel? = {
-                if let systemID, !systemID.isEmpty {
-                    return systems.first(where: { $0.id == systemID })
-                }
-                if let activeID = settings.activeDesignSystemID,
-                   let active = systems.first(where: { $0.id == activeID }) {
-                    return active
-                }
-                return systems.first
-            }()
-            if let ds = matchedDS {
-                return encode([
-                    "schema_version": 1,
-                    "ok": true,
-                    "id": ds.id,
-                    "name": ds.name,
-                    "version": ds.version,
-                    "default_theme": ds.defaultTheme,
-                    "lock_sha256": ds.computeLockSha256(),
-                    "principles_count": ds.principles.count,
-                    "tokens_count": ds.tokens.count,
-                    "light_overrides_count": ds.lightTokenOverrides.count,
-                    "type_scale_count": ds.typeScale.count,
-                    "components_count": ds.components.count,
-                    "component_names": ds.components.map(\.name),
-                    "assets_count": ds.assets.count
-                ])
-            }
-            if let systemID, !systemID.isEmpty {
-                return fail("design system not found: \(systemID)")
-            }
-            var args = ["ds-inspect", "--json"]
-            if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
-            if let systemID { args.append(contentsOf: ["--system", systemID]) }
-            if let templateName { args.append(contentsOf: ["--template", templateName]) }
-            let r = bridge.run(args: args); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .routerGet:
             let r = bridge.run(args: ["router", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .gateAuditWcag:
@@ -244,32 +210,6 @@ public enum StudioCommandExecutor {
             }
             let r = bridge.run(args: ["connector-connect", "--json", "--allow-connector-network"])
             return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
-        case .forgeObject3d:
-            if !allowLocal3d {
-                return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-local-3d-tools to invoke live asset generation"}"#)
-            }
-            guard let prompt = arguments["prompt"], !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return fail("missing required argument: prompt")
-            }
-            let modelID = arguments["model_id"] ?? "claude-sonnet"
-            final class ResultBox: @unchecked Sendable { var result: Result<ForgeAsset, ForgeGenerationError>? }
-            let box = ResultBox()
-            let sem = DispatchSemaphore(value: 0)
-            Task {
-                box.result = await LiveHarnessAssetGenerator().generate(prompt: prompt, modelID: modelID, providerLabel: modelID, palette: .resolve(.ferro), currentAsset: nil)
-                sem.signal()
-            }
-            _ = sem.wait(timeout: .now() + 55)
-            guard let res = box.result else { return fail("asset generation timed out") }
-            switch res {
-            case .success(let asset):
-                if let encoded = try? JSONEncoder().encode(asset) {
-                    return StudioCommandResult(isError: false, json: String(decoding: encoded, as: UTF8.self))
-                }
-                return fail("failed to encode generated asset")
-            case .failure(let err):
-                return fail(err.errorDescription ?? "generation failed")
-            }
         case .repoDesignContext:
             let projects = persistence.loadProjects()
             let systems = persistence.loadDesignSystems()
@@ -340,6 +280,9 @@ public enum StudioCommandExecutor {
             let projects = persistence.loadProjects()
             let systems = persistence.loadDesignSystems()
             let projectID = arguments["project"]
+            if let projectID, !projectID.isEmpty, !projects.contains(where: { $0.id == projectID }) {
+                return fail("project not found: \(projectID)")
+            }
             guard let proj = projectID.flatMap({ id in projects.first(where: { $0.id == id }) }) ?? projects.first else {
                 return encode(["schema_version": 1, "rows": []])
             }
@@ -401,26 +344,6 @@ public enum StudioCommandExecutor {
             do {
                 let lock = try persistence.saveDesignSystem(ds)
                 return encode(["schema_version": 1, "ok": true, "design_system_id": ds.id, "token": name, "lock_sha256": lock])
-            } catch {
-                return fail(error.localizedDescription)
-            }
-
-        case .dsUpsertComponent:
-            guard let name = arguments["name"], !name.isEmpty else { return fail("missing required argument: name") }
-            guard case .success(var ds) = resolveExplicitDS() else {
-                return fail("design system not found: \(systemID ?? "")")
-            }
-            let tier = arguments["tier"] ?? "molecule"
-            let role = arguments["role"] ?? name.lowercased()
-            let spec = ComponentSpec(name: name, tierLabel: tier, states: ["default", "hover", "focus", "disabled"], collapsePx: 320, roleContract: role)
-            if let idx = ds.components.firstIndex(where: { $0.name.lowercased() == name.lowercased() }) {
-                ds.components[idx] = spec
-            } else {
-                ds.components.append(spec)
-            }
-            do {
-                let lock = try persistence.saveDesignSystem(ds)
-                return encode(["schema_version": 1, "ok": true, "design_system_id": ds.id, "component": name, "lock_sha256": lock])
             } catch {
                 return fail(error.localizedDescription)
             }
@@ -591,55 +514,6 @@ public enum StudioCommandExecutor {
                 return fail(error.localizedDescription)
             }
 
-        case .assistantAsk:
-            let ds = resolveDS()
-            let prompt = (arguments["prompt"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
-            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
-            var archive = convStore.loadArchive(for: scope)
-            var active = ConversationPersistenceStore.ensureActiveThread(in: &archive, scope: scope)
-            let summary = "Routed context prepared for \(ds.name) v\(ds.version) (\(ds.tokens.count) tokens, \(ds.components.count) components)."
-            if !prompt.isEmpty {
-                let now = ConversationPersistenceStore.isoTimestamp()
-                if active.messages.isEmpty && active.title == "New conversation" {
-                    active.title = ConversationPersistenceStore.deriveThreadTitle(from: prompt)
-                }
-                active.messages.append(AssistantMessage(
-                    id: UUID().uuidString,
-                    isUser: true,
-                    author: "CLI/MCP",
-                    modelLabel: "External",
-                    text: prompt,
-                    proposal: nil,
-                    timestamp: now
-                ))
-                active.messages.append(AssistantMessage(
-                    id: UUID().uuidString,
-                    isUser: false,
-                    author: "Ferro Assistant",
-                    modelLabel: settings.assistantConfig.accessMode.label,
-                    text: summary,
-                    proposal: nil,
-                    timestamp: now
-                ))
-                active.updatedAt = now
-                if let idx = archive.threads.firstIndex(where: { $0.id == active.id }) {
-                    archive.threads[idx] = active
-                }
-                archive.activeThreadID = active.id
-                try? convStore.saveArchive(archive, for: scope)
-            }
-            return encode([
-                "schema_version": 1,
-                "ok": true,
-                "design_system_id": ds.id,
-                "scope": scope.storageKey,
-                "thread_id": active.id,
-                "prompt": prompt,
-                "summary": summary
-            ])
-
         case .designExtractReferenceDNA:
             guard let imgPath = arguments["image_path"], !imgPath.isEmpty else { return fail("missing required argument: image_path") }
             let url = URL(fileURLWithPath: imgPath)
@@ -648,27 +522,6 @@ public enum StudioCommandExecutor {
                 return encode(["schema_version": 1, "ok": true, "swatches": swatches.map { ["hex": $0.hex, "role": $0.role, "proportion": $0.proportion] }])
             case .failure(let err):
                 return fail(err.localizedDescription)
-            }
-
-        case .releaseCut:
-            guard case .success(var ds) = resolveExplicitDS() else {
-                return fail("design system not found: \(systemID ?? "")")
-            }
-            let prev = ds
-            let bump = SemVerBump(rawValue: (arguments["bump"] ?? "patch").lowercased()) ?? .patch
-            let nextVersion = ReleaseManagerService.bumpVersion(ds.version, by: bump)
-            ds.version = nextVersion
-            let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
-            do {
-                let lock = try persistence.saveDesignSystem(ds)
-                try ReleaseManagerService.writeAgentContracts(for: ds, bundleURL: bundleURL, version: nextVersion, lockSha256: lock)
-                let rel = DesignSystemRelease(version: nextVersion, previousVersion: prev.version, lockSha256: lock, changelogLines: ReleaseManagerService.computeChangelog(previous: prev, current: ds), storageResults: [], syncedRepos: [])
-                var hist = ReleaseManagerService.loadReleases(bundleURL: bundleURL)
-                hist.insert(rel, at: 0)
-                try ReleaseManagerService.saveReleases(hist, bundleURL: bundleURL)
-                return encode(["schema_version": 1, "ok": true, "design_system_id": ds.id, "version": nextVersion, "lock_sha256": lock])
-            } catch {
-                return fail(error.localizedDescription)
             }
 
         case .repoHealDrift:
@@ -680,65 +533,6 @@ public enum StudioCommandExecutor {
             let report = DesignAdherenceScanner.scan(repoRoot: repoURL, repoFullName: repo.fullName, syncPath: repo.syncPath, designSystem: ds)
             let patch = RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
             return encode(["schema_version": 1, "ok": true, "patched_files": patch.patchedFiles, "violation_count": patch.violationCount, "diff_preview": patch.diffPreview])
-
-        case .wizardStart:
-            let flow = WizardFlowKind(rawValue: arguments["flow"] ?? "creativeDirection") ?? .creativeDirection
-            let goal = arguments["goal"] ?? flow.title
-            let domainTag = arguments["domain_tag"]
-            let ds = resolveDS()
-            let ctx = AssistantContext(screen: .designSystem, executionMode: .autoParallel, palette: .resolve(.ferro), designSystem: ds)
-            final class WizBox: @unchecked Sendable { var session: WizardSession? }
-            let box = WizBox()
-            let sem = DispatchSemaphore(value: 0)
-            Task {
-                box.session = await AdaptiveWizardEngine.startSession(flow: flow, goal: goal, domainTag: domainTag, context: ctx)
-                sem.signal()
-            }
-            _ = sem.wait(timeout: .now() + 10)
-            guard let session = box.session else { return fail("failed to start wizard session") }
-            var sessions = persistence.loadWizardSessions()
-            sessions.insert(session, at: 0)
-            try? persistence.saveWizardSessions(sessions)
-            return encode(["schema_version": 1, "ok": true, "session_id": session.id, "flow": session.flow.rawValue, "step_index": session.currentStepIndex])
-
-        case .wizardStep:
-            guard let sessionID = arguments["session_id"], !sessionID.isEmpty else { return fail("missing required argument: session_id") }
-            var sessions = persistence.loadWizardSessions()
-            guard let sIdx = sessions.firstIndex(where: { $0.id == sessionID }) else { return fail("wizard session not found: \(sessionID)") }
-            let current = sessions[sIdx]
-            let optIDs = (arguments["option_id"] ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty }
-            let sel = WizardStepSelection(selectedOptionIds: optIDs, controlOverrides: [:], freeformText: arguments["freeform_text"] ?? "")
-            let ctx = AssistantContext(screen: .designSystem, executionMode: .autoParallel, palette: .resolve(.ferro), designSystem: current.accumulatedDraft.designSystem ?? resolveDS())
-            final class WizBox: @unchecked Sendable { var session: WizardSession? }
-            let box = WizBox()
-            let sem = DispatchSemaphore(value: 0)
-            Task {
-                box.session = await AdaptiveWizardEngine.advanceSession(current, selection: sel, context: ctx)
-                sem.signal()
-            }
-            _ = sem.wait(timeout: .now() + 10)
-            guard let next = box.session else { return fail("failed to advance wizard session") }
-            sessions[sIdx] = next
-            try? persistence.saveWizardSessions(sessions)
-            return encode(["schema_version": 1, "ok": true, "session_id": next.id, "step_index": next.currentStepIndex])
-
-        case .wizardApply:
-            guard let sessionID = arguments["session_id"], !sessionID.isEmpty else { return fail("missing required argument: session_id") }
-            var sessions = persistence.loadWizardSessions()
-            guard let sIdx = sessions.firstIndex(where: { $0.id == sessionID }) else { return fail("wizard session not found: \(sessionID)") }
-            var session = sessions[sIdx]
-            if let draftDS = session.accumulatedDraft.designSystem {
-                let targetDS = resolveDS()
-                var updated = draftDS
-                updated.id = targetDS.id
-                updated.name = targetDS.name
-                _ = try? persistence.saveDesignSystem(updated)
-            }
-            session.applied = true
-            session.updatedAt = ISO8601DateFormatter().string(from: Date())
-            sessions[sIdx] = session
-            try? persistence.saveWizardSessions(sessions)
-            return encode(["schema_version": 1, "ok": true, "session_id": session.id, "applied": true])
 
         case .mcpEvents:
             let limit = max(1, min(300, Int(arguments["limit"] ?? "60") ?? 60))
@@ -1088,7 +882,7 @@ public enum StudioCommandExecutor {
         }
     }
 
-    private static func resolveConversationScope(arguments: [String: String], settings: AppSettings) -> ConversationScope {
+    static func resolveConversationScope(arguments: [String: String], settings: AppSettings) -> ConversationScope {
         let explicitScope = (arguments["scope"] ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if explicitScope == "global" {
             return .global
