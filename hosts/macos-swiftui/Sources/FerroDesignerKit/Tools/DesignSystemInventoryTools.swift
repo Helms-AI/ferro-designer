@@ -2,7 +2,7 @@ import Foundation
 
 /// Components, page patterns, assets and references.
 extension DesignSystemTools {
-    private enum ReferenceSource: String, CaseIterable { case mobbin, figma, local }
+    private enum ReferenceSource: String, CaseIterable { case mobbin, figma, getdesign, web, local }
 
     private static let assetExtensions = ["svg", "png", "webp", "gif", "jpg", "jpeg"]
 
@@ -101,7 +101,7 @@ extension DesignSystemTools {
             }
         },
         StudioTool(descriptor(.dsReferenceAttach, "attach-reference", "Attach a design reference that the assistant sees as context", inputs: [
-            "source": ToolInput.text("mobbin, figma or local"),
+            "source": ToolInput.text("mobbin, figma, getdesign, web (any other page) or local"),
             "title": ToolInput.text("Reference title"),
             "url": ToolInput.text("https link, or an absolute path for a local file"),
             "notes": ToolInput.text("What to take from it"),
@@ -111,13 +111,16 @@ extension DesignSystemTools {
             _ = try args.requiredText("source")
             let source = try args.choice("source", ReferenceSource.self) ?? .local
             let title = try args.requiredText("title")
-            let link = try args.requiredText("url")
+            let given = try args.requiredText("url")
+            let link: String
             if source == .local {
                 _ = try context.localPath("url")
+                link = given
             } else {
-                guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
-                    throw StudioToolError.invalidArgument(name: "url", reason: "expected a web link, got '\(link)'")
+                guard let url = URL(string: given), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
+                    throw StudioToolError.invalidArgument(name: "url", reason: "expected a web link, got '\(given)'")
                 }
+                link = DesignReferenceLink.withoutCampaignTags(url)
             }
             return try context.editDesignSystem { ds in
                 let scope = args.text("scope") ?? "system"

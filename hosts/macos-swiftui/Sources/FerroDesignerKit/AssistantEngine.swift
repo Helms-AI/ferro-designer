@@ -26,6 +26,8 @@ public struct AssistantContext: Sendable {
     public var toolExchanges: [AssistantToolExchange] = []
     /// Set when design changes go to one design system and the repository on screen stays unchanged.
     public var designScope: AssistantDesignScope?
+    /// Places outside the studio where the harness can look up design references.
+    public var designSources: [DesignSource] = []
 
     public init(
         screen: StudioScreen,
@@ -262,6 +264,9 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         surfaceLines.append("Execution access mode: \(context.accessMode.label) (\(context.accessMode.rawValue))")
         if let scope = context.designScope {
             surfaceLines.append(scope.instruction)
+        }
+        if [.appDesigner, .designSystem].contains(context.screen) {
+            surfaceLines.append(DesignSourceCatalog.instruction(for: context.designSources))
         }
         if let cwd = context.workingDirectory {
             surfaceLines.append("Working directory: \(cwd.path)")

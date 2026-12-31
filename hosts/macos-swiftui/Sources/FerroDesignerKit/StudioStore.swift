@@ -1559,6 +1559,7 @@ public final class StudioStore {
             let primaryTarget = targets.first ?? resolvedDispatchTarget(for: .uiDesignEye)
             let currentProject = activeProject
             let designScope = assistantDesignScope
+            let designSources = DesignSourceCatalog.connected(among: configuredMcpServerNames)
             let currentDS = assistantDesignSystem
             let sectionTitle = designSystemSectionTitle(for: designSystemSection)
             let lightMode = designSystemPreviewLightMode
@@ -1667,6 +1668,7 @@ public final class StudioStore {
                                 timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                             )
                             scoped.designScope = designScope
+                            scoped.designSources = designSources
                             let ctx = scoped
                             group.addTask { [weak self] in
                                 // Only the lead route gets tools and live streaming, so parallel routes can't repeat a change or interleave tokens.
@@ -1788,6 +1790,7 @@ public final class StudioStore {
                         timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                     )
                     ctx.designScope = designScope
+                    ctx.designSources = designSources
                     guard let self else { return }
                     let result = await self.respondUsingTools(
                         engine: engine,
