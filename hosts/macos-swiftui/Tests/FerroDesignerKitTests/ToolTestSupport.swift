@@ -83,3 +83,75 @@ struct ToolHarness {
         return (result.isError, ToolValue(json: result.json) ?? .null)
     }
 }
+
+/// In-memory GitHub. File-based checks use the real service with no executables.
+final class FakeGitHub: GitHubServing, @unchecked Sendable {
+    private let lock = NSLock()
+    private let files = LiveGitHubService(processRunner: OfflineProcessRunner(), searchRoots: [])
+    private var _login = "octo"
+    private var _cloned: [String] = []
+    private var _synced: [String] = []
+    private var _patched: [String] = []
+    private var _compared: [String: String] = [:]
+    private var _failing: Set<String> = []
+    private var _cloneFails = false
+
+    var cloned: [String] { lock.withLock { _cloned } }
+    var synced: [String] { lock.withLock { _synced } }
+    /// Patch pull requests as "repository:design system".
+    var patched: [String] { lock.withLock { _patched } }
+    /// The last content each repository was compared with.
+    var compared: [String: String] { lock.withLock { _compared } }
+    func failSync(_ names: Set<String>) { lock.withLock { _failing = names } }
+    func failClones() { lock.withLock { _cloneFails = true } }
+
+    func currentUser() async -> Result<String, GitHubServiceError> { .success(lock.withLock { _login }) }
+    func listAuthAccounts() async -> [GitHubAuthAccount] {
+        let login = lock.withLock { _login }
+        return ["octo", "hubot"].map { GitHubAuthAccount(login: $0, isActive: $0 == login) }
+    }
+    func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError> {
+        guard ["octo", "hubot"].contains(login) else { return .failure(.commandFailed("no account \(login)")) }
+        lock.withLock { _login = login }
+        return .success(())
+    }
+    func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError> { .success([GitHubOrg(login: "acme", canCreateRepos: true, role: "Member")]) }
+    func listRepos(owner: String?) async -> Result<[GitHubRepoSummary], GitHubServiceError> {
+        let names: [(String, String)] = [("acme", "web"), ("acme", "design-tokens"), ("octo", "site")]
+        return .success(names.map { (owner: String, name: String) in
+            GitHubRepoSummary(nameWithOwner: "\(owner)/\(name)", owner: owner, defaultBranch: "main", isPrivate: true, description: "\(name) ui", htmlUrl: "", canPush: true)
+        })
+    }
+    func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError> {
+        if lock.withLock({ _cloneFails }) { return .failure(.commandFailed("network down")) }
+        lock.withLock { _cloned.append(fullName) }
+        let url = destinationParent.appendingPathComponent(String(fullName.split(separator: "/")[1]), isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try? Data("// swift-tools-version:6.0".utf8).write(to: url.appendingPathComponent("Package.swift"))
+        return .success(url)
+    }
+    func createRepo(owner: String, name: String, description: String, isPrivate: Bool, cloneParent: URL?, policy: ProcessPolicy) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError> {
+        guard policy.allowStorageSync else { return .failure(.policyDenied("Storage Sync is off")) }
+        return .success((GitHubRepoSummary(nameWithOwner: "\(owner)/\(name)", owner: owner, defaultBranch: "main", isPrivate: isPrivate, description: description, htmlUrl: "", canPush: true), nil))
+    }
+    func detectLocalCheckout(for fullName: String) -> URL? { nil }
+    func detectRepoStack(at repoURL: URL) -> DetectedRepoStack? { files.detectRepoStack(at: repoURL) }
+    func detectPlatformTarget(at repoURL: URL) -> String? { files.detectPlatformTarget(at: repoURL) }
+    func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult {
+        lock.withLock { _compared[repo.fullName] = exportedContent }
+        return files.inspectRepoDiff(repo: repo, exportedContent: exportedContent)
+    }
+    func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError> {
+        .success(fullName == "acme/web" ? [GitHubPRSummary(number: 7, title: "design sync", url: "https://example.test/7")] : [])
+    }
+    func createSyncPR(repo: LinkedRepo, designSystem: DesignSystemModel, exportedContent: String, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        guard policy.allowStorageSync else { return .failure(.policyDenied("Storage Sync is off")) }
+        if lock.withLock({ _failing.contains(repo.fullName) }) { return .failure(.commandFailed("remote rejected")) }
+        lock.withLock { _synced.append("\(repo.fullName):\(designSystem.id)") }
+        return .success(GitHubPRSummary(number: 42, title: "Sync", url: "https://example.test/42"))
+    }
+    func createPatchPR(repo: LinkedRepo, patch: RepoDriftPatch, designSystem: DesignSystemModel, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        lock.withLock { _patched.append("\(repo.fullName):\(designSystem.id)") }
+        return .success(GitHubPRSummary(number: 43, title: "Patch", url: "https://example.test/43"))
+    }
+}

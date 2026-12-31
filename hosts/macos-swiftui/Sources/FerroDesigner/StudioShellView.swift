@@ -57,6 +57,15 @@ struct StudioShellView: View {
 
                 // Design System Dropdown
                 Menu {
+                    if let notice = store.projectSystemAlignment.notice {
+                        Text(notice)
+                        if case .differs(let mismatch) = store.projectSystemAlignment {
+                            Button("Open \(mismatch.systemName)") {
+                                store.selectDesignSystem(id: mismatch.systemID)
+                            }
+                        }
+                        Divider()
+                    }
                     if store.designSystems.isEmpty {
                         Text("No design systems yet")
                     } else {
@@ -101,6 +110,14 @@ struct StudioShellView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+
+                if let notice = store.projectSystemAlignment.notice {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.warning))
+                        .help(notice)
+                        .accessibilityLabel(notice)
+                }
 
                 Spacer()
 
