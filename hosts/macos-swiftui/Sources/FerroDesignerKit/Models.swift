@@ -1131,6 +1131,19 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         )
     }
 
+    /// Computes the pre-v2 tokens-only lock hash retained strictly for reading legacy `.ferro-ds` bundles.
+    public func computeLegacyTokensOnlyLockSha256() -> String {
+        var canonical = "ferro-ds-lock-v1|\(id)|\(version)|\(defaultTheme)"
+        if let origin {
+            canonical += "|origin:\(origin.connector):\(origin.sourceId):\(origin.inheritanceMode.rawValue)"
+        }
+        for tok in tokens {
+            canonical += "|\(tok.tier.rawValue):\(tok.name)=\(tok.value)"
+        }
+        let digest = SHA256.hash(data: Data(canonical.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     public func computeLockSha256() -> String {
         var canonical = "ferro-ds-lock-v1|\(id)|\(version)|\(defaultTheme)"
         if let origin {
@@ -1460,7 +1473,8 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
             if let lockContent = try? String(contentsOf: lockURL, encoding: .utf8) {
                 let expected = lockContent.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
                 let actual = model.computeLockSha256()
-                if !expected.isEmpty && expected != actual {
+                let legacy = model.computeLegacyTokensOnlyLockSha256()
+                if !expected.isEmpty && expected != actual && expected != legacy {
                     throw BundleLoadError.lockMismatch(expected: expected, actual: actual)
                 }
             }
