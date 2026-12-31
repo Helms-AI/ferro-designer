@@ -105,6 +105,16 @@ struct DesignSystemStudioView: View {
             ]
         ),
         NavGroup(
+            id: "patterns",
+            title: "Patterns & Craft",
+            items: [
+                NavItem(id: 14, title: "Iconography", icon: "scribble.variable"),
+                NavItem(id: 15, title: "DataViz & Colorblind", icon: "chart.bar"),
+                NavItem(id: 16, title: "Microcopy & Voice", icon: "text.bubble"),
+                NavItem(id: 17, title: "Page Patterns", icon: "rectangle.3.group")
+            ]
+        ),
+        NavGroup(
             id: "inventory",
             title: "Inventory",
             items: [
@@ -365,6 +375,14 @@ struct DesignSystemStudioView: View {
                             InteractionStatesView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
                         case 13:
                             GuardrailsPolicyView(store: store, ds: ds, palette: stagePalette)
+                        case 14:
+                            IconographyStudioView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
+                        case 15:
+                            DataVizStudioView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
+                        case 16:
+                            MicrocopyStudioView(store: store, ds: ds, palette: stagePalette)
+                        case 17:
+                            PagePatternsStudioView(store: store, ds: ds, palette: stagePalette)
                         default:
                             overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
                         }
@@ -462,6 +480,14 @@ struct DesignSystemStudioView: View {
             return matches("focus", "hover", "active", "disabled", "skeleton", "state matrix") ? 1 : 0
         case 13:
             return matches("guardrail", "a11y", "contrast", "picker", "badge", "cta", "hit target", "reduced motion") ? 1 : 0
+        case 14:
+            return matches("icon", "svg", "stroke", "viewbox", "optical") ? 1 : 0
+        case 15:
+            return matches("dataviz", "chart", "colorblind", "deuteranopia", "protanopia", "tritanopia", "categorical") ? 1 : 0
+        case 16:
+            return matches("microcopy", "voice", "cta", "error formula", "exclamation") ? 1 : 0
+        case 17:
+            return PagePatternSpec.builtIns.filter { matches($0.name, $0.summary, $0.layoutHint) }.count
         default:
             return 0
         }
@@ -1078,6 +1104,8 @@ struct DesignSystemStudioView: View {
             durationSection(ds: ds, tokens: t, palette: p)
             Divider().overlay(Color(rgb: p.borderSubtle))
             easingSection(ds: ds, tokens: t, palette: p)
+            Divider().overlay(Color(rgb: p.borderSubtle))
+            MotionChoreographyPanel(store: store, ds: ds, tokens: t, palette: p)
         }
     }
 
@@ -1545,6 +1573,8 @@ struct DesignSystemStudioView: View {
                         .foregroundStyle(Color(rgb: p.success))
                 }
             }
+
+            AgentContractsExportPanel(store: store, ds: ds, palette: p)
         }
     }
 
@@ -1644,11 +1674,13 @@ struct DesignSystemStudioView: View {
 
     private func exportExt(for target: String) -> String {
         switch target {
-        case "dtcg-json", "three-3d", "widget-catalog": return "json"
+        case "dtcg-json", "dtcg-2025", "three-3d", "widget-catalog": return "json"
         case "tailwind-v4", "react-ts": return "css"
         case "swiftui": return "swift"
         case "ferro-ui": return "ferro"
         case "html-pdf": return "html"
+        case "design-agent-md": return "md"
+        case "llms-txt": return "txt"
         default: return "txt"
         }
     }

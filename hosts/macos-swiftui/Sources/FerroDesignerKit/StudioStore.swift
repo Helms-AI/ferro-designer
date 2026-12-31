@@ -2081,6 +2081,7 @@ public final class StudioStore {
         let lockSha: String
         do {
             lockSha = try persistence.saveDesignSystem(updatedDS)
+            try? ReleaseManagerService.writeAgentContracts(for: updatedDS, bundleURL: bundleURL, version: nextVersion, lockSha256: lockSha)
         } catch {
             designSystems[idx].version = previousVersion
             return .failure(error)
@@ -2859,6 +2860,82 @@ public final class StudioStore {
             log("reference_dna", "Extracted DNA from \(report.sourceLabel) (\(report.swatches.count) swatches)")
         }
         return result
+    }
+
+    // MARK: - Wave 4A Domain Craft Categories & Page Patterns
+
+    public func updateIconography(_ spec: IconographySpec) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        designSystems[idx].iconography = spec
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("iconography", "Updated iconography spec (stroke \(spec.strokeWidthPx)px)")
+    }
+
+    public func updateMotionSpec(_ spec: MotionStudioSpec) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        designSystems[idx].motionStudio = spec
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("motion", "Updated motion studio spec (\(spec.springs.count) springs, \(spec.reducedMotion.strategy))")
+    }
+
+    public func regenerateDataVizPalettes() {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        let ds = designSystems[idx]
+        let isDark = !designSystemPreviewLightMode
+        let brandHex = ds.resolvedColorHex(named: "color.accent", lightMode: !isDark, fallback: "#38bdf8")
+        recordSnapshot()
+        designSystems[idx].dataViz = DataVizService.generatePalettes(brandHex: brandHex, isDark: isDark)
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("dataviz", "Regenerated DataViz palettes from \(brandHex)")
+    }
+
+    public func updateMicrocopyRules(_ rules: MicrocopyRuleSpec) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        designSystems[idx].microcopyRules = rules
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("microcopy", "Updated microcopy rules")
+    }
+
+    public func lintMicrocopy(_ text: String) -> [MicrocopyFinding] {
+        let rules = activeDesignSystem?.microcopyRules ?? .defaults
+        return MicrocopyLinter.lint(text: text, rules: rules)
+    }
+
+    public func previewPagePatternScaffold(patternId: String, repoFullName: String) -> Result<ScaffoldPreview, Error> {
+        guard let ds = activeDesignSystem else {
+            return .failure(ValidationError.invalidBundle("No active design system selected."))
+        }
+        guard let pattern = PagePatternSpec.builtIns.first(where: { $0.id == patternId }) else {
+            return .failure(ValidationError.invalidBundle("Unknown page pattern '\(patternId)'."))
+        }
+        guard let repo = projects.flatMap(\.repos).first(where: { $0.fullName.lowercased() == repoFullName.lowercased() }),
+              let localPath = repo.localPath, !localPath.isEmpty else {
+            return .failure(RepoDesignExtractorError.missingLocalCheckout(repoFullName))
+        }
+        let repoURL = URL(fileURLWithPath: localPath, isDirectory: true)
+        let stack = githubService.detectRepoStack(at: repoURL)
+        return PagePatternService.scaffold(pattern: pattern, designSystem: ds, repoRoot: repoURL, detectedStack: stack)
+    }
+
+    public func writePagePatternScaffold(_ preview: ScaffoldPreview, overwrite: Bool = false) -> Result<URL, Error> {
+        if !overwrite && FileManager.default.fileExists(atPath: preview.targetURL.path) {
+            return .failure(ValidationError.invalidBundle("File already exists at \(preview.relativePath). Confirm overwrite to replace."))
+        }
+        do {
+            try FileManager.default.createDirectory(at: preview.targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(preview.content.utf8).write(to: preview.targetURL, options: .atomic)
+            log("pattern_scaffold", "Scaffolded \(preview.patternId) → \(preview.relativePath)")
+            return .success(preview.targetURL)
+        } catch {
+            return .failure(error)
+        }
     }
 
     public func deleteDesignSystem(id: String) {

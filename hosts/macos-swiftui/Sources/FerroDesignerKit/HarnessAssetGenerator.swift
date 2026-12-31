@@ -437,6 +437,10 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
                 lines.append("Existing brand marks & assets (harmonize silhouette and stroke weight): \(assetList).")
             }
 
+            // Iconography rules
+            let iconGrids = ds.iconography.gridSizesPx.map { "\($0)px" }.joined(separator: "/")
+            lines.append("Iconography rules: stroke-width \(ds.iconography.strokeWidthPx)px, stroke-linecap \(ds.iconography.lineCap), stroke-linejoin \(ds.iconography.lineJoin), grid sizes \(iconGrids), optical padding \(ds.iconography.opticalPaddingPx)px, corner radius \(ds.iconography.cornerRadiusPx)px.")
+
             designSystemBlock = lines.joined(separator: "\n") + "\n"
         }
 

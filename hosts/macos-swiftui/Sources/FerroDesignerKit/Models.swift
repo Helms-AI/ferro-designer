@@ -850,6 +850,10 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var densityProfile: DensityProfile
     public var interactionStates: InteractionStateSpec
     public var guardrails: DesignGuardrailsPolicy
+    public var iconography: IconographySpec
+    public var motionStudio: MotionStudioSpec
+    public var dataViz: DataVizSpec
+    public var microcopyRules: MicrocopyRuleSpec
 
     public init(
         schemaVersion: Int = 1,
@@ -883,7 +887,11 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         layoutGrid: LayoutGridSpec = .defaults,
         densityProfile: DensityProfile = .default,
         interactionStates: InteractionStateSpec = .defaults,
-        guardrails: DesignGuardrailsPolicy = .defaults
+        guardrails: DesignGuardrailsPolicy = .defaults,
+        iconography: IconographySpec = .defaults,
+        motionStudio: MotionStudioSpec = .defaults,
+        dataViz: DataVizSpec = .defaults,
+        microcopyRules: MicrocopyRuleSpec = .defaults
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -917,6 +925,10 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.densityProfile = densityProfile
         self.interactionStates = interactionStates
         self.guardrails = guardrails
+        self.iconography = iconography
+        self.motionStudio = motionStudio
+        self.dataViz = dataViz
+        self.microcopyRules = microcopyRules
     }
 
     public init(from decoder: Decoder) throws {
@@ -953,6 +965,10 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.densityProfile = (try? c.decodeIfPresent(DensityProfile.self, forKey: .densityProfile)) ?? .default
         self.interactionStates = (try? c.decodeIfPresent(InteractionStateSpec.self, forKey: .interactionStates)) ?? .defaults
         self.guardrails = (try? c.decodeIfPresent(DesignGuardrailsPolicy.self, forKey: .guardrails)) ?? .defaults
+        self.iconography = (try? c.decodeIfPresent(IconographySpec.self, forKey: .iconography)) ?? .defaults
+        self.motionStudio = (try? c.decodeIfPresent(MotionStudioSpec.self, forKey: .motionStudio)) ?? .defaults
+        self.dataViz = (try? c.decodeIfPresent(DataVizSpec.self, forKey: .dataViz)) ?? .defaults
+        self.microcopyRules = (try? c.decodeIfPresent(MicrocopyRuleSpec.self, forKey: .microcopyRules)) ?? .defaults
     }
 
     public var isDefaultLight: Bool {

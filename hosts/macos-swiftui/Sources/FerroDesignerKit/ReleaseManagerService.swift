@@ -162,4 +162,20 @@ public enum ReleaseManagerService {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(releases).write(to: url, options: .atomic)
     }
+
+    /// Writes `llms.txt`, `DESIGN_AGENT.md`, and `tokens.dtcg-2025.json` into the release bundle directory.
+    public static func writeAgentContracts(
+        for designSystem: DesignSystemModel,
+        bundleURL: URL,
+        version: String,
+        lockSha256: String
+    ) throws {
+        try FileManager.default.createDirectory(at: bundleURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let dtcg2025 = designSystem.exportDTCG2025JSON()
+        let llmsTxt = DesignAgentContractGenerator.generateLLMsTxt(designSystem: designSystem, releaseVersion: version, lockSha256: lockSha256)
+        let agentMd = DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: designSystem, releaseVersion: version, lockSha256: lockSha256)
+        try Data(dtcg2025.utf8).write(to: bundleURL.appendingPathComponent("tokens.dtcg-2025.json"), options: .atomic)
+        try Data(llmsTxt.utf8).write(to: bundleURL.appendingPathComponent("llms.txt"), options: .atomic)
+        try Data(agentMd.utf8).write(to: bundleURL.appendingPathComponent("DESIGN_AGENT.md"), options: .atomic)
+    }
 }
