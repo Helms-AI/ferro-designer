@@ -241,33 +241,122 @@ struct StudioShellView: View {
                 Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
             }
 
-            // Active workspace surface + optional docked Live MCP Stream rail
+            // Active workspace surface + dockable/pinnable/resizable Assistant & Live MCP Stream
             GeometryReader { geo in
-                let showMcpDrawer = store.isMcpStreamDrawerOpen && geo.size.width >= 920
-                HStack(spacing: 0) {
-                    Group {
-                        switch store.screen {
-                        case .projects: ProjectsView(store: store)
-                        case .designSystem: DesignSystemView(store: store)
-                        case .appDesigner: AppDesignerView(store: store)
-                        case .assetForge: AssetForgeView(store: store)
-                        case .router: CapabilityRouterView(store: store)
-                        case .connectors: ConnectorsView(store: store)
-                        case .storage: StorageManagerView(store: store)
-                        case .cliMcp: CliMcpAuditView(store: store)
+                let clamped = store.workspaceLayout.clamped(
+                    viewportWidth: Double(geo.size.width),
+                    viewportHeight: Double(geo.size.height)
+                )
+                let dockEdge = clamped.assistantDockEdge
+                let showSideAssistant = dockEdge != .bottom
+                let showMcpDrawer = store.isMcpStreamDrawerOpen && geo.size.width >= (showSideAssistant && store.aiDrawerOpen ? 1140 : 920)
+                let showBottomAssistant = dockEdge == .bottom
+
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        if dockEdge == .left {
+                            AssistantDockView(
+                                store: store,
+                                dockEdge: .left,
+                                panelHeight: clamped.assistantBottomHeight,
+                                panelWidth: clamped.assistantSideWidth
+                            )
+                            if store.aiDrawerOpen {
+                                FerroSplitter(
+                                    orientation: .horizontal,
+                                    inverted: false,
+                                    value: Binding(
+                                        get: { store.workspaceLayout.assistantSideWidth },
+                                        set: { store.workspaceLayout.assistantSideWidth = $0 }
+                                    ),
+                                    range: WorkspaceLayoutState.sideWidthRange,
+                                    defaultValue: 360,
+                                    palette: p,
+                                    onCommit: { store.persistSettings() }
+                                )
+                            }
+                        }
+
+                        Group {
+                            switch store.screen {
+                            case .projects: ProjectsView(store: store)
+                            case .designSystem: DesignSystemView(store: store)
+                            case .appDesigner: AppDesignerView(store: store)
+                            case .assetForge: AssetForgeView(store: store)
+                            case .router: CapabilityRouterView(store: store)
+                            case .connectors: ConnectorsView(store: store)
+                            case .storage: StorageManagerView(store: store)
+                            case .cliMcp: CliMcpAuditView(store: store)
+                            }
+                        }
+                        .frame(minWidth: min(WorkspaceLayoutState.minCenterWidth, max(0, geo.size.width - 320)), maxWidth: .infinity, maxHeight: .infinity)
+
+                        if showMcpDrawer {
+                            FerroSplitter(
+                                orientation: .horizontal,
+                                inverted: true,
+                                value: Binding(
+                                    get: { store.workspaceLayout.mcpStreamDrawerWidth },
+                                    set: { store.workspaceLayout.mcpStreamDrawerWidth = $0 }
+                                ),
+                                range: WorkspaceLayoutState.mcpWidthRange,
+                                defaultValue: 340,
+                                palette: p,
+                                onCommit: { store.persistSettings() }
+                            )
+                            McpEventStreamDrawer(store: store, width: clamped.mcpStreamDrawerWidth)
+                        }
+
+                        if dockEdge == .right {
+                            if store.aiDrawerOpen {
+                                FerroSplitter(
+                                    orientation: .horizontal,
+                                    inverted: true,
+                                    value: Binding(
+                                        get: { store.workspaceLayout.assistantSideWidth },
+                                        set: { store.workspaceLayout.assistantSideWidth = $0 }
+                                    ),
+                                    range: WorkspaceLayoutState.sideWidthRange,
+                                    defaultValue: 360,
+                                    palette: p,
+                                    onCommit: { store.persistSettings() }
+                                )
+                            }
+                            AssistantDockView(
+                                store: store,
+                                dockEdge: .right,
+                                panelHeight: clamped.assistantBottomHeight,
+                                panelWidth: clamped.assistantSideWidth
+                            )
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    if showMcpDrawer {
-                        McpEventStreamDrawer(store: store)
+                    if showBottomAssistant {
+                        if store.aiDrawerOpen && (!store.messages.isEmpty || !store.stagedRepoPatches.isEmpty || !store.mcpTrafficClusters.isEmpty) {
+                            FerroSplitter(
+                                orientation: .vertical,
+                                inverted: true,
+                                value: Binding(
+                                    get: { store.workspaceLayout.assistantBottomHeight },
+                                    set: { store.workspaceLayout.assistantBottomHeight = $0 }
+                                ),
+                                range: WorkspaceLayoutState.bottomHeightRange,
+                                defaultValue: 260,
+                                palette: p,
+                                onCommit: { store.persistSettings() }
+                            )
+                        }
+                        AssistantDockView(
+                            store: store,
+                            dockEdge: .bottom,
+                            panelHeight: clamped.assistantBottomHeight,
+                            panelWidth: clamped.assistantSideWidth
+                        )
                     }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            // Persistent Global Workshop-Style Bottom AI Assistant Dock
-            BottomAssistantDock(store: store)
         }
         .background(Color(rgb: p.bgCanvas))
         .sheet(isPresented: $store.showNewProjectSheet) {
@@ -285,370 +374,7 @@ struct StudioShellView: View {
     }
 }
 
-private struct BottomAssistantDock: View {
-    @Bindable var store: StudioStore
-    @State private var showStagedPatchesSheet: Bool = false
-    @State private var previewPatch: StagedRepoPatch? = nil
-    @State private var selectedStagedPatchID: String? = nil
-    @State private var drawerFilter: Int = 0 // 0 = All, 1 = Assistant, 2 = MCP
-
-    private var hasDrawerContent: Bool {
-        !store.messages.isEmpty || !store.stagedRepoPatches.isEmpty || !store.mcpTrafficClusters.isEmpty
-    }
-
-    private var modeSummaryText: String {
-        switch store.executionMode {
-        case .director: return "Director · review before applying"
-        case .autoParallel: return "Auto-Parallel · routes by specialty"
-        }
-    }
-
-    var body: some View {
-        let p = store.activePalette
-        VStack(spacing: 0) {
-            if store.aiDrawerOpen && hasDrawerContent {
-                VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        Text("Conversation")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color(rgb: p.textMuted))
-                        if store.screen != .assetForge {
-                            Text("·")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(Color(rgb: p.textMuted))
-                            Text(modeSummaryText)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                                .lineLimit(1)
-                        }
-                        HStack(spacing: 2) {
-                            ForEach([(0, "All"), (1, "Assistant"), (2, "MCP")], id: \.0) { tag, label in
-                                Button(label) {
-                                    drawerFilter = tag
-                                }
-                                .font(.system(size: 10, weight: drawerFilter == tag ? .semibold : .medium))
-                                .foregroundStyle(Color(rgb: drawerFilter == tag ? p.textPrimary : p.textMuted))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(drawerFilter == tag ? Color(rgb: p.bgElevated) : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        Spacer()
-                        if !store.stagedRepoPatches.isEmpty {
-                            HStack(spacing: 6) {
-                                Button {
-                                    previewPatch = nil
-                                    selectedStagedPatchID = store.stagedRepoPatches.first?.id
-                                    showStagedPatchesSheet = true
-                                } label: {
-                                    Text("Staged patches (\(store.stagedRepoPatches.count))")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(Color(rgb: p.accent))
-                                }
-                                .buttonStyle(.plain)
-                                .help("Inspect staged repository patches")
-                                Button {
-                                    store.stagedRepoPatches.removeAll()
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9, weight: .semibold))
-                                        .foregroundStyle(Color(rgb: p.textMuted))
-                                }
-                                .buttonStyle(.plain)
-                                .help("Dismiss all staged patches")
-                            }
-                        }
-                        if !store.messages.isEmpty {
-                            Button("Clear") {
-                                store.clearAssistantThread()
-                            }
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(Color(rgb: p.bgSurface))
-                    .overlay(alignment: .top) {
-                        Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
-                    }
-
-                    if !store.messages.isEmpty || (drawerFilter != 1 && !store.mcpTrafficClusters.isEmpty) {
-                        ScrollViewReader { proxy in
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    if drawerFilter != 2 {
-                                    ForEach(store.messages) { msg in
-                                        HStack {
-                                            if msg.isUser { Spacer(minLength: 80) }
-                                            VStack(alignment: msg.isUser ? .trailing : .leading, spacing: 5) {
-                                                Text(messageHeaderText(msg))
-                                                    .font(.system(size: 10.5))
-                                                    .foregroundStyle(Color(rgb: p.textMuted))
-                                                    .lineLimit(1)
-                                                    .truncationMode(.middle)
-                                                Text(msg.text)
-                                                    .font(.system(size: 12.5))
-                                                    .foregroundStyle(Color(rgb: p.textPrimary))
-                                                    .textSelection(.enabled)
-                                                    .padding(10)
-                                                    .background(msg.isUser ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
-                                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                                                if let prop = msg.proposal {
-                                                    ProposalCardView(
-                                                        store: store,
-                                                        proposal: prop,
-                                                        palette: p,
-                                                        onInspectPatch: { patch, isPersisted in
-                                                            if isPersisted {
-                                                                previewPatch = nil
-                                                                selectedStagedPatchID = patch.id
-                                                            } else {
-                                                                previewPatch = patch
-                                                                selectedStagedPatchID = patch.id
-                                                            }
-                                                            showStagedPatchesSheet = true
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                            if !msg.isUser { Spacer(minLength: 80) }
-                                        }
-                                        .id(msg.id)
-                                    }
-                                    }
-                                    if drawerFilter != 1 && !store.mcpTrafficClusters.isEmpty {
-                                        ForEach(store.mcpTrafficClusters.suffix(8)) { cluster in
-                                            HStack {
-                                                VStack(alignment: .leading, spacing: 4) {
-                                                    Text("\(cluster.clientName) · MCP · \(cluster.totalDurationMs)ms")
-                                                        .font(.system(size: 10.5))
-                                                        .foregroundStyle(Color(rgb: p.textMuted))
-                                                    HStack(spacing: 8) {
-                                                        Text(cluster.summary)
-                                                            .font(.system(size: 12.5))
-                                                            .foregroundStyle(Color(rgb: p.textPrimary))
-                                                            .textSelection(.enabled)
-                                                        if let jump = cluster.jumpTarget {
-                                                            Button(jump.label) {
-                                                                store.jumpToMcpTarget(jump)
-                                                            }
-                                                            .font(.system(size: 11, weight: .semibold))
-                                                            .foregroundStyle(Color(rgb: p.accent))
-                                                            .buttonStyle(.plain)
-                                                        }
-                                                    }
-                                                    .padding(10)
-                                                    .background(Color(rgb: p.bgCanvas))
-                                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                                }
-                                                Spacer(minLength: 80)
-                                            }
-                                            .id("mcp-\(cluster.id)")
-                                        }
-                                    }
-                                }
-                                .padding(14)
-                            }
-                            .onChange(of: store.messages.count) { _, _ in
-                                if let lastID = store.messages.last?.id {
-                                    withAnimation(.easeOut(duration: 0.15)) {
-                                        proxy.scrollTo(lastID, anchor: .bottom)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(height: 220)
-                        .background(Color(rgb: p.bgSurface))
-                    }
-                }
-            }
-
-            // Docked Composer Bar
-            let isDrawerVisible = store.aiDrawerOpen && hasDrawerContent
-            HStack(spacing: 10) {
-                Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        store.aiDrawerOpen.toggle()
-                    }
-                } label: {
-                    Image(systemName: isDrawerVisible ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(rgb: hasDrawerContent ? p.textSecondary : p.textMuted).opacity(hasDrawerContent ? 1.0 : 0.45))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .disabled(!hasDrawerContent)
-                .help(hasDrawerContent ? (isDrawerVisible ? "Collapse conversation" : "Expand conversation") : "No messages yet")
-
-                TextField(
-                    "",
-                    text: $store.aiInput,
-                    prompt: Text(store.screen == .assetForge ? "Describe an object to generate…" : "Ask anything…")
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Color(rgb: p.textPrimary))
-                    .onSubmit { store.submitAssistantPrompt() }
-
-                if !store.stagedRepoPatches.isEmpty && !store.aiDrawerOpen {
-                    Button {
-                        previewPatch = nil
-                        selectedStagedPatchID = store.stagedRepoPatches.first?.id
-                        showStagedPatchesSheet = true
-                    } label: {
-                        Text("\(store.stagedRepoPatches.count) staged")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.accent))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Inspect staged repository patches")
-                }
-
-                // Provider-alphabetized, latest-models-first picker
-                Menu {
-                    if store.providerGroups.isEmpty {
-                        Text("No harnesses detected")
-                    } else {
-                        ForEach(store.providerGroups) { group in
-                            Section(group.provider) {
-                                ForEach(group.models) { model in
-                                    Button {
-                                        store.selectModel(model)
-                                    } label: {
-                                        let suffix = model.tag.isEmpty ? "" : " · \(model.tag)"
-                                        Text("\(model.label)\(suffix)")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Divider()
-                    Button("Refresh Harnesses") {
-                        Task { await store.refreshHarnesses() }
-                    }
-                } label: {
-                    Text("\(store.selectedModelDisplay)")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(rgb: p.bgElevated))
-                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-
-                // Dynamic effort selector populated from models-v1 effort.values
-                if !store.selectedModelEffortOptions.isEmpty {
-                    Menu {
-                        ForEach(store.selectedModelEffortOptions, id: \.self) { eff in
-                            Button(eff.capitalized) {
-                                store.aiEffort = eff
-                                store.persistSettings()
-                            }
-                        }
-                    } label: {
-                        Text("\(store.aiEffort.isEmpty ? "Effort" : store.aiEffort.capitalized)")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 4)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                }
-
-                if store.screen != .assetForge {
-                    Menu {
-                        ForEach(ExecutionMode.allCases) { md in
-                            Button {
-                                store.executionMode = md
-                                store.persistSettings()
-                            } label: {
-                                if md == store.executionMode {
-                                    Label(md.label, systemImage: "checkmark")
-                                } else {
-                                    Text(md.label)
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(store.executionMode.label)
-                            .font(.system(size: 11.5, weight: store.executionMode == .director ? .semibold : .medium))
-                            .foregroundStyle(Color(rgb: store.executionMode == .director ? p.textPrimary : p.textSecondary))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(store.executionMode == .director ? Color(rgb: p.bgElevated) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                }
-
-                if store.isBusy {
-                    Button {
-                        store.cancelAssistant()
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color(rgb: p.accentFg))
-                            .frame(width: 26, height: 26)
-                            .background(Color(rgb: p.accent))
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Stop generation")
-                } else {
-                    Button {
-                        store.submitAssistantPrompt()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Color(rgb: p.accentFg))
-                            .frame(width: 26, height: 26)
-                            .background(Color(rgb: p.accent).opacity(store.aiInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1.0))
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.aiInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(Color(rgb: p.bgSurface))
-            .overlay(alignment: .top) {
-                Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
-            }
-        }
-        .sheet(isPresented: $showStagedPatchesSheet) {
-            StagedRepoPatchSheet(
-                store: store,
-                previewPatch: previewPatch,
-                initialPatchID: selectedStagedPatchID
-            )
-        }
-    }
-
-    private func messageHeaderText(_ msg: AssistantMessage) -> String {
-        if msg.modelLabel.isEmpty { return msg.author }
-        if msg.author.isEmpty || msg.modelLabel.hasPrefix(msg.author) {
-            return msg.modelLabel
-        }
-        return "\(msg.author) · \(msg.modelLabel)"
-    }
-}
-
-private struct ProposalCardView: View {
+struct ProposalCardView: View {
     @Bindable var store: StudioStore
     let proposal: DesignProposal
     let palette: ThemePalette
@@ -931,7 +657,7 @@ private struct ProposalCardView: View {
     }
 }
 
-private struct StagedRepoPatchSheet: View {
+struct StagedRepoPatchSheet: View {
     @Bindable var store: StudioStore
     let previewPatch: StagedRepoPatch?
     let initialPatchID: String?

@@ -132,6 +132,11 @@ public final class StudioStore {
     public var aiEffort: String = ""
     public var isAssisting: Bool = false
     public var messages: [AssistantMessage] = []
+    public var assistantConfig: AssistantExecutionConfig = AssistantExecutionConfig()
+    public var workspaceLayout: WorkspaceLayoutState = WorkspaceLayoutState()
+    public var assistantScopePreference: AssistantScopePreference = .activeProject
+    public var assistantThreads: [AssistantThread] = []
+    public var activeAssistantThreadID: String = ""
     public var stagedRepoPatches: [StagedRepoPatch] = []
     public var pendingAdherenceScanRepo: String? = nil
 
@@ -249,6 +254,7 @@ public final class StudioStore {
     public let secretStore: any SecretStoring
     public let auditLogger: AuditLogger
     public let mcpTrafficStore: McpTrafficStore
+    public let conversationStore: ConversationPersistenceStore
     public let persistence: any PersistenceStoring
     public let harnessDiscovery: any HarnessDiscovering
     public let assetGenerator: any AssetGenerating
@@ -286,6 +292,7 @@ public final class StudioStore {
         self.auditLogger = auditLogger
         let resolvedTrafficURL = auditLogger.fileURL.deletingLastPathComponent().appendingPathComponent("mcp-events.jsonl")
         self.mcpTrafficStore = mcpTrafficStore ?? McpTrafficStore(fileURL: resolvedTrafficURL)
+        self.conversationStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
         self.persistence = persistence
         self.harnessDiscovery = harnessDiscovery
         self.assetGenerator = assetGenerator
@@ -342,6 +349,25 @@ public final class StudioStore {
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
 
+    public var effectiveConversationScope: ConversationScope {
+        if assistantScopePreference == .activeProject, let proj = activeProject {
+            return .project(proj.id)
+        }
+        return .global
+    }
+
+    public var effectiveConversationScopeLabel: String {
+        if let projID = effectiveConversationScope.projectID,
+           let proj = projects.first(where: { $0.id == projID }) {
+            return "Project · \(proj.name)"
+        }
+        return "Global (No Project)"
+    }
+
+    public var activeAssistantThread: AssistantThread? {
+        assistantThreads.first(where: { $0.id == activeAssistantThreadID }) ?? assistantThreads.first
+    }
+
     // MARK: - Live Bootstrap & Refresh
 
     public func bootstrap() async {
@@ -356,6 +382,9 @@ public final class StudioStore {
         self.activePreviewTarget = settings.activePreviewTarget
         self.designSystemLightModeByID = settings.designSystemLightModeByID
         self.dismissedRepoRecommendationsByProject = settings.dismissedRepoRecommendationsByProject
+        self.assistantConfig = settings.assistantConfig
+        self.workspaceLayout = settings.workspaceLayout
+        self.assistantScopePreference = settings.assistantScopePreference
 
         self.projects = persistence.loadProjects()
         if let savedProj = settings.activeProjectID, projects.contains(where: { $0.id == savedProj }) {
@@ -363,6 +392,7 @@ public final class StudioStore {
         } else {
             self.activeProjectID = projects.first?.id ?? ""
         }
+        loadConversationsForEffectiveScope()
 
         self.designSystems = persistence.loadDesignSystems()
         if let savedDS = settings.activeDesignSystemID, designSystems.contains(where: { $0.id == savedDS }) {
@@ -1026,7 +1056,10 @@ public final class StudioStore {
             connectorConfigs: connectorConfigs,
             activePreviewTarget: activePreviewTarget,
             designSystemLightModeByID: designSystemLightModeByID,
-            dismissedRepoRecommendationsByProject: dismissedRepoRecommendationsByProject
+            dismissedRepoRecommendationsByProject: dismissedRepoRecommendationsByProject,
+            assistantConfig: assistantConfig,
+            workspaceLayout: workspaceLayout,
+            assistantScopePreference: assistantScopePreference
         )
         try? persistence.saveSettings(settings)
     }
@@ -1128,6 +1161,12 @@ public final class StudioStore {
             stopLiveRepoPreview()
         }
         screen = target
+        if !workspaceLayout.assistantPinned {
+            aiDrawerOpen = false
+        }
+        if !workspaceLayout.mcpStreamPinned {
+            isMcpStreamDrawerOpen = false
+        }
         persistSettings()
         _ = coreBridge.sendStdioCommand(["op": "nav", "screen": target.coreSlug])
     }
@@ -1434,15 +1473,21 @@ public final class StudioStore {
         guard !prompt.isEmpty else { return }
         aiInput = ""
         aiDrawerOpen = true
+        let priorHistory = assistantConfig.maxHistoryTurns > 0
+            ? Array(messages.suffix(assistantConfig.maxHistoryTurns))
+            : []
+        let now = ConversationPersistenceStore.isoTimestamp()
         messages.append(AssistantMessage(
             id: UUID().uuidString,
             isUser: true,
             author: "You",
             modelLabel: selectedModelDisplay,
             text: prompt,
-            proposal: nil
+            proposal: nil,
+            timestamp: now
         ))
-        log("assistant", "Prompt via \(selectedModelID) (\(executionMode.rawValue)): \(prompt)")
+        persistActiveConversationScope(autoTitleFrom: prompt)
+        log("assistant", "Prompt via \(selectedModelID) (\(executionMode.rawValue), \(assistantConfig.accessMode.rawValue)): \(prompt)")
 
         if screen == .assetForge {
             generateForgeAsset(prompt: prompt)
@@ -1464,6 +1509,27 @@ public final class StudioStore {
                 }
                 return currentProject?.repos.first
             }()
+            let resolvedWorkingDir: URL? = {
+                guard assistantConfig.inheritActiveRepoCwd else { return nil }
+                if let local = selectedRepo?.localPath, !local.isEmpty,
+                   FileManager.default.fileExists(atPath: local) {
+                    return URL(fileURLWithPath: local, isDirectory: true)
+                }
+                if let firstCloned = currentProject?.repos.first(where: {
+                    if let p = $0.localPath, !p.isEmpty { return FileManager.default.fileExists(atPath: p) }
+                    return false
+                }), let local = firstCloned.localPath {
+                    return URL(fileURLWithPath: local, isDirectory: true)
+                }
+                if let ds = currentDS {
+                    let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
+                    if FileManager.default.fileExists(atPath: bundleURL.path) {
+                        return bundleURL
+                    }
+                }
+                return nil
+            }()
+            let activeConfig = assistantConfig
             var driftFindings = (currentProject?.repos ?? []).compactMap { repo -> String? in
                 let lower = repo.syncStatus.lowercased()
                 if lower.contains("diff") || lower.contains("drift") || lower.contains("new file")
@@ -1506,7 +1572,11 @@ public final class StudioStore {
                                 driftFindings: driftFindings,
                                 routes: currentRoutes,
                                 routedSpecialty: target.specialty,
-                                references: references
+                                references: references,
+                                accessMode: activeConfig.accessMode,
+                                workingDirectory: resolvedWorkingDir,
+                                conversationHistory: priorHistory,
+                                timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                             )
                             group.addTask {
                                 let res = await engine.respond(
@@ -1528,23 +1598,33 @@ public final class StudioStore {
                     await MainActor.run {
                         guard let self else { return }
                         self.isAssisting = false
+                        var proposalIDsToAutoApply: [String] = []
                         for (_, target, result) in orderedResults {
                             let tag = target.specialty.title
                             let fallbackSuffix = target.usedFallback ? " (fallback)" : ""
+                            let replyNow = ConversationPersistenceStore.isoTimestamp()
                             switch result {
                             case .success(let reply):
                                 var prop = reply.proposal
                                 if prop != nil && (prop?.capabilityTag == nil || prop?.capabilityTag?.isEmpty == true) {
                                     prop?.capabilityTag = tag
                                 }
-                                let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)"
+                                let shouldAutoApply = self.assistantConfig.autoApplyProposals
+                                    && mode == .autoParallel
+                                    && self.assistantConfig.accessMode != .readOnly
+                                    && prop != nil
+                                let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)\(shouldAutoApply ? " · Auto-applied" : "")"
+                                if shouldAutoApply, let pid = prop?.id {
+                                    proposalIDsToAutoApply.append(pid)
+                                }
                                 self.messages.append(AssistantMessage(
                                     id: UUID().uuidString,
                                     isUser: false,
                                     author: target.modelLabel,
                                     modelLabel: attributedLabel,
                                     text: reply.text,
-                                    proposal: prop
+                                    proposal: prop,
+                                    timestamp: replyNow
                                 ))
                             case .failure(let err):
                                 let msg = err.errorDescription ?? "Assistant request failed."
@@ -1554,11 +1634,16 @@ public final class StudioStore {
                                     author: target.modelLabel,
                                     modelLabel: "Error · \(tag)",
                                     text: msg,
-                                    proposal: nil
+                                    proposal: nil,
+                                    timestamp: replyNow
                                 ))
                                 self.log("assistant_error", "[\(tag)] \(msg)")
                             }
                         }
+                        for pid in proposalIDsToAutoApply {
+                            self.applyProposal(pid)
+                        }
+                        self.persistActiveConversationScope()
                     }
                 } else {
                     let ctx = AssistantContext(
@@ -1573,7 +1658,11 @@ public final class StudioStore {
                         driftFindings: driftFindings,
                         routes: currentRoutes,
                         routedSpecialty: primaryTarget.specialty,
-                        references: references
+                        references: references,
+                        accessMode: activeConfig.accessMode,
+                        workingDirectory: resolvedWorkingDir,
+                        conversationHistory: priorHistory,
+                        timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                     )
                     let result = await engine.respond(
                         prompt: prompt,
@@ -1587,21 +1676,30 @@ public final class StudioStore {
                         self.isAssisting = false
                         let tag = primaryTarget.specialty.title
                         let fallbackSuffix = primaryTarget.usedFallback ? " (fallback)" : ""
+                        let replyNow = ConversationPersistenceStore.isoTimestamp()
                         switch result {
                         case .success(let reply):
                             var prop = reply.proposal
                             if prop != nil && (prop?.capabilityTag == nil || prop?.capabilityTag?.isEmpty == true) {
                                 prop?.capabilityTag = mode == .director ? "Director · \(tag)" : tag
                             }
-                            let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)"
+                            let shouldAutoApply = self.assistantConfig.autoApplyProposals
+                                && mode == .autoParallel
+                                && self.assistantConfig.accessMode != .readOnly
+                                && prop != nil
+                            let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)\(shouldAutoApply ? " · Auto-applied" : "")"
                             self.messages.append(AssistantMessage(
                                 id: UUID().uuidString,
                                 isUser: false,
                                 author: primaryTarget.modelLabel,
                                 modelLabel: attributedLabel,
                                 text: reply.text,
-                                proposal: prop
+                                proposal: prop,
+                                timestamp: replyNow
                             ))
+                            if shouldAutoApply, let pid = prop?.id {
+                                self.applyProposal(pid)
+                            }
                         case .failure(let err):
                             let msg = err.errorDescription ?? "Assistant request failed."
                             self.messages.append(AssistantMessage(
@@ -1610,10 +1708,12 @@ public final class StudioStore {
                                 author: primaryTarget.modelLabel,
                                 modelLabel: "Error · \(tag)",
                                 text: msg,
-                                proposal: nil
+                                proposal: nil,
+                                timestamp: replyNow
                             ))
                             self.log("assistant_error", msg)
                         }
+                        self.persistActiveConversationScope()
                     }
                 }
             }
@@ -1630,6 +1730,140 @@ public final class StudioStore {
     public func clearAssistantThread() {
         messages.removeAll()
         forgeError = nil
+        persistActiveConversationScope()
+    }
+
+    // MARK: - Persisted Per-Project & Global Conversation Threads
+
+    public func loadConversationsForEffectiveScope() {
+        let scope = effectiveConversationScope
+        var archive = conversationStore.loadArchive(for: scope)
+        let active = ConversationPersistenceStore.ensureActiveThread(in: &archive, scope: scope)
+        assistantThreads = archive.threads
+        activeAssistantThreadID = active.id
+        messages = active.messages
+    }
+
+    public func persistActiveConversationScope(autoTitleFrom firstPrompt: String? = nil) {
+        let scope = effectiveConversationScope
+        let now = ConversationPersistenceStore.isoTimestamp()
+        if assistantThreads.isEmpty {
+            let title = firstPrompt.map { ConversationPersistenceStore.deriveThreadTitle(from: $0) } ?? "New conversation"
+            let created = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: messages)
+            assistantThreads = [created]
+            activeAssistantThreadID = created.id
+        } else if let idx = assistantThreads.firstIndex(where: { $0.id == activeAssistantThreadID }) {
+            assistantThreads[idx].messages = messages
+            assistantThreads[idx].updatedAt = now
+            if let prompt = firstPrompt,
+               assistantThreads[idx].title == "New conversation" {
+                assistantThreads[idx].title = ConversationPersistenceStore.deriveThreadTitle(from: prompt)
+            }
+        } else {
+            let title = firstPrompt.map { ConversationPersistenceStore.deriveThreadTitle(from: $0) } ?? "New conversation"
+            let created = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: messages)
+            assistantThreads.insert(created, at: 0)
+            activeAssistantThreadID = created.id
+        }
+        let archive = AssistantScopeArchive(schemaVersion: 1, activeThreadID: activeAssistantThreadID, threads: assistantThreads)
+        try? conversationStore.saveArchive(archive, for: scope)
+    }
+
+    public func setAssistantScopePreference(_ pref: AssistantScopePreference) {
+        guard pref != assistantScopePreference else { return }
+        persistActiveConversationScope()
+        assistantScopePreference = pref
+        persistSettings()
+        loadConversationsForEffectiveScope()
+        log("assistant", "Switched conversation scope to \(effectiveConversationScopeLabel)")
+    }
+
+    @discardableResult
+    public func createAssistantThread(title: String = "New conversation") -> AssistantThread {
+        persistActiveConversationScope()
+        let scope = effectiveConversationScope
+        let now = ConversationPersistenceStore.isoTimestamp()
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let thread = AssistantThread(
+            id: UUID().uuidString,
+            title: trimmed.isEmpty ? "New conversation" : trimmed,
+            scope: scope,
+            createdAt: now,
+            updatedAt: now,
+            messages: []
+        )
+        assistantThreads.insert(thread, at: 0)
+        activeAssistantThreadID = thread.id
+        messages = []
+        persistActiveConversationScope()
+        return thread
+    }
+
+    public func selectAssistantThread(id: String) {
+        guard id != activeAssistantThreadID,
+              let target = assistantThreads.first(where: { $0.id == id }) else { return }
+        persistActiveConversationScope()
+        activeAssistantThreadID = target.id
+        messages = target.messages
+        persistActiveConversationScope()
+    }
+
+    public func deleteAssistantThread(id: String) {
+        guard let idx = assistantThreads.firstIndex(where: { $0.id == id }) else { return }
+        assistantThreads.remove(at: idx)
+        if activeAssistantThreadID == id {
+            if let next = assistantThreads.first {
+                activeAssistantThreadID = next.id
+                messages = next.messages
+            } else {
+                messages = []
+                activeAssistantThreadID = ""
+            }
+        }
+        persistActiveConversationScope()
+    }
+
+    // MARK: - Assistant Autonomy Config & Dockable/Resizable Layout
+
+    public func updateAssistantConfig(_ config: AssistantExecutionConfig) {
+        assistantConfig = AssistantExecutionConfig(
+            accessMode: config.accessMode,
+            autoApplyProposals: config.autoApplyProposals,
+            inheritActiveRepoCwd: config.inheritActiveRepoCwd,
+            timeoutSeconds: config.timeoutSeconds,
+            maxHistoryTurns: config.maxHistoryTurns
+        )
+        persistSettings()
+        log("assistant", "Updated assistant access config (mode=\(assistantConfig.accessMode.rawValue), autoApply=\(assistantConfig.autoApplyProposals), cwd=\(assistantConfig.inheritActiveRepoCwd), timeout=\(assistantConfig.timeoutSeconds)s)")
+    }
+
+    public func setAssistantDockEdge(_ edge: AssistantDockEdge) {
+        workspaceLayout.assistantDockEdge = edge
+        if edge != .bottom {
+            aiDrawerOpen = true
+        }
+        persistSettings()
+    }
+
+    public func toggleAssistantPinned() {
+        workspaceLayout.assistantPinned.toggle()
+        persistSettings()
+    }
+
+    public func toggleMcpStreamPinned() {
+        workspaceLayout.mcpStreamPinned.toggle()
+        persistSettings()
+    }
+
+    public func updateWorkspaceLayout(_ layout: WorkspaceLayoutState) {
+        workspaceLayout = layout
+        persistSettings()
+    }
+
+    public func resetWorkspaceLayout() {
+        workspaceLayout = WorkspaceLayoutState()
+        persistSettings()
+        log("layout", "Reset dock positions and panel splitter sizes to defaults")
     }
 
     public func applyProposal(_ proposalID: String) {
@@ -2178,7 +2412,7 @@ public final class StudioStore {
             guard let path = repo.localPath, !path.isEmpty else { return nil }
             return URL(fileURLWithPath: path, isDirectory: true)
         }
-        var extraDirs: [URL] = [persistence.systemsDirectoryURL]
+        var extraDirs: [URL] = [persistence.systemsDirectoryURL, conversationStore.conversationsDirectoryURL, conversationStore.projectsDirectoryURL]
         for ds in designSystems {
             extraDirs.append(persistence.bundleDirectoryURL(for: ds.id))
         }
@@ -2256,6 +2490,18 @@ public final class StudioStore {
             policy = diskSettings.policy
             didChange = true
         }
+        if diskSettings.assistantConfig != assistantConfig {
+            assistantConfig = diskSettings.assistantConfig
+            didChange = true
+        }
+        if diskSettings.workspaceLayout != workspaceLayout {
+            workspaceLayout = diskSettings.workspaceLayout
+            didChange = true
+        }
+        if diskSettings.assistantScopePreference != assistantScopePreference {
+            assistantScopePreference = diskSettings.assistantScopePreference
+            didChange = true
+        }
         if diskTraffic != mcpTrafficEvents {
             let oldIDs = Set(mcpTrafficEvents.map(\.id))
             let newCount = diskTraffic.filter { !oldIDs.contains($0.id) }.count
@@ -2303,6 +2549,14 @@ public final class StudioStore {
         }
         if diskAudit != auditEvents {
             auditEvents = diskAudit
+        }
+        let diskArchive = conversationStore.loadArchive(for: effectiveConversationScope)
+        if !diskArchive.threads.isEmpty && (diskArchive.threads != assistantThreads || diskArchive.activeThreadID != activeAssistantThreadID) {
+            assistantThreads = diskArchive.threads
+            let active = diskArchive.threads.first(where: { $0.id == diskArchive.activeThreadID }) ?? diskArchive.threads[0]
+            activeAssistantThreadID = active.id
+            messages = active.messages
+            didChange = true
         }
         if didChange {
             lastLiveSyncNotice = trafficSummary ?? reason
@@ -2490,7 +2744,11 @@ public final class StudioStore {
 
     public func selectProject(id: String) {
         guard projects.contains(where: { $0.id == id }) else { return }
+        if id != activeProjectID {
+            persistActiveConversationScope()
+        }
         activeProjectID = id
+        loadConversationsForEffectiveScope()
         persistSettings()
         inspectRepoDiffs()
         refreshComponentParity()

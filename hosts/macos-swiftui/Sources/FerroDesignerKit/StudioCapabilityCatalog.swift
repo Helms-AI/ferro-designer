@@ -46,6 +46,14 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case wizardStep = "wizard_step"
     case wizardApply = "wizard_apply"
     case mcpEvents = "mcp_events"
+
+    // Enhanced Assistant Persistence, Autonomy & Dockable Layout (42/42 parity)
+    case assistantThreads = "assistant_threads"
+    case assistantThreadCreate = "assistant_thread_create"
+    case assistantThreadSelect = "assistant_thread_select"
+    case assistantThreadClear = "assistant_thread_clear"
+    case assistantConfigSet = "assistant_config_set"
+    case layoutPanelSet = "layout_panel_set"
 }
 
 public extension ProposalAction {
@@ -263,6 +271,50 @@ public enum StudioCapabilityCatalog {
         ]),
         StudioCapabilityDescriptor(id: .mcpEvents, cliVerb: "mcp-events", category: "audit", summary: "Read recent live conversational MCP and CLI traffic events", mutatesDisk: false, inputProperties: [
             "limit": prop("Maximum recent events to return (default: 60)"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .assistantThreads, cliVerb: "assistant-threads", category: "assistant", summary: "List persisted assistant conversation threads for a project or global scope", mutatesDisk: false, inputProperties: [
+            "scope": prop("Optional scope: global or project (defaults to active project or global)"),
+            "project": prop("Optional project ID when scope is project"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .assistantThreadCreate, cliVerb: "assistant-thread-create", category: "assistant", summary: "Create and activate a new persisted assistant conversation thread", mutatesDisk: true, inputProperties: [
+            "title": prop("Optional thread title"),
+            "scope": prop("Optional scope: global or project"),
+            "project": prop("Optional project ID when scope is project"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .assistantThreadSelect, cliVerb: "assistant-thread-select", category: "assistant", summary: "Select an existing persisted assistant thread by ID", mutatesDisk: true, inputProperties: [
+            "thread_id": prop("Thread ID to activate"),
+            "scope": prop("Optional scope: global or project"),
+            "project": prop("Optional project ID when scope is project"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .assistantThreadClear, cliVerb: "assistant-thread-clear", category: "assistant", summary: "Clear messages in the active or specified persisted assistant thread", mutatesDisk: true, inputProperties: [
+            "thread_id": prop("Optional thread ID (defaults to active thread)"),
+            "scope": prop("Optional scope: global or project"),
+            "project": prop("Optional project ID when scope is project"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .assistantConfigSet, cliVerb: "assistant-config-set", category: "assistant", summary: "Update assistant execution access mode (unrestricted, workspace, read_only) and runtime settings", mutatesDisk: true, inputProperties: [
+            "access_mode": prop("unrestricted, workspace, or read_only"),
+            "auto_apply": prop("true or false"),
+            "inherit_cwd": prop("true or false"),
+            "timeout_seconds": prop("Harness timeout in seconds (30..600)"),
+            "max_history_turns": prop("Recent turns passed to harnesses (0..40)"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .layoutPanelSet, cliVerb: "layout-panel-set", category: "layout", summary: "Configure assistant dock edge, pin state, and persisted splitter panel sizes", mutatesDisk: true, inputProperties: [
+            "assistant_dock_edge": prop("bottom, left, or right"),
+            "assistant_pinned": prop("true or false"),
+            "assistant_bottom_height": prop("Bottom dock height in px (150..560)"),
+            "assistant_side_width": prop("Left/right dock width in px (280..620)"),
+            "mcp_stream_pinned": prop("true or false"),
+            "mcp_stream_width": prop("MCP stream rail width in px (260..560)"),
+            "ds_sidebar_width": prop("Design System sidebar width in px (180..360)"),
+            "app_inspector_width": prop("App Designer inspector width in px (240..520)"),
+            "asset_inspector_width": prop("Asset Forge inspector width in px (220..440)"),
+            "reset": prop("Set true to restore default layout sizes and dock"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ])
     ]
