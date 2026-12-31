@@ -1,4 +1,4 @@
-// Ferro Designer — Phase 5 Design System, DTCG, Theme, SHA-256 & WCAG 2.1 AA Tests.
+// Ferro Designer — Design System, @ferro/theme@2 Delegation, DTCG, CSS Vars, SHA-256 & WCAG 2.1 AA/AAA Tests.
 namespace designer.tests;
 
 test "ds_01_claude_5_section_default_bundle" {
@@ -29,13 +29,14 @@ test "ds_01_claude_5_section_default_bundle" {
     assert has_comp
 
     let pids: Vec<str> = official_palette_ids()
-    assert pids.len() == 6u64
+    assert pids.len() == 7u64
     assert pids[0u64] == "ferro"
     assert pids[1u64] == "ferro-light"
     assert pids[2u64] == "obsidian"
     assert pids[3u64] == "paper"
-    assert pids[4u64] == "helms"
-    assert pids[5u64] == "high-contrast"
+    assert pids[4u64] == "cobalt"
+    assert pids[5u64] == "cobalt-light"
+    assert pids[6u64] == "high-contrast"
 
     let c0: ComponentSpec = b.components[0u64]
     assert c0.states_csv.contains("default")
@@ -96,7 +97,7 @@ test "ds_02_claude_origin_fork_and_linked_base_diff" {
     assert deltas[0u64].after_value == "#ef4444"
 }
 
-test "ds_03_dtcg_and_ferro_theme_compilation" {
+test "ds_03_dtcg_css_vars_and_ferro_theme_v2_compilation" {
     let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
     let dtcg: str = compile_dtcg_json(b)
     let k_type: str = "\""
@@ -107,16 +108,23 @@ test "ds_03_dtcg_and_ferro_theme_compilation" {
     k_val.push("value\":")
     assert dtcg.contains(k_type)
     assert dtcg.contains(k_val)
+    assert dtcg.contains("\"contract_id\":\"@ferro/theme@2\"")
     assert dtcg.contains("\"primitive\"")
     assert dtcg.contains("\"semantic\"")
     assert dtcg.contains("\"component\"")
 
-    let pal: ThemePalette = resolve_palette("ferro")
+    let pal: ThemeTokens = resolve_palette("ferro")
     let src: str = compile_ferro_theme_source(pal)
-    assert src.contains("@ferro/theme@1")
+    assert src.contains("@ferro/theme@2")
     assert src.contains("ThemeTokens")
     assert src.contains("\"ferro\"")
     assert src.contains("#dc2626")
+
+    let css: str = compile_theme_css_vars("cobalt")
+    assert css.contains("--ui-bg-canvas:")
+    assert css.contains("--ui-accent:")
+    assert css.contains("--ui-btn-radius:")
+    assert css.contains("--ui-chart-s1:")
 }
 
 test "ds_04_fips_sha256_lock_and_tamper_rejection" {
@@ -138,11 +146,14 @@ test "ds_04_fips_sha256_lock_and_tamper_rejection" {
     assert !verify_lock_sha256(tok_tampered, lock1)
 }
 
-test "ds_05_wcag_aa_all_six_palettes_and_low_contrast_rejection" {
+test "ds_05_wcag_aa_aaa_all_seven_brand_neutral_themes_via_ferro_theme_tck" {
     let ids: Vec<str> = official_palette_ids()
+    assert ids.len() == 7u64
     let i: u64 = 0u64
     while i < ids.len() {
-        let p: ThemePalette = resolve_palette(ids[i])
+        assert ids[i] != "helms"
+        assert ids[i] != "helms-light"
+        let p: ThemeTokens = resolve_palette(ids[i])
         let primary_on_bg: u64 = wcag_contrast_x100(p.text_primary, p.bg_canvas)
         let primary_on_surf: u64 = wcag_contrast_x100(p.text_primary, p.bg_surface)
         let accent_btn: u64 = wcag_contrast_x100(p.accent_fg, p.accent)
@@ -150,7 +161,18 @@ test "ds_05_wcag_aa_all_six_palettes_and_low_contrast_rejection" {
         assert primary_on_bg >= req
         assert primary_on_surf >= req
         assert accent_btn >= req
+        assert wcag_luminance(p.text_primary) >= 0.0
         i = i + 1u64
+    }
+
+    let tcks: Vec<ThemeTckReport> = run_official_theme_tcks()
+    assert tcks.len() == 7u64
+    let ti: u64 = 0u64
+    while ti < tcks.len() {
+        assert tcks[ti].ok
+        assert tcks[ti].failed == 0u64
+        assert tcks[ti].contract_id == "@ferro/theme@2"
+        ti = ti + 1u64
     }
 
     let dark_fg: Rgb = Rgb { r: 34u8, g: 38u8, b: 48u8 }

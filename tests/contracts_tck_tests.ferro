@@ -44,6 +44,14 @@ test "tck_01_all_seven_contracts_pass" {
     assert all_json.contains("\"schema_version\":1")
     assert all_json.contains("\"all_passed\":true")
     assert all_json.contains("\"contracts_verified\":7")
+
+    let gate_json: str = gate_audit_all_palettes_json()
+    assert gate_json.contains("\"all_passed\":true")
+    assert gate_json.contains("\"themes_checked\":7")
+    assert gate_json.contains("\"contract_id\":\"@ferro/theme@2\"")
+    assert gate_json.contains("\"id\":\"cobalt\"")
+    assert gate_json.contains("\"id\":\"cobalt-light\"")
+    assert !gate_json.contains("\"id\":\"helms\"")
 }
 
 test "tck_02_capability_router_ordering_and_modes" {

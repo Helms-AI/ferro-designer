@@ -618,7 +618,7 @@ impl DesignExporter for TargetBundleExporter {
 
     @noinline
     fn export_target(self, bdl: DesignSystemBundle, target_id: str) -> Result<ExportArtifact, str> {
-        let p: ThemePalette = resolve_palette(bdl.default_theme)
+        let p: ThemeTokens = resolve_theme_by_id(bdl.default_theme)
         if target_id == "ferro-ui" {
             return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "themes/${p.id}.ferro", compile_ferro_theme_source(p)))
         }
@@ -626,7 +626,8 @@ impl DesignExporter for TargetBundleExporter {
             return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "tokens.dtcg.json", compile_dtcg_json(bdl)))
         }
         if target_id == "tailwind-v4" {
-            let css: str = "@theme {\n  --color-canvas: ${rgb_to_hex(p.bg_canvas)};\n  --color-surface: ${rgb_to_hex(p.bg_surface)};\n  --color-text-primary: ${rgb_to_hex(p.text_primary)};\n  --color-accent: ${rgb_to_hex(p.accent)};\n}\n"
+            let css: str = emit_theme_css_vars(p)
+            css.push("@theme {\n  --color-canvas: ${rgb_to_hex(p.bg_canvas)};\n  --color-surface: ${rgb_to_hex(p.bg_surface)};\n  --color-text-primary: ${rgb_to_hex(p.text_primary)};\n  --color-accent: ${rgb_to_hex(p.accent)};\n}\n")
             return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "tokens.css", css))
         }
         if target_id == "react-ts" {
@@ -642,7 +643,7 @@ impl DesignExporter for TargetBundleExporter {
             return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "scene-tokens.mjs", js))
         }
         if target_id == "html-pdf" {
-            let html: str = "<!doctype html><html><body style=\"background:${rgb_to_hex(p.bg_canvas)};color:${rgb_to_hex(p.text_primary)}\"><h1>${bdl.name}</h1></body></html>\n"
+            let html: str = "<!doctype html><html><head><style>${emit_theme_css_vars(p)}</style></head><body style=\"background:${rgb_to_hex(p.bg_canvas)};color:${rgb_to_hex(p.text_primary)}\"><h1>${bdl.name}</h1></body></html>\n"
             return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "brand-book.html", html))
         }
         if target_id == "gen-ui-catalog" {
@@ -736,18 +737,17 @@ impl DesignGate for WcagContrastGate {
     @noinline
     fn evaluate_bundle(self, _bdl: DesignSystemBundle) -> GateReport {
         let rep: GateReport = GateReport { gate_id: "wcag-contrast", ok: true, findings: Vec.new() }
-        let ids: Vec<str> = official_palette_ids()
+        let reports: Vec<ThemeTckReport> = run_official_theme_tcks()
         let i: u64 = 0u64
-        while i < ids.len() {
-            let p: ThemePalette = resolve_palette(ids[i])
-            let req: u64 = if p.id == "high-contrast" { 700u64 } else { 450u64 }
-            if wcag_contrast_x100(p.text_primary, p.bg_canvas) < req {
+        while i < reports.len() {
+            let tr: ThemeTckReport = reports[i]
+            if !tr.ok {
                 rep.ok = false
-                rep.findings.push(GateFinding { rule: "WCAG-AA", severity: "error", message: "text_primary/bg_canvas below threshold: ${p.id}" })
-            }
-            if wcag_contrast_x100(p.accent_fg, p.accent) < req {
-                rep.ok = false
-                rep.findings.push(GateFinding { rule: "WCAG-AA", severity: "error", message: "accent_fg/accent below threshold: ${p.id}" })
+                rep.findings.push(GateFinding {
+                    rule: "WCAG-AA",
+                    severity: "error",
+                    message: "ferro-theme TCK failed for ${tr.theme_id}",
+                })
             }
             i = i + 1u64
         }
@@ -773,8 +773,10 @@ pub fn PublishGatePolicy.evaluate_publish(report: GateReport, override_reason: s
 pub fn gate_audit_all_palettes_json() -> str {
     let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
     let rep: GateReport = WcagContrastGate.new().evaluate_bundle(bdl)
-    let ids: Vec<str> = official_palette_ids()
-    let out: str = "{\"schema_version\":1,\"all_passed\":"
+    let ids: Vec<str> = list_official_theme_ids()
+    let out: str = "{\"schema_version\":1,\"contract_id\":\""
+    out.push(theme_contract_id())
+    out.push("\",\"all_passed\":")
     out.push(if rep.ok { "true" } else { "false" })
     out.push(",\"themes_checked\":")
     out.push_u64(ids.len())
@@ -782,7 +784,7 @@ pub fn gate_audit_all_palettes_json() -> str {
     let i: u64 = 0u64
     while i < ids.len() {
         if i > 0u64 { out.push(",") }
-        let p: ThemePalette = resolve_palette(ids[i])
+        let p: ThemeTokens = resolve_theme_by_id(ids[i])
         let r_bg: u64 = wcag_contrast_x100(p.text_primary, p.bg_canvas)
         let r_acc: u64 = wcag_contrast_x100(p.accent_fg, p.accent)
         out.push("{\"id\":\"${p.id}\",\"text_on_canvas_x100\":")

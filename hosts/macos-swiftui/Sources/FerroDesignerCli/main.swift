@@ -2,7 +2,7 @@ import Foundation
 import FerroDesignerKit
 
 enum FerroDesignerCLI {
-    static let version = "0.1.0"
+    static let version = "0.2.0"
 
     static var mcpTools: [[String: Any]] {
         StudioCapabilityCatalog.mcpToolDefinitions()

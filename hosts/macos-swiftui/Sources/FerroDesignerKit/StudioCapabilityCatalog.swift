@@ -109,7 +109,7 @@ public enum StudioCapabilityCatalog {
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
         StudioCapabilityDescriptor(id: .routerGet, cliVerb: "router", category: "router", summary: "List actually detected local AI harnesses alphabetically", mutatesDisk: false),
-        StudioCapabilityDescriptor(id: .gateAuditWcag, cliVerb: "gate-audit", category: "audit", summary: "Audit all 6 official palettes against WCAG 2.1 AA/AAA", mutatesDisk: false),
+        StudioCapabilityDescriptor(id: .gateAuditWcag, cliVerb: "gate-audit", category: "audit", summary: "Audit all 7 official palettes against WCAG 2.1 AA/AAA", mutatesDisk: false),
         StudioCapabilityDescriptor(id: .projectList, cliVerb: "projects", category: "projects", summary: "List persisted GitHub Projects from projects.json", mutatesDisk: false, inputProperties: [
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
@@ -149,7 +149,7 @@ public enum StudioCapabilityCatalog {
 
         // ProposalAction mutations
         StudioCapabilityDescriptor(id: .studioSetPalette, cliVerb: "studio", cliSubverb: "palette", category: "studio", summary: "Set the active Studio theme palette and persist settings.json", mutatesDisk: true, inputProperties: [
-            "palette": prop("Theme palette ID (ferro, ferro-light, obsidian, paper, helms, high-contrast)"),
+            "palette": prop("Theme palette ID (ferro, ferro-light, obsidian, paper, cobalt, cobalt-light, high-contrast)"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
         StudioCapabilityDescriptor(id: .dsUpdateToken, cliVerb: "ds", cliSubverb: "set-token", category: "design_system", summary: "Update or create a design system token (dark and/or light override) and persist bundle", mutatesDisk: true, inputProperties: [

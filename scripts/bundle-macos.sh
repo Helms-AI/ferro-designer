@@ -21,7 +21,7 @@ VER="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 
 echo "==> [1/4] Compiling pure-Ferro MVU core (ferro-designer-core)..."
 mkdir -p "$ROOT/.build" "$ROOT/target/release" "$ROOT/dist" "$ROOT/plugin/runtime"
-"$FERRO_COMPILER" build --target macos-arm64 "$ROOT/src" -o "$ROOT/.build/ferro-designer-core"
+"$FERRO_COMPILER" build --target macos-arm64 "$ROOT" -o "$ROOT/.build/ferro-designer-core"
 cp "$ROOT/.build/ferro-designer-core" "$ROOT/target/release/ferro-designer-core"
 
 echo "==> [2/4] Building native SwiftUI 6 app + AI-native CLI/MCP (release)..."
