@@ -1192,6 +1192,7 @@ struct AgentContractsExportPanel: View {
     }
 }
 
+@MainActor
 private func craftSliderRow(
     label: String,
     valueText: String,
