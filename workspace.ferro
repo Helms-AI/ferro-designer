@@ -1,3 +1,0 @@
-workspace {
-    members = ["../ferro-theme/src/theme", "src", "tests"]
-}

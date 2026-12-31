@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import FerroWebConnectorsKit
 
 @MainActor
 @Observable
@@ -132,7 +133,24 @@ public final class StudioStore {
     public var aiEffort: String = ""
     public var isAssisting: Bool = false
     public var messages: [AssistantMessage] = []
-    public var stagedRepoPatches: [StagedRepoPatch] = []
+    public var assistantConfig: AssistantExecutionConfig = AssistantExecutionConfig()
+    public var workspaceLayout: WorkspaceLayoutState = WorkspaceLayoutState()
+    public var assistantScopePreference: AssistantScopePreference = .activeProject
+    public var assistantThreads: [AssistantThread] = []
+    public var activeAssistantThreadID: String = ""
+    /// Tool calls waiting for the person to approve or decline.
+    public internal(set) var pendingToolApproval: PendingToolApproval? = nil
+    @ObservationIgnored var toolApprovalContinuation: CheckedContinuation<Bool, Never>? = nil
+    @ObservationIgnored private var bridgeServer: StudioBridgeServer? = nil
+    /// Saved on every change, so a reload from disk can't drop them.
+    public var stagedRepoPatches: [StagedRepoPatch] = [] {
+        didSet {
+            guard stagedRepoPatches != oldValue, stagedRepoPatches != persistence.loadStagedPatches() else { return }
+            do { try persistence.saveStagedPatches(stagedRepoPatches) } catch {
+                log("patches", "Could not save staged patches: \(error.localizedDescription)")
+            }
+        }
+    }
     public var pendingAdherenceScanRepo: String? = nil
 
     // Adherence Scanner & Live Repo Preview
@@ -165,8 +183,11 @@ public final class StudioStore {
     public var isRunningVisualCritique: Bool = false
     public var inspectedElement: InspectedElementSnapshot? = nil
     public var isLiveInspectMode: Bool = false
+    public let appDesigner = AppDesignerState()
     public var latestVisualRegression: VisualDiffMetric? = nil
     public var latestVisualRegressionBaselineVersion: String? = nil
+    /// Draws a system's specimen as PNG (system, light mode). Set by the app window.
+    @ObservationIgnored public var specimenRenderer: (@MainActor (DesignSystemModel, Bool) -> Data?)? = nil
 
     // Wave 3: Autonomous Art Direction Exploration & DNA Extraction
     public var latestArtDirectionResult: ArtDirectionExplorationResult? = nil
@@ -184,6 +205,14 @@ public final class StudioStore {
     public var lastLiveSyncNotice: String? = nil
     private var lastSurfacerDriftCountByRepo: [String: Int] = [:]
 
+    // Live Conversational MCP Event Stream
+    public var mcpTrafficEvents: [McpTrafficEvent] = []
+    public var isMcpStreamDrawerOpen: Bool = false
+    public var unreadMcpEventCount: Int = 0
+    public var mcpTrafficClusters: [McpTrafficCluster] {
+        McpTrafficCluster.groupBursts(mcpTrafficEvents)
+    }
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -191,11 +220,11 @@ public final class StudioStore {
     public var authenticatingConnectorID: String? = nil
     public var configuringConnectorID: String? = nil
     public var routes: [CapabilityRoute] = []
-    public var connectors: [ConnectorRecord] = [
-        ConnectorRecord(id: "claude-design", name: "Claude Design", authLabel: "OAuth PKCE / Local Import", status: "Not connected", isConnected: false, resourcesSummary: "Import Claude design systems (fork or linked base)"),
-        ConnectorRecord(id: "figma", name: "Figma", authLabel: "OAuth PKCE / Local MCP", status: "Not connected", isConnected: false, resourcesSummary: "Variables, Styles, frames & components"),
-        ConnectorRecord(id: "mobbin", name: "Mobbin", authLabel: "OAuth PKCE / Local MCP", status: "Not connected", isConnected: false, resourcesSummary: "Saved flows, screens & real-app references")
-    ]
+    public var connectors: [ConnectorRecord] = []
+    public var mobbinSearchResults: [MobbinScreenSummary] = []
+    public var mobbinSearchLoading: Bool = false
+    public var mobbinSearchError: String? = nil
+    private let connectorWatcher: ConnectorFileWatcher
     public var storageProviders: [StorageProviderRecord] = [
         StorageProviderRecord(id: "local-vault", name: "Local Vault", protocolLabel: "Filesystem", status: "Connected", isConnected: true, requiresNetwork: false, platformNote: "Zero network default"),
         StorageProviderRecord(id: "git", name: "Git / GitHub", protocolLabel: "Git HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Configure repository"),
@@ -228,6 +257,7 @@ public final class StudioStore {
         let paletteID: ThemePaletteID
         let forgeAsset: ForgeAsset?
         let activeDesignSystem: DesignSystemModel?
+        let designSystems: [DesignSystemModel]
         let stagedRepoPatches: [StagedRepoPatch]
         let proposalAppliedStates: [String: Bool]
         let pendingAdherenceScanRepo: String?
@@ -240,6 +270,8 @@ public final class StudioStore {
     public let coreBridge: FerroCoreBridge
     public let secretStore: any SecretStoring
     public let auditLogger: AuditLogger
+    public let mcpTrafficStore: McpTrafficStore
+    public let conversationStore: ConversationPersistenceStore
     public let persistence: any PersistenceStoring
     public let harnessDiscovery: any HarnessDiscovering
     public let assetGenerator: any AssetGenerating
@@ -247,25 +279,32 @@ public final class StudioStore {
     public let githubService: any GitHubServing
     public let repoRecommender: any RepoRecommending
     public let connectorService: any ConnectorServing
+    public let webConnectorRegistry: WebConnectorRegistryBridge
+    public let mobbinBridge: MobbinBridgeService
     public let storageSyncService: any StorageSyncing
     public let claudeDiscovery: any ClaudeDesignDiscovering
     public let urlOpener: any URLOpening
     public let processRunner: any ProcessRunning
-    private var forgeTask: Task<Void, Never>?
+    var forgeTask: Task<Result<ForgeAsset, ForgeGenerationError>, Never>?
     private var assistantTask: Task<Void, Never>?
     private var connectorAuthTask: Task<Void, Never>?
+    /// Result of the most recent sign-in; nil while one is open.
+    public private(set) var lastConnectorAuthResult: Result<ConnectorAuthOutcome, ConnectorError>? = nil
 
     public init(
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
         secretStore: any SecretStoring = KeychainSecretStore(),
         auditLogger: AuditLogger = AuditLogger(),
+        mcpTrafficStore: McpTrafficStore? = nil,
         persistence: any PersistenceStoring = DiskPersistenceStore(),
         harnessDiscovery: any HarnessDiscovering = LiveHarnessDiscoveryService(),
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(),
         assistantEngine: any AssistantServing = LiveAssistantEngine(),
         githubService: any GitHubServing = LiveGitHubService(),
         repoRecommender: any RepoRecommending = LiveRepoRecommendationService(),
-        connectorService: any ConnectorServing = LiveConnectorService(),
+        connectorService: (any ConnectorServing)? = nil,
+        webConnectorRegistry: WebConnectorRegistryBridge = WebConnectorRegistryBridge(),
+        mobbinBridge: MobbinBridgeService? = nil,
         storageSyncService: any StorageSyncing = LiveStorageSyncService(),
         claudeDiscovery: any ClaudeDesignDiscovering = LiveClaudeDesignDiscoveryService(),
         urlOpener: any URLOpening = WorkspaceURLOpener(),
@@ -274,18 +313,30 @@ public final class StudioStore {
         self.coreBridge = coreBridge
         self.secretStore = secretStore
         self.auditLogger = auditLogger
+        let resolvedTrafficURL = auditLogger.fileURL.deletingLastPathComponent().appendingPathComponent("mcp-events.jsonl")
+        self.mcpTrafficStore = mcpTrafficStore ?? McpTrafficStore(fileURL: resolvedTrafficURL)
+        self.conversationStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
         self.persistence = persistence
         self.harnessDiscovery = harnessDiscovery
         self.assetGenerator = assetGenerator
         self.assistantEngine = assistantEngine
         self.githubService = githubService
         self.repoRecommender = repoRecommender
-        self.connectorService = connectorService
+        self.webConnectorRegistry = webConnectorRegistry
+        self.connectorService = connectorService ?? LiveConnectorService(processRunner: processRunner, registry: webConnectorRegistry)
+        self.mobbinBridge = mobbinBridge ?? MobbinBridgeService(registry: webConnectorRegistry)
+        self.connectorWatcher = webConnectorRegistry.makeWatcher()
         self.storageSyncService = storageSyncService
         self.claudeDiscovery = claudeDiscovery
         self.urlOpener = urlOpener
         self.processRunner = processRunner
         self.auditEvents = auditLogger.loadRecent(limit: 60)
+        self.mcpTrafficEvents = self.mcpTrafficStore.loadRecent(limit: 120)
+        self.connectors = webConnectorRegistry.buildConnectorRecords(
+            secretStore: secretStore,
+            configuredMcpServers: [],
+            claudeAuth: nil
+        )
     }
 
     // MARK: - Computed State (Safe Optionals)
@@ -329,9 +380,29 @@ public final class StudioStore {
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
 
+    public var effectiveConversationScope: ConversationScope {
+        if assistantScopePreference == .activeProject, let proj = activeProject {
+            return .project(proj.id)
+        }
+        return .global
+    }
+
+    public var effectiveConversationScopeLabel: String {
+        if let projID = effectiveConversationScope.projectID,
+           let proj = projects.first(where: { $0.id == projID }) {
+            return "Project · \(proj.name)"
+        }
+        return "Global (No Project)"
+    }
+
+    public var activeAssistantThread: AssistantThread? {
+        assistantThreads.first(where: { $0.id == activeAssistantThreadID }) ?? assistantThreads.first
+    }
+
     // MARK: - Live Bootstrap & Refresh
 
-    public func bootstrap() async {
+    /// Loads everything saved on disk. No probing, networking or file watching.
+    public func loadPersistedState() {
         let settings = persistence.loadSettings()
         self.screen = settings.activeScreen
         self.paletteID = settings.paletteID
@@ -343,6 +414,9 @@ public final class StudioStore {
         self.activePreviewTarget = settings.activePreviewTarget
         self.designSystemLightModeByID = settings.designSystemLightModeByID
         self.dismissedRepoRecommendationsByProject = settings.dismissedRepoRecommendationsByProject
+        self.assistantConfig = settings.assistantConfig
+        self.workspaceLayout = settings.workspaceLayout
+        self.assistantScopePreference = settings.assistantScopePreference
 
         self.projects = persistence.loadProjects()
         if let savedProj = settings.activeProjectID, projects.contains(where: { $0.id == savedProj }) {
@@ -350,6 +424,7 @@ public final class StudioStore {
         } else {
             self.activeProjectID = projects.first?.id ?? ""
         }
+        loadConversationsForEffectiveScope()
 
         self.designSystems = persistence.loadDesignSystems()
         if let savedDS = settings.activeDesignSystemID, designSystems.contains(where: { $0.id == savedDS }) {
@@ -371,7 +446,12 @@ public final class StudioStore {
         if let savedEffort = settings.aiEffort {
             self.aiEffort = savedEffort
         }
+    }
 
+    /// `servingTools` answers CLI and MCP calls as soon as saved data is loaded, before the slow probes.
+    public func bootstrap(servingTools: Bool = false) async {
+        loadPersistedState()
+        if servingTools { startToolBridge() }
         await refreshHarnesses()
         await refreshConnectorsAndStorageAsync()
         refreshDiscoveredClaudeSystems()
@@ -383,6 +463,33 @@ public final class StudioStore {
         let ev = auditLogger.append(category: "session", detail: "Studio loaded (\(projects.count) projects, \(designSystems.count) systems, \(detectedHarnessIDs.count) harnesses)")
         auditEvents.insert(ev, at: 0)
         hasBootstrapped = true
+    }
+
+    /// Lets the CLI and MCP server act on this open app instead of only its files.
+    public func startToolBridge() {
+        guard bridgeServer == nil else { return }
+        let server = StudioBridgeServer(rootURL: persistence.rootURL) { [weak self] request in
+            guard let self else {
+                return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"error":"the app is closing"}"#)
+            }
+            return await StudioToolDispatcher(store: self, isLiveApp: true).execute(
+                request.tool,
+                arguments: request.arguments,
+                origin: request.origin,
+                clientName: request.clientName,
+                allowances: request.allowances
+            )
+        }
+        if server.start() {
+            bridgeServer = server
+        } else {
+            log("bridge", "Tool bridge is unavailable; another copy of the app may be open")
+        }
+    }
+
+    public func stopToolBridge() {
+        bridgeServer?.stop()
+        bridgeServer = nil
     }
 
     public func refreshConnectorsAndStorage() {
@@ -485,7 +592,7 @@ public final class StudioStore {
         }
     }
 
-    private func applyImportedDesignSystem(
+    func applyImportedDesignSystem(
         _ model: DesignSystemModel,
         bundledFiles: [BundleResourceCopy],
         temporaryCleanupDir: URL?,
@@ -526,23 +633,11 @@ public final class StudioStore {
 
     public func addAssetToActiveDesignSystem(from url: URL) {
         guard let ds = activeDesignSystem else { return }
-        let name = url.lastPathComponent
-        let rel = "assets/\(name)"
-        let ext = url.pathExtension.lowercased()
-        let mime = ext == "svg" ? "image/svg+xml" : (ext == "png" ? "image/png" : (ext == "webp" ? "image/webp" : "image/jpeg"))
-        let entry = DesignAssetEntry(
-            id: PathValidator.slugify(name).isEmpty ? UUID().uuidString : PathValidator.slugify(name),
-            name: name,
-            relativePath: rel,
-            mimeType: mime,
-            category: "asset"
-        )
-        try? persistence.copyDirectoryResources(from: [(sourceURL: url, relativeDestPath: rel)], intoBundle: ds.id)
-        updateActiveDesignSystem { model in
-            model.assets.removeAll { $0.relativePath == rel }
-            model.assets.append(entry)
+        do {
+            _ = try addAsset(from: url, category: "asset", to: ds.id)
+        } catch {
+            log("design_system", "Could not add asset '\(url.lastPathComponent)': \(error.localizedDescription)")
         }
-        log("design_system", "Added asset '\(name)' to \(ds.id)")
     }
 
     public func configureConnector(id: String, config: ConnectorOAuthConfig) {
@@ -568,13 +663,15 @@ public final class StudioStore {
         }
     }
 
-    public func connectConnector(id: String) {
+    /// `policy` widens the saved policy for this sign-in only.
+    public func connectConnector(id: String, policy override: ProcessPolicy? = nil) {
         connectorAuthTask?.cancel()
+        lastConnectorAuthResult = nil
         authenticatingConnectorID = id
         lastConnectorStatus = "Opening browser to sign in to \(id)…"
         let svc = connectorService
         let cfg = connectorConfigs[id]
-        let pol = policy
+        let pol = override ?? policy
         let secrets = secretStore
         let opener = urlOpener
 
@@ -590,6 +687,7 @@ public final class StudioStore {
             await MainActor.run {
                 guard let self else { return }
                 self.authenticatingConnectorID = nil
+                self.lastConnectorAuthResult = res
                 switch res {
                 case .success(let outcome):
                     self.lastConnectorStatus = outcome.summary
@@ -609,9 +707,154 @@ public final class StudioStore {
 
     public func disconnectConnector(id: String) {
         connectorService.disconnect(connectorId: id, secretStore: secretStore)
+        for account in webConnectorRegistry.loadAccounts() where account.providerID == id {
+            try? webConnectorRegistry.disconnectAccount(handleID: account.accountHandleID)
+        }
         Task { await refreshConnectorsAndStorageAsync() }
         lastConnectorStatus = "Disconnected \(id)."
         log("connector", lastConnectorStatus)
+    }
+
+    public func addCustomConnectorService(
+        id: String,
+        displayName: String,
+        issuerURL: String,
+        authorizeURL: String,
+        tokenURL: String,
+        scopes: [String],
+        accountLabel: String?,
+        clientId: String? = nil
+    ) -> Result<String, Error> {
+        do {
+            let spec = try webConnectorRegistry.addCustomService(
+                id: id,
+                displayName: displayName,
+                issuerURL: issuerURL,
+                authorizeURL: authorizeURL,
+                tokenURL: tokenURL,
+                scopes: scopes,
+                accountLabel: accountLabel
+            )
+            let trimmedClient = clientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmedClient.isEmpty || !authorizeURL.isEmpty || !tokenURL.isEmpty {
+                connectorConfigs[spec.id] = ConnectorOAuthConfig(
+                    clientId: trimmedClient.isEmpty ? nil : trimmedClient,
+                    authorizeURL: authorizeURL.isEmpty ? nil : authorizeURL,
+                    tokenURL: tokenURL.isEmpty ? nil : tokenURL,
+                    scopes: scopes.isEmpty ? nil : scopes.joined(separator: " ")
+                )
+                persistSettings()
+            }
+            refreshConnectorsAndStorage()
+            lastConnectorStatus = "Added custom service \(spec.displayName)."
+            log("connector", lastConnectorStatus)
+            return .success(spec.id)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+            return .failure(error)
+        }
+    }
+
+    public func removeCustomConnectorService(id: String) {
+        do {
+            let removed = try webConnectorRegistry.removeCustomService(id: id)
+            if removed {
+                connectorConfigs.removeValue(forKey: id)
+                secretStore.delete(account: "connector.\(id)")
+                persistSettings()
+                refreshConnectorsAndStorage()
+                lastConnectorStatus = "Removed custom service \(id)."
+                log("connector", lastConnectorStatus)
+            }
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func linkConnectorAccount(providerID: String, label: String, authSource: String, makeDefault: Bool = true) {
+        do {
+            let rec = try webConnectorRegistry.linkAccount(providerID: providerID, label: label, authSource: authSource, makeDefault: makeDefault)
+            refreshConnectorsAndStorage()
+            lastConnectorStatus = "Linked account \(rec.label) for \(providerID)."
+            log("connector", lastConnectorStatus)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func setDefaultConnectorAccount(handleID: String) {
+        do {
+            try webConnectorRegistry.setDefaultAccount(handleID: handleID)
+            refreshConnectorsAndStorage()
+            lastConnectorStatus = "Updated default account."
+            log("connector", lastConnectorStatus)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func disconnectConnectorAccount(handleID: String, providerID: String) {
+        do {
+            try webConnectorRegistry.disconnectAccount(handleID: handleID)
+            refreshConnectorsAndStorage()
+            lastConnectorStatus = "Disconnected account for \(providerID)."
+            log("connector", lastConnectorStatus)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func discoverOAuthService(url: String) async -> Result<OAuthDiscoverySummary, Error> {
+        guard !policy.readOnlyDefault && policy.allowConnectorNetwork else {
+            return .failure(ConnectorError.policyDenied("Enable Connector Network in Settings → CLI / MCP & Audit to run .well-known discovery."))
+        }
+        do {
+            let summary = try await webConnectorRegistry.discoverOAuth(resourceOrIssuerURL: url)
+            lastConnectorStatus = "Discovered OAuth endpoints for \(summary.issuer)."
+            log("connector", lastConnectorStatus)
+            return .success(summary)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    @discardableResult
+    public func searchMobbinReferences(query: String, platform: String = "web") async -> [MobbinScreenSummary] {
+        mobbinSearchLoading = true
+        mobbinSearchError = nil
+        defer { mobbinSearchLoading = false }
+        do {
+            let results = try await mobbinBridge.searchScreens(
+                query: query,
+                platform: platform,
+                limit: 12,
+                configuredMcpServers: configuredMcpServerNames
+            )
+            mobbinSearchResults = results
+            return results
+        } catch {
+            mobbinSearchResults = []
+            mobbinSearchError = error.localizedDescription
+            return []
+        }
+    }
+
+    public func attachMobbinReference(_ screen: MobbinScreenSummary, targetScope: String) {
+        let ref = DesignReferenceAttachment(
+            id: "mobbin-\(screen.id)",
+            source: "mobbin",
+            title: "\(screen.appName) — \(screen.title)",
+            urlOrPath: screen.imageURL ?? "https://mobbin.com/screens/\(screen.id)",
+            notes: "Platform: \(screen.platformDisplay)",
+            targetScope: targetScope,
+            attachedAt: ISO8601DateFormatter().string(from: Date())
+        )
+        attachReference(ref)
     }
 
     public func importLocalDesignBundle(from url: URL, mode: InheritanceMode) {
@@ -642,32 +885,7 @@ public final class StudioStore {
             lastStorageStatus = "No active design system to sync."
             return
         }
-        let res = await storageSyncService.sync(
-            system: ds,
-            providerId: id,
-            config: storageConfigs[id],
-            persistence: persistence,
-            policy: policy
-        )
-        switch res {
-        case .success(let msg):
-            lastStorageStatus = msg
-            log("storage", msg)
-        case .failure(let err):
-            let msg = err.errorDescription ?? "Sync failed."
-            lastStorageStatus = msg
-            let record = DeadLetterRecord(
-                id: UUID().uuidString,
-                providerId: id,
-                designSystemId: ds.id,
-                reason: msg,
-                attemptCount: 1,
-                lastError: msg
-            )
-            deadLetterQueue.append(record)
-            try? persistence.saveDeadLetters(deadLetterQueue)
-            log("storage_dlq", "Queued retry for \(id): \(msg)")
-        }
+        await syncStorage(system: ds, providerID: id, policy: policy)
     }
 
     public func syncAllStorageProviders() async {
@@ -763,13 +981,13 @@ public final class StudioStore {
         }
     }
 
-    public func refreshOpenPRs() async {
-        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+    public func refreshOpenPRs(projectID: String? = nil) async {
+        guard let pIdx = projectIndex(projectID) else { return }
         let repos = projects[pIdx].repos
         var changed = false
         for repo in repos {
             if case .success(let prs) = await githubService.listOpenPRs(fullName: repo.fullName),
-               let currentIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+               let currentIdx = projectIndex(projectID),
                let rIdx = projects[currentIdx].repos.firstIndex(where: { $0.fullName.lowercased() == repo.fullName.lowercased() }) {
                 let designPR = prs.first(where: { $0.title.lowercased().contains("design") }) ?? prs.first
                 if let pr = designPR {
@@ -784,9 +1002,9 @@ public final class StudioStore {
         }
     }
 
-    public func inspectRepoDiffs() {
-        guard let ds = activeDesignSystem,
-              let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+    public func inspectRepoDiffs(projectID: String? = nil) {
+        guard let ds = designSystem(forProject: projectID),
+              let pIdx = projectIndex(projectID) else { return }
         var metadataChanged = false
         for rIdx in projects[pIdx].repos.indices {
             if let localPath = projects[pIdx].repos[rIdx].localPath, !localPath.isEmpty,
@@ -809,16 +1027,16 @@ public final class StudioStore {
         recomputeMultiRepoRippleNow()
     }
 
-    public func previewDiff(for fullName: String) -> RepoDiffResult? {
-        guard let ds = activeDesignSystem,
-              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+    public func previewDiff(for fullName: String, projectID: String? = nil) -> RepoDiffResult? {
+        guard let ds = designSystem(forProject: projectID),
+              let repo = project(projectID)?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
             return nil
         }
         let content = ds.exportTarget(repo.platformTarget)
         return githubService.inspectRepoDiff(repo: repo, exportedContent: content)
     }
 
-    public func cloneAndLinkRepo(fullName: String, platformTarget: String? = nil, cloneParent: URL?) async -> Result<Void, GitHubServiceError> {
+    public func cloneAndLinkRepo(fullName: String, platformTarget: String? = nil, cloneParent: URL?, projectID: String? = nil) async -> Result<Void, GitHubServiceError> {
         var localPath: String? = nil
         if let parent = cloneParent {
             let res = await githubService.cloneRepo(fullName: fullName, destinationParent: parent)
@@ -829,8 +1047,8 @@ public final class StudioStore {
                 return .failure(err)
             }
         }
-        linkGitHubRepo(fullName: fullName, platformTarget: platformTarget, cloneDestination: localPath)
-        inspectRepoDiffs()
+        linkGitHubRepo(fullName: fullName, platformTarget: platformTarget, cloneDestination: localPath, projectID: projectID)
+        inspectRepoDiffs(projectID: projectID)
         return .success(())
     }
 
@@ -840,7 +1058,8 @@ public final class StudioStore {
         description: String,
         isPrivate: Bool,
         platformTarget: String? = nil,
-        cloneParent: URL?
+        cloneParent: URL?,
+        projectID: String? = nil
     ) async -> Result<Void, GitHubServiceError> {
         let res = await githubService.createRepo(
             owner: owner,
@@ -858,9 +1077,10 @@ public final class StudioStore {
             linkGitHubRepo(
                 fullName: created.repo.nameWithOwner,
                 platformTarget: platformTarget,
-                cloneDestination: created.localURL?.path
+                cloneDestination: created.localURL?.path,
+                projectID: projectID
             )
-            inspectRepoDiffs()
+            inspectRepoDiffs(projectID: projectID)
             log("github", "Created and linked \(created.repo.nameWithOwner)")
             return .success(())
         case .failure(let err):
@@ -872,7 +1092,8 @@ public final class StudioStore {
     public func attachOrCloneExistingLinkedRepo(
         fullName: String,
         folder: URL,
-        shouldClone: Bool
+        shouldClone: Bool,
+        projectID: String? = nil
     ) async -> Result<Void, GitHubServiceError> {
         let finalURL: URL
         if shouldClone {
@@ -890,14 +1111,15 @@ public final class StudioStore {
             fullName: fullName,
             platformTarget: detected?.platformTarget,
             syncPath: detected?.syncPath,
-            localPath: finalURL.path
+            localPath: finalURL.path,
+            projectID: projectID
         )
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectID)
         return .success(())
     }
 
-    public func redetectLinkedRepoStack(fullName: String) {
-        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+    public func redetectLinkedRepoStack(fullName: String, projectID: String? = nil) {
+        guard let pIdx = projectIndex(projectID),
               let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == fullName.lowercased() }),
               let localPath = projects[pIdx].repos[rIdx].localPath, !localPath.isEmpty else { return }
         if let stack = githubService.detectRepoStack(at: URL(fileURLWithPath: localPath, isDirectory: true)) {
@@ -911,7 +1133,7 @@ public final class StudioStore {
             log("github", "No known runtime detected for \(fullName)")
         }
         try? persistence.saveProjects(projects)
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectID)
     }
 
     public func syncRepo(_ fullName: String) async {
@@ -1013,9 +1235,24 @@ public final class StudioStore {
             connectorConfigs: connectorConfigs,
             activePreviewTarget: activePreviewTarget,
             designSystemLightModeByID: designSystemLightModeByID,
-            dismissedRepoRecommendationsByProject: dismissedRepoRecommendationsByProject
+            dismissedRepoRecommendationsByProject: dismissedRepoRecommendationsByProject,
+            assistantConfig: assistantConfig,
+            workspaceLayout: workspaceLayout,
+            assistantScopePreference: assistantScopePreference
         )
         try? persistence.saveSettings(settings)
+    }
+
+    /// Makes one tool call one undo step, unless the operation recorded its own.
+    func performUndoable<T: Sendable>(_ operation: @MainActor () async throws -> T) async rethrows -> T {
+        let before = captureSnapshot()
+        let depth = undoStack.count
+        let result = try await operation()
+        if undoStack.count == depth, captureSnapshot() != before {
+            undoStack.append(before)
+            redoStack.removeAll()
+        }
+        return result
     }
 
     private func captureSnapshot(appliedProposalID: String? = nil) -> Snapshot {
@@ -1030,6 +1267,7 @@ public final class StudioStore {
             paletteID: paletteID,
             forgeAsset: currentForgeAsset,
             activeDesignSystem: activeDesignSystem,
+            designSystems: designSystems,
             stagedRepoPatches: stagedRepoPatches,
             proposalAppliedStates: appliedStates,
             pendingAdherenceScanRepo: pendingAdherenceScanRepo,
@@ -1038,7 +1276,7 @@ public final class StudioStore {
         )
     }
 
-    private func recordSnapshot(appliedProposalID: String? = nil) {
+    func recordSnapshot(appliedProposalID: String? = nil) {
         undoStack.append(captureSnapshot(appliedProposalID: appliedProposalID))
         redoStack.removeAll()
     }
@@ -1068,6 +1306,12 @@ public final class StudioStore {
             }
         }
 
+        for saved in snap.designSystems {
+            guard let idx = designSystems.firstIndex(where: { $0.id == saved.id }), designSystems[idx] != saved else { continue }
+            designSystems[idx] = saved
+            _ = try? persistence.saveDesignSystem(saved)
+        }
+
         for idx in messages.indices {
             if let propID = messages[idx].proposal?.id, let wasApplied = snap.proposalAppliedStates[propID] {
                 messages[idx].proposal?.applied = wasApplied
@@ -1087,14 +1331,7 @@ public final class StudioStore {
     }
 
     public func designSystemSectionTitle(for index: Int) -> String {
-        switch index {
-        case 0: return "Overview"
-        case 1: return "Colors & Tokens"
-        case 2: return "Typography"
-        case 3: return "Components"
-        case 4: return "Assets & Guidelines"
-        default: return "Overview"
-        }
+        DesignSystemSection(navigationID: index).title
     }
 
     private func applyPaletteSilently(_ id: ThemePaletteID) {
@@ -1115,6 +1352,12 @@ public final class StudioStore {
             stopLiveRepoPreview()
         }
         screen = target
+        if !workspaceLayout.assistantPinned {
+            aiDrawerOpen = false
+        }
+        if !workspaceLayout.mcpStreamPinned {
+            isMcpStreamDrawerOpen = false
+        }
         persistSettings()
         _ = coreBridge.sendStdioCommand(["op": "nav", "screen": target.coreSlug])
     }
@@ -1171,16 +1414,23 @@ public final class StudioStore {
         performForgeAssetGeneration(prompt: prompt, recordUndoSnapshot: true)
     }
 
-    private func performForgeAssetGeneration(prompt: String, recordUndoSnapshot: Bool) {
+    /// Refines `base`, or the current asset when nil. The task ends with the saved asset.
+    @discardableResult
+    func performForgeAssetGeneration(
+        prompt: String,
+        recordUndoSnapshot: Bool,
+        base: ForgeAsset? = nil,
+        modelID requestedModelID: String? = nil
+    ) -> Task<Result<ForgeAsset, ForgeGenerationError>, Never> {
         forgeTask?.cancel()
         let classified = CapabilityDispatchResolver.classify(prompt: prompt, screen: .assetForge)
         let specialty = classified.first(where: { $0 == .model3dSpatial || $0 == .mockup2dImage }) ?? .model3dSpatial
         let target = resolvedDispatchTarget(for: specialty)
-        let modelID = target.modelID
-        let modelLabel = target.modelLabel
+        let modelID = requestedModelID ?? target.modelID
+        let modelLabel = requestedModelID ?? target.modelLabel
         let attributionLabel = "\(modelLabel) · \(specialty.title)\(target.usedFallback ? " (fallback)" : "")"
         let palette = activePalette
-        let existing = currentForgeAsset
+        let existing = base ?? currentForgeAsset
         let generator = assetGenerator
         let activeDS = activeDesignSystem
         let lightMode = designSystemPreviewLightMode
@@ -1189,7 +1439,7 @@ public final class StudioStore {
         activeForgePrompt = prompt
         log("asset_forge", "Generating '\(prompt)' via \(specialty.rawValue) -> \(modelID.isEmpty ? "default" : modelID)")
 
-        forgeTask = Task { [weak self] in
+        let task = Task { [weak self] () -> Result<ForgeAsset, ForgeGenerationError> in
             let result = await generator.generate(
                 prompt: prompt,
                 modelID: modelID,
@@ -1199,19 +1449,24 @@ public final class StudioStore {
                 designSystem: activeDS,
                 lightMode: lightMode
             )
-            if Task.isCancelled { return }
-            await MainActor.run {
-                guard let self else { return }
+            if Task.isCancelled { return .failure(.cancelled) }
+            return await MainActor.run {
+                guard let self else { return .failure(.cancelled) }
                 self.isForging = false
                 switch result {
-                case .success(let generated):
+                case .success(var generated):
+                    // History files use lowercase IDs; keep the same ID in memory.
+                    let slug = PathValidator.slugify(generated.id)
+                    if !slug.isEmpty { generated.id = slug }
                     if recordUndoSnapshot {
                         self.recordSnapshot()
                     }
                     self.currentForgeAsset = generated
                     self.forgeHistory.removeAll { $0.id == generated.id }
                     self.forgeHistory.insert(generated, at: 0)
-                    try? self.persistence.saveForgeAsset(generated)
+                    do { try self.persistence.saveForgeAsset(generated) } catch {
+                        self.log("asset_forge_error", "Could not save '\(generated.title)': \(error.localizedDescription)")
+                    }
                     self.messages.append(AssistantMessage(
                         id: UUID().uuidString,
                         isUser: false,
@@ -1221,6 +1476,7 @@ public final class StudioStore {
                         proposal: nil
                     ))
                     self.log("asset_forge", "Displayed '\(generated.title)' (\(generated.kind.rawValue))")
+                    return .success(generated)
                 case .failure(let error):
                     let message = error.errorDescription ?? "Generation failed."
                     self.forgeError = message
@@ -1233,9 +1489,12 @@ public final class StudioStore {
                         proposal: nil
                     ))
                     self.log("asset_forge_error", message)
+                    return .failure(error)
                 }
             }
         }
+        forgeTask = task
+        return task
     }
 
     public func cancelForge() {
@@ -1254,166 +1513,6 @@ public final class StudioStore {
         forgeError = nil
     }
 
-    public func exportCurrentForgeAsset(to url: URL) throws {
-        guard let asset = currentForgeAsset else { return }
-        if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
-            try Data(SVGSanitizer.sanitize(svg).utf8).write(to: url, options: .atomic)
-        } else {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(asset)
-            try data.write(to: url, options: .atomic)
-        }
-        log("asset_forge", "Exported '\(asset.title)' to \(url.lastPathComponent)")
-    }
-
-    public func promoteCurrentForgeAssetToDesignSystem(variant: String? = nil) -> Result<DesignAssetEntry, Error> {
-        guard let asset = currentForgeAsset else {
-            return .failure(ValidationError.invalidBundle("No generated asset available to promote."))
-        }
-        guard let ds = activeDesignSystem else {
-            return .failure(ValidationError.invalidBundle("No active design system selected."))
-        }
-
-        let baseSlug = PathValidator.slugify(asset.title).isEmpty ? PathValidator.slugify(asset.id) : PathValidator.slugify(asset.title)
-        let safeBase = baseSlug.isEmpty ? "forge-asset" : baseSlug
-        let variantSlug = variant.map { PathValidator.slugify($0) }.flatMap { $0.isEmpty ? nil : $0 }
-        let fullSlug = variantSlug.map { "\(safeBase)-\($0)" } ?? safeBase
-
-        let bundleRoot = persistence.bundleDirectoryURL(for: ds.id)
-        let assetsDir = bundleRoot.appendingPathComponent("assets", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let entry: DesignAssetEntry
-            if asset.kind == .visual2d, let rawSVG = asset.svgOrHtml {
-                let sanitized = SVGSanitizer.sanitize(rawSVG)
-                let rel = "assets/\(fullSlug).svg"
-                let destURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(rel), within: bundleRoot)
-                try Data(sanitized.utf8).write(to: destURL, options: .atomic)
-                entry = DesignAssetEntry(
-                    id: fullSlug,
-                    name: variantSlug.map { "\(asset.title) (\($0.capitalized))" } ?? asset.title,
-                    relativePath: rel,
-                    mimeType: "image/svg+xml",
-                    category: "visual2d"
-                )
-            } else {
-                let jsonRel = "assets/\(fullSlug).json"
-                let jsonURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(jsonRel), within: bundleRoot)
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(asset).write(to: jsonURL, options: .atomic)
-
-                let previewRel = "assets/\(fullSlug)-preview.svg"
-                let previewURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(previewRel), within: bundleRoot)
-                let previewSVG = SVGSanitizer.sanitize(Self.renderScene3DPreviewSVG(asset: asset, palette: activePalette))
-                try Data(previewSVG.utf8).write(to: previewURL, options: .atomic)
-
-                entry = DesignAssetEntry(
-                    id: fullSlug,
-                    name: variantSlug.map { "\(asset.title) (\($0.capitalized))" } ?? asset.title,
-                    relativePath: previewRel,
-                    mimeType: "image/svg+xml",
-                    category: "scene3d"
-                )
-            }
-
-            updateActiveDesignSystem { model in
-                model.assets.removeAll { $0.id == entry.id || $0.relativePath == entry.relativePath }
-                model.assets.append(entry)
-            }
-            lastExportStatus = "Promoted '\(asset.title)' to \(ds.name) (\(entry.relativePath))"
-            log("asset_forge", lastExportStatus)
-            return .success(entry)
-        } catch {
-            lastExportStatus = "Promote failed: \(error.localizedDescription)"
-            log("asset_forge_error", lastExportStatus)
-            return .failure(error)
-        }
-    }
-
-    public func detectRepoAssetDirectory(for repoURL: URL) -> URL {
-        let fm = FileManager.default
-        let resolvedRoot = repoURL.resolvingSymlinksInPath().standardizedFileURL
-        for rel in ["public/assets", "src/assets", "Resources/Assets"] {
-            let candidate = resolvedRoot.appendingPathComponent(rel, isDirectory: true)
-            var isDir: ObjCBool = false
-            if fm.fileExists(atPath: candidate.path, isDirectory: &isDir),
-               isDir.boolValue,
-               PathValidator.isContained(child: candidate, within: resolvedRoot) {
-                return candidate
-            }
-        }
-        return resolvedRoot.appendingPathComponent("assets", isDirectory: true)
-    }
-
-    public func exportCurrentForgeAssetToLinkedRepo(fullName: String) -> Result<URL, Error> {
-        guard let asset = currentForgeAsset else {
-            return .failure(ValidationError.invalidBundle("No generated asset available to export."))
-        }
-        guard let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
-            return .failure(ValidationError.invalidRepoName("Linked repository not found: \(fullName)"))
-        }
-        guard let localPath = repo.localPath, !localPath.isEmpty else {
-            return .failure(ValidationError.invalidBundle("Repository '\(repo.fullName)' is not cloned locally."))
-        }
-        let repoRoot = URL(fileURLWithPath: localPath, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
-        guard FileManager.default.fileExists(atPath: repoRoot.path) else {
-            return .failure(ValidationError.invalidBundle("Local checkout missing at \(localPath)."))
-        }
-
-        let slugBase = PathValidator.slugify(asset.title)
-        let safeSlug = slugBase.isEmpty ? "forge-asset" : slugBase
-        let targetDir = detectRepoAssetDirectory(for: repoRoot)
-        do {
-            let containedDir = try PathValidator.ensureContained(child: targetDir, within: repoRoot)
-            try FileManager.default.createDirectory(at: containedDir, withIntermediateDirectories: true)
-            let destURL: URL
-            if asset.kind == .visual2d, let svg = asset.svgOrHtml {
-                destURL = try PathValidator.ensureContained(child: containedDir.appendingPathComponent("\(safeSlug).svg"), within: repoRoot)
-                try Data(SVGSanitizer.sanitize(svg).utf8).write(to: destURL, options: .atomic)
-            } else {
-                destURL = try PathValidator.ensureContained(child: containedDir.appendingPathComponent("\(safeSlug).json"), within: repoRoot)
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(asset).write(to: destURL, options: .atomic)
-            }
-            lastExportStatus = "Exported '\(asset.title)' → \(repo.fullName)/\(destURL.lastPathComponent)"
-            log("asset_forge", lastExportStatus)
-            return .success(destURL)
-        } catch {
-            lastExportStatus = "Export failed: \(error.localizedDescription)"
-            log("asset_forge_error", lastExportStatus)
-            return .failure(error)
-        }
-    }
-
-    private static func renderScene3DPreviewSVG(asset: ForgeAsset, palette: ThemePalette) -> String {
-        let parts = asset.scene3d?.parts ?? []
-        let bg = palette.bgSurface.hexString
-        var shapes: [String] = []
-        let count = max(parts.count, 1)
-        for (idx, part) in parts.prefix(12).enumerated() {
-            let cx = 64.0 + Double(idx) * (128.0 / Double(count))
-            let posY = part.position.count > 1 ? part.position[1] : 0.0
-            let cy = max(44.0, min(146.0, 100.0 - posY * 18.0))
-            let r = max(14.0, min(42.0, part.radius * 36.0))
-            let fill = part.colorHex.hasPrefix("#") ? part.colorHex : palette.accent.hexString
-            if part.shape == .sphere || part.shape == .torus || part.shape == .cylinder || part.shape == .capsule {
-                shapes.append("<circle cx=\"\(Int(cx))\" cy=\"\(Int(cy))\" r=\"\(Int(r))\" fill=\"\(fill)\" opacity=\"0.92\"/>")
-            } else {
-                let size = Int(r * 1.6)
-                shapes.append("<rect x=\"\(Int(cx) - size / 2)\" y=\"\(Int(cy) - size / 2)\" width=\"\(size)\" height=\"\(size)\" rx=\"\(part.chamfer <= 0.01 ? 0 : 6)\" fill=\"\(fill)\" opacity=\"0.92\"/>")
-            }
-        }
-        return """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 192">
-          <rect width="256" height="192" fill="\(bg)"/>
-          \(shapes.joined(separator: "\n  "))
-        </svg>
-        """
-    }
-
     // MARK: - Bottom AI Assistant (All Screens)
 
     public func submitAssistantPrompt() {
@@ -1421,23 +1520,31 @@ public final class StudioStore {
         guard !prompt.isEmpty else { return }
         aiInput = ""
         aiDrawerOpen = true
+        let priorHistory = assistantConfig.maxHistoryTurns > 0
+            ? Array(messages.suffix(assistantConfig.maxHistoryTurns))
+            : []
+        let now = ConversationPersistenceStore.isoTimestamp()
         messages.append(AssistantMessage(
             id: UUID().uuidString,
             isUser: true,
             author: "You",
             modelLabel: selectedModelDisplay,
             text: prompt,
-            proposal: nil
+            proposal: nil,
+            timestamp: now
         ))
-        log("assistant", "Prompt via \(selectedModelID) (\(executionMode.rawValue)): \(prompt)")
+        persistActiveConversationScope(autoTitleFrom: prompt)
+        log("assistant", "Prompt via \(selectedModelID) (\(executionMode.rawValue), \(assistantConfig.accessMode.rawValue)): \(prompt)")
 
-        if screen == .assetForge {
+        if screen == .assetForge, ForgePromptIntent.classify(prompt) == .generate {
             generateForgeAsset(prompt: prompt)
         } else {
             assistantTask?.cancel()
             isAssisting = true
             let engine = assistantEngine
-            let specialties = CapabilityDispatchResolver.classify(prompt: prompt, screen: screen)
+            let specialties = screen == .assetForge
+                ? [CapabilitySpecialty.uiDesignEye]
+                : CapabilityDispatchResolver.classify(prompt: prompt, screen: screen)
             let targets = specialties.map { resolvedDispatchTarget(for: $0) }
             let primaryTarget = targets.first ?? resolvedDispatchTarget(for: .uiDesignEye)
             let currentProject = activeProject
@@ -1451,6 +1558,27 @@ public final class StudioStore {
                 }
                 return currentProject?.repos.first
             }()
+            let resolvedWorkingDir: URL? = {
+                guard assistantConfig.inheritActiveRepoCwd else { return nil }
+                if let local = selectedRepo?.localPath, !local.isEmpty,
+                   FileManager.default.fileExists(atPath: local) {
+                    return URL(fileURLWithPath: local, isDirectory: true)
+                }
+                if let firstCloned = currentProject?.repos.first(where: {
+                    if let p = $0.localPath, !p.isEmpty { return FileManager.default.fileExists(atPath: p) }
+                    return false
+                }), let local = firstCloned.localPath {
+                    return URL(fileURLWithPath: local, isDirectory: true)
+                }
+                if let ds = currentDS {
+                    let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
+                    if FileManager.default.fileExists(atPath: bundleURL.path) {
+                        return bundleURL
+                    }
+                }
+                return nil
+            }()
+            let activeConfig = assistantConfig
             var driftFindings = (currentProject?.repos ?? []).compactMap { repo -> String? in
                 let lower = repo.syncStatus.lowercased()
                 if lower.contains("diff") || lower.contains("drift") || lower.contains("new file")
@@ -1493,15 +1621,18 @@ public final class StudioStore {
                                 driftFindings: driftFindings,
                                 routes: currentRoutes,
                                 routedSpecialty: target.specialty,
-                                references: references
+                                references: references,
+                                accessMode: activeConfig.accessMode,
+                                workingDirectory: resolvedWorkingDir,
+                                conversationHistory: priorHistory,
+                                timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                             )
-                            group.addTask {
-                                let res = await engine.respond(
-                                    prompt: prompt,
-                                    modelID: target.modelID,
-                                    modelLabel: target.modelLabel,
-                                    context: ctx
-                                )
+                            group.addTask { [weak self] in
+                                // Only the lead route gets tools, so parallel routes can't repeat a change.
+                                guard let self else { return (index, target, .failure(.cancelled)) }
+                                let res = index == 0
+                                    ? await self.respondUsingTools(engine: engine, prompt: prompt, target: target, context: ctx)
+                                    : await engine.respond(prompt: prompt, modelID: target.modelID, modelLabel: target.modelLabel, context: ctx)
                                 return (index, target, res)
                             }
                         }
@@ -1515,23 +1646,33 @@ public final class StudioStore {
                     await MainActor.run {
                         guard let self else { return }
                         self.isAssisting = false
+                        var proposalIDsToAutoApply: [String] = []
                         for (_, target, result) in orderedResults {
                             let tag = target.specialty.title
                             let fallbackSuffix = target.usedFallback ? " (fallback)" : ""
+                            let replyNow = ConversationPersistenceStore.isoTimestamp()
                             switch result {
                             case .success(let reply):
                                 var prop = reply.proposal
                                 if prop != nil && (prop?.capabilityTag == nil || prop?.capabilityTag?.isEmpty == true) {
                                     prop?.capabilityTag = tag
                                 }
-                                let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)"
+                                let shouldAutoApply = self.assistantConfig.autoApplyProposals
+                                    && mode == .autoParallel
+                                    && self.assistantConfig.accessMode != .readOnly
+                                    && prop != nil
+                                let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)\(shouldAutoApply ? " · Auto-applied" : "")"
+                                if shouldAutoApply, let pid = prop?.id {
+                                    proposalIDsToAutoApply.append(pid)
+                                }
                                 self.messages.append(AssistantMessage(
                                     id: UUID().uuidString,
                                     isUser: false,
                                     author: target.modelLabel,
                                     modelLabel: attributedLabel,
                                     text: reply.text,
-                                    proposal: prop
+                                    proposal: prop,
+                                    timestamp: replyNow
                                 ))
                             case .failure(let err):
                                 let msg = err.errorDescription ?? "Assistant request failed."
@@ -1541,11 +1682,16 @@ public final class StudioStore {
                                     author: target.modelLabel,
                                     modelLabel: "Error · \(tag)",
                                     text: msg,
-                                    proposal: nil
+                                    proposal: nil,
+                                    timestamp: replyNow
                                 ))
                                 self.log("assistant_error", "[\(tag)] \(msg)")
                             }
                         }
+                        for pid in proposalIDsToAutoApply {
+                            self.applyProposal(pid)
+                        }
+                        self.persistActiveConversationScope()
                     }
                 } else {
                     let ctx = AssistantContext(
@@ -1560,35 +1706,43 @@ public final class StudioStore {
                         driftFindings: driftFindings,
                         routes: currentRoutes,
                         routedSpecialty: primaryTarget.specialty,
-                        references: references
+                        references: references,
+                        accessMode: activeConfig.accessMode,
+                        workingDirectory: resolvedWorkingDir,
+                        conversationHistory: priorHistory,
+                        timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                     )
-                    let result = await engine.respond(
-                        prompt: prompt,
-                        modelID: primaryTarget.modelID,
-                        modelLabel: primaryTarget.modelLabel,
-                        context: ctx
-                    )
+                    guard let self else { return }
+                    let result = await self.respondUsingTools(engine: engine, prompt: prompt, target: primaryTarget, context: ctx)
                     if Task.isCancelled { return }
                     await MainActor.run {
-                        guard let self else { return }
                         self.isAssisting = false
                         let tag = primaryTarget.specialty.title
                         let fallbackSuffix = primaryTarget.usedFallback ? " (fallback)" : ""
+                        let replyNow = ConversationPersistenceStore.isoTimestamp()
                         switch result {
                         case .success(let reply):
                             var prop = reply.proposal
                             if prop != nil && (prop?.capabilityTag == nil || prop?.capabilityTag?.isEmpty == true) {
                                 prop?.capabilityTag = mode == .director ? "Director · \(tag)" : tag
                             }
-                            let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)"
+                            let shouldAutoApply = self.assistantConfig.autoApplyProposals
+                                && mode == .autoParallel
+                                && self.assistantConfig.accessMode != .readOnly
+                                && prop != nil
+                            let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)\(shouldAutoApply ? " · Auto-applied" : "")"
                             self.messages.append(AssistantMessage(
                                 id: UUID().uuidString,
                                 isUser: false,
                                 author: primaryTarget.modelLabel,
                                 modelLabel: attributedLabel,
                                 text: reply.text,
-                                proposal: prop
+                                proposal: prop,
+                                timestamp: replyNow
                             ))
+                            if shouldAutoApply, let pid = prop?.id {
+                                self.applyProposal(pid)
+                            }
                         case .failure(let err):
                             let msg = err.errorDescription ?? "Assistant request failed."
                             self.messages.append(AssistantMessage(
@@ -1597,10 +1751,12 @@ public final class StudioStore {
                                 author: primaryTarget.modelLabel,
                                 modelLabel: "Error · \(tag)",
                                 text: msg,
-                                proposal: nil
+                                proposal: nil,
+                                timestamp: replyNow
                             ))
                             self.log("assistant_error", msg)
                         }
+                        self.persistActiveConversationScope()
                     }
                 }
             }
@@ -1609,6 +1765,7 @@ public final class StudioStore {
 
     public func cancelAssistant() {
         cancelForge()
+        resolveToolApproval(approved: false)
         assistantTask?.cancel()
         assistantTask = nil
         isAssisting = false
@@ -1617,6 +1774,140 @@ public final class StudioStore {
     public func clearAssistantThread() {
         messages.removeAll()
         forgeError = nil
+        persistActiveConversationScope()
+    }
+
+    // MARK: - Persisted Per-Project & Global Conversation Threads
+
+    public func loadConversationsForEffectiveScope() {
+        let scope = effectiveConversationScope
+        var archive = conversationStore.loadArchive(for: scope)
+        let active = ConversationPersistenceStore.ensureActiveThread(in: &archive, scope: scope)
+        assistantThreads = archive.threads
+        activeAssistantThreadID = active.id
+        messages = active.messages
+    }
+
+    public func persistActiveConversationScope(autoTitleFrom firstPrompt: String? = nil) {
+        let scope = effectiveConversationScope
+        let now = ConversationPersistenceStore.isoTimestamp()
+        if assistantThreads.isEmpty {
+            let title = firstPrompt.map { ConversationPersistenceStore.deriveThreadTitle(from: $0) } ?? "New conversation"
+            let created = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: messages)
+            assistantThreads = [created]
+            activeAssistantThreadID = created.id
+        } else if let idx = assistantThreads.firstIndex(where: { $0.id == activeAssistantThreadID }) {
+            assistantThreads[idx].messages = messages
+            assistantThreads[idx].updatedAt = now
+            if let prompt = firstPrompt,
+               assistantThreads[idx].title == "New conversation" {
+                assistantThreads[idx].title = ConversationPersistenceStore.deriveThreadTitle(from: prompt)
+            }
+        } else {
+            let title = firstPrompt.map { ConversationPersistenceStore.deriveThreadTitle(from: $0) } ?? "New conversation"
+            let created = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: messages)
+            assistantThreads.insert(created, at: 0)
+            activeAssistantThreadID = created.id
+        }
+        let archive = AssistantScopeArchive(schemaVersion: 1, activeThreadID: activeAssistantThreadID, threads: assistantThreads)
+        try? conversationStore.saveArchive(archive, for: scope)
+    }
+
+    public func setAssistantScopePreference(_ pref: AssistantScopePreference) {
+        guard pref != assistantScopePreference else { return }
+        persistActiveConversationScope()
+        assistantScopePreference = pref
+        persistSettings()
+        loadConversationsForEffectiveScope()
+        log("assistant", "Switched conversation scope to \(effectiveConversationScopeLabel)")
+    }
+
+    @discardableResult
+    public func createAssistantThread(title: String = "New conversation") -> AssistantThread {
+        persistActiveConversationScope()
+        let scope = effectiveConversationScope
+        let now = ConversationPersistenceStore.isoTimestamp()
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let thread = AssistantThread(
+            id: UUID().uuidString,
+            title: trimmed.isEmpty ? "New conversation" : trimmed,
+            scope: scope,
+            createdAt: now,
+            updatedAt: now,
+            messages: []
+        )
+        assistantThreads.insert(thread, at: 0)
+        activeAssistantThreadID = thread.id
+        messages = []
+        persistActiveConversationScope()
+        return thread
+    }
+
+    public func selectAssistantThread(id: String) {
+        guard id != activeAssistantThreadID,
+              let target = assistantThreads.first(where: { $0.id == id }) else { return }
+        persistActiveConversationScope()
+        activeAssistantThreadID = target.id
+        messages = target.messages
+        persistActiveConversationScope()
+    }
+
+    public func deleteAssistantThread(id: String) {
+        guard let idx = assistantThreads.firstIndex(where: { $0.id == id }) else { return }
+        assistantThreads.remove(at: idx)
+        if activeAssistantThreadID == id {
+            if let next = assistantThreads.first {
+                activeAssistantThreadID = next.id
+                messages = next.messages
+            } else {
+                messages = []
+                activeAssistantThreadID = ""
+            }
+        }
+        persistActiveConversationScope()
+    }
+
+    // MARK: - Assistant Autonomy Config & Dockable/Resizable Layout
+
+    public func updateAssistantConfig(_ config: AssistantExecutionConfig) {
+        assistantConfig = AssistantExecutionConfig(
+            accessMode: config.accessMode,
+            autoApplyProposals: config.autoApplyProposals,
+            inheritActiveRepoCwd: config.inheritActiveRepoCwd,
+            timeoutSeconds: config.timeoutSeconds,
+            maxHistoryTurns: config.maxHistoryTurns
+        )
+        persistSettings()
+        log("assistant", "Updated assistant access config (mode=\(assistantConfig.accessMode.rawValue), autoApply=\(assistantConfig.autoApplyProposals), cwd=\(assistantConfig.inheritActiveRepoCwd), timeout=\(assistantConfig.timeoutSeconds)s)")
+    }
+
+    public func setAssistantDockEdge(_ edge: AssistantDockEdge) {
+        workspaceLayout.assistantDockEdge = edge
+        if edge != .bottom {
+            aiDrawerOpen = true
+        }
+        persistSettings()
+    }
+
+    public func toggleAssistantPinned() {
+        workspaceLayout.assistantPinned.toggle()
+        persistSettings()
+    }
+
+    public func toggleMcpStreamPinned() {
+        workspaceLayout.mcpStreamPinned.toggle()
+        persistSettings()
+    }
+
+    public func updateWorkspaceLayout(_ layout: WorkspaceLayoutState) {
+        workspaceLayout = layout
+        persistSettings()
+    }
+
+    public func resetWorkspaceLayout() {
+        workspaceLayout = WorkspaceLayoutState()
+        persistSettings()
+        log("layout", "Reset dock positions and panel splitter sizes to defaults")
     }
 
     public func applyProposal(_ proposalID: String) {
@@ -1717,9 +2008,9 @@ public final class StudioStore {
     // MARK: - Design Adherence Scanner & Live Repo Preview
 
     @discardableResult
-    public func scanRepoAdherence(fullName: String) -> RepoAdherenceReport? {
-        guard let ds = activeDesignSystem,
-              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }),
+    public func scanRepoAdherence(fullName: String, projectID: String? = nil) -> RepoAdherenceReport? {
+        guard let ds = designSystem(forProject: projectID),
+              let repo = project(projectID)?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }),
               let localPath = repo.localPath, !localPath.isEmpty else {
             return nil
         }
@@ -1750,11 +2041,11 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func scanAllProjectReposAdherence() -> [RepoAdherenceReport] {
-        guard let proj = activeProject else { return [] }
+    public func scanAllProjectReposAdherence(projectID: String? = nil) -> [RepoAdherenceReport] {
+        guard let proj = project(projectID) else { return [] }
         var out: [RepoAdherenceReport] = []
         for repo in proj.repos where repo.localPath != nil && !(repo.localPath?.isEmpty ?? true) {
-            if let report = scanRepoAdherence(fullName: repo.fullName) {
+            if let report = scanRepoAdherence(fullName: repo.fullName, projectID: projectID) {
                 out.append(report)
             }
         }
@@ -1913,7 +2204,7 @@ public final class StudioStore {
         rippleSummary = MultiRepoRippleSummary(affectedRepos: affected, totalChangedLines: totalLines)
     }
 
-    public func openBatchSyncPRs(repoFullNames: [String]) async -> [BatchSyncOutcome] {
+    public func openBatchSyncPRs(repoFullNames: [String], projectID: String? = nil) async -> [BatchSyncOutcome] {
         var uniqueNames: [String] = []
         var seen = Set<String>()
         for raw in repoFullNames {
@@ -1923,15 +2214,16 @@ public final class StudioStore {
                 uniqueNames.append(raw)
             }
         }
-        guard let ds = activeDesignSystem,
-              let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else {
+        guard let ds = designSystem(forProject: projectID),
+              let targetID = project(projectID)?.id else {
             return uniqueNames.map { BatchSyncOutcome(repoFullName: $0, error: "No active project or design system.", succeeded: false) }
         }
 
         var outcomes: [BatchSyncOutcome] = []
         var anySucceeded = false
         for targetName in uniqueNames {
-            guard let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == targetName.lowercased() }) else {
+            guard let pIdx = projectIndex(targetID),
+                  let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == targetName.lowercased() }) else {
                 outcomes.append(BatchSyncOutcome(repoFullName: targetName, error: "Repository not linked in active project.", succeeded: false))
                 continue
             }
@@ -1940,17 +2232,25 @@ public final class StudioStore {
                 ? ds.exportTarget(repo.platformTarget)
                 : ds.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
             let res = await githubService.createSyncPR(repo: repo, designSystem: ds, exportedContent: content, policy: policy)
+            // The project list may have changed while the request ran.
+            var updated = repo
             switch res {
             case .success(let pr):
                 anySucceeded = true
-                projects[pIdx].repos[rIdx].openPrUrl = pr.url
-                projects[pIdx].repos[rIdx].openPrNumber = pr.number > 0 ? pr.number : nil
-                projects[pIdx].repos[rIdx].syncStatus = pr.number > 0 ? "PR #\(pr.number)" : "PR Created"
+                updated.openPrUrl = pr.url
+                updated.openPrNumber = pr.number > 0 ? pr.number : nil
+                updated.syncStatus = pr.number > 0 ? "PR #\(pr.number)" : "PR Created"
                 outcomes.append(BatchSyncOutcome(repoFullName: repo.fullName, prURL: pr.url, prNumber: pr.number > 0 ? pr.number : nil, succeeded: true))
             case .failure(let err):
                 let msg = err.errorDescription ?? "Sync PR failed."
-                projects[pIdx].repos[rIdx].syncStatus = "Sync blocked"
+                updated.syncStatus = "Sync blocked"
                 outcomes.append(BatchSyncOutcome(repoFullName: repo.fullName, error: msg, succeeded: false))
+            }
+            if let nowP = projectIndex(targetID),
+               let nowR = projects[nowP].repos.firstIndex(where: { $0.fullName == repo.fullName }) {
+                projects[nowP].repos[nowR].openPrUrl = updated.openPrUrl
+                projects[nowP].repos[nowR].openPrNumber = updated.openPrNumber
+                projects[nowP].repos[nowR].syncStatus = updated.syncStatus
             }
         }
         if anySucceeded {
@@ -1973,17 +2273,17 @@ public final class StudioStore {
         componentParityRows = ComponentParityService.scanParity(designSystem: ds, repos: proj.repos)
     }
 
-    public func previewComponentScaffold(spec: ComponentSpec, repoFullName: String) -> ComponentScaffoldPreview? {
-        guard let ds = activeDesignSystem,
-              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == repoFullName.lowercased() }) else {
+    public func previewComponentScaffold(spec: ComponentSpec, repoFullName: String, in systemID: String? = nil, projectID: String? = nil) -> ComponentScaffoldPreview? {
+        guard let ds = designSystem(withID: systemID),
+              let repo = project(withID: projectID)?.repos.first(where: { $0.fullName.lowercased() == repoFullName.lowercased() }) else {
             return nil
         }
         return ComponentParityService.scaffoldComponent(spec: spec, in: repo, designSystem: ds)
     }
 
     @discardableResult
-    public func writeComponentScaffold(_ preview: ComponentScaffoldPreview) -> Result<URL, Error> {
-        guard let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == preview.repoFullName.lowercased() }),
+    public func writeComponentScaffold(_ preview: ComponentScaffoldPreview, projectID: String? = nil) -> Result<URL, Error> {
+        guard let repo = project(withID: projectID)?.repos.first(where: { $0.fullName.lowercased() == preview.repoFullName.lowercased() }),
               let localPath = repo.localPath, !localPath.isEmpty else {
             return .failure(ValidationError.invalidBundle("Repository '\(preview.repoFullName)' is not cloned locally."))
         }
@@ -2000,8 +2300,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func checkUpstreamDrift(upstreamURL: URL) -> Result<UpstreamDriftReport, Error> {
-        guard let local = activeDesignSystem else {
+    public func checkUpstreamDrift(upstreamURL: URL, in systemID: String? = nil) -> Result<UpstreamDriftReport, Error> {
+        guard let local = designSystem(withID: systemID) else {
             return .failure(ValidationError.invalidBundle("No active design system selected."))
         }
         do {
@@ -2014,8 +2314,10 @@ public final class StudioStore {
                 upstream: upstream,
                 sourceLabel: upstreamURL.lastPathComponent
             )
-            latestUpstreamDriftReport = report
-            latestUpstreamModel = upstream
+            if local.id == activeDesignSystem?.id {
+                latestUpstreamDriftReport = report
+                latestUpstreamModel = upstream
+            }
             log("upstream_drift", "Checked \(upstreamURL.lastPathComponent): \(report.tokenDiffs.count) token diff(s), \(report.componentDiffs.count) component diff(s)")
             return .success(report)
         } catch {
@@ -2024,30 +2326,31 @@ public final class StudioStore {
         }
     }
 
-    public func applyUpstreamDriftResolutions(_ report: UpstreamDriftReport) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func applyUpstreamDriftResolutions(_ report: UpstreamDriftReport, upstream requested: DesignSystemModel? = nil, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
+        let source = requested ?? latestUpstreamModel
         recordSnapshot()
-        UpstreamDriftService.applyResolutions(report: report, to: &designSystems[idx], upstream: latestUpstreamModel)
+        UpstreamDriftService.applyResolutions(report: report, to: &designSystems[idx], upstream: source)
         _ = try? persistence.saveDesignSystem(designSystems[idx])
-        if let upstream = latestUpstreamModel {
+        if let upstream = source {
             try? UpstreamDriftService.saveBaseline(upstream, bundleURL: persistence.bundleDirectoryURL(for: designSystems[idx].id))
         }
-        latestUpstreamDriftReport = nil
+        if designSystems[idx].id == activeDesignSystem?.id { latestUpstreamDriftReport = nil }
         refreshComponentParity()
         scheduleMultiRepoRippleRecompute()
         log("upstream_drift", "Applied upstream drift resolutions for \(designSystems[idx].name)")
     }
 
-    public func attachReference(_ ref: DesignReferenceAttachment) {
-        updateActiveDesignSystem { ds in
+    public func attachReference(_ ref: DesignReferenceAttachment, in systemID: String? = nil) {
+        updateDesignSystem(systemID) { ds in
             ds.references.removeAll { $0.id == ref.id }
             ds.references.append(ref)
         }
         log("reference", "Attached \(ref.source) reference '\(ref.title)' to \(ref.targetScope)")
     }
 
-    public func removeReference(id: String) {
-        updateActiveDesignSystem { ds in
+    public func removeReference(id: String, in systemID: String? = nil) {
+        updateDesignSystem(systemID) { ds in
             ds.references.removeAll { $0.id == id }
         }
         log("reference", "Removed reference \(id)")
@@ -2061,8 +2364,8 @@ public final class StudioStore {
         releasesForActiveSystem = ReleaseManagerService.loadReleases(bundleURL: persistence.bundleDirectoryURL(for: ds.id))
     }
 
-    public func previewRelease(bump: SemVerBump) -> DesignSystemRelease? {
-        guard let ds = activeDesignSystem else { return nil }
+    public func previewRelease(bump: SemVerBump, in systemID: String? = nil) -> DesignSystemRelease? {
+        guard let ds = designSystem(withID: systemID) else { return nil }
         let nextVersion = ReleaseManagerService.bumpVersion(ds.version, by: bump)
         var previewDS = ds
         previewDS.version = nextVersion
@@ -2079,9 +2382,14 @@ public final class StudioStore {
         )
     }
 
-    public func cutRelease(bump: SemVerBump, syncRepos: Bool) async -> Result<DesignSystemRelease, Error> {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else {
+    /// `systemID` defaults to the active system. Repository sync always sends the active system.
+    public func cutRelease(bump: SemVerBump, syncRepos: Bool, systemID: String? = nil) async -> Result<DesignSystemRelease, Error> {
+        let releaseID = systemID ?? activeDesignSystemID
+        guard let idx = designSystems.firstIndex(where: { $0.id == releaseID }) else {
             return .failure(ValidationError.invalidBundle("No active design system selected."))
+        }
+        guard !syncRepos || releaseID == activeDesignSystemID else {
+            return .failure(ValidationError.invalidBundle("Select \(releaseID) before syncing repositories."))
         }
         let previousVersion = designSystems[idx].version
         let bundleURL = persistence.bundleDirectoryURL(for: designSystems[idx].id)
@@ -2155,7 +2463,7 @@ public final class StudioStore {
         var history = ReleaseManagerService.loadReleases(bundleURL: bundleURL)
         history.insert(release, at: 0)
         try? ReleaseManagerService.saveReleases(history, bundleURL: bundleURL)
-        releasesForActiveSystem = history
+        if releaseID == activeDesignSystemID { releasesForActiveSystem = history }
         log("release", "Cut release \(updatedDS.name) v\(nextVersion) (lock \(lockSha.prefix(12))…)")
         return .success(release)
     }
@@ -2165,7 +2473,7 @@ public final class StudioStore {
             guard let path = repo.localPath, !path.isEmpty else { return nil }
             return URL(fileURLWithPath: path, isDirectory: true)
         }
-        var extraDirs: [URL] = [persistence.systemsDirectoryURL]
+        var extraDirs: [URL] = [persistence.systemsDirectoryURL, conversationStore.conversationsDirectoryURL, conversationStore.projectsDirectoryURL]
         for ds in designSystems {
             extraDirs.append(persistence.bundleDirectoryURL(for: ds.id))
         }
@@ -2225,6 +2533,11 @@ public final class StudioStore {
         workspaceWatcherStatus = isWatchingWorkspace
             ? "Watching \(count) repo\(count == 1 ? "" : "s") + live store"
             : "Idle"
+        connectorWatcher.start { [weak self] in
+            Task { @MainActor in
+                await self?.refreshConnectorsAndStorageAsync()
+            }
+        }
     }
 
     /// Hot-reloads externally persisted CLI/MCP state when it differs from in-memory state.
@@ -2235,8 +2548,89 @@ public final class StudioStore {
         let diskPatches = persistence.loadStagedPatches()
         let diskWizards = persistence.loadWizardSessions()
         let diskAudit = auditLogger.loadRecent(limit: 60)
+        let diskTraffic = mcpTrafficStore.loadRecent(limit: 120)
 
         var didChange = false
+        var trafficSummary: String? = nil
+        if diskSettings.policy != policy {
+            policy = diskSettings.policy
+            didChange = true
+        }
+        if diskSettings.assistantConfig != assistantConfig {
+            assistantConfig = diskSettings.assistantConfig
+            didChange = true
+        }
+        if diskSettings.workspaceLayout != workspaceLayout {
+            workspaceLayout = diskSettings.workspaceLayout
+            didChange = true
+        }
+        if diskSettings.activeScreen != screen {
+            screen = diskSettings.activeScreen
+            didChange = true
+        }
+        if diskSettings.executionMode != executionMode {
+            executionMode = diskSettings.executionMode
+            didChange = true
+        }
+        if diskSettings.activePreviewTarget != activePreviewTarget {
+            activePreviewTarget = diskSettings.activePreviewTarget
+            didChange = true
+        }
+        if let model = diskSettings.selectedModelID, model != selectedModelID {
+            selectedModelID = model
+            didChange = true
+        }
+        if let effort = diskSettings.aiEffort, effort != aiEffort {
+            aiEffort = effort
+            didChange = true
+        }
+        if diskSettings.dismissedRepoRecommendationsByProject != dismissedRepoRecommendationsByProject {
+            dismissedRepoRecommendationsByProject = diskSettings.dismissedRepoRecommendationsByProject
+            didChange = true
+        }
+        let routesChanged = diskSettings.routeOverrides != routeOverrides
+        let servicesChanged = diskSettings.storageConfigs != storageConfigs || diskSettings.connectorConfigs != connectorConfigs
+        if routesChanged || servicesChanged {
+            routeOverrides = diskSettings.routeOverrides
+            storageConfigs = diskSettings.storageConfigs
+            connectorConfigs = diskSettings.connectorConfigs
+            didChange = true
+            Task {
+                if routesChanged { await refreshHarnesses() }
+                if servicesChanged { await refreshConnectorsAndStorageAsync() }
+            }
+        }
+        let lightModesChanged = diskSettings.designSystemLightModeByID != designSystemLightModeByID
+        if lightModesChanged {
+            designSystemLightModeByID = diskSettings.designSystemLightModeByID
+            didChange = true
+        }
+        let diskForgeHistory = persistence.loadForgeHistory()
+        if diskForgeHistory != forgeHistory {
+            forgeHistory = diskForgeHistory
+            if let current = currentForgeAsset {
+                currentForgeAsset = diskForgeHistory.first(where: { $0.id == current.id }) ?? diskForgeHistory.first
+            } else {
+                currentForgeAsset = diskForgeHistory.first
+            }
+            didChange = true
+        }
+        if diskSettings.assistantScopePreference != assistantScopePreference {
+            assistantScopePreference = diskSettings.assistantScopePreference
+            didChange = true
+        }
+        if diskTraffic != mcpTrafficEvents {
+            let oldIDs = Set(mcpTrafficEvents.map(\.id))
+            let newCount = diskTraffic.filter { !oldIDs.contains($0.id) }.count
+            mcpTrafficEvents = diskTraffic
+            if !isMcpStreamDrawerOpen && newCount > 0 {
+                unreadMcpEventCount += newCount
+            }
+            if let latest = diskTraffic.last {
+                trafficSummary = latest.narration
+            }
+            didChange = true
+        }
         if diskSettings.paletteID != paletteID {
             paletteID = diskSettings.paletteID
             didChange = true
@@ -2252,6 +2646,7 @@ public final class StudioStore {
             restoreLightModeForActiveDesignSystem()
             didChange = true
         }
+        if lightModesChanged { restoreLightModeForActiveDesignSystem() }
         if diskProjects != projects {
             projects = diskProjects
             didChange = true
@@ -2273,33 +2668,75 @@ public final class StudioStore {
         if diskAudit != auditEvents {
             auditEvents = diskAudit
         }
+        let diskArchive = conversationStore.loadArchive(for: effectiveConversationScope)
+        if !diskArchive.threads.isEmpty && (diskArchive.threads != assistantThreads || diskArchive.activeThreadID != activeAssistantThreadID) {
+            assistantThreads = diskArchive.threads
+            let active = diskArchive.threads.first(where: { $0.id == diskArchive.activeThreadID }) ?? diskArchive.threads[0]
+            activeAssistantThreadID = active.id
+            messages = active.messages
+            didChange = true
+        }
         if didChange {
-            lastLiveSyncNotice = reason
+            lastLiveSyncNotice = trafficSummary ?? reason
             scheduleMultiRepoRippleRecompute()
         }
     }
 
+    public func toggleMcpStreamDrawer() {
+        isMcpStreamDrawerOpen.toggle()
+        if isMcpStreamDrawerOpen {
+            unreadMcpEventCount = 0
+            mcpTrafficEvents = mcpTrafficStore.loadRecent(limit: 120)
+        }
+    }
+
+    public func toggleMcpReadOnlyPause() {
+        policy.pauseExternalMcpWrites.toggle()
+        persistSettings()
+        log("policy", policy.pauseExternalMcpWrites ? "Paused external CLI/MCP writes" : "Resumed external CLI/MCP writes")
+    }
+
+    public func clearMcpTrafficEvents() {
+        mcpTrafficStore.clear()
+        mcpTrafficEvents = []
+        unreadMcpEventCount = 0
+    }
+
+    public func jumpToMcpTarget(_ target: McpJumpTarget) {
+        if let dsID = target.designSystemId,
+           designSystems.contains(where: { $0.id == dsID }) {
+            activeDesignSystemID = dsID
+            restoreLightModeForActiveDesignSystem()
+        }
+        if let section = target.designSystemSectionId {
+            designSystemSection = section
+        }
+        navigate(to: target.screen)
+    }
+
     /// Builds drift/adherence fix patches for every linked cloned repository in the active project.
     @discardableResult
-    public func healAllProjectDrift() -> [RepoDriftPatch] {
-        guard let ds = activeDesignSystem, let proj = activeProject else { return [] }
+    public func healAllProjectDrift(projectID: String? = nil) -> [RepoDriftPatch] {
+        guard let ds = designSystem(forProject: projectID), let proj = project(projectID) else { return [] }
         var patches: [RepoDriftPatch] = []
         for repo in proj.repos {
-            guard let local = repo.localPath, !local.isEmpty else { continue }
-            guard let report = scanRepoAdherence(fullName: repo.fullName) else { continue }
+            guard let local = repo.localPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) else { continue }
+            guard let report = scanRepoAdherence(fullName: repo.fullName, projectID: projectID) else { continue }
             let patch = RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
             if !patch.patchedFiles.isEmpty {
                 patches.append(patch)
+                stageHealPatch(patch, for: repo)
             }
         }
         if !patches.isEmpty {
-            log("drift", "Prepared heal patches for \(patches.count) repo\(patches.count == 1 ? "" : "s")")
+            log("drift", "Staged heal patches for \(patches.count) repo\(patches.count == 1 ? "" : "s")")
         }
         return patches
     }
 
     public func stopWorkspaceWatcher() {
         workspaceWatcher.stop()
+        connectorWatcher.stop()
         isWatchingWorkspace = false
         workspaceWatcherStatus = "Idle"
     }
@@ -2315,12 +2752,12 @@ public final class StudioStore {
         }
     }
 
-    public func refreshRepoRecommendations(force: Bool = false) async {
-        guard let project = activeProject, !availableRepos.isEmpty else {
+    public func refreshRepoRecommendations(force: Bool = false, projectID: String? = nil) async {
+        guard let project = project(projectID), !availableRepos.isEmpty else {
             isLoadingRepoRecommendations = false
             return
         }
-        let ds = activeDesignSystem
+        let ds = designSystem(forProject: projectID)
         let dismissed = dismissedRepoRecommendationsByProject[project.id] ?? []
         let cacheKey = "\(project.id)|\(ds?.id ?? "")|\(availableRepos.count)|\(project.repos.map(\.fullName).sorted().joined(separator: ","))|\(dismissed.sorted().joined(separator: ","))"
         if !force,
@@ -2404,8 +2841,8 @@ public final class StudioStore {
         log("github", "Quick-added \(added.count) recommended repo(s) to \(projects[idx].id): \(added.joined(separator: ", "))")
     }
 
-    public func dismissRecommendedRepo(_ fullName: String) {
-        guard let proj = activeProject else { return }
+    public func dismissRecommendedRepo(_ fullName: String, projectID: String? = nil) {
+        guard let proj = project(projectID) else { return }
         let normalized = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { return }
         var list = dismissedRepoRecommendationsByProject[proj.id] ?? []
@@ -2417,17 +2854,21 @@ public final class StudioStore {
         }
     }
 
-    public func clearDismissedRecommendations() {
-        guard let proj = activeProject else { return }
+    public func clearDismissedRecommendations(projectID: String? = nil) {
+        guard let proj = project(projectID) else { return }
         dismissedRepoRecommendationsByProject.removeValue(forKey: proj.id)
         repoRecommendationCacheKeys.removeValue(forKey: proj.id)
         persistSettings()
-        scheduleRepoRecommendationsRefresh(force: true)
+        if isActiveProject(projectID) { scheduleRepoRecommendationsRefresh(force: true) }
     }
 
     public func selectProject(id: String) {
         guard projects.contains(where: { $0.id == id }) else { return }
+        if id != activeProjectID {
+            persistActiveConversationScope()
+        }
         activeProjectID = id
+        loadConversationsForEffectiveScope()
         persistSettings()
         inspectRepoDiffs()
         refreshComponentParity()
@@ -2454,11 +2895,11 @@ public final class StudioStore {
     public func bindDesignSystem(_ designSystemId: String, toProject projectId: String) {
         guard let idx = projects.firstIndex(where: { $0.id == projectId }) else { return }
         projects[idx].designSystemId = designSystemId
-        if !designSystemId.isEmpty {
+        if !designSystemId.isEmpty, isActiveProject(projectId) {
             selectDesignSystem(id: designSystemId)
         }
         try? persistence.saveProjects(projects)
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectId)
         scheduleMultiRepoRippleRecompute()
         scheduleRepoRecommendationsRefresh()
         log("project", "Bound \(designSystemId.isEmpty ? "none" : designSystemId) to project '\(projects[idx].name)'")
@@ -2474,8 +2915,8 @@ public final class StudioStore {
         log("project", "Deleted project '\(id)'")
     }
 
-    public func linkGitHubRepo(fullName: String, platformTarget: String? = nil, cloneDestination: String?) {
-        guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+    public func linkGitHubRepo(fullName: String, platformTarget: String? = nil, cloneDestination: String?, projectID: String? = nil) {
+        guard let idx = projectIndex(projectID) else { return }
         guard let validated = try? PathValidator.validateRepoFullName(fullName) else { return }
         let trimmedPath = cloneDestination?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedLocalPath: String? = (trimmedPath?.isEmpty == false)
@@ -2519,14 +2960,14 @@ public final class StudioStore {
             ))
         }
         try? persistence.saveProjects(projects)
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectID)
         refreshComponentParity()
         startWorkspaceWatcher()
         log("github", "Linked \(validated) (\(resolvedTarget)) to \(projects[idx].id)")
     }
 
-    public func unlinkGitHubRepo(fullName: String) {
-        guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+    public func unlinkGitHubRepo(fullName: String, projectID: String? = nil) {
+        guard let idx = projectIndex(projectID) else { return }
         projects[idx].repos.removeAll { $0.fullName.lowercased() == fullName.lowercased() }
         try? persistence.saveProjects(projects)
         scheduleMultiRepoRippleRecompute()
@@ -2535,8 +2976,8 @@ public final class StudioStore {
         log("github", "Unlinked \(fullName) from \(projects[idx].id)")
     }
 
-    public func updateLinkedRepo(fullName: String, platformTarget: String?, syncPath: String?, localPath: String?) {
-        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+    public func updateLinkedRepo(fullName: String, platformTarget: String?, syncPath: String?, localPath: String?, projectID: String? = nil) {
+        guard let pIdx = projectIndex(projectID),
               let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == fullName.lowercased() }) else { return }
         if let platformTarget, !platformTarget.isEmpty {
             projects[pIdx].repos[rIdx].platformTarget = platformTarget
@@ -2552,7 +2993,7 @@ public final class StudioStore {
             projects[pIdx].repos[rIdx].localPath = trimmed.isEmpty ? nil : trimmed
         }
         try? persistence.saveProjects(projects)
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectID)
     }
 
     public func createBlankDesignSystem(name: String, palette: ThemePaletteID? = nil) {
@@ -2607,13 +3048,13 @@ public final class StudioStore {
         deadLetterQueue.count
     }
 
-    public func retryDeadLettersAsync() async -> Int {
+    public func retryDeadLettersAsync(policy override: ProcessPolicy? = nil) async -> Int {
         let outcome = await storageSyncService.retryDeadLetters(
             items: deadLetterQueue,
             systems: designSystems,
             configs: storageConfigs,
             persistence: persistence,
-            policy: policy
+            policy: override ?? policy
         )
         deadLetterQueue = outcome.remaining
         try? persistence.saveDeadLetters(deadLetterQueue)
@@ -2637,16 +3078,13 @@ public final class StudioStore {
     }
 
     public func updateActiveDesignSystem(_ mutate: (inout DesignSystemModel) -> Void) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
-        mutate(&designSystems[idx])
-        _ = try? persistence.saveDesignSystem(designSystems[idx])
-        scheduleMultiRepoRippleRecompute()
+        updateDesignSystem(nil, mutate)
     }
 
     // MARK: - Wave 1 Craft Foundations & Guardrails Mutations
 
-    public func applyOklchTonalRamp(prefix: String, seedHex: String) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func applyOklchTonalRamp(prefix: String, seedHex: String, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         let cleaned = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let basePrefix: String
         if cleaned.isEmpty {
@@ -2680,8 +3118,8 @@ public final class StudioStore {
         log("color_science", "Generated 11-stop OKLCH ramp '\(basePrefix)' from \(seedHex)")
     }
 
-    public func applyDerivedThemeTwins(brandHex: String, neutralSeedHex: String? = nil) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func applyDerivedThemeTwins(brandHex: String, neutralSeedHex: String? = nil, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         let twins = ColorScience.deriveThemeTwins(brandHex: brandHex, neutralSeedHex: neutralSeedHex)
         recordSnapshot()
         for key in twins.dark.keys.sorted() {
@@ -2711,8 +3149,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func autoFixContrastMatrix(lightMode: Bool) -> Int {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return 0 }
+    public func autoFixContrastMatrix(lightMode: Bool, in systemID: String? = nil) -> Int {
+        guard let idx = designSystemIndex(systemID) else { return 0 }
         var candidate = designSystems[idx]
         let fixedCount = ColorScience.autoFixFailingPairs(in: &candidate, lightMode: lightMode)
         guard fixedCount > 0 else { return 0 }
@@ -2724,8 +3162,8 @@ public final class StudioStore {
         return fixedCount
     }
 
-    public func setDensityProfile(_ profile: DensityProfile) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func setDensityProfile(_ profile: DensityProfile, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         guard designSystems[idx].densityProfile != profile else { return }
         recordSnapshot()
         designSystems[idx].densityProfile = profile
@@ -2734,8 +3172,8 @@ public final class StudioStore {
         log("craft", "Set density profile to \(profile.rawValue)")
     }
 
-    public func updateGuardrails(_ policy: DesignGuardrailsPolicy) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateGuardrails(_ policy: DesignGuardrailsPolicy, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].guardrails = policy
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -2743,8 +3181,8 @@ public final class StudioStore {
         log("guardrails", "Updated design guardrails policy")
     }
 
-    public func updateZIndexLayers(_ layers: [ZIndexLayerToken]) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateZIndexLayers(_ layers: [ZIndexLayerToken], in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].zIndexLayers = layers
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -2752,8 +3190,8 @@ public final class StudioStore {
         log("craft", "Updated z-index layers (\(layers.count))")
     }
 
-    public func updateLayoutGrid(_ grid: LayoutGridSpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateLayoutGrid(_ grid: LayoutGridSpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].layoutGrid = grid
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -2761,8 +3199,8 @@ public final class StudioStore {
         log("craft", "Updated layout grid spec (\(grid.columns) columns)")
     }
 
-    public func updateInteractionStates(_ spec: InteractionStateSpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateInteractionStates(_ spec: InteractionStateSpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].interactionStates = spec
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -2851,8 +3289,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func evaluateVisualRegression(candidatePNG: Data, snapshotName: String = "specimen") -> VisualDiffMetric? {
-        guard let ds = activeDesignSystem else { return nil }
+    public func evaluateVisualRegression(candidatePNG: Data, snapshotName: String = "specimen", in systemID: String? = nil) -> VisualDiffMetric? {
+        guard let ds = designSystem(withID: systemID) else { return nil }
         let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
         guard let baseline = VisualRegressionService.loadLatestBaselineSnapshot(name: snapshotName, bundleURL: bundleURL) else {
             latestVisualRegression = nil
@@ -2866,8 +3304,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func saveReleaseVisualBaseline(pngData: Data, version: String, snapshotName: String = "specimen") -> URL? {
-        guard let ds = activeDesignSystem else { return nil }
+    public func saveReleaseVisualBaseline(pngData: Data, version: String, snapshotName: String = "specimen", in systemID: String? = nil) -> URL? {
+        guard let ds = designSystem(withID: systemID) else { return nil }
         let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
         do {
             let url = try VisualRegressionService.saveReleaseSnapshot(
@@ -2888,13 +3326,13 @@ public final class StudioStore {
     // MARK: - Wave 3 Art Direction Exploration & DNA Extraction
 
     @discardableResult
-    public func exploreArtDirections(brief: String) async -> ArtDirectionExplorationResult? {
+    public func exploreArtDirections(brief: String, in systemID: String? = nil) async -> ArtDirectionExplorationResult? {
         isExploringArtDirections = true
         defer { isExploringArtDirections = false }
 
         let result = await ArtDirectionExplorerService.explore(
             brief: brief,
-            baseSystem: activeDesignSystem,
+            baseSystem: designSystem(withID: systemID),
             assistantEngine: assistantEngine,
             routes: routes,
             providerGroups: providerGroups,
@@ -2905,9 +3343,9 @@ public final class StudioStore {
         return result
     }
 
-    public func applyArtDirection(_ candidate: ArtDirectionCandidate, layers: Set<ArtDirectionLayer>) {
+    public func applyArtDirection(_ candidate: ArtDirectionCandidate, layers: Set<ArtDirectionLayer>, in systemID: String? = nil) {
         guard !layers.isEmpty,
-              let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+              let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         ArtDirectionExplorerService.applyLayers(from: candidate, layers: layers, to: &designSystems[idx])
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -2926,8 +3364,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func extractDesignSystemFromRepo(fullName: String) -> Result<ExtractedRepoDesignSystem, Error> {
-        guard let repo = projects.flatMap(\.repos).first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+    public func extractDesignSystemFromRepo(fullName: String, projectID: String? = nil) -> Result<ExtractedRepoDesignSystem, Error> {
+        guard let repo = (projectID.map { project($0)?.repos ?? [] } ?? projects.flatMap(\.repos)).first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
             return .failure(RepoDesignExtractorError.missingLocalCheckout(fullName))
         }
         let result = RepoDesignExtractorService.extract(repo: repo)
@@ -2938,7 +3376,7 @@ public final class StudioStore {
         return result
     }
 
-    public func adoptExtractedDesignSystem(_ extracted: ExtractedRepoDesignSystem, bindToActiveProject: Bool = true) {
+    public func adoptExtractedDesignSystem(_ extracted: ExtractedRepoDesignSystem, bindToActiveProject: Bool = true, projectID: String? = nil) {
         let model = extracted.designSystem
         recordSnapshot()
         if let existing = designSystems.firstIndex(where: { $0.id == model.id }) {
@@ -2946,9 +3384,9 @@ public final class StudioStore {
         } else {
             designSystems.append(model)
         }
-        activeDesignSystemID = model.id
+        if isActiveProject(projectID) { activeDesignSystemID = model.id }
         _ = try? persistence.saveDesignSystem(model)
-        if bindToActiveProject, let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) {
+        if bindToActiveProject, let pIdx = projectIndex(projectID) {
             projects[pIdx].designSystemId = model.id
             try? persistence.saveProjects(projects)
         }
@@ -2986,8 +3424,8 @@ public final class StudioStore {
 
     // MARK: - Wave 4A Domain Craft Categories & Page Patterns
 
-    public func updateIconography(_ spec: IconographySpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateIconography(_ spec: IconographySpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].iconography = spec
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -2995,8 +3433,8 @@ public final class StudioStore {
         log("iconography", "Updated iconography spec (stroke \(spec.strokeWidthPx)px)")
     }
 
-    public func updateMotionSpec(_ spec: MotionStudioSpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateMotionSpec(_ spec: MotionStudioSpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].motionStudio = spec
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3004,20 +3442,24 @@ public final class StudioStore {
         log("motion", "Updated motion studio spec (\(spec.springs.count) springs, \(spec.reducedMotion.strategy))")
     }
 
-    public func regenerateDataVizPalettes() {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func regenerateDataVizPalettes(isDark requested: Bool? = nil, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         let ds = designSystems[idx]
-        let isDark = !designSystemPreviewLightMode
+        let isDark = requested ?? !previewsLightMode(ds)
         let brandHex = ds.resolvedColorHex(named: "color.accent", lightMode: !isDark, fallback: "#38bdf8")
         recordSnapshot()
-        designSystems[idx].dataViz = DataVizService.generatePalettes(brandHex: brandHex, isDark: isDark)
+        var next = DataVizService.generatePalettes(brandHex: brandHex, isDark: isDark)
+        next.axisOpacity = ds.dataViz.axisOpacity
+        next.gridlineOpacity = ds.dataViz.gridlineOpacity
+        next.useTabularNums = ds.dataViz.useTabularNums
+        designSystems[idx].dataViz = next
         _ = try? persistence.saveDesignSystem(designSystems[idx])
         scheduleMultiRepoRippleRecompute()
         log("dataviz", "Regenerated DataViz palettes from \(brandHex)")
     }
 
-    public func updateMicrocopyRules(_ rules: MicrocopyRuleSpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateMicrocopyRules(_ rules: MicrocopyRuleSpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].microcopyRules = rules
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3030,8 +3472,8 @@ public final class StudioStore {
         return MicrocopyLinter.lint(text: text, rules: rules)
     }
 
-    public func previewPagePatternScaffold(patternId: String, repoFullName: String) -> Result<ScaffoldPreview, Error> {
-        guard let ds = activeDesignSystem else {
+    public func previewPagePatternScaffold(patternId: String, repoFullName: String, in systemID: String? = nil) -> Result<ScaffoldPreview, Error> {
+        guard let ds = designSystem(withID: systemID) else {
             return .failure(ValidationError.invalidBundle("No active design system selected."))
         }
         guard let pattern = PagePatternSpec.builtIns.first(where: { $0.id == patternId }) else {
@@ -3080,7 +3522,8 @@ public final class StudioStore {
         flow: WizardFlowKind,
         goal: String,
         domainTag: String? = nil,
-        initialDraft: WizardAccumulatedDraft? = nil
+        initialDraft: WizardAccumulatedDraft? = nil,
+        present: Bool = true
     ) async -> WizardSession {
         isAdvancingWizard = true
         defer { isAdvancingWizard = false }
@@ -3096,14 +3539,26 @@ public final class StudioStore {
             providerGroups: providerGroups,
             selectedModelID: selectedModelID
         )
-        activeWizardSession = session
+        if present { activeWizardSession = session }
         upsertAndPersistWizardSession(session)
         log("wizard", "Started \(flow.rawValue) session '\(session.id)'")
         return session
     }
 
-    public func advanceWizard(selection: WizardStepSelection) async {
-        guard let current = activeWizardSession else { return }
+    /// The open session, or the saved one with `id`.
+    func wizardSession(id: String?) -> WizardSession? {
+        guard let id else { return activeWizardSession }
+        if let active = activeWizardSession, active.id == id { return active }
+        return wizardSessions.first { $0.id == id }
+    }
+
+    private func storeWizardSession(_ session: WizardSession) {
+        if activeWizardSession?.id == session.id { activeWizardSession = session }
+        upsertAndPersistWizardSession(session)
+    }
+
+    public func advanceWizard(selection: WizardStepSelection, sessionID: String? = nil) async {
+        guard let current = wizardSession(id: sessionID) else { return }
         isAdvancingWizard = true
         defer { isAdvancingWizard = false }
 
@@ -3116,40 +3571,46 @@ public final class StudioStore {
             providerGroups: providerGroups,
             selectedModelID: selectedModelID
         )
-        activeWizardSession = next
-        upsertAndPersistWizardSession(next)
+        storeWizardSession(next)
         log("wizard", "Advanced \(next.flow.rawValue) session to step \(next.currentStepIndex + 1)")
     }
 
-    public func wizardGoBack() {
-        guard let current = activeWizardSession else { return }
-        let prev = AdaptiveWizardEngine.goBack(current)
-        activeWizardSession = prev
-        upsertAndPersistWizardSession(prev)
+    public func wizardGoBack(sessionID: String? = nil) {
+        guard let current = wizardSession(id: sessionID) else { return }
+        storeWizardSession(AdaptiveWizardEngine.goBack(current))
     }
 
-    public func updateWizardControl(key: String, value: String) {
-        guard var current = activeWizardSession else { return }
+    public func updateWizardControl(key: String, value: String, sessionID: String? = nil) {
+        guard var current = wizardSession(id: sessionID) else { return }
         AdaptiveWizardEngine.updateLiveDraft(&current, controlKey: key, value: value)
-        activeWizardSession = current
-        upsertAndPersistWizardSession(current)
+        storeWizardSession(current)
     }
 
     public func applyActiveWizard() {
-        guard var session = activeWizardSession else { return }
+        guard let session = activeWizardSession else { return }
+        do { try applyWizard(session) } catch {
+            log("wizard_error", "Could not apply '\(session.id)': \(error.localizedDescription)")
+        }
+    }
+
+    /// Writes the draft to the active system. Throws, leaving the session unapplied, if that fails.
+    func applyWizard(_ applying: WizardSession) throws {
+        var session = applying
         recordSnapshot()
 
         if let draftDS = session.accumulatedDraft.designSystem {
             var updated = draftDS
+            if let active = activeDesignSystem {
+                updated.id = active.id
+                updated.name = active.name
+            }
+            _ = try persistence.saveDesignSystem(updated)
             if let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
-                updated.id = designSystems[idx].id
-                updated.name = designSystems[idx].name
                 designSystems[idx] = updated
             } else {
                 designSystems.append(updated)
                 activeDesignSystemID = updated.id
             }
-            _ = try? persistence.saveDesignSystem(updated)
 
             if let emblem = session.accumulatedDraft.emblemSVG, !emblem.isEmpty {
                 let bundleURL = persistence.bundleDirectoryURL(for: updated.id)
@@ -3171,8 +3632,7 @@ public final class StudioStore {
 
         session.applied = true
         session.updatedAt = ISO8601DateFormatter().string(from: Date())
-        activeWizardSession = session
-        upsertAndPersistWizardSession(session)
+        storeWizardSession(session)
         persistSettings()
         scheduleMultiRepoRippleRecompute()
         log("wizard", "Applied \(session.flow.rawValue) session '\(session.id)'")

@@ -58,10 +58,34 @@ public enum PathValidator {
     }
 
     public static func isContained(child: URL, within root: URL) -> Bool {
-        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
-        let childPath = child.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let rootPath = canonicalPath(root), let childPath = canonicalPath(child) else { return false }
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         return childPath.hasPrefix(prefix)
+    }
+
+    /// Real path of the deepest existing ancestor plus the components that don't exist yet.
+    /// `resolvingSymlinksInPath` drops `/private` only for paths that exist, so a new file would
+    /// not match its own root. Returns nil for a dangling symlink, whose target is unknown.
+    private static func canonicalPath(_ url: URL) -> String? {
+        var existing = url.path
+        var missing: [String] = []
+        var info = stat()
+        while existing != "/", lstat(existing, &info) != 0 {
+            missing.append((existing as NSString).lastPathComponent)
+            existing = (existing as NSString).deletingLastPathComponent
+            guard !existing.isEmpty else { return nil }
+        }
+        guard let resolved = realpath(existing, nil) else { return nil }
+        defer { free(resolved) }
+        var path = String(cString: resolved)
+        for component in missing.reversed() {
+            switch component {
+            case ".": continue
+            case "..": path = (path as NSString).deletingLastPathComponent
+            default: path = (path as NSString).appendingPathComponent(component)
+            }
+        }
+        return path
     }
 
     public static func ensureContained(child: URL, within root: URL) throws -> URL {
@@ -128,6 +152,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var designSystemLightModeByID: [String: Bool] = [:]
     public var dismissedRepoRecommendationsByProject: [String: [String]] = [:]
+    public var assistantConfig: AssistantExecutionConfig = AssistantExecutionConfig()
+    public var workspaceLayout: WorkspaceLayoutState = WorkspaceLayoutState()
+    public var assistantScopePreference: AssistantScopePreference = .activeProject
 
     public init(
         schemaVersion: Int = 1,
@@ -144,7 +171,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         connectorConfigs: [String: ConnectorOAuthConfig] = [:],
         activePreviewTarget: String = "macOS · SwiftUI",
         designSystemLightModeByID: [String: Bool] = [:],
-        dismissedRepoRecommendationsByProject: [String: [String]] = [:]
+        dismissedRepoRecommendationsByProject: [String: [String]] = [:],
+        assistantConfig: AssistantExecutionConfig = AssistantExecutionConfig(),
+        workspaceLayout: WorkspaceLayoutState = WorkspaceLayoutState(),
+        assistantScopePreference: AssistantScopePreference = .activeProject
     ) {
         self.schemaVersion = schemaVersion
         self.activeScreen = activeScreen
@@ -161,6 +191,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.activePreviewTarget = activePreviewTarget
         self.designSystemLightModeByID = designSystemLightModeByID
         self.dismissedRepoRecommendationsByProject = dismissedRepoRecommendationsByProject
+        self.assistantConfig = assistantConfig
+        self.workspaceLayout = workspaceLayout
+        self.assistantScopePreference = assistantScopePreference
     }
 
     public init(from decoder: Decoder) throws {
@@ -180,6 +213,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.activePreviewTarget = (try? c.decodeIfPresent(String.self, forKey: .activePreviewTarget)) ?? "macOS · SwiftUI"
         self.designSystemLightModeByID = (try? c.decodeIfPresent([String: Bool].self, forKey: .designSystemLightModeByID)) ?? [:]
         self.dismissedRepoRecommendationsByProject = (try? c.decodeIfPresent([String: [String]].self, forKey: .dismissedRepoRecommendationsByProject)) ?? [:]
+        self.assistantConfig = (try? c.decodeIfPresent(AssistantExecutionConfig.self, forKey: .assistantConfig)) ?? AssistantExecutionConfig()
+        self.workspaceLayout = (try? c.decodeIfPresent(WorkspaceLayoutState.self, forKey: .workspaceLayout)) ?? WorkspaceLayoutState()
+        self.assistantScopePreference = (try? c.decodeIfPresent(AssistantScopePreference.self, forKey: .assistantScopePreference)) ?? .activeProject
     }
 }
 

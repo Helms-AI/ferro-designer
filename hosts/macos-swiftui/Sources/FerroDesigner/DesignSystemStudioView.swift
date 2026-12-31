@@ -276,11 +276,21 @@ struct DesignSystemStudioView: View {
                     .padding(.bottom, 4)
                 }
                 .padding(10)
-                .frame(width: 228)
+                .frame(width: store.workspaceLayout.designSystemSidebarWidth)
                 .background(Color(rgb: p.bgSurface))
-                .overlay(alignment: .trailing) {
-                    Rectangle().fill(Color(rgb: p.borderSubtle)).frame(width: 1)
-                }
+
+                FerroSplitter(
+                    orientation: .horizontal,
+                    inverted: false,
+                    value: Binding(
+                        get: { store.workspaceLayout.designSystemSidebarWidth },
+                        set: { store.workspaceLayout.designSystemSidebarWidth = $0 }
+                    ),
+                    range: WorkspaceLayoutState.dsSidebarWidthRange,
+                    defaultValue: 228,
+                    palette: p,
+                    onCommit: { store.persistSettings() }
+                )
 
                 // Right rendered editorial stage (fully themed to active Dark/Light preview)
                 ScrollView {
@@ -310,12 +320,6 @@ struct DesignSystemStudioView: View {
                                 }
                                 .fixedSize()
                             }
-                            if ds.origin?.inheritanceMode == .linkedBase {
-                                FerroSecondaryButton(title: "Upstream Drift", palette: p) {
-                                    showUpstreamDriftSheet = true
-                                }
-                                .fixedSize()
-                            }
                             let sysRefCount = ds.references.filter { $0.targetScope == "system" }.count
                             FerroSecondaryButton(
                                 title: sysRefCount > 0 ? "References (\(sysRefCount))" : "References",
@@ -324,41 +328,45 @@ struct DesignSystemStudioView: View {
                                 referenceTarget = ReferenceSheetTarget(scope: "system", title: ds.name)
                             }
                             .fixedSize()
-                            if activeSectionID == 0 {
-                                FerroSecondaryButton(title: "Evolve…", palette: p) {
+                            StudioActionMenu(title: "Actions", palette: p) {
+                                if activeSectionID == 0 {
+                                    Button("Evolve Design System…") {
+                                        Task {
+                                            _ = await store.startWizard(
+                                                flow: .evolveDesignSystem,
+                                                goal: "Evolve \(ds.name) tokens and hierarchy"
+                                            )
+                                        }
+                                    }
+                                } else if let domainTag = Self.craftDomainTag(for: activeSectionID) {
+                                    Button("Refine \(domainTag)…") {
+                                        Task {
+                                            _ = await store.startWizard(
+                                                flow: .refineCraftDomain,
+                                                goal: "Refine \(domainTag) for \(ds.name)",
+                                                domainTag: domainTag
+                                            )
+                                        }
+                                    }
+                                }
+                                Button("Explore Directions…") {
                                     Task {
                                         _ = await store.startWizard(
-                                            flow: .evolveDesignSystem,
-                                            goal: "Evolve \(ds.name) tokens and hierarchy"
+                                            flow: .creativeDirection,
+                                            goal: "Explore an evolved visual direction for \(ds.name)"
                                         )
                                     }
                                 }
-                                .fixedSize()
-                            } else if let domainTag = Self.craftDomainTag(for: activeSectionID) {
-                                FerroSecondaryButton(title: "Refine…", palette: p) {
-                                    Task {
-                                        _ = await store.startWizard(
-                                            flow: .refineCraftDomain,
-                                            goal: "Refine \(domainTag) for \(ds.name)",
-                                            domainTag: domainTag
-                                        )
+                                if ds.origin?.inheritanceMode == .linkedBase {
+                                    Button("Check Upstream Drift…") {
+                                        showUpstreamDriftSheet = true
                                     }
                                 }
-                                .fixedSize()
-                            }
-                            FerroSecondaryButton(title: "Explore…", palette: p) {
-                                Task {
-                                    _ = await store.startWizard(
-                                        flow: .creativeDirection,
-                                        goal: "Explore an evolved visual direction for \(ds.name)"
-                                    )
+                                Divider()
+                                Button("Cut Release…") {
+                                    showCutReleaseSheet = true
                                 }
                             }
-                            .fixedSize()
-                            FerroSecondaryButton(title: "Cut Release…", palette: p) {
-                                showCutReleaseSheet = true
-                            }
-                            .fixedSize()
                             let contrastAudits = ColorScience.auditContrastMatrix(for: ds, lightMode: isLight)
                             let failingPairs = contrastAudits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
                             let passingPairs = contrastAudits.count - failingPairs
@@ -371,9 +379,11 @@ struct DesignSystemStudioView: View {
                                     : (tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning)),
                                 cornerRadius: stagePalette.radiusSm
                             )
+                            .fixedSize()
                             FerroPrimaryButton(title: "Save Bundle", palette: p) {
                                 store.saveActiveDesignSystemToDisk()
                             }
+                            .fixedSize()
                         }
 
                         switch activeSectionID {
@@ -735,7 +745,7 @@ struct DesignSystemStudioView: View {
                         .truncationMode(.middle)
                     Spacer()
                     Button {
-                        store.updateActiveDesignSystem { $0.tokens.removeAll { $0.name == tok.name } }
+                        store.deleteToken(named: tok.name)
                     } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 10))
@@ -900,7 +910,7 @@ struct DesignSystemStudioView: View {
                             .foregroundStyle(Color(rgb: p.textMuted))
                         Spacer()
                         Button {
-                            store.updateActiveDesignSystem { $0.typeScale.removeAll { $0.role == entry.role } }
+                            store.deleteTypeStyle(role: entry.role)
                         } label: {
                             Image(systemName: "trash")
                                 .font(.system(size: 11))
@@ -951,10 +961,7 @@ struct DesignSystemStudioView: View {
                 TextField("px", text: $newTypeSize).textFieldStyle(.roundedBorder).frame(width: 60)
                 FerroSecondaryButton(title: "Add", palette: p, isDisabled: newTypeRole.trimmingCharacters(in: .whitespaces).isEmpty) {
                     let role = newTypeRole.trimmingCharacters(in: .whitespacesAndNewlines)
-                    store.updateActiveDesignSystem { model in
-                        model.typeScale.removeAll { $0.role == role }
-                        model.typeScale.append(TypeScaleEntry(role: role, family: newTypeFamily, sizePx: Int(newTypeSize) ?? 14, weight: 500, lineHeightPct: 140))
-                    }
+                    store.upsertTypeStyle(TypeScaleEntry(role: role, family: newTypeFamily, sizePx: Int(newTypeSize) ?? 14, weight: 500, lineHeightPct: 140))
                     newTypeRole = ""
                 }
             }
@@ -1001,7 +1008,7 @@ struct DesignSystemStudioView: View {
                     }
                     Spacer()
                     Button {
-                        store.updateActiveDesignSystem { $0.tokens.removeAll { $0.name == tok.name } }
+                        store.deleteToken(named: tok.name)
                     } label: {
                         Image(systemName: "trash").font(.system(size: 10.5)).foregroundStyle(Color(rgb: p.textMuted))
                     }
@@ -1314,7 +1321,7 @@ struct DesignSystemStudioView: View {
                                     lastDispatchLog = "\(comp.name) → \(evt)"
                                 },
                                 onDelete: {
-                                    store.updateActiveDesignSystem { $0.components.removeAll { $0.name == comp.name } }
+                                    store.deleteComponent(named: comp.name)
                                 },
                                 parityText: parityText,
                                 referenceCount: refCount,
@@ -2773,11 +2780,12 @@ private struct UpstreamDriftSheet: View {
     }
 }
 
-private struct DesignReferencesSheet: View {
+struct DesignReferencesSheet: View {
     @Bindable var store: StudioStore
     let targetScope: String
     let title: String
     @Environment(\.dismiss) private var dismiss
+    @State private var activeTab: Int = 0
     @State private var source: String = "mobbin"
     @State private var refTitle: String = ""
     @State private var urlOrPath: String = ""
@@ -2786,6 +2794,8 @@ private struct DesignReferencesSheet: View {
     @State private var isExtractingDNA: Bool = false
     @State private var dnaError: String? = nil
     @State private var dnaProposalAdded: Bool = false
+    @State private var mobbinQuery: String = ""
+    @State private var mobbinPlatform: String = "web"
 
     private var scopedRefs: [DesignReferenceAttachment] {
         (store.activeDesignSystem?.references ?? []).filter { $0.targetScope == targetScope }
@@ -2810,6 +2820,187 @@ private struct DesignReferencesSheet: View {
                 FerroSecondaryButton(title: "Done", palette: p) { dismiss() }
             }
 
+            Picker("View", selection: $activeTab) {
+                Text("Attached & Manual").tag(0)
+                Text("Browse Mobbin").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 280)
+
+            if activeTab == 1 {
+                mobbinBrowserBody(palette: p)
+            } else {
+                attachedAndManualBody(palette: p, canAdd: canAdd)
+            }
+        }
+        .padding(20)
+        .frame(width: 640)
+        .background(Color(rgb: p.bgSurface))
+    }
+
+    @ViewBuilder
+    private func mobbinBrowserBody(palette p: ThemePalette) -> some View {
+        let canSearch = !mobbinQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.mobbinSearchLoading
+        let attachedIDs = Set(scopedRefs.map(\.id))
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .bottom, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Search Mobbin")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("", text: $mobbinQuery, prompt: Text("Search Mobbin screens…").foregroundStyle(Color(rgb: p.textSecondary)))
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            guard canSearch else { return }
+                            Task { _ = await store.searchMobbinReferences(query: mobbinQuery, platform: mobbinPlatform) }
+                        }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Platform")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    StudioMenuPicker(
+                        selection: $mobbinPlatform,
+                        options: ["web", "ios", "android"],
+                        label: { id in
+                            switch id {
+                            case "ios": return "iOS"
+                            case "android": return "Android"
+                            default: return "Web"
+                            }
+                        },
+                        palette: p
+                    )
+                    .frame(width: 112)
+                }
+                FerroPrimaryButton(
+                    title: store.mobbinSearchLoading ? "Searching…" : "Search",
+                    palette: p,
+                    isDisabled: !canSearch
+                ) {
+                    Task { _ = await store.searchMobbinReferences(query: mobbinQuery, platform: mobbinPlatform) }
+                }
+            }
+
+            if let err = store.mobbinSearchError {
+                HStack(spacing: 10) {
+                    Text(err)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.warning))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    FerroSecondaryButton(title: "Open Connectors", palette: p) {
+                        dismiss()
+                        store.navigate(to: .connectors)
+                    }
+                }
+                .padding(10)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+
+            if store.mobbinSearchResults.isEmpty && !store.mobbinSearchLoading {
+                VStack(spacing: 6) {
+                    Image(systemName: "rectangle.stack")
+                        .font(.system(size: 22))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    Text("Search real app screens via Mobbin")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Uses your connected Mobbin MCP bridge or OAuth account.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                .frame(maxWidth: .infinity, minHeight: 220)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+                        ForEach(store.mobbinSearchResults) { screen in
+                            let isAttached = attachedIDs.contains("mobbin-\(screen.id)")
+                            VStack(alignment: .leading, spacing: 8) {
+                                mobbinPoster(screen: screen, palette: p)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(screen.title)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(Color(rgb: p.textPrimary))
+                                        .lineLimit(1)
+                                    Text("\(screen.appName) · \(screen.platformDisplay)")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .lineLimit(1)
+                                }
+                                HStack {
+                                    Spacer()
+                                    if isAttached {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 10, weight: .semibold))
+                                            Text("Attached")
+                                                .font(.system(size: 11.5, weight: .medium))
+                                        }
+                                        .foregroundStyle(Color(rgb: p.success))
+                                    } else {
+                                        FerroSecondaryButton(title: "Attach", palette: p) {
+                                            store.attachMobbinReference(screen, targetScope: targetScope)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(10)
+                            .background(Color(rgb: p.bgCanvas))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                        }
+                    }
+                }
+                .frame(maxHeight: 360)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mobbinPoster(screen: MobbinScreenSummary, palette p: ThemePalette) -> some View {
+        if let raw = screen.imageURL, let url = URL(string: raw) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFill()
+                default:
+                    mobbinStaticPoster(platform: screen.platform, platformDisplay: screen.platformDisplay, palette: p)
+                }
+            }
+            .frame(height: 116)
+            .clipShape(RoundedRectangle(cornerRadius: max(2, p.radiusSm)))
+        } else {
+            mobbinStaticPoster(platform: screen.platform, platformDisplay: screen.platformDisplay, palette: p)
+                .frame(height: 116)
+                .clipShape(RoundedRectangle(cornerRadius: max(2, p.radiusSm)))
+        }
+    }
+
+    private func mobbinStaticPoster(platform: String, platformDisplay: String, palette p: ThemePalette) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: max(2, p.radiusSm))
+                .fill(Color(rgb: p.bgElevated))
+            VStack(spacing: 4) {
+                Image(systemName: platform == "web" ? "macwindow" : "iphone")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                Text(platformDisplay)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func attachedAndManualBody(palette p: ThemePalette, canAdd: Bool) -> some View {
             if scopedRefs.isEmpty {
                 Text("No references attached to \(title) yet.")
                     .font(.system(size: 12.5))
@@ -3039,10 +3230,6 @@ private struct DesignReferencesSheet: View {
                     }
                 }
             }
-        }
-        .padding(20)
-        .frame(width: 620)
-        .background(Color(rgb: p.bgSurface))
     }
 }
 
@@ -3393,6 +3580,18 @@ private struct ReleaseSpecimenView: View {
     }
 }
 
+/// Draws the release specimen to PNG for baselines and comparisons.
+@MainActor
+enum ReleaseSpecimenRenderer {
+    static func png(for ds: DesignSystemModel, palette: ThemePalette, lightMode: Bool) -> Data? {
+        let tokens = ResolvedDesignTokens(system: ds, fallback: palette, lightMode: lightMode)
+        let renderer = ImageRenderer(content: ReleaseSpecimenView(ds: ds, tokens: tokens))
+        renderer.scale = 1.0
+        guard let image = renderer.cgImage else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+}
+
 private struct CutReleaseSheet: View {
     @Bindable var store: StudioStore
     @Environment(\.dismiss) private var dismiss
@@ -3414,17 +3613,7 @@ private struct CutReleaseSheet: View {
             renderedSpecimenPNG = nil
             return
         }
-        let tokens = ResolvedDesignTokens(
-            system: ds,
-            fallback: store.activePalette,
-            lightMode: store.designSystemPreviewLightMode
-        )
-        let specimen = ReleaseSpecimenView(ds: ds, tokens: tokens)
-        let renderer = ImageRenderer(content: specimen)
-        renderer.scale = 1.0
-        guard let cgImage = renderer.cgImage else { return }
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        guard let png = ReleaseSpecimenRenderer.png(for: ds, palette: store.activePalette, lightMode: store.designSystemPreviewLightMode) else { return }
         renderedSpecimenPNG = png
         _ = store.evaluateVisualRegression(candidatePNG: png, snapshotName: "specimen")
     }

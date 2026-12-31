@@ -1,0 +1,103 @@
+// Ferro Designer — Shared Atomic UI & Chart Bridge.
+// Composes Layer 0 (ferro-theme v0.3.0) + Layer 1A (ferro-ui v0.5.1) + Layer 1B (ferro-charts v0.5.0).
+namespace designer;
+
+@noinline
+pub fn designer_access_level_from_slug(mode: str) -> ExecutionAccessLevel {
+    if mode == "read_only" { return ExecutionAccessLevel.ReadOnly }
+    if mode == "workspace" { return ExecutionAccessLevel.Workspace }
+    ExecutionAccessLevel.Unrestricted
+}
+
+@noinline
+pub fn build_designer_assistant_dock(
+    theme_id: str,
+    project_label: str,
+    access_mode: str,
+    dock: DockPosition,
+    pinned: bool,
+) -> AssistantDock {
+    let _ = theme_id
+    let scope_kind: ConversationScope = if project_label.len() > 0u64 {
+        ConversationScope.Project
+    } else {
+        ConversationScope.Global
+    }
+    let scope_bar: ConversationScopeBar = ConversationScopeBar.new(
+        "fd_scope",
+        scope_kind,
+        project_label,
+        ConversationFilter.All,
+    )
+    let thread: ChatThread = ChatThread.new("fd_thread")
+    let composer: PromptComposer = PromptComposer.new(
+        "fd_composer",
+        "Ask anything...",
+        "",
+        "Auto-Route",
+        "MCP",
+        "42/42 parity",
+        false,
+    )
+    let level: ExecutionAccessLevel = designer_access_level_from_slug(access_mode)
+    let badge: ExecutionAccessBadge = ExecutionAccessBadge.new(
+        "fd_access",
+        level,
+        "open_access_settings",
+    )
+    let dock_view: AssistantDock = AssistantDock.new(
+        "fd_assistant",
+        "Assistant",
+        dock,
+        scope_bar,
+        thread,
+        composer,
+        badge,
+    )
+    dock_view.pinned = pinned
+    dock_view
+}
+
+@noinline
+pub fn render_designer_assistant_html(
+    theme_id: str,
+    project_label: str,
+    access_mode: str,
+    dock: DockPosition,
+    pinned: bool,
+) -> str {
+    let t: ThemeTokens = resolve_theme_by_id(theme_id)
+    let view: AssistantDock = build_designer_assistant_dock(theme_id, project_label, access_mode, dock, pinned)
+    view.render_html(t)
+}
+
+@noinline
+pub fn render_designer_splitter_html(
+    id: str,
+    orientation: SplitterOrientation,
+    size_px: u32,
+    min_px: u32,
+    max_px: u32,
+    default_px: u32,
+    persist_key: str,
+    theme_id: str,
+) -> str {
+    let t: ThemeTokens = resolve_theme_by_id(theme_id)
+    let h: SplitterHandle = SplitterHandle.new(id, orientation, size_px, min_px, max_px, default_px, 16u32, persist_key)
+    h.render_html(t)
+}
+
+@noinline
+pub fn render_designer_drift_sparkline_html(
+    id: str,
+    label: str,
+    samples: Vec<i64>,
+    value_text: str,
+    theme_id: str,
+) -> str {
+    let _ = theme_id
+    let sp: Sparkline = Sparkline.new(id, label, SparkKind.Area, ChartTone.Accent)
+    sp.values = samples
+    sp.value_text = value_text
+    sp.render_svg_html()
+}

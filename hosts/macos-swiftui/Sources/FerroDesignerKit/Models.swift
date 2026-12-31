@@ -1562,6 +1562,82 @@ public struct GitHubProject: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public struct ConnectorAccountSummary: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { accountHandleID }
+    public var accountHandleID: String
+    public var providerID: String
+    public var label: String
+    public var isDefault: Bool
+    public var status: String
+    public var authSource: String
+
+    public init(
+        accountHandleID: String,
+        providerID: String,
+        label: String,
+        isDefault: Bool,
+        status: String,
+        authSource: String
+    ) {
+        self.accountHandleID = accountHandleID
+        self.providerID = providerID
+        self.label = label
+        self.isDefault = isDefault
+        self.status = status
+        self.authSource = authSource
+    }
+}
+
+public struct OAuthDiscoverySummary: Codable, Equatable, Sendable {
+    public var issuer: String
+    public var authorizeURL: String
+    public var tokenURL: String
+    public var registrationURL: String?
+    public var deviceAuthorizeURL: String?
+    public var supportsPKCES256: Bool
+
+    public init(
+        issuer: String,
+        authorizeURL: String,
+        tokenURL: String,
+        registrationURL: String? = nil,
+        deviceAuthorizeURL: String? = nil,
+        supportsPKCES256: Bool = true
+    ) {
+        self.issuer = issuer
+        self.authorizeURL = authorizeURL
+        self.tokenURL = tokenURL
+        self.registrationURL = registrationURL
+        self.deviceAuthorizeURL = deviceAuthorizeURL
+        self.supportsPKCES256 = supportsPKCES256
+    }
+}
+
+public struct MobbinScreenSummary: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var appName: String
+    public var title: String
+    public var platform: String
+    public var platformDisplay: String
+    public var imageURL: String?
+
+    public init(
+        id: String,
+        appName: String,
+        title: String,
+        platform: String,
+        platformDisplay: String,
+        imageURL: String? = nil
+    ) {
+        self.id = id
+        self.appName = appName
+        self.title = title
+        self.platform = platform
+        self.platformDisplay = platformDisplay
+        self.imageURL = imageURL
+    }
+}
+
 public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var name: String
@@ -1570,6 +1646,16 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     public var isConnected: Bool
     public var resourcesSummary: String
     public var mcpSource: String?
+    public var category: String
+    public var categoryDisplayName: String
+    public var portalURL: String?
+    public var issuerURL: String?
+    public var authorizeURL: String?
+    public var tokenURL: String?
+    public var sourceLayer: String
+    public var blockedByPolicy: Bool
+    public var accounts: [ConnectorAccountSummary]
+    public var defaultAccountLabel: String?
 
     public init(
         id: String,
@@ -1578,7 +1664,17 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         status: String,
         isConnected: Bool,
         resourcesSummary: String,
-        mcpSource: String? = nil
+        mcpSource: String? = nil,
+        category: String = "custom",
+        categoryDisplayName: String = "Custom Service",
+        portalURL: String? = nil,
+        issuerURL: String? = nil,
+        authorizeURL: String? = nil,
+        tokenURL: String? = nil,
+        sourceLayer: String = "official",
+        blockedByPolicy: Bool = false,
+        accounts: [ConnectorAccountSummary] = [],
+        defaultAccountLabel: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -1587,6 +1683,43 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         self.isConnected = isConnected
         self.resourcesSummary = resourcesSummary
         self.mcpSource = mcpSource
+        self.category = category
+        self.categoryDisplayName = categoryDisplayName
+        self.portalURL = portalURL
+        self.issuerURL = issuerURL
+        self.authorizeURL = authorizeURL
+        self.tokenURL = tokenURL
+        self.sourceLayer = sourceLayer
+        self.blockedByPolicy = blockedByPolicy
+        self.accounts = accounts
+        self.defaultAccountLabel = defaultAccountLabel
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, authLabel, status, isConnected, resourcesSummary, mcpSource
+        case category, categoryDisplayName, portalURL, issuerURL, authorizeURL, tokenURL
+        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.authLabel = try c.decode(String.self, forKey: .authLabel)
+        self.status = try c.decode(String.self, forKey: .status)
+        self.isConnected = try c.decode(Bool.self, forKey: .isConnected)
+        self.resourcesSummary = try c.decode(String.self, forKey: .resourcesSummary)
+        self.mcpSource = try c.decodeIfPresent(String.self, forKey: .mcpSource)
+        self.category = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? "custom"
+        self.categoryDisplayName = (try? c.decodeIfPresent(String.self, forKey: .categoryDisplayName)) ?? "Custom Service"
+        self.portalURL = try? c.decodeIfPresent(String.self, forKey: .portalURL)
+        self.issuerURL = try? c.decodeIfPresent(String.self, forKey: .issuerURL)
+        self.authorizeURL = try? c.decodeIfPresent(String.self, forKey: .authorizeURL)
+        self.tokenURL = try? c.decodeIfPresent(String.self, forKey: .tokenURL)
+        self.sourceLayer = (try? c.decodeIfPresent(String.self, forKey: .sourceLayer)) ?? "official"
+        self.blockedByPolicy = (try? c.decodeIfPresent(Bool.self, forKey: .blockedByPolicy)) ?? false
+        self.accounts = (try? c.decodeIfPresent([ConnectorAccountSummary].self, forKey: .accounts)) ?? []
+        self.defaultAccountLabel = try? c.decodeIfPresent(String.self, forKey: .defaultAccountLabel)
     }
 }
 
@@ -1950,6 +2083,270 @@ public struct DesignProposal: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public enum AssistantAccessMode: String, CaseIterable, Codable, Equatable, Sendable, Identifiable {
+    case unrestricted = "unrestricted"
+    case workspace = "workspace"
+    case readOnly = "read_only"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .unrestricted: return "Unrestricted"
+        case .workspace: return "Workspace"
+        case .readOnly: return "Read-Only"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .unrestricted:
+            return "Full harness tool & shell access with approval/sandbox bypass and active repo working directory."
+        case .workspace:
+            return "Allows edits inside the active project repository while keeping harness sandboxing active."
+        case .readOnly:
+            return "Advisory only — disables harness file writes and shell tools."
+        }
+    }
+}
+
+public struct AssistantExecutionConfig: Codable, Equatable, Sendable {
+    public var accessMode: AssistantAccessMode
+    public var autoApplyProposals: Bool
+    public var inheritActiveRepoCwd: Bool
+    public var timeoutSeconds: Int
+    public var maxHistoryTurns: Int
+
+    public init(
+        accessMode: AssistantAccessMode = .unrestricted,
+        autoApplyProposals: Bool = false,
+        inheritActiveRepoCwd: Bool = true,
+        timeoutSeconds: Int = 180,
+        maxHistoryTurns: Int = 12
+    ) {
+        self.accessMode = accessMode
+        self.autoApplyProposals = autoApplyProposals
+        self.inheritActiveRepoCwd = inheritActiveRepoCwd
+        self.timeoutSeconds = max(30, min(600, timeoutSeconds))
+        self.maxHistoryTurns = max(0, min(40, maxHistoryTurns))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case accessMode, autoApplyProposals, inheritActiveRepoCwd, timeoutSeconds, maxHistoryTurns
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.accessMode = (try? c.decodeIfPresent(AssistantAccessMode.self, forKey: .accessMode)) ?? .unrestricted
+        self.autoApplyProposals = (try? c.decodeIfPresent(Bool.self, forKey: .autoApplyProposals)) ?? false
+        self.inheritActiveRepoCwd = (try? c.decodeIfPresent(Bool.self, forKey: .inheritActiveRepoCwd)) ?? true
+        let rawTimeout = (try? c.decodeIfPresent(Int.self, forKey: .timeoutSeconds)) ?? 180
+        let rawHistory = (try? c.decodeIfPresent(Int.self, forKey: .maxHistoryTurns)) ?? 12
+        self.timeoutSeconds = max(30, min(600, rawTimeout))
+        self.maxHistoryTurns = max(0, min(40, rawHistory))
+    }
+}
+
+public enum AssistantDockEdge: String, CaseIterable, Codable, Equatable, Sendable, Identifiable {
+    case bottom = "bottom"
+    case left = "left"
+    case right = "right"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .bottom: return "Bottom"
+        case .left: return "Left"
+        case .right: return "Right"
+        }
+    }
+}
+
+public struct WorkspaceLayoutState: Codable, Equatable, Sendable {
+    public static let minCenterWidth: Double = 480
+    public static let bottomHeightRange: ClosedRange<Double> = 150...560
+    public static let sideWidthRange: ClosedRange<Double> = 280...620
+    public static let mcpWidthRange: ClosedRange<Double> = 260...560
+    public static let dsSidebarWidthRange: ClosedRange<Double> = 180...360
+    public static let appInspectorWidthRange: ClosedRange<Double> = 240...520
+    public static let forgeInspectorWidthRange: ClosedRange<Double> = 220...440
+
+    public var assistantDockEdge: AssistantDockEdge
+    public var assistantPinned: Bool
+    public var assistantBottomHeight: Double
+    public var assistantSideWidth: Double
+    public var mcpStreamPinned: Bool
+    public var mcpStreamDrawerWidth: Double
+    public var designSystemSidebarWidth: Double
+    public var appDesignerInspectorWidth: Double
+    public var assetForgeInspectorWidth: Double
+
+    public init(
+        assistantDockEdge: AssistantDockEdge = .bottom,
+        assistantPinned: Bool = true,
+        assistantBottomHeight: Double = 260,
+        assistantSideWidth: Double = 360,
+        mcpStreamPinned: Bool = false,
+        mcpStreamDrawerWidth: Double = 340,
+        designSystemSidebarWidth: Double = 228,
+        appDesignerInspectorWidth: Double = 320,
+        assetForgeInspectorWidth: Double = 280
+    ) {
+        self.assistantDockEdge = assistantDockEdge
+        self.assistantPinned = assistantPinned
+        self.assistantBottomHeight = Self.clamp(assistantBottomHeight, to: Self.bottomHeightRange)
+        self.assistantSideWidth = Self.clamp(assistantSideWidth, to: Self.sideWidthRange)
+        self.mcpStreamPinned = mcpStreamPinned
+        self.mcpStreamDrawerWidth = Self.clamp(mcpStreamDrawerWidth, to: Self.mcpWidthRange)
+        self.designSystemSidebarWidth = Self.clamp(designSystemSidebarWidth, to: Self.dsSidebarWidthRange)
+        self.appDesignerInspectorWidth = Self.clamp(appDesignerInspectorWidth, to: Self.appInspectorWidthRange)
+        self.assetForgeInspectorWidth = Self.clamp(assetForgeInspectorWidth, to: Self.forgeInspectorWidthRange)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case assistantDockEdge, assistantPinned, assistantBottomHeight, assistantSideWidth
+        case mcpStreamPinned, mcpStreamDrawerWidth
+        case designSystemSidebarWidth, appDesignerInspectorWidth, assetForgeInspectorWidth
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            assistantDockEdge: (try? c.decodeIfPresent(AssistantDockEdge.self, forKey: .assistantDockEdge)) ?? .bottom,
+            assistantPinned: (try? c.decodeIfPresent(Bool.self, forKey: .assistantPinned)) ?? true,
+            assistantBottomHeight: (try? c.decodeIfPresent(Double.self, forKey: .assistantBottomHeight)) ?? 260,
+            assistantSideWidth: (try? c.decodeIfPresent(Double.self, forKey: .assistantSideWidth)) ?? 360,
+            mcpStreamPinned: (try? c.decodeIfPresent(Bool.self, forKey: .mcpStreamPinned)) ?? false,
+            mcpStreamDrawerWidth: (try? c.decodeIfPresent(Double.self, forKey: .mcpStreamDrawerWidth)) ?? 340,
+            designSystemSidebarWidth: (try? c.decodeIfPresent(Double.self, forKey: .designSystemSidebarWidth)) ?? 228,
+            appDesignerInspectorWidth: (try? c.decodeIfPresent(Double.self, forKey: .appDesignerInspectorWidth)) ?? 320,
+            assetForgeInspectorWidth: (try? c.decodeIfPresent(Double.self, forKey: .assetForgeInspectorWidth)) ?? 280
+        )
+    }
+
+    public func clamped(viewportWidth: Double, viewportHeight: Double) -> WorkspaceLayoutState {
+        var copy = self
+        let maxBottom = max(Self.bottomHeightRange.lowerBound, min(Self.bottomHeightRange.upperBound, viewportHeight * 0.55))
+        copy.assistantBottomHeight = Self.clamp(assistantBottomHeight, to: Self.bottomHeightRange.lowerBound...maxBottom)
+        let availableSideBudget = max(0, viewportWidth - Self.minCenterWidth)
+        if assistantDockEdge != .bottom {
+            let maxAssistant = max(Self.sideWidthRange.lowerBound, min(Self.sideWidthRange.upperBound, availableSideBudget))
+            copy.assistantSideWidth = Self.clamp(assistantSideWidth, to: Self.sideWidthRange.lowerBound...maxAssistant)
+        }
+        let maxMcp = max(Self.mcpWidthRange.lowerBound, min(Self.mcpWidthRange.upperBound, availableSideBudget))
+        copy.mcpStreamDrawerWidth = Self.clamp(mcpStreamDrawerWidth, to: Self.mcpWidthRange.lowerBound...maxMcp)
+        copy.designSystemSidebarWidth = Self.clamp(designSystemSidebarWidth, to: Self.dsSidebarWidthRange)
+        copy.appDesignerInspectorWidth = Self.clamp(appDesignerInspectorWidth, to: Self.appInspectorWidthRange)
+        copy.assetForgeInspectorWidth = Self.clamp(assetForgeInspectorWidth, to: Self.forgeInspectorWidthRange)
+        return copy
+    }
+
+    public static func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
+        min(range.upperBound, max(range.lowerBound, value))
+    }
+}
+
+public enum AssistantScopePreference: String, CaseIterable, Codable, Equatable, Sendable {
+    case activeProject = "active_project"
+    case global = "global"
+}
+
+public enum ConversationScope: Codable, Equatable, Hashable, Sendable {
+    case global
+    case project(String)
+
+    public var isGlobal: Bool {
+        if case .global = self { return true }
+        return false
+    }
+
+    public var projectID: String? {
+        if case .project(let id) = self { return id }
+        return nil
+    }
+
+    public var storageKey: String {
+        switch self {
+        case .global: return "global"
+        case .project(let id): return PathValidator.slugify(id)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, projectID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = (try? c.decode(String.self, forKey: .kind)) ?? "global"
+        if kind == "project", let pid = try? c.decodeIfPresent(String.self, forKey: .projectID), !pid.isEmpty {
+            self = .project(pid)
+        } else {
+            self = .global
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .global:
+            try c.encode("global", forKey: .kind)
+        case .project(let id):
+            try c.encode("project", forKey: .kind)
+            try c.encode(id, forKey: .projectID)
+        }
+    }
+}
+
+public struct AssistantThread: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var title: String
+    public let scope: ConversationScope
+    public let createdAt: String
+    public var updatedAt: String
+    public var messages: [AssistantMessage]
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        scope: ConversationScope,
+        createdAt: String = ISO8601DateFormatter().string(from: Date()),
+        updatedAt: String = ISO8601DateFormatter().string(from: Date()),
+        messages: [AssistantMessage] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.scope = scope
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.messages = messages
+    }
+}
+
+public struct AssistantScopeArchive: Codable, Equatable, Sendable {
+    public var schemaVersion: Int
+    public var activeThreadID: String?
+    public var threads: [AssistantThread]
+
+    public init(schemaVersion: Int = 1, activeThreadID: String? = nil, threads: [AssistantThread] = []) {
+        self.schemaVersion = schemaVersion
+        self.activeThreadID = activeThreadID
+        self.threads = threads
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, activeThreadID, threads
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
+        self.activeThreadID = try? c.decodeIfPresent(String.self, forKey: .activeThreadID)
+        self.threads = (try? c.decodeIfPresent([AssistantThread].self, forKey: .threads)) ?? []
+    }
+}
+
 public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let isUser: Bool
@@ -1957,14 +2354,39 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
     public let modelLabel: String
     public let text: String
     public var proposal: DesignProposal?
+    public let timestamp: String?
 
-    public init(id: String, isUser: Bool, author: String, modelLabel: String, text: String, proposal: DesignProposal? = nil) {
+    public init(
+        id: String,
+        isUser: Bool,
+        author: String,
+        modelLabel: String,
+        text: String,
+        proposal: DesignProposal? = nil,
+        timestamp: String? = nil
+    ) {
         self.id = id
         self.isUser = isUser
         self.author = author
         self.modelLabel = modelLabel
         self.text = text
         self.proposal = proposal
+        self.timestamp = timestamp
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, isUser, author, modelLabel, text, proposal, timestamp
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.isUser = try c.decode(Bool.self, forKey: .isUser)
+        self.author = try c.decode(String.self, forKey: .author)
+        self.modelLabel = try c.decode(String.self, forKey: .modelLabel)
+        self.text = try c.decode(String.self, forKey: .text)
+        self.proposal = try? c.decodeIfPresent(DesignProposal.self, forKey: .proposal)
+        self.timestamp = try? c.decodeIfPresent(String.self, forKey: .timestamp)
     }
 }
 
@@ -1987,17 +2409,37 @@ public struct ProcessPolicy: Codable, Equatable, Sendable {
     public var allowStorageSync: Bool = false
     public var allowConnectorNetwork: Bool = false
     public var allowLocal3dTools: Bool = false
+    public var pauseExternalMcpWrites: Bool = false
 
     public init(
         readOnlyDefault: Bool = true,
         allowStorageSync: Bool = false,
         allowConnectorNetwork: Bool = false,
-        allowLocal3dTools: Bool = false
+        allowLocal3dTools: Bool = false,
+        pauseExternalMcpWrites: Bool = false
     ) {
         self.readOnlyDefault = readOnlyDefault
         self.allowStorageSync = allowStorageSync
         self.allowConnectorNetwork = allowConnectorNetwork
         self.allowLocal3dTools = allowLocal3dTools
+        self.pauseExternalMcpWrites = pauseExternalMcpWrites
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case readOnlyDefault
+        case allowStorageSync
+        case allowConnectorNetwork
+        case allowLocal3dTools
+        case pauseExternalMcpWrites
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.readOnlyDefault = try c.decodeIfPresent(Bool.self, forKey: .readOnlyDefault) ?? true
+        self.allowStorageSync = try c.decodeIfPresent(Bool.self, forKey: .allowStorageSync) ?? false
+        self.allowConnectorNetwork = try c.decodeIfPresent(Bool.self, forKey: .allowConnectorNetwork) ?? false
+        self.allowLocal3dTools = try c.decodeIfPresent(Bool.self, forKey: .allowLocal3dTools) ?? false
+        self.pauseExternalMcpWrites = try c.decodeIfPresent(Bool.self, forKey: .pauseExternalMcpWrites) ?? false
     }
 }
 

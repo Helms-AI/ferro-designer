@@ -2,6 +2,7 @@ import XCTest
 import CoreGraphics
 import ImageIO
 @testable import FerroDesignerKit
+import FerroWebConnectorsKit
 
 private struct MockAssetGenerator: AssetGenerating {
     let result: Result<ForgeAsset, ForgeGenerationError>
@@ -208,7 +209,7 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(PKCEHelper.challenge(forVerifier: ch.verifier).challenge, ch.challenge)
 
         let dirty = "Authorization: Bearer tok123 Basic dXNlcjpwYXNz key=sk-ant-abc999 gh=ghp_12345 pat=github_pat_xyz fig=figd_abc99 aws=AKIAIOSFODNN7EXAMPLE url=https://alice:s3cr3t@example.com/repo access_token=at123 client_secret=cs999"
-        let clean = SecretRedactor.redact(dirty)
+        let clean = FerroDesignerKit.SecretRedactor.redact(dirty)
         for leak in ["tok123", "dXNlcjpwYXNz", "sk-ant-abc999", "ghp_12345", "github_pat_xyz", "figd_abc99", "AKIAIOSFODNN7EXAMPLE", "s3cr3t", "at123", "cs999"] {
             XCTAssertFalse(clean.contains(leak), "Secret leaked: \(leak) in \(clean)")
         }
@@ -460,7 +461,7 @@ final class FerroDesignerKitTests: XCTestCase {
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 
         let secrets = InMemorySecretStore()
-        let svc = LiveConnectorService()
+        let svc = LiveConnectorService(registry: WebConnectorRegistryBridge(configDirectory: tmp, mdmPolicyURL: nil, vault: InMemorySecretVault()))
         let unauth = svc.probeConnectors(secretStore: secrets, configuredMcpServers: ["mobbin"])
         XCTAssertEqual(unauth.first(where: { $0.id == "claude-design" })?.isConnected, false)
         XCTAssertEqual(unauth.first(where: { $0.id == "figma" })?.isConnected, false)
@@ -555,13 +556,18 @@ final class FerroDesignerKitTests: XCTestCase {
     }
 
     func testConnectorBrowserPKCEFlowForFigmaAndClaude() async {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-conn-pkce-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let isolatedRegistry = WebConnectorRegistryBridge(configDirectory: tmp, mdmPolicyURL: nil, vault: InMemorySecretVault())
         let secrets = InMemorySecretStore()
         let opted = ProcessPolicy(readOnlyDefault: false, allowStorageSync: false, allowConnectorNetwork: true, allowLocal3dTools: false)
 
         // 1. Figma without clientId -> honest missingClientConfiguration error
         let figmaSvc = LiveConnectorService(
             processRunner: EmptyProcessRunner(),
-            tokenExchanger: MockTokenExchanger(result: .success("figd_mock_token_123"))
+            tokenExchanger: MockTokenExchanger(result: .success("figd_mock_token_123")),
+            registry: isolatedRegistry
         )
         let missingRes = await figmaSvc.authenticate(connectorId: "figma", config: nil, policy: opted, secretStore: secrets, urlOpener: MockURLOpener())
         XCTAssertEqual(missingRes, .failure(.missingClientConfiguration("figma")))
@@ -602,7 +608,7 @@ final class FerroDesignerKitTests: XCTestCase {
             loginExitCode: 0,
             loginOutput: "Opening https://claude.ai/oauth/authorize?code=true"
         )
-        let claudeSvc = LiveConnectorService(processRunner: claudeRunner)
+        let claudeSvc = LiveConnectorService(processRunner: claudeRunner, registry: isolatedRegistry)
         let claudeRes = await claudeSvc.authenticate(
             connectorId: "claude-design",
             config: nil,
@@ -4123,27 +4129,15 @@ final class FerroDesignerKitTests: XCTestCase {
         defer { store.stopWorkspaceWatcher() }
 
         let bridge = FerroCoreBridge(binaryURL: nil)
-        let startRes = StudioCommandExecutor.execute(
-            capabilityID: .wizardStart,
-            arguments: ["flow": "creativeDirection", "goal": "Calm oceanic studio", "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let startRes = await externalToolCall(.wizardStart, ["flow": "creativeDirection", "goal": "Calm oceanic studio"], root: dataDir)
         XCTAssertFalse(startRes.isError)
         let startJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(startRes.json.utf8)) as? [String: Any])
         let sessionID = try XCTUnwrap(startJSON["session_id"] as? String)
 
-        let stepRes = StudioCommandExecutor.execute(
-            capabilityID: .wizardStep,
-            arguments: ["session_id": sessionID, "freeform_text": "sharp square corners", "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let stepRes = await externalToolCall(.wizardStep, ["session_id": sessionID, "freeform_text": "sharp square corners"], root: dataDir)
         XCTAssertFalse(stepRes.isError)
 
-        let applyRes = StudioCommandExecutor.execute(
-            capabilityID: .wizardApply,
-            arguments: ["session_id": sessionID, "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let applyRes = await externalToolCall(.wizardApply, ["session_id": sessionID], root: dataDir)
         XCTAssertFalse(applyRes.isError)
 
         let deadline = Date().addingTimeInterval(2.5)
@@ -4203,7 +4197,8 @@ final class FerroDesignerKitTests: XCTestCase {
 
     // MARK: - MCP Dogfooding Regression Fixes
 
-    func testDogfoodFixesDsGetLiveBundleLockHashWebCssAndMaskScanner() throws {
+    @MainActor
+    func testDogfoodFixesDsGetLiveBundleLockHashWebCssAndMaskScanner() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-dogfood-fixes-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
@@ -4222,11 +4217,7 @@ final class FerroDesignerKitTests: XCTestCase {
         let bridge = FerroCoreBridge(binaryURL: nil)
 
         // 1. ds_get returns live persisted ferro-web bundle (not ferro-designer-core fallback)
-        let dsGetRes = StudioCommandExecutor.execute(
-            capabilityID: .dsGet,
-            arguments: ["system": "ferro-web", "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let dsGetRes = await externalToolCall(.dsGet, ["system": "ferro-web"], root: dataDir)
         XCTAssertFalse(dsGetRes.isError)
         let dsJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(dsGetRes.json.utf8)) as? [String: Any])
         XCTAssertEqual(dsJSON["id"] as? String, "ferro-web")
@@ -4236,11 +4227,7 @@ final class FerroDesignerKitTests: XCTestCase {
         let lock1 = try XCTUnwrap(dsJSON["lock_sha256"] as? String)
 
         // Upserting a component changes lock_sha256 deterministically
-        let upRes = StudioCommandExecutor.execute(
-            capabilityID: .dsUpsertComponent,
-            arguments: ["system": "ferro-web", "name": "PricingCard", "tier": "molecule", "role": "region", "data_dir": dataDir.path],
-            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
-        )
+        let upRes = await externalToolCall(.dsUpsertComponent, ["system": "ferro-web", "name": "PricingCard", "tier": "molecule", "role": "region"], root: dataDir)
         XCTAssertFalse(upRes.isError)
         let upJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(upRes.json.utf8)) as? [String: Any])
         let lock2 = try XCTUnwrap(upJSON["lock_sha256"] as? String)
@@ -4434,6 +4421,427 @@ final class FerroDesignerKitTests: XCTestCase {
             expectedSyncedContent: expected
         )
         XCTAssertEqual(report.violationCount, 0, "Expected 0 drift violations for verbatim web-css export, got: \(report.violations)")
+    }
+
+    func testMcpTrafficNarratorBurstGroupingAndReadOnlyPauseGuard() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-mcp-stream-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let bridge = FerroCoreBridge(binaryURL: nil)
+        let store = DiskPersistenceStore(rootURL: tmp)
+        _ = try store.saveDesignSystem(DesignSystemModel.ferroCoreDefault())
+
+        // Fire 3 consecutive token updates from Antigravity -> should group into 1 burst cluster
+        for (name, hex) in [("color.accent", "#dc2626"), ("color.canvas", "#0d1016"), ("color.surface", "#131822")] {
+            let res = StudioCommandExecutor.execute(
+                capabilityID: .dsUpdateToken,
+                arguments: ["data_dir": tmp.path, "system": "ferro-core", "name": name, "dark_value": hex],
+                bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false,
+                source: "mcp", clientName: "antigravity-agent"
+            )
+            XCTAssertFalse(res.isError)
+        }
+
+        let trafficStore = McpTrafficStore(fileURL: tmp.appendingPathComponent("mcp-events.jsonl"))
+        let loaded = trafficStore.loadRecent(limit: 20)
+        XCTAssertEqual(loaded.count, 3)
+        XCTAssertEqual(loaded.first?.clientName, "Antigravity")
+        let clusters = McpTrafficCluster.groupBursts(loaded, windowSeconds: 5.0)
+        XCTAssertEqual(clusters.count, 1)
+        XCTAssertTrue(clusters[0].isBurst)
+        XCTAssertEqual(clusters[0].summary, "Updated 3 tokens in ferro-core.")
+        XCTAssertNotNil(clusters[0].jumpTarget)
+
+        // Secret redaction check
+        trafficStore.append(McpTrafficEvent(
+            toolName: "ds_get", source: "mcp", clientName: "claude",
+            narration: "Token Bearer sk-test-secret-12345", mutatesDisk: false,
+            outcome: .ok, durationMs: 4,
+            rawArgsJSON: #"{"token":"sk-test-secret-12345"}"#, rawResultPreview: "{}"
+        ))
+        let latest = try XCTUnwrap(trafficStore.loadRecent(limit: 1).last)
+        XCTAssertFalse(latest.rawArgsJSON.contains("sk-test-secret-12345"))
+        XCTAssertFalse(latest.narration.contains("sk-test-secret-12345"))
+
+        // Read-only pause guard blocks mutating MCP calls and records .blockedReadOnly event
+        var settings = store.loadSettings()
+        settings.policy.pauseExternalMcpWrites = true
+        try store.saveSettings(settings)
+        let blocked = StudioCommandExecutor.execute(
+            capabilityID: .dsUpdateToken,
+            arguments: ["data_dir": tmp.path, "system": "ferro-core", "name": "color.accent", "dark_value": "#0000ff"],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false,
+            source: "mcp", clientName: "claude"
+        )
+        XCTAssertTrue(blocked.isError)
+        XCTAssertTrue(blocked.json.contains("\"policy_denied\":true"))
+        let afterBlock = try XCTUnwrap(trafficStore.loadRecent(limit: 1).last)
+        XCTAssertEqual(afterBlock.outcome, .blockedReadOnly)
+        XCTAssertEqual(afterBlock.clientName, "Claude Code")
+        XCTAssertTrue(afterBlock.narration.contains("Paused"))
+
+        // Reading mcp_events returns structured events without self-logging spam
+        let eventsRes = StudioCommandExecutor.execute(
+            capabilityID: .mcpEvents,
+            arguments: ["data_dir": tmp.path, "limit": "10"],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false,
+            source: "mcp", clientName: "antigravity"
+        )
+        XCTAssertFalse(eventsRes.isError)
+        XCTAssertEqual(trafficStore.loadRecent(limit: 20).count, 5)
+    }
+
+    @MainActor
+    func testMcpEventsStreamLiveReloadsIntoStudioStoreAndRespectsJumpTarget() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-mcp-live-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let persistence = DiskPersistenceStore(rootURL: tmp)
+        let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: auditLogger,
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Stream Target")
+        let targetID = try XCTUnwrap(store.activeDesignSystemID)
+        store.navigate(to: .projects)
+        XCTAssertFalse(store.isMcpStreamDrawerOpen)
+        XCTAssertEqual(store.unreadMcpEventCount, 0)
+
+        // Invoke external MCP command with default policy (readOnlyDefault = true, pauseExternalMcpWrites = false)
+        _ = StudioCommandExecutor.execute(
+            capabilityID: .dsUpdateToken,
+            arguments: ["data_dir": tmp.path, "system": targetID, "name": "color.accent", "dark_value": "#2563eb"],
+            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false,
+            source: "mcp", clientName: "antigravity"
+        )
+        store.reloadPersistedStateFromDisk()
+        XCTAssertEqual(store.mcpTrafficEvents.count, 1)
+        XCTAssertEqual(store.unreadMcpEventCount, 1)
+        XCTAssertTrue(store.lastLiveSyncNotice?.contains("color.accent") == true)
+
+        let jump = try XCTUnwrap(store.mcpTrafficEvents.first?.jumpTarget)
+        store.jumpToMcpTarget(jump)
+        XCTAssertEqual(store.screen, .designSystem)
+        XCTAssertEqual(store.designSystemSection, 1)
+
+        store.toggleMcpStreamDrawer()
+        XCTAssertTrue(store.isMcpStreamDrawerOpen)
+        XCTAssertEqual(store.unreadMcpEventCount, 0)
+
+        store.toggleMcpReadOnlyPause()
+        XCTAssertTrue(store.policy.pauseExternalMcpWrites)
+        XCTAssertTrue(persistence.loadSettings().policy.pauseExternalMcpWrites)
+
+        store.clearMcpTrafficEvents()
+        XCTAssertTrue(store.mcpTrafficEvents.isEmpty)
+    }
+
+    @MainActor
+    func testPerProjectAndGlobalConversationPersistenceAcrossRestartAndScopeSwitch() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-conv-persist-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let persistence = DiskPersistenceStore(rootURL: tmp)
+        let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
+        let engine = CapturingMockAssistant()
+
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: auditLogger,
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: engine,
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createProject(name: "Alpha App", designSystemId: "")
+        store.createProject(name: "Beta App", designSystemId: "")
+        store.selectProject(id: "alpha-app")
+
+        // Send message inside Alpha App project scope
+        store.messages.append(AssistantMessage(id: "u1", isUser: true, author: "You", modelLabel: "Claude", text: "Alpha token sk-secret-token-99999"))
+        store.persistActiveConversationScope(autoTitleFrom: "Alpha token sk-secret-token-99999")
+        XCTAssertEqual(store.effectiveConversationScope, .project("alpha-app"))
+        XCTAssertEqual(store.messages.count, 1)
+
+        // Verify secret redaction & containment on disk
+        let convStore = ConversationPersistenceStore(rootURL: tmp)
+        let alphaArchive = convStore.loadArchive(for: .project("alpha-app"))
+        XCTAssertEqual(alphaArchive.threads.count, 1)
+        XCTAssertFalse(alphaArchive.threads[0].messages[0].text.contains("sk-secret-token-99999"))
+        XCTAssertThrowsError(try convStore.archiveURL(for: .project("../escape")))
+
+        // Switch to Beta App — clean isolated conversation scope
+        store.selectProject(id: "beta-app")
+        XCTAssertEqual(store.effectiveConversationScope, .project("beta-app"))
+        XCTAssertTrue(store.messages.isEmpty)
+        let betaThread = store.createAssistantThread(title: "Beta Layout")
+        store.messages.append(AssistantMessage(id: "b1", isUser: true, author: "You", modelLabel: "Claude", text: "Beta message"))
+        store.persistActiveConversationScope()
+        XCTAssertEqual(store.activeAssistantThreadID, betaThread.id)
+
+        // Switch to Global (No Project) scope
+        store.setAssistantScopePreference(.global)
+        XCTAssertEqual(store.effectiveConversationScope, .global)
+        XCTAssertTrue(store.messages.isEmpty)
+        store.messages.append(AssistantMessage(id: "g1", isUser: true, author: "You", modelLabel: "Claude", text: "Global note"))
+        store.persistActiveConversationScope(autoTitleFrom: "Global note")
+
+        // Reboot a brand-new StudioStore and verify all 3 scopes survived restart
+        let store2 = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: auditLogger,
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: engine,
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store2.bootstrap()
+        XCTAssertEqual(store2.effectiveConversationScope, .global)
+        XCTAssertEqual(store2.messages.first?.text, "Global note")
+
+        store2.setAssistantScopePreference(.activeProject)
+        store2.selectProject(id: "alpha-app")
+        XCTAssertEqual(store2.messages.count, 1)
+        XCTAssertTrue(store2.messages.first?.text.contains("Alpha token") == true)
+
+        store2.selectProject(id: "beta-app")
+        XCTAssertEqual(store2.activeAssistantThread?.title, "Beta Layout")
+        XCTAssertEqual(store2.messages.first?.text, "Beta message")
+    }
+
+    func testAssistantEngineDefaultsToUnrestrictedAndHonorsConfiguredAccessModes() async throws {
+        // Default config must be unrestricted with cwd inheritance
+        let defaultCfg = AssistantExecutionConfig()
+        XCTAssertEqual(defaultCfg.accessMode, .unrestricted)
+        XCTAssertTrue(defaultCfg.inheritActiveRepoCwd)
+
+        let repoURL = URL(fileURLWithPath: "/tmp/ferro-test-repo", isDirectory: true)
+        let history = [AssistantMessage(id: "h1", isUser: true, author: "You", modelLabel: "Claude", text: "Prior turn context")]
+
+        // 1. Unrestricted Claude -> --dangerously-skip-permissions + cwd + history in prompt
+        let captured = CapturedProcessBox()
+        let claudeRunner = CapturingProcessRunner { exec, args, stdin, cwd in
+            captured.record(exec: exec, args: args, stdin: stdin, cwd: cwd)
+            return ProcessResult(exitCode: 0, stdout: "ok", stderr: "", timedOut: false)
+        }
+        let engine = LiveAssistantEngine(processRunner: claudeRunner)
+        let unrestrictedCtx = AssistantContext(
+            screen: .designSystem,
+            executionMode: .autoParallel,
+            palette: ThemePalette.resolve(.ferro),
+            accessMode: .unrestricted,
+            workingDirectory: repoURL,
+            conversationHistory: history,
+            timeoutSeconds: 240
+        )
+        let res1 = await engine.respond(prompt: "Do work", modelID: "claude-opus-4", modelLabel: "Claude Opus", context: unrestrictedCtx)
+        if case .failure(let err) = res1 { XCTFail("Unexpected failure: \(err)") }
+        XCTAssertTrue(captured.lastArgs.contains("--dangerously-skip-permissions"))
+        XCTAssertFalse(captured.lastArgs.contains("--tools"))
+        XCTAssertEqual(captured.lastCwd, repoURL)
+        XCTAssertTrue(captured.lastStdin.contains("Prior turn context"))
+
+        // 2. Workspace Claude -> acceptEdits + cwd
+        let workspaceCtx = AssistantContext(screen: .designSystem, executionMode: .autoParallel, palette: ThemePalette.resolve(.ferro), accessMode: .workspace, workingDirectory: repoURL)
+        _ = await engine.respond(prompt: "Edit file", modelID: "claude-sonnet-4", modelLabel: "Claude Sonnet", context: workspaceCtx)
+        XCTAssertTrue(captured.lastArgs.contains("acceptEdits"))
+        XCTAssertEqual(captured.lastCwd, repoURL)
+
+        // 3. Read-Only Claude -> --tools "" + nil cwd
+        let roCtx = AssistantContext(screen: .designSystem, executionMode: .autoParallel, palette: ThemePalette.resolve(.ferro), accessMode: .readOnly, workingDirectory: repoURL)
+        _ = await engine.respond(prompt: "Advise", modelID: "claude-sonnet-4", modelLabel: "Claude Sonnet", context: roCtx)
+        XCTAssertTrue(captured.lastArgs.contains("--tools"))
+        XCTAssertNil(captured.lastCwd)
+
+        // 4. Unrestricted Codex -> --dangerously-bypass-approvals-and-sandbox + cwd
+        _ = await engine.respond(prompt: "Run codex", modelID: "gpt-5-codex", modelLabel: "Codex", context: unrestrictedCtx)
+        XCTAssertTrue(captured.lastArgs.contains("--dangerously-bypass-approvals-and-sandbox"))
+        XCTAssertEqual(captured.lastCwd, repoURL)
+
+        // 5. Read-Only Codex -> -s read-only + nil cwd
+        _ = await engine.respond(prompt: "Read codex", modelID: "gpt-5-codex", modelLabel: "Codex", context: roCtx)
+        XCTAssertTrue(captured.lastArgs.contains("read-only"))
+        XCTAssertNil(captured.lastCwd)
+    }
+
+    @MainActor
+    func testWorkspaceLayoutDockPinSplitterClampAndPersistence() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-layout-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let persistence = DiskPersistenceStore(rootURL: tmp)
+        let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: auditLogger,
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+
+        // Move dock right, unpin, resize panels, and verify clamping keeps >= 480 center width
+        store.setAssistantDockEdge(.right)
+        XCTAssertEqual(store.workspaceLayout.assistantDockEdge, .right)
+        XCTAssertTrue(store.aiDrawerOpen)
+
+        store.toggleAssistantPinned()
+        XCTAssertFalse(store.workspaceLayout.assistantPinned)
+        store.navigate(to: .projects)
+        XCTAssertFalse(store.aiDrawerOpen, "Unpinned assistant must collapse on tab switch")
+
+        // Pinned assistant stays open across tab switches
+        store.toggleAssistantPinned()
+        XCTAssertTrue(store.workspaceLayout.assistantPinned)
+        store.aiDrawerOpen = true
+        store.navigate(to: .designSystem)
+        XCTAssertTrue(store.aiDrawerOpen, "Pinned assistant must remain open across tab switch")
+
+        let clamped = WorkspaceLayoutState(assistantDockEdge: .right, assistantSideWidth: 600, mcpStreamDrawerWidth: 500)
+            .clamped(viewportWidth: 900, viewportHeight: 700)
+        XCTAssertLessThanOrEqual(clamped.assistantSideWidth, 900 - WorkspaceLayoutState.minCenterWidth)
+
+        // Persist & reload layout via MCP tool
+        let layoutRes = StudioCommandExecutor.execute(
+            capabilityID: .layoutPanelSet,
+            arguments: ["data_dir": tmp.path, "assistant_dock_edge": "left", "assistant_side_width": "410", "ds_sidebar_width": "264"],
+            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false,
+            source: "mcp", clientName: "antigravity"
+        )
+        XCTAssertFalse(layoutRes.isError)
+        store.reloadPersistedStateFromDisk()
+        XCTAssertEqual(store.workspaceLayout.assistantDockEdge, .left)
+        XCTAssertEqual(store.workspaceLayout.assistantSideWidth, 410)
+        XCTAssertEqual(store.workspaceLayout.designSystemSidebarWidth, 264)
+
+        // Reset restores defaults
+        store.resetWorkspaceLayout()
+        XCTAssertEqual(store.workspaceLayout, WorkspaceLayoutState())
+
+        // Legacy AppSettings JSON decodes safely with new defaults
+        let legacyJSON = Data(#"{"schemaVersion":1,"activeScreen":"designSystem","paletteID":"ferro"}"#.utf8)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        XCTAssertEqual(decoded.assistantConfig.accessMode, .unrestricted)
+        XCTAssertEqual(decoded.workspaceLayout.assistantDockEdge, .bottom)
+        XCTAssertEqual(decoded.assistantScopePreference, .activeProject)
+    }
+
+    @MainActor
+    func testCliMcpAssistantThreadAndConfigParityLiveReloads() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-mcp-assist-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let persistence = DiskPersistenceStore(rootURL: tmp)
+        let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: auditLogger,
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+
+        let createRes = StudioCommandExecutor.execute(
+            capabilityID: .assistantThreadCreate,
+            arguments: ["data_dir": tmp.path, "scope": "global", "title": "MCP Thread"],
+            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(createRes.isError)
+        let createObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(createRes.json.utf8)) as? [String: Any])
+        let threadID = try XCTUnwrap(createObj["thread_id"] as? String)
+
+        let askRes = await externalToolCall(.assistantAsk, ["scope": "global", "prompt": "Check spacing"], root: tmp)
+        XCTAssertFalse(askRes.isError)
+
+        let listRes = StudioCommandExecutor.execute(
+            capabilityID: .assistantThreads,
+            arguments: ["data_dir": tmp.path, "scope": "global"],
+            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(listRes.isError)
+        XCTAssertTrue(listRes.json.contains("MCP Thread"))
+
+        let selRes = StudioCommandExecutor.execute(
+            capabilityID: .assistantThreadSelect,
+            arguments: ["data_dir": tmp.path, "scope": "global", "thread_id": threadID],
+            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(selRes.isError)
+
+        let cfgRes = StudioCommandExecutor.execute(
+            capabilityID: .assistantConfigSet,
+            arguments: ["data_dir": tmp.path, "access_mode": "workspace", "timeout_seconds": "300", "auto_apply": "true"],
+            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(cfgRes.isError)
+
+        store.reloadPersistedStateFromDisk()
+        XCTAssertEqual(store.assistantConfig.accessMode, .workspace)
+        XCTAssertEqual(store.assistantConfig.timeoutSeconds, 300)
+        XCTAssertTrue(store.assistantConfig.autoApplyProposals)
+        XCTAssertEqual(store.activeAssistantThread?.title, "MCP Thread")
+        XCTAssertEqual(store.messages.count, 2)
+
+        let clearRes = StudioCommandExecutor.execute(
+            capabilityID: .assistantThreadClear,
+            arguments: ["data_dir": tmp.path, "scope": "global", "thread_id": threadID],
+            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(clearRes.isError)
+        store.reloadPersistedStateFromDisk()
+        XCTAssertTrue(store.messages.isEmpty)
+    }
+}
+
+private final class CapturedProcessBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var lastExec: String = ""
+    private(set) var lastArgs: [String] = []
+    private(set) var lastStdin: String = ""
+    private(set) var lastCwd: URL? = nil
+
+    func record(exec: String, args: [String], stdin: Data?, cwd: URL?) {
+        lock.lock(); defer { lock.unlock() }
+        lastExec = exec
+        lastArgs = args
+        lastStdin = stdin.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        lastCwd = cwd
+    }
+}
+
+private struct CapturingProcessRunner: ProcessRunning {
+    let handler: @Sendable (String, [String], Data?, URL?) -> ProcessResult
+    func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
+    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        handler(executable, args, stdinData, cwd)
+    }
+}
+
+private struct CapturingMockAssistant: AssistantServing, Sendable {
+    func respond(prompt: String, modelID: String, modelLabel: String, context: AssistantContext) async -> Result<AssistantReply, AssistantError> {
+        .success(AssistantReply(text: "Mock reply to \(prompt)", modelLabel: modelLabel))
     }
 }
 

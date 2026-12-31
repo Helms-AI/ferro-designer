@@ -15,6 +15,14 @@ public struct AssistantContext: Sendable {
     public let routes: [CapabilityRoute]
     public let routedSpecialty: CapabilitySpecialty?
     public let references: [String]
+    public let accessMode: AssistantAccessMode
+    public let workingDirectory: URL?
+    public let conversationHistory: [AssistantMessage]
+    public let timeoutSeconds: TimeInterval?
+    /// Studio tools offered to the model; empty when this route has none.
+    public var toolCatalog: String = ""
+    /// Calls already made for this request, oldest first.
+    public var toolExchanges: [AssistantToolExchange] = []
 
     public init(
         screen: StudioScreen,
@@ -28,7 +36,11 @@ public struct AssistantContext: Sendable {
         driftFindings: [String] = [],
         routes: [CapabilityRoute] = [],
         routedSpecialty: CapabilitySpecialty? = nil,
-        references: [String] = []
+        references: [String] = [],
+        accessMode: AssistantAccessMode = .unrestricted,
+        workingDirectory: URL? = nil,
+        conversationHistory: [AssistantMessage] = [],
+        timeoutSeconds: TimeInterval? = nil
     ) {
         self.screen = screen
         self.executionMode = executionMode
@@ -42,6 +54,10 @@ public struct AssistantContext: Sendable {
         self.routes = routes
         self.routedSpecialty = routedSpecialty
         self.references = references
+        self.accessMode = accessMode
+        self.workingDirectory = workingDirectory
+        self.conversationHistory = conversationHistory
+        self.timeoutSeconds = timeoutSeconds
     }
 }
 
@@ -50,13 +66,16 @@ public struct AssistantReply: Equatable, Sendable {
     public let modelLabel: String
     public let proposal: DesignProposal?
     public let capabilityTag: String?
+    public let toolCalls: [AssistantToolCall]
 
     public init(
         text: String,
         modelLabel: String,
         proposal: DesignProposal? = nil,
-        capabilityTag: String? = nil
+        capabilityTag: String? = nil,
+        toolCalls: [AssistantToolCall] = []
     ) {
+        self.toolCalls = toolCalls
         self.text = text
         self.modelLabel = modelLabel
         self.proposal = proposal
@@ -124,7 +143,13 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
     ) async -> Result<AssistantReply, AssistantError> {
         if Task.isCancelled { return .failure(.cancelled) }
         let instruction = Self.buildInstruction(prompt: prompt, context: context)
-        let rawResult = await invokeHarness(modelID: modelID, instruction: instruction)
+        let effectiveTimeout = context.timeoutSeconds ?? timeoutSeconds
+        let rawResult = await invokeHarness(
+            modelID: modelID,
+            instruction: instruction,
+            context: context,
+            timeout: effectiveTimeout
+        )
         if Task.isCancelled { return .failure(.cancelled) }
 
         switch rawResult {
@@ -169,12 +194,29 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         if !context.references.isEmpty {
             surfaceLines.append("References: \(context.references.joined(separator: ", "))")
         }
+        surfaceLines.append("Execution access mode: \(context.accessMode.label) (\(context.accessMode.rawValue))")
+        if let cwd = context.workingDirectory {
+            surfaceLines.append("Working directory: \(cwd.path)")
+        }
+
+        var historyBlock = ""
+        if !context.conversationHistory.isEmpty {
+            let formattedTurns = context.conversationHistory.suffix(12).map { msg -> String in
+                let role = msg.isUser ? "User" : "Assistant"
+                let snippet = msg.text.count > 1200 ? String(msg.text.prefix(1200)) + "…" : msg.text
+                return "\(role): \(snippet)"
+            }
+            historyBlock = "\nRecent conversation history:\n" + formattedTurns.joined(separator: "\n") + "\n"
+        }
+
+        let toolBlock = AssistantToolPrompt.block(catalog: context.toolCatalog, exchanges: context.toolExchanges)
 
         return """
         You are the Ferro Designer assistant embedded in a native cross-platform design studio.
         \(modeGuidance)
         \(surfaceLines.joined(separator: "\n"))
-
+        \(historyBlock)
+        \(toolBlock)
         Respond concisely in plain text OR with a single JSON object if proposing design changes:
         {"reply":"Brief explanation","proposal":{"title":"Short title","detail":"What changes","capabilityTag":"Token Architecture","actions":[{"type":"set_palette","palette":"ferro-light"},{"type":"update_token","name":"color.accent","darkValue":"#38bdf8","lightValue":"#0369a1"},{"type":"upsert_component","component":{"name":"Badge","tierLabel":"atom","states":["default","active"],"collapsePx":200,"roleContract":"status"}},{"type":"trigger_asset_forge","prompt":"minimal icon"},{"type":"run_adherence_scan","repoFullName":"owner/repo"},{"type":"stage_repo_patch","repoFullName":"owner/repo","relativePath":"src/tokens.css","summary":"Sync accent","patchContent":"@@ -1 +1 @@"},{"type":"link_recommended_repos","fullNames":["owner/repo"]}]}}
         Valid set_palette values: ferro, ferro-light, obsidian, paper, cobalt, cobalt-light, high-contrast.
@@ -187,6 +229,12 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
     private struct RawReplyPayload: Decodable {
         let reply: String?
         let proposal: RawProposal?
+        let toolCalls: [AssistantToolCall]?
+
+        enum CodingKeys: String, CodingKey {
+            case reply, proposal
+            case toolCalls = "tool_calls"
+        }
     }
 
     private struct RawProposal: Decodable {
@@ -206,8 +254,8 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         if let jsonString = LiveHarnessAssetGenerator.extractOutermostJSONObject(from: raw),
            let data = jsonString.data(using: .utf8),
            let parsed = try? JSONDecoder().decode(RawReplyPayload.self, from: data),
-           let text = parsed.reply?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !text.isEmpty {
+           case let text = parsed.reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+           !text.isEmpty || parsed.toolCalls?.isEmpty == false {
             var proposal: DesignProposal? = nil
             var resolvedTag = capabilityTag
             if let rp = parsed.proposal,
@@ -226,7 +274,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
                     applied: false
                 )
             }
-            return AssistantReply(text: text, modelLabel: modelLabel, proposal: proposal, capabilityTag: resolvedTag)
+            return AssistantReply(text: text, modelLabel: modelLabel, proposal: proposal, capabilityTag: resolvedTag, toolCalls: parsed.toolCalls ?? [])
         }
         return AssistantReply(
             text: raw.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -236,27 +284,38 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         )
     }
 
-    private func invokeHarness(modelID: String, instruction: String) async -> Result<String, AssistantError> {
+    private func invokeHarness(
+        modelID: String,
+        instruction: String,
+        context: AssistantContext,
+        timeout: TimeInterval
+    ) async -> Result<String, AssistantError> {
         let lower = modelID.lowercased()
         let isOllama = lower.contains(":") || lower.hasPrefix("qwen") || lower.hasPrefix("llama") || lower.hasPrefix("mistral")
         let isCodex = lower.hasPrefix("gpt") || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4")
 
         if isOllama {
-            return await runOllama(modelID: modelID, instruction: instruction)
+            return await runOllama(modelID: modelID, instruction: instruction, context: context, timeout: timeout)
         }
         if isCodex, let bin = processRunner.resolveExecutable("codex") {
-            return await runCodex(bin: bin, modelID: modelID, instruction: instruction)
+            return await runCodex(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
         }
         if let bin = processRunner.resolveExecutable("claude") {
-            return await runClaude(bin: bin, modelID: modelID, instruction: instruction)
+            return await runClaude(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
         }
         if let bin = processRunner.resolveExecutable("codex") {
-            return await runCodex(bin: bin, modelID: modelID, instruction: instruction)
+            return await runCodex(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
         }
         return .failure(.noHarnessInstalled)
     }
 
-    private func runClaude(bin: String, modelID: String, instruction: String) async -> Result<String, AssistantError> {
+    private func runClaude(
+        bin: String,
+        modelID: String,
+        instruction: String,
+        context: AssistantContext,
+        timeout: TimeInterval
+    ) async -> Result<String, AssistantError> {
         let alias: String
         let lower = modelID.lowercased()
         if lower.contains("opus") { alias = "opus" }
@@ -264,12 +323,27 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         else if lower.contains("fable") { alias = "fable" }
         else { alias = "sonnet" }
 
+        var args = ["-p", "--no-session-persistence"]
+        let cwd: URL?
+        switch context.accessMode {
+        case .unrestricted:
+            args.append("--dangerously-skip-permissions")
+            cwd = context.workingDirectory
+        case .workspace:
+            args.append(contentsOf: ["--permission-mode", "acceptEdits"])
+            cwd = context.workingDirectory
+        case .readOnly:
+            args.append(contentsOf: ["--tools", ""])
+            cwd = nil
+        }
+        args.append(contentsOf: ["--model", alias])
+
         let res = await processRunner.run(
             executable: bin,
-            args: ["-p", "--no-session-persistence", "--tools", "", "--model", alias],
+            args: args,
             stdinData: Data(instruction.utf8),
-            cwd: nil,
-            timeoutSeconds: timeoutSeconds
+            cwd: cwd,
+            timeoutSeconds: timeout
         )
         if res.timedOut { return .failure(.timeout) }
         guard res.exitCode == 0 else {
@@ -280,12 +354,30 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         return .success(out)
     }
 
-    private func runCodex(bin: String, modelID: String, instruction: String) async -> Result<String, AssistantError> {
+    private func runCodex(
+        bin: String,
+        modelID: String,
+        instruction: String,
+        context: AssistantContext,
+        timeout: TimeInterval
+    ) async -> Result<String, AssistantError> {
         let outFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("ferro-designer-assist-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: outFile) }
 
-        var args = ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only"]
+        var args = ["exec", "--skip-git-repo-check", "--ephemeral"]
+        let cwd: URL?
+        switch context.accessMode {
+        case .unrestricted:
+            args.append("--dangerously-bypass-approvals-and-sandbox")
+            cwd = context.workingDirectory
+        case .workspace:
+            args.append(contentsOf: ["-s", "workspace-write"])
+            cwd = context.workingDirectory
+        case .readOnly:
+            args.append(contentsOf: ["-s", "read-only"])
+            cwd = nil
+        }
         if !modelID.isEmpty { args.append(contentsOf: ["-m", modelID]) }
         args.append(contentsOf: ["-o", outFile.path, "-"])
 
@@ -293,8 +385,8 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
             executable: bin,
             args: args,
             stdinData: Data(instruction.utf8),
-            cwd: nil,
-            timeoutSeconds: timeoutSeconds
+            cwd: cwd,
+            timeoutSeconds: timeout
         )
         if res.timedOut { return .failure(.timeout) }
         if let data = try? Data(contentsOf: outFile) {
@@ -309,15 +401,24 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         return .success(out)
     }
 
-    private func runOllama(modelID: String, instruction: String) async -> Result<String, AssistantError> {
+    private func runOllama(
+        modelID: String,
+        instruction: String,
+        context: AssistantContext,
+        timeout: TimeInterval
+    ) async -> Result<String, AssistantError> {
         let url = ollamaBaseURL.appendingPathComponent("api/chat")
-        var req = URLRequest(url: url, timeoutInterval: timeoutSeconds)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var ollamaMessages: [[String: String]] = context.conversationHistory.suffix(12).map { msg in
+            ["role": msg.isUser ? "user" : "assistant", "content": msg.text]
+        }
+        ollamaMessages.append(["role": "user", "content": instruction])
         let body: [String: Any] = [
             "model": modelID,
             "stream": false,
-            "messages": [["role": "user", "content": instruction]]
+            "messages": ollamaMessages
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else {
             return .failure(.failed("Failed to encode Ollama request."))

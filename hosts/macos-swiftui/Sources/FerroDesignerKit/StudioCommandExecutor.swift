@@ -19,16 +19,103 @@ public enum StudioCommandExecutor {
         bridge: FerroCoreBridge,
         allowStorage: Bool,
         allowConnector: Bool,
-        allowLocal3d: Bool
+        allowLocal3d: Bool,
+        source: String = "mcp",
+        clientName: String = "MCP Client"
     ) -> StudioCommandResult {
+        let startTime = Date()
         let dataDir = arguments["data_dir"]
         let rootURL = dataDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
         let persistence = DiskPersistenceStore(rootURL: rootURL)
         let auditLogger = AuditLogger(fileURL: rootURL?.appendingPathComponent("audit.jsonl"))
-        defer {
-            auditLogger.append(category: "mcp", detail: "exec \(capabilityID.rawValue)")
+        let trafficStore = McpTrafficStore(fileURL: rootURL?.appendingPathComponent("mcp-events.jsonl"))
+
+        func finalize(_ result: StudioCommandResult, outcomeOverride: McpTrafficOutcome? = nil) -> StudioCommandResult {
+            recordTraffic(
+                capabilityID: capabilityID,
+                arguments: arguments,
+                result: result,
+                source: source,
+                clientName: clientName,
+                startedAt: startTime,
+                outcome: outcomeOverride ?? (result.isError ? .error : .ok),
+                auditLogger: auditLogger,
+                trafficStore: trafficStore
+            )
+            return result
         }
 
+        if let desc = StudioCapabilityCatalog.descriptor(for: capabilityID),
+           desc.mutatesDisk,
+           source != StudioToolOrigin.assistant.rawValue,
+           persistence.loadSettings().policy.pauseExternalMcpWrites {
+            let blocked = StudioCommandResult(
+                isError: true,
+                json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"read-only mode is enabled in Ferro Designer (external writes paused)"}"#
+            )
+            return finalize(blocked, outcomeOverride: .blockedReadOnly)
+        }
+
+        let result = runCapability(
+            capabilityID: capabilityID,
+            arguments: arguments,
+            bridge: bridge,
+            persistence: persistence,
+            allowStorage: allowStorage,
+            allowConnector: allowConnector,
+            allowLocal3d: allowLocal3d,
+            trafficStore: trafficStore
+        )
+        return finalize(result)
+    }
+
+    static func recordTraffic(
+        capabilityID: StudioCapabilityID,
+        arguments: [String: String],
+        result: StudioCommandResult,
+        source: String,
+        clientName: String,
+        startedAt: Date,
+        outcome: McpTrafficOutcome,
+        auditLogger: AuditLogger,
+        trafficStore: McpTrafficStore
+    ) {
+        auditLogger.append(category: source, detail: "exec \(capabilityID.rawValue)")
+        guard capabilityID != .mcpEvents else { return }
+        let arguments = ToolLogRedactor.redact(arguments: arguments)
+        let (narration, jumpTarget) = McpTrafficNarrator.narrate(
+            capabilityID: capabilityID, arguments: arguments, resultJSON: result.json, outcome: outcome
+        )
+        let repo = (arguments["repo"]?.isEmpty == false ? arguments["repo"] : nil)
+            ?? arguments["repo_path"].map { URL(fileURLWithPath: $0).lastPathComponent }
+        let rawArguments = ToolValue.object(arguments.filter { $0.key != "data_dir" }.mapValues(ToolValue.string)).jsonString
+        trafficStore.append(McpTrafficEvent(
+            toolName: capabilityID.rawValue,
+            source: source,
+            clientName: McpTrafficNarrator.normalizeClientName(clientName),
+            narration: narration,
+            targetSystemId: arguments["system"],
+            targetRepo: repo,
+            mutatesDisk: StudioCapabilityCatalog.descriptor(for: capabilityID)?.mutatesDisk ?? false,
+            outcome: outcome,
+            durationMs: max(0, Int((Date().timeIntervalSince(startedAt) * 1000.0).rounded())),
+            rawArgsJSON: rawArguments,
+            rawResultPreview: ToolLogRedactor.redact(text: result.json),
+            jumpTarget: jumpTarget
+        ))
+    }
+
+    private static func runCapability(
+        capabilityID: StudioCapabilityID,
+        arguments: [String: String],
+        bridge: FerroCoreBridge,
+        persistence: DiskPersistenceStore,
+        allowStorage: Bool,
+        allowConnector: Bool,
+        allowLocal3d: Bool,
+        trafficStore: McpTrafficStore
+    ) -> StudioCommandResult {
+        let dataDir = arguments["data_dir"]
         let systemID = arguments["system"]
         let target = arguments["target"] ?? "ferro-ui"
         let templateName = arguments["template"]
@@ -67,50 +154,16 @@ public enum StudioCommandExecutor {
             encode(["schema_version": 1, "ok": false, "error": msg], isError: true)
         }
 
+        // An ID that doesn't exist is an error; falling back would act on the wrong system.
+        if case .failure = resolveExplicitDS() {
+            return fail("design system not found: \(systemID ?? "")")
+        }
+
         switch capabilityID {
         case .designerStatus:
             let r = bridge.run(args: ["status", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .designerTck:
             let r = bridge.run(args: ["tck", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
-        case .dsGet:
-            let systems = persistence.loadDesignSystems()
-            let settings = persistence.loadSettings()
-            let matchedDS: DesignSystemModel? = {
-                if let systemID, !systemID.isEmpty {
-                    return systems.first(where: { $0.id == systemID })
-                }
-                if let activeID = settings.activeDesignSystemID,
-                   let active = systems.first(where: { $0.id == activeID }) {
-                    return active
-                }
-                return systems.first
-            }()
-            if let ds = matchedDS {
-                return encode([
-                    "schema_version": 1,
-                    "ok": true,
-                    "id": ds.id,
-                    "name": ds.name,
-                    "version": ds.version,
-                    "default_theme": ds.defaultTheme,
-                    "lock_sha256": ds.computeLockSha256(),
-                    "principles_count": ds.principles.count,
-                    "tokens_count": ds.tokens.count,
-                    "light_overrides_count": ds.lightTokenOverrides.count,
-                    "type_scale_count": ds.typeScale.count,
-                    "components_count": ds.components.count,
-                    "component_names": ds.components.map(\.name),
-                    "assets_count": ds.assets.count
-                ])
-            }
-            if let systemID, !systemID.isEmpty {
-                return fail("design system not found: \(systemID)")
-            }
-            var args = ["ds-inspect", "--json"]
-            if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
-            if let systemID { args.append(contentsOf: ["--system", systemID]) }
-            if let templateName { args.append(contentsOf: ["--template", templateName]) }
-            let r = bridge.run(args: args); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .routerGet:
             let r = bridge.run(args: ["router", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .gateAuditWcag:
@@ -158,32 +211,6 @@ public enum StudioCommandExecutor {
             }
             let r = bridge.run(args: ["connector-connect", "--json", "--allow-connector-network"])
             return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
-        case .forgeObject3d:
-            if !allowLocal3d {
-                return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-local-3d-tools to invoke live asset generation"}"#)
-            }
-            guard let prompt = arguments["prompt"], !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return fail("missing required argument: prompt")
-            }
-            let modelID = arguments["model_id"] ?? "claude-sonnet"
-            final class ResultBox: @unchecked Sendable { var result: Result<ForgeAsset, ForgeGenerationError>? }
-            let box = ResultBox()
-            let sem = DispatchSemaphore(value: 0)
-            Task {
-                box.result = await LiveHarnessAssetGenerator().generate(prompt: prompt, modelID: modelID, providerLabel: modelID, palette: .resolve(.ferro), currentAsset: nil)
-                sem.signal()
-            }
-            _ = sem.wait(timeout: .now() + 55)
-            guard let res = box.result else { return fail("asset generation timed out") }
-            switch res {
-            case .success(let asset):
-                if let encoded = try? JSONEncoder().encode(asset) {
-                    return StudioCommandResult(isError: false, json: String(decoding: encoded, as: UTF8.self))
-                }
-                return fail("failed to encode generated asset")
-            case .failure(let err):
-                return fail(err.errorDescription ?? "generation failed")
-            }
         case .repoDesignContext:
             let projects = persistence.loadProjects()
             let systems = persistence.loadDesignSystems()
@@ -254,6 +281,9 @@ public enum StudioCommandExecutor {
             let projects = persistence.loadProjects()
             let systems = persistence.loadDesignSystems()
             let projectID = arguments["project"]
+            if let projectID, !projectID.isEmpty, !projects.contains(where: { $0.id == projectID }) {
+                return fail("project not found: \(projectID)")
+            }
             guard let proj = projectID.flatMap({ id in projects.first(where: { $0.id == id }) }) ?? projects.first else {
                 return encode(["schema_version": 1, "rows": []])
             }
@@ -315,26 +345,6 @@ public enum StudioCommandExecutor {
             do {
                 let lock = try persistence.saveDesignSystem(ds)
                 return encode(["schema_version": 1, "ok": true, "design_system_id": ds.id, "token": name, "lock_sha256": lock])
-            } catch {
-                return fail(error.localizedDescription)
-            }
-
-        case .dsUpsertComponent:
-            guard let name = arguments["name"], !name.isEmpty else { return fail("missing required argument: name") }
-            guard case .success(var ds) = resolveExplicitDS() else {
-                return fail("design system not found: \(systemID ?? "")")
-            }
-            let tier = arguments["tier"] ?? "molecule"
-            let role = arguments["role"] ?? name.lowercased()
-            let spec = ComponentSpec(name: name, tierLabel: tier, states: ["default", "hover", "focus", "disabled"], collapsePx: 320, roleContract: role)
-            if let idx = ds.components.firstIndex(where: { $0.name.lowercased() == name.lowercased() }) {
-                ds.components[idx] = spec
-            } else {
-                ds.components.append(spec)
-            }
-            do {
-                let lock = try persistence.saveDesignSystem(ds)
-                return encode(["schema_version": 1, "ok": true, "design_system_id": ds.id, "component": name, "lock_sha256": lock])
             } catch {
                 return fail(error.localizedDescription)
             }
@@ -505,11 +515,6 @@ public enum StudioCommandExecutor {
                 return fail(error.localizedDescription)
             }
 
-        case .assistantAsk:
-            let ds = resolveDS()
-            let prompt = arguments["prompt"] ?? ""
-            return encode(["schema_version": 1, "ok": true, "design_system_id": ds.id, "prompt": prompt, "summary": "Routed context prepared for \(ds.name) v\(ds.version) (\(ds.tokens.count) tokens, \(ds.components.count) components)."])
-
         case .designExtractReferenceDNA:
             guard let imgPath = arguments["image_path"], !imgPath.isEmpty else { return fail("missing required argument: image_path") }
             let url = URL(fileURLWithPath: imgPath)
@@ -518,27 +523,6 @@ public enum StudioCommandExecutor {
                 return encode(["schema_version": 1, "ok": true, "swatches": swatches.map { ["hex": $0.hex, "role": $0.role, "proportion": $0.proportion] }])
             case .failure(let err):
                 return fail(err.localizedDescription)
-            }
-
-        case .releaseCut:
-            guard case .success(var ds) = resolveExplicitDS() else {
-                return fail("design system not found: \(systemID ?? "")")
-            }
-            let prev = ds
-            let bump = SemVerBump(rawValue: (arguments["bump"] ?? "patch").lowercased()) ?? .patch
-            let nextVersion = ReleaseManagerService.bumpVersion(ds.version, by: bump)
-            ds.version = nextVersion
-            let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
-            do {
-                let lock = try persistence.saveDesignSystem(ds)
-                try ReleaseManagerService.writeAgentContracts(for: ds, bundleURL: bundleURL, version: nextVersion, lockSha256: lock)
-                let rel = DesignSystemRelease(version: nextVersion, previousVersion: prev.version, lockSha256: lock, changelogLines: ReleaseManagerService.computeChangelog(previous: prev, current: ds), storageResults: [], syncedRepos: [])
-                var hist = ReleaseManagerService.loadReleases(bundleURL: bundleURL)
-                hist.insert(rel, at: 0)
-                try ReleaseManagerService.saveReleases(hist, bundleURL: bundleURL)
-                return encode(["schema_version": 1, "ok": true, "design_system_id": ds.id, "version": nextVersion, "lock_sha256": lock])
-            } catch {
-                return fail(error.localizedDescription)
             }
 
         case .repoHealDrift:
@@ -551,65 +535,370 @@ public enum StudioCommandExecutor {
             let patch = RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
             return encode(["schema_version": 1, "ok": true, "patched_files": patch.patchedFiles, "violation_count": patch.violationCount, "diff_preview": patch.diffPreview])
 
-        case .wizardStart:
-            let flow = WizardFlowKind(rawValue: arguments["flow"] ?? "creativeDirection") ?? .creativeDirection
-            let goal = arguments["goal"] ?? flow.title
-            let domainTag = arguments["domain_tag"]
-            let ds = resolveDS()
-            let ctx = AssistantContext(screen: .designSystem, executionMode: .autoParallel, palette: .resolve(.ferro), designSystem: ds)
-            final class WizBox: @unchecked Sendable { var session: WizardSession? }
-            let box = WizBox()
+        case .mcpEvents:
+            let limit = max(1, min(300, Int(arguments["limit"] ?? "60") ?? 60))
+            let events = trafficStore.loadRecent(limit: limit)
+            let clusters = McpTrafficCluster.groupBursts(events)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let eventObjs: [[String: Any]] = events.compactMap { ev in
+                guard let d = try? encoder.encode(ev) else { return nil }
+                return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+            }
+            return encode([
+                "schema_version": 1,
+                "ok": true,
+                "event_count": events.count,
+                "cluster_count": clusters.count,
+                "events": eventObjs
+            ])
+
+        case .assistantThreads:
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            let archive = convStore.loadArchive(for: scope)
+            let threadRows: [[String: Any]] = archive.threads.map { t in
+                [
+                    "id": t.id,
+                    "title": t.title,
+                    "message_count": t.messages.count,
+                    "updated_at": t.updatedAt
+                ]
+            }
+            return encode([
+                "schema_version": 1,
+                "ok": true,
+                "scope": scope.storageKey,
+                "is_global": scope.isGlobal,
+                "active_thread_id": archive.activeThreadID ?? "",
+                "thread_count": threadRows.count,
+                "threads": threadRows,
+                "project_scopes": convStore.listProjectScopeKeys()
+            ])
+
+        case .assistantThreadCreate:
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            var archive = convStore.loadArchive(for: scope)
+            let rawTitle = (arguments["title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = rawTitle.isEmpty ? "New conversation" : rawTitle
+            let now = ConversationPersistenceStore.isoTimestamp()
+            let thread = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: [])
+            archive.threads.insert(thread, at: 0)
+            archive.activeThreadID = thread.id
+            do {
+                try convStore.saveArchive(archive, for: scope)
+                return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": thread.id, "title": thread.title])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .assistantThreadSelect:
+            guard let threadID = arguments["thread_id"], !threadID.isEmpty else {
+                return fail("missing required argument: thread_id")
+            }
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            var archive = convStore.loadArchive(for: scope)
+            guard let found = archive.threads.first(where: { $0.id == threadID }) else {
+                return fail("thread not found: \(threadID)")
+            }
+            archive.activeThreadID = found.id
+            do {
+                try convStore.saveArchive(archive, for: scope)
+                return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": found.id, "title": found.title, "message_count": found.messages.count])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .assistantThreadClear:
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            var archive = convStore.loadArchive(for: scope)
+            let targetID = arguments["thread_id"].flatMap { $0.isEmpty ? nil : $0 } ?? archive.activeThreadID
+            guard let targetID, let idx = archive.threads.firstIndex(where: { $0.id == targetID }) else {
+                return fail("thread not found")
+            }
+            archive.threads[idx].messages = []
+            archive.threads[idx].updatedAt = ConversationPersistenceStore.isoTimestamp()
+            do {
+                try convStore.saveArchive(archive, for: scope)
+                return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": targetID])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .assistantConfigSet:
+            var settings = persistence.loadSettings()
+            var cfg = settings.assistantConfig
+            if let modeRaw = arguments["access_mode"], !modeRaw.isEmpty {
+                guard let mode = AssistantAccessMode(rawValue: modeRaw.lowercased()) else {
+                    return fail("invalid access_mode: \(modeRaw) (expected unrestricted, workspace, or read_only)")
+                }
+                cfg.accessMode = mode
+            }
+            if let raw = arguments["auto_apply"], !raw.isEmpty {
+                cfg.autoApplyProposals = (raw == "true" || raw == "1")
+            }
+            if let raw = arguments["inherit_cwd"], !raw.isEmpty {
+                cfg.inheritActiveRepoCwd = (raw == "true" || raw == "1")
+            }
+            if let raw = arguments["timeout_seconds"], let val = Int(raw) {
+                cfg.timeoutSeconds = max(30, min(600, val))
+            }
+            if let raw = arguments["max_history_turns"], let val = Int(raw) {
+                cfg.maxHistoryTurns = max(0, min(40, val))
+            }
+            settings.assistantConfig = cfg
+            do {
+                try persistence.saveSettings(settings)
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "access_mode": cfg.accessMode.rawValue,
+                    "auto_apply": cfg.autoApplyProposals,
+                    "inherit_cwd": cfg.inheritActiveRepoCwd,
+                    "timeout_seconds": cfg.timeoutSeconds,
+                    "max_history_turns": cfg.maxHistoryTurns
+                ])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .layoutPanelSet:
+            var settings = persistence.loadSettings()
+            var layout = (arguments["reset"] == "true" || arguments["reset"] == "1")
+                ? WorkspaceLayoutState()
+                : settings.workspaceLayout
+            if let edgeRaw = arguments["assistant_dock_edge"], !edgeRaw.isEmpty {
+                guard let edge = AssistantDockEdge(rawValue: edgeRaw.lowercased()) else {
+                    return fail("invalid assistant_dock_edge: \(edgeRaw) (expected bottom, left, or right)")
+                }
+                layout.assistantDockEdge = edge
+            }
+            if let raw = arguments["assistant_pinned"], !raw.isEmpty {
+                layout.assistantPinned = (raw == "true" || raw == "1")
+            }
+            if let raw = arguments["assistant_bottom_height"], let val = Double(raw) {
+                layout.assistantBottomHeight = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.bottomHeightRange)
+            }
+            if let raw = arguments["assistant_side_width"], let val = Double(raw) {
+                layout.assistantSideWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.sideWidthRange)
+            }
+            if let raw = arguments["mcp_stream_pinned"], !raw.isEmpty {
+                layout.mcpStreamPinned = (raw == "true" || raw == "1")
+            }
+            if let raw = arguments["mcp_stream_width"], let val = Double(raw) {
+                layout.mcpStreamDrawerWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.mcpWidthRange)
+            }
+            if let raw = arguments["ds_sidebar_width"], let val = Double(raw) {
+                layout.designSystemSidebarWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.dsSidebarWidthRange)
+            }
+            if let raw = arguments["app_inspector_width"], let val = Double(raw) {
+                layout.appDesignerInspectorWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.appInspectorWidthRange)
+            }
+            if let raw = arguments["asset_inspector_width"], let val = Double(raw) {
+                layout.assetForgeInspectorWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.forgeInspectorWidthRange)
+            }
+            settings.workspaceLayout = layout
+            do {
+                try persistence.saveSettings(settings)
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "assistant_dock_edge": layout.assistantDockEdge.rawValue,
+                    "assistant_pinned": layout.assistantPinned,
+                    "assistant_bottom_height": layout.assistantBottomHeight,
+                    "assistant_side_width": layout.assistantSideWidth,
+                    "mcp_stream_pinned": layout.mcpStreamPinned,
+                    "mcp_stream_width": layout.mcpStreamDrawerWidth,
+                    "ds_sidebar_width": layout.designSystemSidebarWidth,
+                    "app_inspector_width": layout.appDesignerInspectorWidth,
+                    "asset_inspector_width": layout.assetForgeInspectorWidth
+                ])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .connectorList:
+            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
+            let records = registry.buildConnectorRecords(
+                secretStore: KeychainSecretStore(),
+                configuredMcpServers: [],
+                claudeAuth: nil
+            )
+            let rows: [[String: Any]] = records.map { rec in
+                var row: [String: Any] = [
+                    "id": rec.id,
+                    "name": rec.name,
+                    "category": rec.category,
+                    "category_display": rec.categoryDisplayName,
+                    "status": rec.status,
+                    "is_connected": rec.isConnected,
+                    "source_layer": rec.sourceLayer,
+                    "blocked_by_policy": rec.blockedByPolicy,
+                    "account_count": rec.accounts.count,
+                    "accounts": rec.accounts.map { ["account": $0.accountHandleID, "label": $0.label, "is_default": $0.isDefault, "status": $0.status] as [String: Any] }
+                ]
+                if let label = rec.defaultAccountLabel { row["default_account"] = label }
+                if let portal = rec.portalURL { row["portal_url"] = portal }
+                return row
+            }
+            return encode([
+                "schema_version": 1,
+                "ok": true,
+                "connectors_dir": registry.configDirectory.path,
+                "provider_count": rows.count,
+                "providers": rows
+            ])
+
+        case .connectorAddCustom:
+            guard let id = arguments["id"], !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return fail("missing required argument: id")
+            }
+            let displayName = arguments["display_name"] ?? id
+            let issuerURL = arguments["issuer_url"] ?? ""
+            let authURL = arguments["authorize_url"] ?? ""
+            let tokenURL = arguments["token_url"] ?? ""
+            let scopes = (arguments["scopes"] ?? "")
+                .split(whereSeparator: { $0 == " " || $0 == "," })
+                .map(String.init)
+            let accountLabel = arguments["account_label"]
+            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
+            do {
+                let spec = try registry.addCustomService(
+                    id: id,
+                    displayName: displayName,
+                    issuerURL: issuerURL,
+                    authorizeURL: authURL,
+                    tokenURL: tokenURL,
+                    scopes: scopes,
+                    accountLabel: accountLabel
+                )
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "id": spec.id,
+                    "display_name": spec.displayName,
+                    "issuer_url": spec.issuer,
+                    "source_layer": "user_custom",
+                    "connectors_dir": registry.configDirectory.path
+                ])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .connectorDiscoverOAuth:
+            if !allowConnector {
+                return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-connector-network to run RFC 9728/8414 OAuth discovery"}"#)
+            }
+            guard let rawURL = arguments["url"], !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return fail("missing required argument: url")
+            }
+            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
+            final class DiscBox: @unchecked Sendable { var result: Result<OAuthDiscoverySummary, Error>? }
+            let box = DiscBox()
             let sem = DispatchSemaphore(value: 0)
             Task {
-                box.session = await AdaptiveWizardEngine.startSession(flow: flow, goal: goal, domainTag: domainTag, context: ctx)
+                do {
+                    box.result = .success(try await registry.discoverOAuth(resourceOrIssuerURL: rawURL))
+                } catch {
+                    box.result = .failure(error)
+                }
                 sem.signal()
             }
-            _ = sem.wait(timeout: .now() + 10)
-            guard let session = box.session else { return fail("failed to start wizard session") }
-            var sessions = persistence.loadWizardSessions()
-            sessions.insert(session, at: 0)
-            try? persistence.saveWizardSessions(sessions)
-            return encode(["schema_version": 1, "ok": true, "session_id": session.id, "flow": session.flow.rawValue, "step_index": session.currentStepIndex])
+            _ = sem.wait(timeout: .now() + 20)
+            guard let res = box.result else { return fail("OAuth discovery timed out") }
+            switch res {
+            case .success(let meta):
+                var payload: [String: Any] = [
+                    "schema_version": 1,
+                    "ok": true,
+                    "issuer": meta.issuer,
+                    "authorize_url": meta.authorizeURL,
+                    "token_url": meta.tokenURL,
+                    "supports_pkce_s256": meta.supportsPKCES256
+                ]
+                if let reg = meta.registrationURL { payload["registration_url"] = reg }
+                if let dev = meta.deviceAuthorizeURL { payload["device_authorize_url"] = dev }
+                return encode(payload)
+            case .failure(let err):
+                return fail(err.localizedDescription)
+            }
 
-        case .wizardStep:
-            guard let sessionID = arguments["session_id"], !sessionID.isEmpty else { return fail("missing required argument: session_id") }
-            var sessions = persistence.loadWizardSessions()
-            guard let sIdx = sessions.firstIndex(where: { $0.id == sessionID }) else { return fail("wizard session not found: \(sessionID)") }
-            let current = sessions[sIdx]
-            let optIDs = (arguments["option_id"] ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty }
-            let sel = WizardStepSelection(selectedOptionIds: optIDs, controlOverrides: [:], freeformText: arguments["freeform_text"] ?? "")
-            let ctx = AssistantContext(screen: .designSystem, executionMode: .autoParallel, palette: .resolve(.ferro), designSystem: current.accumulatedDraft.designSystem ?? resolveDS())
-            final class WizBox: @unchecked Sendable { var session: WizardSession? }
-            let box = WizBox()
+        case .mobbinSearch:
+            guard let query = arguments["query"], !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return fail("missing required argument: query")
+            }
+            let platform = arguments["platform"] ?? "web"
+            let limit = arguments["limit"].flatMap(Int.init) ?? 12
+            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
+            let mobbin = MobbinBridgeService(registry: registry)
+            final class MobbinBox: @unchecked Sendable { var result: Result<[MobbinScreenSummary], Error>? }
+            let box = MobbinBox()
             let sem = DispatchSemaphore(value: 0)
             Task {
-                box.session = await AdaptiveWizardEngine.advanceSession(current, selection: sel, context: ctx)
+                do {
+                    box.result = .success(try await mobbin.searchScreens(query: query, platform: platform, limit: limit))
+                } catch {
+                    box.result = .failure(error)
+                }
                 sem.signal()
             }
-            _ = sem.wait(timeout: .now() + 10)
-            guard let next = box.session else { return fail("failed to advance wizard session") }
-            sessions[sIdx] = next
-            try? persistence.saveWizardSessions(sessions)
-            return encode(["schema_version": 1, "ok": true, "session_id": next.id, "step_index": next.currentStepIndex])
-
-        case .wizardApply:
-            guard let sessionID = arguments["session_id"], !sessionID.isEmpty else { return fail("missing required argument: session_id") }
-            var sessions = persistence.loadWizardSessions()
-            guard let sIdx = sessions.firstIndex(where: { $0.id == sessionID }) else { return fail("wizard session not found: \(sessionID)") }
-            var session = sessions[sIdx]
-            if let draftDS = session.accumulatedDraft.designSystem {
-                let targetDS = resolveDS()
-                var updated = draftDS
-                updated.id = targetDS.id
-                updated.name = targetDS.name
-                _ = try? persistence.saveDesignSystem(updated)
+            _ = sem.wait(timeout: .now() + 25)
+            guard let res = box.result else { return fail("Mobbin search timed out") }
+            switch res {
+            case .success(let screens):
+                let list: [[String: Any]] = screens.map { s in
+                    var row: [String: Any] = [
+                        "id": s.id,
+                        "app_name": s.appName,
+                        "title": s.title,
+                        "platform": s.platform,
+                        "platform_display": s.platformDisplay
+                    ]
+                    if let img = s.imageURL { row["image_url"] = img }
+                    return row
+                }
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "query": query,
+                    "platform": platform,
+                    "count": list.count,
+                    "screens": list
+                ])
+            case .failure(let err):
+                return fail(err.localizedDescription)
             }
-            session.applied = true
-            session.updatedAt = ISO8601DateFormatter().string(from: Date())
-            sessions[sIdx] = session
-            try? persistence.saveWizardSessions(sessions)
-            return encode(["schema_version": 1, "ok": true, "session_id": session.id, "applied": true])
+        default:
+            return fail("\(capabilityID.rawValue) runs through StudioToolDispatcher, not the disk executor")
         }
+    }
+
+    static func resolveConversationScope(arguments: [String: String], settings: AppSettings) -> ConversationScope {
+        let explicitScope = (arguments["scope"] ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if explicitScope == "global" {
+            return .global
+        }
+        if let explicitProj = arguments["project"], !explicitProj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .project(explicitProj.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if settings.assistantScopePreference == .global {
+            return .global
+        }
+        if let activeProj = settings.activeProjectID, !activeProj.isEmpty {
+            return .project(activeProj)
+        }
+        return .global
     }
 
     /// Generates complete Dark & Light CSS custom properties safe for direct web consumption.

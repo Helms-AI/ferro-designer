@@ -6,6 +6,12 @@
 - **Single-responsibility repositories:** Every Ferro framework, extension, and application (`ferro-plugger`, `ferro-ui`, `ferro-harness-detection`, `ferro-acp`, `ferro-desktop`, `ferro-capture`, `FerroDisk`, etc.) MUST live in its own segregated repository and interact only through versioned contracts (`@ferro/*@1`), lockfiles (`plugger.lock`), or released binaries.
 - **Read-only reference oracles:** Never mutate frozen upstream oracles such as `blood/` inside `Helms-AI/ferro`.
 
+# Blood Parity First (Read-Only Oracle)
+
+- **Check Blood before designing any Ferro core feature:** Before designing, specifying, or implementing any language syntax, compiler pass, stdlib API, manifest (`package.ferro` / `workspace.ferro`), lockfile (`package.lock`), package/dependency workflow (`ferro pkg`), capability/grant model, CLI verb, diagnostic, or toolchain feature in `Helms-AI/ferro` or core libraries, agents MUST inspect the read-only Blood oracle (`../blood`, `FERRO_BLOOD_REPO`, or `Helms-AI/blood`: `docs/guide/`, `skills/blood/`, `std/`, `compiler/`, `pkg/`).
+- **Follow Blood's proven design verbatim:** Never invent a parallel syntax, manifest schema, lockfile format, CLI verb, or package model when Blood already has one (e.g., `Package { name, deps, test_deps, grants, caps }`, `Workspace { members }`, `.Git { url, tag | branch | rev, path? }`, dotted package names like `sql.sqlite` / `web.connectors.oauth`, `package.lock`, `flock`-guarded bare blobless mirrors, monorepo sibling resolution, and root `Grant` capability checks).
+- **Clean-room pure-Ferro & read-only oracle:** Implement clean-room in pure Ferro (0 `.blood` files in Ferro repos) and never mutate the Blood oracle. Preserve Ferro's Mach-O binary-size and 0-byte 3-stage self-hosting invariants; any intentional divergence from Blood (such as split-binary fetchers for compiler size or zero-vtable SPI contracts) MUST be justified explicitly in the PR/ADR.
+
 # Cross-Repo Collaboration: Session-Per-Repo Handoff Protocol
 
 - **Never edit across repository boundaries:** An AI harness working inside Repo A MUST NOT directly edit, commit, or push files in Repo B (for example, do not patch `Helms-AI/ferro` directly from a `ferro-ui` or `ferro-desktop` session).
@@ -32,6 +38,25 @@
 - **Strict typing & zero vtables:** Use explicit named structs, enums, zero-vtable `trait`/`impl`, and monomorphized generic functions (`fn f<T: Trait>(...)`). Never use untyped maps/bags as public contracts.
 - **Proven patterns, abstraction-driven naming:** Apply proven structural, creational, behavioral, and messaging patterns (`Abstract Factory`, `Builder`, `Bridge`, `Composite`, `Decorator`, `Flyweight`, `Strategy`, `Command`/`Memento`, `Visitor`, `Template Method`, `Chain of Responsibility`, `Envelope`, `Pipes & Filters`, `Content-Based Router`, `Pub-Sub`, `Dead Letter Channel`, `Idempotent Receiver`, `Wire Tap`) over ad-hoc branching. **NEVER name files, directories, modules, types, functions, tests, flags, UI labels, or comments after pattern catalogs (`gof`, `eip`, `gang-of-four`, `enterprise-integration`)** — let the domain responsibility and concrete abstraction drive every name (e.g. `sys_routing.ferro`, `DocumentRouter`, `Envelope`, `DeadLetterSink`, never `sys_eip.ferro` or `gof_builder`).
 - **AI-native machine interfaces:** Emit deterministic `schema_version: 1` `--json` output with `file:line:col` diagnostics on CLI verbs.
+
+# Ferro Package Naming Taxonomy & Monorepo-First Layout
+
+- **Three repository archetypes:**
+  1. **Core Platform & Tooling:** `ferro` and `ferro-<tool>` (compiler, developer CLIs, and platform tooling).
+  2. **End-User Applications:** `ferro-<product>` (shipped user-facing apps and daemons).
+  3. **Domain / Suite Package Monorepos:** `ferro-<domain>` or `ferro-<domain>-<suite>` (reusable library and adapter suites).
+- **Monorepo-first dotted sub-packages (zero repo sprawl):** Put protocol variants, capability-split I/O layers, and service adapters inside one domain repo under `pkg/<capability>[.<variant>]/package.ferro` using Blood's native dotted package names (`web.connectors`, `web.connectors.oauth`, `web.connectors.mcp`, `web.connectors.mobbin`), referenced via `.Git { url, tag | rev, path }` with automatic sibling resolution.
+- **Canonical 10-domain vocabulary:** Use strictly one of `sys`, `net`, `web`, `data`, `storage`, `ai`, `ui`, `media`, `crypto`, or `dev` for new domain package monorepos and top-level package namespaces.
+- **Deterministic 1:1 surface mapping:**
+  - **GitHub Repo:** `Helms-AI/ferro-<domain>[-<suite>]`
+  - **Sub-package Folder:** `pkg/<capability>[.<variant>]/`
+  - **`Package.name` & `namespace`:** `<domain>.<capability>[.<variant>]`
+  - **SPI Contract ID:** `@ferro/<domain>-<capability>[-<variant>]@<major>`
+  - **SwiftPM Target:** `Ferro<Domain><Capability>[<Variant>]Kit` / `UI`
+  - **External Config / Cache Dir:** `~/.config/ferro/<domain>/<capability>/` & `~/.cache/ferro/<domain>/<capability>/`
+  - **Keychain Service ID:** `ai.ferro.<domain>.<capability>`
+- **Strict separation of planes:** Build-time packages (`package.ferro`, `package.lock`, `ferro pkg`) belong strictly to the compiler/toolchain system plane (0 runtime footprint); runtime service connectors (`web.connectors`, `web.connectors.oauth`) are opt-in application packages.
+- **Grandfathered legacy repos:** Existing repos `ferro-theme`, `ferro-ui`, `ferro-charts`, `ferro-plugger`, `ferro-acp`, `ferro-tui`, `ferro-js`, and `ferro-harness-detection` are grandfathered (no forced breaking renames); this taxonomy applies strictly to all new packages.
 
 # Strict TDD & Performance-First Budgets
 
@@ -100,8 +125,9 @@
 
 - **Single source of truth:** Every Studio, Assistant, Background Design Ops, and Wizard capability MUST be declared once in `StudioCapabilityCatalog` (`StudioCapabilityID` + `StudioCapabilityDescriptor`). CLI subcommands and MCP `tools/list` definitions MUST be generated or routed directly from this catalog—never hand-duplicated.
 - **Exhaustive action mapping:** `ProposalAction.capabilityID` MUST use an exhaustive `switch self` with **zero `default:`** branch so adding any new Assistant proposal action fails to compile until mapped to a CLI verb and MCP tool.
-- **Headless disk persistence & live sync:** Every mutating CLI/MCP invocation executes through `StudioCommandExecutor` against `DiskPersistenceStore` (`settings.json`, `projects.json`, `systems/<id>.ferro-ds/`, `staged-patches.json`, `wizard-sessions.json`, `audit.jsonl`) so any running Studio instance hot-reloads changes automatically via `WorkspaceFileWatcher` (watching parent directories for atomic renames, with content-signature self-write suppression).
-- **Required verification gates:** Keep `testCompleteAssistantCliAndMcpParityContract`, `testExternalCliAndMcpMutationLiveReloadsRunningStudioStore`, `testWizardSessionDrivenViaMcpLiveSyncsToStudio`, and `ferro-designer capabilities --json` (`parity_percent: 100`) green on every change.
+- **Headless disk persistence & live sync:** Every tool call runs through `StudioToolDispatcher` on a `StudioStore`: the running app over `StudioBridgeServer`, or a headless store when the app is closed. Tools without a store-backed handler run in `StudioCommandExecutor`. Changes persist through `DiskPersistenceStore` (`settings.json`, `projects.json`, `systems/<id>.ferro-ds/`, `staged-patches.json`, `wizard-sessions.json`, `audit.jsonl`) so any running Studio instance hot-reloads changes automatically via `WorkspaceFileWatcher` (watching parent directories for atomic renames, with content-signature self-write suppression).
+- **UI coverage:** Every store action in `Sources/FerroDesigner` MUST map to a registered tool, or to a stated exclusion, in `UIToolCoverageTests`.
+- **Required verification gates:** Keep `testEveryUIActionHasAToolOrAReason`, `testCompleteAssistantCliAndMcpParityContract`, `testExternalCliAndMcpMutationLiveReloadsRunningStudioStore`, `testWizardSessionDrivenViaMcpLiveSyncsToStudio`, and `ferro-designer capabilities --json` (`parity_percent: 100`) green on every change.
 
 ## Modular Rules Index
 

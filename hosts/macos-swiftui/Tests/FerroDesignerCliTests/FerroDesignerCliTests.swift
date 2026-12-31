@@ -45,8 +45,9 @@ final class FerroDesignerCliTests: XCTestCase {
             proc.standardOutput = outPipe
             proc.standardError = outPipe
             try proc.run()
+            let output = outPipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
-            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let data = output
             return (proc.terminationStatus, String(decoding: data, as: UTF8.self))
         }
 
@@ -104,9 +105,10 @@ final class FerroDesignerCliTests: XCTestCase {
         ]
         inPipe.fileHandleForWriting.write(Data((requests.joined(separator: "\n") + "\n").utf8))
         inPipe.fileHandleForWriting.closeFile()
+        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
 
-        let out = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let out = String(decoding: output, as: UTF8.self)
         XCTAssertTrue(out.contains("repo_design_context"))
         XCTAssertTrue(out.contains("audit_repo"))
         XCTAssertTrue(out.contains("component_parity"))
@@ -146,10 +148,11 @@ final class FerroDesignerCliTests: XCTestCase {
         proc.standardOutput = outPipe
         proc.standardError = outPipe
         try proc.run()
+        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
         XCTAssertEqual(proc.terminationStatus, 0)
 
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let data = output
         let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let violations = try XCTUnwrap(parsed["violations"] as? [[String: Any]])
         XCTAssertTrue(violations.contains(where: { ($0["category"] as? String) == "guardrail_violation" }))
@@ -165,15 +168,43 @@ final class FerroDesignerCliTests: XCTestCase {
         proc.standardOutput = outPipe
         proc.standardError = outPipe
         try proc.run()
+        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
         XCTAssertEqual(proc.terminationStatus, 0)
 
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let data = output
         let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(parsed["schema_version"] as? Int, 1)
         XCTAssertEqual(parsed["parity_percent"] as? Int, 100)
         let caps = try XCTUnwrap(parsed["capabilities"] as? [[String: Any]])
         XCTAssertEqual(caps.count, StudioCapabilityID.allCases.count)
+        XCTAssertEqual(caps.count, StudioCapabilityID.allCases.count)
+    }
+
+    func testCliConnectorListReturnsOfficialProviders() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-cli-conn-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let connDir = tmp.appendingPathComponent("connectors", isDirectory: true)
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let cliURL = productsDir.appendingPathComponent("ferro-designer")
+
+        let proc = Process()
+        proc.executableURL = cliURL
+        proc.arguments = ["connector", "list", "--connectors-dir", connDir.path, "--data-dir", dataDir.path, "--json"]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = outPipe
+        try proc.run()
+        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0)
+
+        let data = output
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(parsed["schema_version"] as? Int, 1)
+        XCTAssertEqual(parsed["ok"] as? Bool, true)
+        XCTAssertEqual(parsed["provider_count"] as? Int, 12)
     }
 
     func testMcpProjectLinkReposAcceptsJsonArrayAndLocalPath() throws {
@@ -202,9 +233,10 @@ final class FerroDesignerCliTests: XCTestCase {
         let req = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"project_link_repos","arguments":{"project":"web","repos":["example-org/site"],"local_path":"\#(repoDir.path)","data_dir":"\#(dataDir.path)"}}}"#
         inPipe.fileHandleForWriting.write(Data((req + "\n").utf8))
         inPipe.fileHandleForWriting.closeFile()
+        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
 
-        let out = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let out = String(decoding: output, as: UTF8.self)
         XCTAssertTrue(out.contains(#""isError":false"#), "Expected success MCP response, got: \(out)")
         let loaded = try XCTUnwrap(store.loadProjects().first)
         XCTAssertEqual(loaded.repos.first?.fullName, "example-org/site")

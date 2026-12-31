@@ -13,21 +13,40 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 - **`ferro-designer help --json`** — Deterministic RFC 8259 (`schema_version: 1`) manifest listing live capabilities, detected harnesses, 1:1 `mcp_tool` names, side-effect enums (`read_only`, `local_write`, `storage_sync`, `network_auth`, `network_read`, `harness_exec`), and active process policy.
 - **`ferro-designer help --llms`** — Compact agent orientation card (`< 2 KB`).
 
-## 2. 1:1 CLI == stdio MCP Tool Matrix (11 Domains)
+## 2. The assistant, CLI and MCP share one tool catalog
 
-| Domain | Tools (1:1 CLI subcommands == stdio MCP) |
+`StudioCapabilityCatalog` declares every tool once. Run `ferro-designer capabilities --json` for the CLI verb, summary and side effects of each one.
+
+| Area | Tools |
 | :--- | :--- |
-| **Discovery & Health** | `designer_status`, `designer_studios_list`, `designer_capabilities_list`, `designer_health` |
-| **GitHub & Projects** | `github_auth_status`, `github_orgs_list`, `github_repos_list`, `github_repo_create`, `project_list`, `project_create`, `project_add_repo`, `project_sync_design` |
-| **Design System CRUD** | `ds_list`, `ds_create`, `ds_get`, `ds_ingest`, `ds_tokens_get`, `ds_tokens_upsert`, `ds_component_upsert`, `ds_diff`, `ds_publish`, `ds_delete` |
-| **Storage & Sync** | `storage_list_providers`, `storage_connect`, `storage_sync`, `storage_pull`, `storage_conflicts`, `storage_dlq_retry` |
-| **Connectors & OAuth** | `connector_list`, `connector_auth_status`, `connector_connect`, `connector_disconnect`, `connector_browse`, `connector_import_base`, `connector_sync_diff` |
-| **Prototype Canvas** | `canvas_generate`, `canvas_screen_list`, `canvas_element_edit`, `canvas_comment_add`, `canvas_flow_link`, `canvas_preview_state` |
-| **2D / 3D Asset Forge** | `forge_mockup_2d`, `forge_texture_2d`, `forge_object_3d`, `forge_scene_3d`, `forge_asset_list`, `forge_asset_attach` |
-| **Router & Orchestration** | `router_get`, `router_set_override`, `router_set_mode` (`auto_parallel` / `director`), `orchestrate_prompt`, `orchestrate_approve_stage` |
-| **Quality & Taste Gates** | `gate_audit_static`, `gate_audit_wcag`, `gate_design_eye`, `gate_lookup_patterns` |
-| **Gen UI (`@ferro/gen-ui@1`)** | `gen_ui_spawn_console`, `gen_ui_preview_widget`, `gen_ui_export_catalog`, `gen_ui_audit_widget` |
-| **Export & Artifacts** | `export_bundle`, `export_targets_list`, `deck_generate`, `deck_export` |
+| **Status and checks** | `designer_status`, `designer_tck` |
+| **Export** | `export_bundle`, `widget_catalog_export` |
+| **Models and routing** | `router_get`, `model_select`, `router_set_override`, `router_set_mode` |
+| **Audits** | `gate_audit_wcag`, `audit_repo`, `mcp_events` |
+| **Projects and GitHub** | `project_list`, `project_link_repos`, `project_create`, `project_select`, `project_bind_design_system`, `project_delete`, `project_audit`, `project_heal_drift`, `project_sync_design`, `ds_adopt_from_repo`, `github_auth_status`, `github_account_switch`, `github_repos_list`, `github_repo_create` |
+| **Linked repositories** | `repo_design_context`, `component_parity`, `repo_stage_patch`, `repo_heal_drift`, `repo_patch_list`, `repo_patch_dismiss`, `repo_patch_apply`, `repo_patch_open_pr`, `repo_status`, `repo_diff_preview`, `repo_clone`, `repo_update`, `repo_redetect_stack`, `repo_unlink`, `repo_recommendations_list`, `repo_recommendation_dismiss`, `component_scaffold`, `pattern_write` |
+| **Design System** | `ds_assets`, `ds_update_token`, `ds_create`, `ds_select`, `ds_get`, `ds_upsert_component`, `ds_list`, `ds_files_list`, `ds_principles_update`, `ds_token_delete`, `ds_tonal_ramp_apply`, `ds_theme_twins_derive`, `ds_contrast_audit`, `ds_contrast_autofix`, `ds_type_style_upsert`, `ds_type_style_delete`, `ds_density_set`, `ds_layout_grid_set`, `ds_z_layers_set`, `ds_interaction_states_set`, `ds_guardrails_set`, `ds_motion_set`, `ds_microcopy_rules_set`, `ds_iconography_set`, `ds_dataviz_set`, `ds_dataviz_regenerate`, `ds_component_delete`, `pattern_list`, `ds_asset_add`, `ds_reference_attach`, `ds_reference_remove`, `ds_import_sources`, `ds_import`, `ds_directions_explore`, `ds_directions_apply`, `ds_upstream_check`, `ds_upstream_apply`, `ds_visual_regression` |
+| **Studio navigation and undo** | `studio_set_palette`, `layout_panel_set`, `studio_state_get`, `studio_navigate`, `studio_undo`, `studio_redo` |
+| **Design checks** | `design_critique_diff`, `design_guardrails`, `design_suggest_copy`, `design_scaffold_pattern`, `design_extract_repo`, `design_extract_reference_dna` |
+| **Assistant** | `assistant_threads`, `assistant_thread_create`, `assistant_thread_select`, `assistant_thread_clear`, `assistant_ask`, `assistant_thread_delete`, `assistant_scope_set`, `assistant_config_set` |
+| **Connectors** | `connector_list`, `connector_add_custom`, `connector_discover_oauth`, `mobbin_search`, `connector_connect`, `connector_configure`, `connector_disconnect`, `connector_remove_custom`, `connector_account_set_default` |
+| **Releases** | `release_cut`, `release_preview`, `release_history` |
+| **Asset Forge** | `forge_object_3d`, `forge_asset_list`, `forge_asset_get`, `forge_asset_select`, `forge_asset_refine`, `forge_refinements_list`, `forge_status`, `forge_cancel`, `forge_asset_attach`, `forge_asset_export_repo`, `forge_asset_export` |
+| **Wizard** | `wizard_start`, `wizard_get`, `wizard_step`, `wizard_control_set`, `wizard_back`, `wizard_apply` |
+| **App Designer** | `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set` |
+| **Storage** | `storage_list_providers`, `storage_configure`, `storage_sync`, `storage_dlq_retry` |
+
+### Where a tool runs
+
+1. **In-app assistant:** runs the tool on the open studio, reads the result, and repeats until it can answer.
+2. **CLI or MCP with the app open:** sends the call to the app over a private socket for that data folder. The change shows at once.
+3. **CLI or MCP with the app closed:** loads the saved data, runs the tool, and saves. App Designer, undo and other tools that need the open app return an error.
+
+### What needs approval
+
+- The assistant asks before each change unless auto-apply is on. Director mode always asks.
+- Applying a staged patch, deleting, unlinking, opening pull requests, creating repositories, switching GitHub accounts and cutting releases always need approval. CLI and MCP callers pass `confirm=true` after the person agrees.
+- No tool can change the safety policy, the assistant's access mode or auto-apply.
 
 ## 3. Quality, Accessibility & Taste Gates (`@ferro/design-gate@1`)
 
@@ -42,7 +61,5 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 
 External MCP callers can **never** override host process policy:
 - **`read_only_default: true`:** Mutations require explicit write opt-in or interactive `FERRO_PROPOSAL` approval.
-- **`--allow-storage-sync` (Off by default):** Remote cloud/Git pushes require explicit opt-in.
-- **`--allow-connector-network` (Off by default for headless MCP):** Outbound OAuth/API requests to 3rd-party connectors require explicit opt-in; tokens never leave the OS secret store.
-- **`--allow-local-3d-tools` (Off by default for headless MCP):** Allowlisted local Blender/CadQuery subprocesses run in a scoped workspace directory with strict timeouts.
+- **Storage sync, connector network and local asset generation (off by default):** turn each on in **Settings > CLI/MCP**, or pass `--allow-storage-sync`, `--allow-connector-network` or `--allow-local-3d-tools` for one process. GitHub pull requests and repository creation always need the Storage Sync setting; the flag alone is not enough. Tokens never leave the OS secret store.
 - **Audit Log:** Every CLI/MCP invocation appends to an `O_APPEND` JSONL audit log inspectable inside **Settings -> CLI/MCP & Audit**.
