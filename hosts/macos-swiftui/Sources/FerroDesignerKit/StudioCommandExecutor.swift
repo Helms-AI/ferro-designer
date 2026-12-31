@@ -459,6 +459,10 @@ public enum StudioCommandExecutor {
             var ds = (arguments["template"] == "blank") ? DesignSystemModel.blank(id: slug, name: name) : DesignSystemModel.ferroCoreDefault()
             ds.id = slug
             ds.name = name
+            if arguments["template"] != "blank" {
+                ds.overview = ds.overview.replacingOccurrences(of: "Ferro Core", with: name)
+                ds.tagline = ds.tagline.replacingOccurrences(of: "Ferro Core", with: name)
+            }
             do {
                 let lock = try persistence.saveDesignSystem(ds)
                 if arguments["select"] == "true" || arguments["select"] == "1" {

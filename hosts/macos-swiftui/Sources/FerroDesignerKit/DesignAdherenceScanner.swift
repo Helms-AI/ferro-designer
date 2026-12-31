@@ -177,7 +177,10 @@ public enum DesignAdherenceScanner {
             let syncURL = resolvedRoot.appendingPathComponent(normalizedSyncPath)
             if PathValidator.isContained(child: syncURL, within: resolvedRoot) {
                 if let actual = try? String(contentsOf: syncURL, encoding: .utf8) {
-                    if actual != expected {
+                    let syncExt = syncURL.pathExtension.lowercased()
+                    let matchesWebCSS = (syncExt == "css" || syncExt == "scss")
+                        && actual == StudioCommandExecutor.generateWebCSS(for: designSystem)
+                    if actual != expected && !matchesWebCSS {
                         violations.append(AdherenceViolation(
                             filePath: normalizedSyncPath,
                             line: 1,

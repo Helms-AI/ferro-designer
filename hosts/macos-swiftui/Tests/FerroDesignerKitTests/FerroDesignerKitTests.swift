@@ -4389,6 +4389,48 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertTrue(css.contains(#"--font-sans: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;"#), "Missing sans font stack in:\n\(css)")
         XCTAssertTrue(css.contains(#"--font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;"#), "Missing mono font stack in:\n\(css)")
     }
+
+    // MARK: - PR #37: 0-Drift web-css Adherence Parity & Clean ds_create Template Prose
+
+    func testWebCssExportScoresZeroDriftInAdherenceScannerAndDsCreateReplacesTemplateName() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-pr37-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let repoDir = tmp.appendingPathComponent("site", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir.appendingPathComponent("src/theme"), withIntermediateDirectories: true)
+
+        let bridge = FerroCoreBridge(binaryURL: nil)
+        let createRes = StudioCommandExecutor.execute(
+            capabilityID: .dsCreate,
+            arguments: ["name": "Ferro Web", "select": "true", "data_dir": dataDir.path],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+        )
+        XCTAssertFalse(createRes.isError)
+        let store = DiskPersistenceStore(rootURL: dataDir)
+        let ds = try XCTUnwrap(store.loadDesignSystems().first(where: { $0.id == "ferro-web" }))
+
+        // Template prose must not leak "Ferro Core"
+        XCTAssertFalse(ds.overview.contains("Ferro Core"), "overview leaked 'Ferro Core': \(ds.overview)")
+        XCTAssertFalse(ds.tagline.contains("Ferro Core"), "tagline leaked 'Ferro Core': \(ds.tagline)")
+        XCTAssertTrue(ds.overview.contains("Ferro Web"))
+
+        // Export web-css verbatim into src/theme/tokens.css
+        let webCSS = ds.exportTarget("web-css")
+        XCTAssertTrue(webCSS.contains(#"html[data-theme="dark"]"#))
+        XCTAssertTrue(webCSS.contains(#"html[data-theme="light"]"#))
+        try Data(webCSS.utf8).write(to: repoDir.appendingPathComponent("src/theme/tokens.css"))
+
+        // Adherence scan with expected web-react must accept web-css output with 0 violations
+        let expected = ds.expectedTokenFileContent(platformTarget: "web-react", syncPath: "src/theme/tokens.css")
+        let report = DesignAdherenceScanner.scan(
+            repoRoot: repoDir,
+            repoFullName: "org/site",
+            syncPath: "src/theme/tokens.css",
+            designSystem: ds,
+            expectedSyncedContent: expected
+        )
+        XCTAssertEqual(report.violationCount, 0, "Expected 0 drift violations for verbatim web-css export, got: \(report.violations)")
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {
