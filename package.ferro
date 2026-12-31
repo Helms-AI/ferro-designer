@@ -1,0 +1,20 @@
+/// Ferro Designer (`@ferro/designer@1`): pure-Ferro MVU core with external Git packages.
+/// `src` is omitted so `ferro check .` and `ferro test .` include `tests/*_tests.ferro`.
+Package {
+    name: "designer"
+    version: "0.2.0"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "theme", source: .Git { url: "github:Helms-AI/ferro-theme", tag: "v0.3.1" } }
+        Dep { name: "ui.pages", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/pages" } }
+        Dep { name: "ui.sys_controls", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/sys_controls" } }
+        Dep { name: "ui.renderers", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/renderers" } }
+        Dep { name: "ui.real_time", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/real-time" } }
+        Dep { name: "ui.docs", caps: [.Fs, .Process], source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/docs" } }
+        Dep { name: "charts", source: .Git { url: "github:Helms-AI/ferro-charts", tag: "v0.5.1", path: "src/charts" } }
+    ]
+    grants: [
+        Grant { via: ["ui.pages", "ui.core"], source: .Git { url: "https://github.com/Helms-AI/ferro-ui.git", path: "src/ui/core" }, caps: [.Fs, .Process] }
+        Grant { via: ["ui.real_time", "ui.genui"], source: .Git { url: "https://github.com/Helms-AI/ferro-ui.git", path: "src/ui/genui" }, caps: [.Env, .Fs, .Process] }
+    ]
+}
