@@ -745,7 +745,7 @@ struct DesignSystemStudioView: View {
                         .truncationMode(.middle)
                     Spacer()
                     Button {
-                        store.updateActiveDesignSystem { $0.tokens.removeAll { $0.name == tok.name } }
+                        store.deleteToken(named: tok.name)
                     } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 10))
@@ -910,7 +910,7 @@ struct DesignSystemStudioView: View {
                             .foregroundStyle(Color(rgb: p.textMuted))
                         Spacer()
                         Button {
-                            store.updateActiveDesignSystem { $0.typeScale.removeAll { $0.role == entry.role } }
+                            store.deleteTypeStyle(role: entry.role)
                         } label: {
                             Image(systemName: "trash")
                                 .font(.system(size: 11))
@@ -961,10 +961,7 @@ struct DesignSystemStudioView: View {
                 TextField("px", text: $newTypeSize).textFieldStyle(.roundedBorder).frame(width: 60)
                 FerroSecondaryButton(title: "Add", palette: p, isDisabled: newTypeRole.trimmingCharacters(in: .whitespaces).isEmpty) {
                     let role = newTypeRole.trimmingCharacters(in: .whitespacesAndNewlines)
-                    store.updateActiveDesignSystem { model in
-                        model.typeScale.removeAll { $0.role == role }
-                        model.typeScale.append(TypeScaleEntry(role: role, family: newTypeFamily, sizePx: Int(newTypeSize) ?? 14, weight: 500, lineHeightPct: 140))
-                    }
+                    store.upsertTypeStyle(TypeScaleEntry(role: role, family: newTypeFamily, sizePx: Int(newTypeSize) ?? 14, weight: 500, lineHeightPct: 140))
                     newTypeRole = ""
                 }
             }
@@ -1011,7 +1008,7 @@ struct DesignSystemStudioView: View {
                     }
                     Spacer()
                     Button {
-                        store.updateActiveDesignSystem { $0.tokens.removeAll { $0.name == tok.name } }
+                        store.deleteToken(named: tok.name)
                     } label: {
                         Image(systemName: "trash").font(.system(size: 10.5)).foregroundStyle(Color(rgb: p.textMuted))
                     }
@@ -1324,7 +1321,7 @@ struct DesignSystemStudioView: View {
                                     lastDispatchLog = "\(comp.name) → \(evt)"
                                 },
                                 onDelete: {
-                                    store.updateActiveDesignSystem { $0.components.removeAll { $0.name == comp.name } }
+                                    store.deleteComponent(named: comp.name)
                                 },
                                 parityText: parityText,
                                 referenceCount: refCount,
@@ -3583,6 +3580,18 @@ private struct ReleaseSpecimenView: View {
     }
 }
 
+/// Draws the release specimen to PNG for baselines and comparisons.
+@MainActor
+enum ReleaseSpecimenRenderer {
+    static func png(for ds: DesignSystemModel, palette: ThemePalette, lightMode: Bool) -> Data? {
+        let tokens = ResolvedDesignTokens(system: ds, fallback: palette, lightMode: lightMode)
+        let renderer = ImageRenderer(content: ReleaseSpecimenView(ds: ds, tokens: tokens))
+        renderer.scale = 1.0
+        guard let image = renderer.cgImage else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+}
+
 private struct CutReleaseSheet: View {
     @Bindable var store: StudioStore
     @Environment(\.dismiss) private var dismiss
@@ -3604,17 +3613,7 @@ private struct CutReleaseSheet: View {
             renderedSpecimenPNG = nil
             return
         }
-        let tokens = ResolvedDesignTokens(
-            system: ds,
-            fallback: store.activePalette,
-            lightMode: store.designSystemPreviewLightMode
-        )
-        let specimen = ReleaseSpecimenView(ds: ds, tokens: tokens)
-        let renderer = ImageRenderer(content: specimen)
-        renderer.scale = 1.0
-        guard let cgImage = renderer.cgImage else { return }
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        guard let png = ReleaseSpecimenRenderer.png(for: ds, palette: store.activePalette, lightMode: store.designSystemPreviewLightMode) else { return }
         renderedSpecimenPNG = png
         _ = store.evaluateVisualRegression(candidatePNG: png, snapshotName: "specimen")
     }

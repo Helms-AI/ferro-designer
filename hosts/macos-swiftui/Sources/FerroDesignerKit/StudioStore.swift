@@ -185,6 +185,8 @@ public final class StudioStore {
     public var isLiveInspectMode: Bool = false
     public var latestVisualRegression: VisualDiffMetric? = nil
     public var latestVisualRegressionBaselineVersion: String? = nil
+    /// Draws a system's specimen as PNG (system, light mode). Set by the app window.
+    @ObservationIgnored public var specimenRenderer: (@MainActor (DesignSystemModel, Bool) -> Data?)? = nil
 
     // Wave 3: Autonomous Art Direction Exploration & DNA Extraction
     public var latestArtDirectionResult: ArtDirectionExplorationResult? = nil
@@ -254,6 +256,7 @@ public final class StudioStore {
         let paletteID: ThemePaletteID
         let forgeAsset: ForgeAsset?
         let activeDesignSystem: DesignSystemModel?
+        let designSystems: [DesignSystemModel]
         let stagedRepoPatches: [StagedRepoPatch]
         let proposalAppliedStates: [String: Bool]
         let pendingAdherenceScanRepo: String?
@@ -584,7 +587,7 @@ public final class StudioStore {
         }
     }
 
-    private func applyImportedDesignSystem(
+    func applyImportedDesignSystem(
         _ model: DesignSystemModel,
         bundledFiles: [BundleResourceCopy],
         temporaryCleanupDir: URL?,
@@ -625,23 +628,11 @@ public final class StudioStore {
 
     public func addAssetToActiveDesignSystem(from url: URL) {
         guard let ds = activeDesignSystem else { return }
-        let name = url.lastPathComponent
-        let rel = "assets/\(name)"
-        let ext = url.pathExtension.lowercased()
-        let mime = ext == "svg" ? "image/svg+xml" : (ext == "png" ? "image/png" : (ext == "webp" ? "image/webp" : "image/jpeg"))
-        let entry = DesignAssetEntry(
-            id: PathValidator.slugify(name).isEmpty ? UUID().uuidString : PathValidator.slugify(name),
-            name: name,
-            relativePath: rel,
-            mimeType: mime,
-            category: "asset"
-        )
-        try? persistence.copyDirectoryResources(from: [(sourceURL: url, relativeDestPath: rel)], intoBundle: ds.id)
-        updateActiveDesignSystem { model in
-            model.assets.removeAll { $0.relativePath == rel }
-            model.assets.append(entry)
+        do {
+            _ = try addAsset(from: url, category: "asset", to: ds.id)
+        } catch {
+            log("design_system", "Could not add asset '\(url.lastPathComponent)': \(error.localizedDescription)")
         }
-        log("design_system", "Added asset '\(name)' to \(ds.id)")
     }
 
     public func configureConnector(id: String, config: ConnectorOAuthConfig) {
@@ -1288,6 +1279,7 @@ public final class StudioStore {
             paletteID: paletteID,
             forgeAsset: currentForgeAsset,
             activeDesignSystem: activeDesignSystem,
+            designSystems: designSystems,
             stagedRepoPatches: stagedRepoPatches,
             proposalAppliedStates: appliedStates,
             pendingAdherenceScanRepo: pendingAdherenceScanRepo,
@@ -1324,6 +1316,12 @@ public final class StudioStore {
                 activeDesignSystemID = savedDS.id
                 _ = try? persistence.saveDesignSystem(savedDS)
             }
+        }
+
+        for saved in snap.designSystems {
+            guard let idx = designSystems.firstIndex(where: { $0.id == saved.id }), designSystems[idx] != saved else { continue }
+            designSystems[idx] = saved
+            _ = try? persistence.saveDesignSystem(saved)
         }
 
         for idx in messages.indices {
@@ -2422,17 +2420,17 @@ public final class StudioStore {
         componentParityRows = ComponentParityService.scanParity(designSystem: ds, repos: proj.repos)
     }
 
-    public func previewComponentScaffold(spec: ComponentSpec, repoFullName: String) -> ComponentScaffoldPreview? {
-        guard let ds = activeDesignSystem,
-              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == repoFullName.lowercased() }) else {
+    public func previewComponentScaffold(spec: ComponentSpec, repoFullName: String, in systemID: String? = nil, projectID: String? = nil) -> ComponentScaffoldPreview? {
+        guard let ds = designSystem(withID: systemID),
+              let repo = project(withID: projectID)?.repos.first(where: { $0.fullName.lowercased() == repoFullName.lowercased() }) else {
             return nil
         }
         return ComponentParityService.scaffoldComponent(spec: spec, in: repo, designSystem: ds)
     }
 
     @discardableResult
-    public func writeComponentScaffold(_ preview: ComponentScaffoldPreview) -> Result<URL, Error> {
-        guard let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == preview.repoFullName.lowercased() }),
+    public func writeComponentScaffold(_ preview: ComponentScaffoldPreview, projectID: String? = nil) -> Result<URL, Error> {
+        guard let repo = project(withID: projectID)?.repos.first(where: { $0.fullName.lowercased() == preview.repoFullName.lowercased() }),
               let localPath = repo.localPath, !localPath.isEmpty else {
             return .failure(ValidationError.invalidBundle("Repository '\(preview.repoFullName)' is not cloned locally."))
         }
@@ -2449,8 +2447,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func checkUpstreamDrift(upstreamURL: URL) -> Result<UpstreamDriftReport, Error> {
-        guard let local = activeDesignSystem else {
+    public func checkUpstreamDrift(upstreamURL: URL, in systemID: String? = nil) -> Result<UpstreamDriftReport, Error> {
+        guard let local = designSystem(withID: systemID) else {
             return .failure(ValidationError.invalidBundle("No active design system selected."))
         }
         do {
@@ -2463,8 +2461,10 @@ public final class StudioStore {
                 upstream: upstream,
                 sourceLabel: upstreamURL.lastPathComponent
             )
-            latestUpstreamDriftReport = report
-            latestUpstreamModel = upstream
+            if local.id == activeDesignSystem?.id {
+                latestUpstreamDriftReport = report
+                latestUpstreamModel = upstream
+            }
             log("upstream_drift", "Checked \(upstreamURL.lastPathComponent): \(report.tokenDiffs.count) token diff(s), \(report.componentDiffs.count) component diff(s)")
             return .success(report)
         } catch {
@@ -2473,30 +2473,31 @@ public final class StudioStore {
         }
     }
 
-    public func applyUpstreamDriftResolutions(_ report: UpstreamDriftReport) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func applyUpstreamDriftResolutions(_ report: UpstreamDriftReport, upstream requested: DesignSystemModel? = nil, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
+        let source = requested ?? latestUpstreamModel
         recordSnapshot()
-        UpstreamDriftService.applyResolutions(report: report, to: &designSystems[idx], upstream: latestUpstreamModel)
+        UpstreamDriftService.applyResolutions(report: report, to: &designSystems[idx], upstream: source)
         _ = try? persistence.saveDesignSystem(designSystems[idx])
-        if let upstream = latestUpstreamModel {
+        if let upstream = source {
             try? UpstreamDriftService.saveBaseline(upstream, bundleURL: persistence.bundleDirectoryURL(for: designSystems[idx].id))
         }
-        latestUpstreamDriftReport = nil
+        if designSystems[idx].id == activeDesignSystem?.id { latestUpstreamDriftReport = nil }
         refreshComponentParity()
         scheduleMultiRepoRippleRecompute()
         log("upstream_drift", "Applied upstream drift resolutions for \(designSystems[idx].name)")
     }
 
-    public func attachReference(_ ref: DesignReferenceAttachment) {
-        updateActiveDesignSystem { ds in
+    public func attachReference(_ ref: DesignReferenceAttachment, in systemID: String? = nil) {
+        updateDesignSystem(systemID) { ds in
             ds.references.removeAll { $0.id == ref.id }
             ds.references.append(ref)
         }
         log("reference", "Attached \(ref.source) reference '\(ref.title)' to \(ref.targetScope)")
     }
 
-    public func removeReference(id: String) {
-        updateActiveDesignSystem { ds in
+    public func removeReference(id: String, in systemID: String? = nil) {
+        updateDesignSystem(systemID) { ds in
             ds.references.removeAll { $0.id == id }
         }
         log("reference", "Removed reference \(id)")
@@ -2510,8 +2511,8 @@ public final class StudioStore {
         releasesForActiveSystem = ReleaseManagerService.loadReleases(bundleURL: persistence.bundleDirectoryURL(for: ds.id))
     }
 
-    public func previewRelease(bump: SemVerBump) -> DesignSystemRelease? {
-        guard let ds = activeDesignSystem else { return nil }
+    public func previewRelease(bump: SemVerBump, in systemID: String? = nil) -> DesignSystemRelease? {
+        guard let ds = designSystem(withID: systemID) else { return nil }
         let nextVersion = ReleaseManagerService.bumpVersion(ds.version, by: bump)
         var previewDS = ds
         previewDS.version = nextVersion
@@ -3218,16 +3219,13 @@ public final class StudioStore {
     }
 
     public func updateActiveDesignSystem(_ mutate: (inout DesignSystemModel) -> Void) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
-        mutate(&designSystems[idx])
-        _ = try? persistence.saveDesignSystem(designSystems[idx])
-        scheduleMultiRepoRippleRecompute()
+        updateDesignSystem(nil, mutate)
     }
 
     // MARK: - Wave 1 Craft Foundations & Guardrails Mutations
 
-    public func applyOklchTonalRamp(prefix: String, seedHex: String) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func applyOklchTonalRamp(prefix: String, seedHex: String, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         let cleaned = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let basePrefix: String
         if cleaned.isEmpty {
@@ -3261,8 +3259,8 @@ public final class StudioStore {
         log("color_science", "Generated 11-stop OKLCH ramp '\(basePrefix)' from \(seedHex)")
     }
 
-    public func applyDerivedThemeTwins(brandHex: String, neutralSeedHex: String? = nil) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func applyDerivedThemeTwins(brandHex: String, neutralSeedHex: String? = nil, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         let twins = ColorScience.deriveThemeTwins(brandHex: brandHex, neutralSeedHex: neutralSeedHex)
         recordSnapshot()
         for key in twins.dark.keys.sorted() {
@@ -3292,8 +3290,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func autoFixContrastMatrix(lightMode: Bool) -> Int {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return 0 }
+    public func autoFixContrastMatrix(lightMode: Bool, in systemID: String? = nil) -> Int {
+        guard let idx = designSystemIndex(systemID) else { return 0 }
         var candidate = designSystems[idx]
         let fixedCount = ColorScience.autoFixFailingPairs(in: &candidate, lightMode: lightMode)
         guard fixedCount > 0 else { return 0 }
@@ -3305,8 +3303,8 @@ public final class StudioStore {
         return fixedCount
     }
 
-    public func setDensityProfile(_ profile: DensityProfile) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func setDensityProfile(_ profile: DensityProfile, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         guard designSystems[idx].densityProfile != profile else { return }
         recordSnapshot()
         designSystems[idx].densityProfile = profile
@@ -3315,8 +3313,8 @@ public final class StudioStore {
         log("craft", "Set density profile to \(profile.rawValue)")
     }
 
-    public func updateGuardrails(_ policy: DesignGuardrailsPolicy) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateGuardrails(_ policy: DesignGuardrailsPolicy, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].guardrails = policy
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3324,8 +3322,8 @@ public final class StudioStore {
         log("guardrails", "Updated design guardrails policy")
     }
 
-    public func updateZIndexLayers(_ layers: [ZIndexLayerToken]) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateZIndexLayers(_ layers: [ZIndexLayerToken], in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].zIndexLayers = layers
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3333,8 +3331,8 @@ public final class StudioStore {
         log("craft", "Updated z-index layers (\(layers.count))")
     }
 
-    public func updateLayoutGrid(_ grid: LayoutGridSpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateLayoutGrid(_ grid: LayoutGridSpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].layoutGrid = grid
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3342,8 +3340,8 @@ public final class StudioStore {
         log("craft", "Updated layout grid spec (\(grid.columns) columns)")
     }
 
-    public func updateInteractionStates(_ spec: InteractionStateSpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateInteractionStates(_ spec: InteractionStateSpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].interactionStates = spec
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3432,8 +3430,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func evaluateVisualRegression(candidatePNG: Data, snapshotName: String = "specimen") -> VisualDiffMetric? {
-        guard let ds = activeDesignSystem else { return nil }
+    public func evaluateVisualRegression(candidatePNG: Data, snapshotName: String = "specimen", in systemID: String? = nil) -> VisualDiffMetric? {
+        guard let ds = designSystem(withID: systemID) else { return nil }
         let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
         guard let baseline = VisualRegressionService.loadLatestBaselineSnapshot(name: snapshotName, bundleURL: bundleURL) else {
             latestVisualRegression = nil
@@ -3447,8 +3445,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func saveReleaseVisualBaseline(pngData: Data, version: String, snapshotName: String = "specimen") -> URL? {
-        guard let ds = activeDesignSystem else { return nil }
+    public func saveReleaseVisualBaseline(pngData: Data, version: String, snapshotName: String = "specimen", in systemID: String? = nil) -> URL? {
+        guard let ds = designSystem(withID: systemID) else { return nil }
         let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
         do {
             let url = try VisualRegressionService.saveReleaseSnapshot(
@@ -3469,13 +3467,13 @@ public final class StudioStore {
     // MARK: - Wave 3 Art Direction Exploration & DNA Extraction
 
     @discardableResult
-    public func exploreArtDirections(brief: String) async -> ArtDirectionExplorationResult? {
+    public func exploreArtDirections(brief: String, in systemID: String? = nil) async -> ArtDirectionExplorationResult? {
         isExploringArtDirections = true
         defer { isExploringArtDirections = false }
 
         let result = await ArtDirectionExplorerService.explore(
             brief: brief,
-            baseSystem: activeDesignSystem,
+            baseSystem: designSystem(withID: systemID),
             assistantEngine: assistantEngine,
             routes: routes,
             providerGroups: providerGroups,
@@ -3486,9 +3484,9 @@ public final class StudioStore {
         return result
     }
 
-    public func applyArtDirection(_ candidate: ArtDirectionCandidate, layers: Set<ArtDirectionLayer>) {
+    public func applyArtDirection(_ candidate: ArtDirectionCandidate, layers: Set<ArtDirectionLayer>, in systemID: String? = nil) {
         guard !layers.isEmpty,
-              let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+              let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         ArtDirectionExplorerService.applyLayers(from: candidate, layers: layers, to: &designSystems[idx])
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3567,8 +3565,8 @@ public final class StudioStore {
 
     // MARK: - Wave 4A Domain Craft Categories & Page Patterns
 
-    public func updateIconography(_ spec: IconographySpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateIconography(_ spec: IconographySpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].iconography = spec
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3576,8 +3574,8 @@ public final class StudioStore {
         log("iconography", "Updated iconography spec (stroke \(spec.strokeWidthPx)px)")
     }
 
-    public func updateMotionSpec(_ spec: MotionStudioSpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateMotionSpec(_ spec: MotionStudioSpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].motionStudio = spec
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3585,20 +3583,24 @@ public final class StudioStore {
         log("motion", "Updated motion studio spec (\(spec.springs.count) springs, \(spec.reducedMotion.strategy))")
     }
 
-    public func regenerateDataVizPalettes() {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func regenerateDataVizPalettes(isDark requested: Bool? = nil, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         let ds = designSystems[idx]
-        let isDark = !designSystemPreviewLightMode
+        let isDark = requested ?? !previewsLightMode(ds)
         let brandHex = ds.resolvedColorHex(named: "color.accent", lightMode: !isDark, fallback: "#38bdf8")
         recordSnapshot()
-        designSystems[idx].dataViz = DataVizService.generatePalettes(brandHex: brandHex, isDark: isDark)
+        var next = DataVizService.generatePalettes(brandHex: brandHex, isDark: isDark)
+        next.axisOpacity = ds.dataViz.axisOpacity
+        next.gridlineOpacity = ds.dataViz.gridlineOpacity
+        next.useTabularNums = ds.dataViz.useTabularNums
+        designSystems[idx].dataViz = next
         _ = try? persistence.saveDesignSystem(designSystems[idx])
         scheduleMultiRepoRippleRecompute()
         log("dataviz", "Regenerated DataViz palettes from \(brandHex)")
     }
 
-    public func updateMicrocopyRules(_ rules: MicrocopyRuleSpec) {
-        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+    public func updateMicrocopyRules(_ rules: MicrocopyRuleSpec, in systemID: String? = nil) {
+        guard let idx = designSystemIndex(systemID) else { return }
         recordSnapshot()
         designSystems[idx].microcopyRules = rules
         _ = try? persistence.saveDesignSystem(designSystems[idx])
@@ -3611,8 +3613,8 @@ public final class StudioStore {
         return MicrocopyLinter.lint(text: text, rules: rules)
     }
 
-    public func previewPagePatternScaffold(patternId: String, repoFullName: String) -> Result<ScaffoldPreview, Error> {
-        guard let ds = activeDesignSystem else {
+    public func previewPagePatternScaffold(patternId: String, repoFullName: String, in systemID: String? = nil) -> Result<ScaffoldPreview, Error> {
+        guard let ds = designSystem(withID: systemID) else {
             return .failure(ValidationError.invalidBundle("No active design system selected."))
         }
         guard let pattern = PagePatternSpec.builtIns.first(where: { $0.id == patternId }) else {
