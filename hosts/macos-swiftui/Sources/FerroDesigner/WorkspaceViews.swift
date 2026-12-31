@@ -138,12 +138,7 @@ struct ProjectsView: View {
                                 .padding(.trailing, 8)
 
                                 Button("Heal All Drift") {
-                                    let patches = store.healAllProjectDrift()
-                                    if patches.isEmpty {
-                                        store.lastSyncMessage = "No drift patches needed across linked repositories."
-                                    } else {
-                                        store.lastSyncMessage = "Generated \(patches.count) drift patch\(patches.count == 1 ? "" : "es") across linked repositories."
-                                    }
+                                    store.lastSyncMessage = StudioStore.healSummary(for: store.healAllProjectDrift())
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 11.5, weight: .medium))

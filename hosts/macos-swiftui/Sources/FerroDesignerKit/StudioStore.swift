@@ -988,13 +988,13 @@ public final class StudioStore {
         }
     }
 
-    public func refreshOpenPRs() async {
-        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+    public func refreshOpenPRs(projectID: String? = nil) async {
+        guard let pIdx = projectIndex(projectID) else { return }
         let repos = projects[pIdx].repos
         var changed = false
         for repo in repos {
             if case .success(let prs) = await githubService.listOpenPRs(fullName: repo.fullName),
-               let currentIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+               let currentIdx = projectIndex(projectID),
                let rIdx = projects[currentIdx].repos.firstIndex(where: { $0.fullName.lowercased() == repo.fullName.lowercased() }) {
                 let designPR = prs.first(where: { $0.title.lowercased().contains("design") }) ?? prs.first
                 if let pr = designPR {
@@ -1009,9 +1009,9 @@ public final class StudioStore {
         }
     }
 
-    public func inspectRepoDiffs() {
-        guard let ds = activeDesignSystem,
-              let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+    public func inspectRepoDiffs(projectID: String? = nil) {
+        guard let ds = designSystem(forProject: projectID),
+              let pIdx = projectIndex(projectID) else { return }
         var metadataChanged = false
         for rIdx in projects[pIdx].repos.indices {
             if let localPath = projects[pIdx].repos[rIdx].localPath, !localPath.isEmpty,
@@ -1034,16 +1034,16 @@ public final class StudioStore {
         recomputeMultiRepoRippleNow()
     }
 
-    public func previewDiff(for fullName: String) -> RepoDiffResult? {
-        guard let ds = activeDesignSystem,
-              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+    public func previewDiff(for fullName: String, projectID: String? = nil) -> RepoDiffResult? {
+        guard let ds = designSystem(forProject: projectID),
+              let repo = project(projectID)?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
             return nil
         }
         let content = ds.exportTarget(repo.platformTarget)
         return githubService.inspectRepoDiff(repo: repo, exportedContent: content)
     }
 
-    public func cloneAndLinkRepo(fullName: String, platformTarget: String? = nil, cloneParent: URL?) async -> Result<Void, GitHubServiceError> {
+    public func cloneAndLinkRepo(fullName: String, platformTarget: String? = nil, cloneParent: URL?, projectID: String? = nil) async -> Result<Void, GitHubServiceError> {
         var localPath: String? = nil
         if let parent = cloneParent {
             let res = await githubService.cloneRepo(fullName: fullName, destinationParent: parent)
@@ -1054,8 +1054,8 @@ public final class StudioStore {
                 return .failure(err)
             }
         }
-        linkGitHubRepo(fullName: fullName, platformTarget: platformTarget, cloneDestination: localPath)
-        inspectRepoDiffs()
+        linkGitHubRepo(fullName: fullName, platformTarget: platformTarget, cloneDestination: localPath, projectID: projectID)
+        inspectRepoDiffs(projectID: projectID)
         return .success(())
     }
 
@@ -1065,7 +1065,8 @@ public final class StudioStore {
         description: String,
         isPrivate: Bool,
         platformTarget: String? = nil,
-        cloneParent: URL?
+        cloneParent: URL?,
+        projectID: String? = nil
     ) async -> Result<Void, GitHubServiceError> {
         let res = await githubService.createRepo(
             owner: owner,
@@ -1083,9 +1084,10 @@ public final class StudioStore {
             linkGitHubRepo(
                 fullName: created.repo.nameWithOwner,
                 platformTarget: platformTarget,
-                cloneDestination: created.localURL?.path
+                cloneDestination: created.localURL?.path,
+                projectID: projectID
             )
-            inspectRepoDiffs()
+            inspectRepoDiffs(projectID: projectID)
             log("github", "Created and linked \(created.repo.nameWithOwner)")
             return .success(())
         case .failure(let err):
@@ -1097,7 +1099,8 @@ public final class StudioStore {
     public func attachOrCloneExistingLinkedRepo(
         fullName: String,
         folder: URL,
-        shouldClone: Bool
+        shouldClone: Bool,
+        projectID: String? = nil
     ) async -> Result<Void, GitHubServiceError> {
         let finalURL: URL
         if shouldClone {
@@ -1115,14 +1118,15 @@ public final class StudioStore {
             fullName: fullName,
             platformTarget: detected?.platformTarget,
             syncPath: detected?.syncPath,
-            localPath: finalURL.path
+            localPath: finalURL.path,
+            projectID: projectID
         )
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectID)
         return .success(())
     }
 
-    public func redetectLinkedRepoStack(fullName: String) {
-        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+    public func redetectLinkedRepoStack(fullName: String, projectID: String? = nil) {
+        guard let pIdx = projectIndex(projectID),
               let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == fullName.lowercased() }),
               let localPath = projects[pIdx].repos[rIdx].localPath, !localPath.isEmpty else { return }
         if let stack = githubService.detectRepoStack(at: URL(fileURLWithPath: localPath, isDirectory: true)) {
@@ -1136,7 +1140,7 @@ public final class StudioStore {
             log("github", "No known runtime detected for \(fullName)")
         }
         try? persistence.saveProjects(projects)
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectID)
     }
 
     public func syncRepo(_ fullName: String) async {
@@ -2148,9 +2152,9 @@ public final class StudioStore {
     // MARK: - Design Adherence Scanner & Live Repo Preview
 
     @discardableResult
-    public func scanRepoAdherence(fullName: String) -> RepoAdherenceReport? {
-        guard let ds = activeDesignSystem,
-              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }),
+    public func scanRepoAdherence(fullName: String, projectID: String? = nil) -> RepoAdherenceReport? {
+        guard let ds = designSystem(forProject: projectID),
+              let repo = project(projectID)?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }),
               let localPath = repo.localPath, !localPath.isEmpty else {
             return nil
         }
@@ -2181,11 +2185,11 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func scanAllProjectReposAdherence() -> [RepoAdherenceReport] {
-        guard let proj = activeProject else { return [] }
+    public func scanAllProjectReposAdherence(projectID: String? = nil) -> [RepoAdherenceReport] {
+        guard let proj = project(projectID) else { return [] }
         var out: [RepoAdherenceReport] = []
         for repo in proj.repos where repo.localPath != nil && !(repo.localPath?.isEmpty ?? true) {
-            if let report = scanRepoAdherence(fullName: repo.fullName) {
+            if let report = scanRepoAdherence(fullName: repo.fullName, projectID: projectID) {
                 out.append(report)
             }
         }
@@ -2344,7 +2348,7 @@ public final class StudioStore {
         rippleSummary = MultiRepoRippleSummary(affectedRepos: affected, totalChangedLines: totalLines)
     }
 
-    public func openBatchSyncPRs(repoFullNames: [String]) async -> [BatchSyncOutcome] {
+    public func openBatchSyncPRs(repoFullNames: [String], projectID: String? = nil) async -> [BatchSyncOutcome] {
         var uniqueNames: [String] = []
         var seen = Set<String>()
         for raw in repoFullNames {
@@ -2354,15 +2358,16 @@ public final class StudioStore {
                 uniqueNames.append(raw)
             }
         }
-        guard let ds = activeDesignSystem,
-              let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) else {
+        guard let ds = designSystem(forProject: projectID),
+              let targetID = project(projectID)?.id else {
             return uniqueNames.map { BatchSyncOutcome(repoFullName: $0, error: "No active project or design system.", succeeded: false) }
         }
 
         var outcomes: [BatchSyncOutcome] = []
         var anySucceeded = false
         for targetName in uniqueNames {
-            guard let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == targetName.lowercased() }) else {
+            guard let pIdx = projectIndex(targetID),
+                  let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == targetName.lowercased() }) else {
                 outcomes.append(BatchSyncOutcome(repoFullName: targetName, error: "Repository not linked in active project.", succeeded: false))
                 continue
             }
@@ -2371,17 +2376,25 @@ public final class StudioStore {
                 ? ds.exportTarget(repo.platformTarget)
                 : ds.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
             let res = await githubService.createSyncPR(repo: repo, designSystem: ds, exportedContent: content, policy: policy)
+            // The project list may have changed while the request ran.
+            var updated = repo
             switch res {
             case .success(let pr):
                 anySucceeded = true
-                projects[pIdx].repos[rIdx].openPrUrl = pr.url
-                projects[pIdx].repos[rIdx].openPrNumber = pr.number > 0 ? pr.number : nil
-                projects[pIdx].repos[rIdx].syncStatus = pr.number > 0 ? "PR #\(pr.number)" : "PR Created"
+                updated.openPrUrl = pr.url
+                updated.openPrNumber = pr.number > 0 ? pr.number : nil
+                updated.syncStatus = pr.number > 0 ? "PR #\(pr.number)" : "PR Created"
                 outcomes.append(BatchSyncOutcome(repoFullName: repo.fullName, prURL: pr.url, prNumber: pr.number > 0 ? pr.number : nil, succeeded: true))
             case .failure(let err):
                 let msg = err.errorDescription ?? "Sync PR failed."
-                projects[pIdx].repos[rIdx].syncStatus = "Sync blocked"
+                updated.syncStatus = "Sync blocked"
                 outcomes.append(BatchSyncOutcome(repoFullName: repo.fullName, error: msg, succeeded: false))
+            }
+            if let nowP = projectIndex(targetID),
+               let nowR = projects[nowP].repos.firstIndex(where: { $0.fullName == repo.fullName }) {
+                projects[nowP].repos[nowR].openPrUrl = updated.openPrUrl
+                projects[nowP].repos[nowR].openPrNumber = updated.openPrNumber
+                projects[nowP].repos[nowR].syncStatus = updated.syncStatus
             }
         }
         if anySucceeded {
@@ -2844,19 +2857,20 @@ public final class StudioStore {
 
     /// Builds drift/adherence fix patches for every linked cloned repository in the active project.
     @discardableResult
-    public func healAllProjectDrift() -> [RepoDriftPatch] {
-        guard let ds = activeDesignSystem, let proj = activeProject else { return [] }
+    public func healAllProjectDrift(projectID: String? = nil) -> [RepoDriftPatch] {
+        guard let ds = designSystem(forProject: projectID), let proj = project(projectID) else { return [] }
         var patches: [RepoDriftPatch] = []
         for repo in proj.repos {
-            guard let local = repo.localPath, !local.isEmpty else { continue }
-            guard let report = scanRepoAdherence(fullName: repo.fullName) else { continue }
+            guard let local = repo.localPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) else { continue }
+            guard let report = scanRepoAdherence(fullName: repo.fullName, projectID: projectID) else { continue }
             let patch = RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
             if !patch.patchedFiles.isEmpty {
                 patches.append(patch)
+                stageHealPatch(patch, for: repo)
             }
         }
         if !patches.isEmpty {
-            log("drift", "Prepared heal patches for \(patches.count) repo\(patches.count == 1 ? "" : "s")")
+            log("drift", "Staged heal patches for \(patches.count) repo\(patches.count == 1 ? "" : "s")")
         }
         return patches
     }
@@ -2879,12 +2893,12 @@ public final class StudioStore {
         }
     }
 
-    public func refreshRepoRecommendations(force: Bool = false) async {
-        guard let project = activeProject, !availableRepos.isEmpty else {
+    public func refreshRepoRecommendations(force: Bool = false, projectID: String? = nil) async {
+        guard let project = project(projectID), !availableRepos.isEmpty else {
             isLoadingRepoRecommendations = false
             return
         }
-        let ds = activeDesignSystem
+        let ds = designSystem(forProject: projectID)
         let dismissed = dismissedRepoRecommendationsByProject[project.id] ?? []
         let cacheKey = "\(project.id)|\(ds?.id ?? "")|\(availableRepos.count)|\(project.repos.map(\.fullName).sorted().joined(separator: ","))|\(dismissed.sorted().joined(separator: ","))"
         if !force,
@@ -2968,8 +2982,8 @@ public final class StudioStore {
         log("github", "Quick-added \(added.count) recommended repo(s) to \(projects[idx].id): \(added.joined(separator: ", "))")
     }
 
-    public func dismissRecommendedRepo(_ fullName: String) {
-        guard let proj = activeProject else { return }
+    public func dismissRecommendedRepo(_ fullName: String, projectID: String? = nil) {
+        guard let proj = project(projectID) else { return }
         let normalized = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { return }
         var list = dismissedRepoRecommendationsByProject[proj.id] ?? []
@@ -2981,12 +2995,12 @@ public final class StudioStore {
         }
     }
 
-    public func clearDismissedRecommendations() {
-        guard let proj = activeProject else { return }
+    public func clearDismissedRecommendations(projectID: String? = nil) {
+        guard let proj = project(projectID) else { return }
         dismissedRepoRecommendationsByProject.removeValue(forKey: proj.id)
         repoRecommendationCacheKeys.removeValue(forKey: proj.id)
         persistSettings()
-        scheduleRepoRecommendationsRefresh(force: true)
+        if isActiveProject(projectID) { scheduleRepoRecommendationsRefresh(force: true) }
     }
 
     public func selectProject(id: String) {
@@ -3022,11 +3036,11 @@ public final class StudioStore {
     public func bindDesignSystem(_ designSystemId: String, toProject projectId: String) {
         guard let idx = projects.firstIndex(where: { $0.id == projectId }) else { return }
         projects[idx].designSystemId = designSystemId
-        if !designSystemId.isEmpty {
+        if !designSystemId.isEmpty, isActiveProject(projectId) {
             selectDesignSystem(id: designSystemId)
         }
         try? persistence.saveProjects(projects)
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectId)
         scheduleMultiRepoRippleRecompute()
         scheduleRepoRecommendationsRefresh()
         log("project", "Bound \(designSystemId.isEmpty ? "none" : designSystemId) to project '\(projects[idx].name)'")
@@ -3042,8 +3056,8 @@ public final class StudioStore {
         log("project", "Deleted project '\(id)'")
     }
 
-    public func linkGitHubRepo(fullName: String, platformTarget: String? = nil, cloneDestination: String?) {
-        guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+    public func linkGitHubRepo(fullName: String, platformTarget: String? = nil, cloneDestination: String?, projectID: String? = nil) {
+        guard let idx = projectIndex(projectID) else { return }
         guard let validated = try? PathValidator.validateRepoFullName(fullName) else { return }
         let trimmedPath = cloneDestination?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedLocalPath: String? = (trimmedPath?.isEmpty == false)
@@ -3087,14 +3101,14 @@ public final class StudioStore {
             ))
         }
         try? persistence.saveProjects(projects)
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectID)
         refreshComponentParity()
         startWorkspaceWatcher()
         log("github", "Linked \(validated) (\(resolvedTarget)) to \(projects[idx].id)")
     }
 
-    public func unlinkGitHubRepo(fullName: String) {
-        guard let idx = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+    public func unlinkGitHubRepo(fullName: String, projectID: String? = nil) {
+        guard let idx = projectIndex(projectID) else { return }
         projects[idx].repos.removeAll { $0.fullName.lowercased() == fullName.lowercased() }
         try? persistence.saveProjects(projects)
         scheduleMultiRepoRippleRecompute()
@@ -3103,8 +3117,8 @@ public final class StudioStore {
         log("github", "Unlinked \(fullName) from \(projects[idx].id)")
     }
 
-    public func updateLinkedRepo(fullName: String, platformTarget: String?, syncPath: String?, localPath: String?) {
-        guard let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
+    public func updateLinkedRepo(fullName: String, platformTarget: String?, syncPath: String?, localPath: String?, projectID: String? = nil) {
+        guard let pIdx = projectIndex(projectID),
               let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName.lowercased() == fullName.lowercased() }) else { return }
         if let platformTarget, !platformTarget.isEmpty {
             projects[pIdx].repos[rIdx].platformTarget = platformTarget
@@ -3120,7 +3134,7 @@ public final class StudioStore {
             projects[pIdx].repos[rIdx].localPath = trimmed.isEmpty ? nil : trimmed
         }
         try? persistence.saveProjects(projects)
-        inspectRepoDiffs()
+        inspectRepoDiffs(projectID: projectID)
     }
 
     public func createBlankDesignSystem(name: String, palette: ThemePaletteID? = nil) {
@@ -3494,8 +3508,8 @@ public final class StudioStore {
     }
 
     @discardableResult
-    public func extractDesignSystemFromRepo(fullName: String) -> Result<ExtractedRepoDesignSystem, Error> {
-        guard let repo = projects.flatMap(\.repos).first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+    public func extractDesignSystemFromRepo(fullName: String, projectID: String? = nil) -> Result<ExtractedRepoDesignSystem, Error> {
+        guard let repo = (projectID.map { project($0)?.repos ?? [] } ?? projects.flatMap(\.repos)).first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
             return .failure(RepoDesignExtractorError.missingLocalCheckout(fullName))
         }
         let result = RepoDesignExtractorService.extract(repo: repo)
@@ -3506,7 +3520,7 @@ public final class StudioStore {
         return result
     }
 
-    public func adoptExtractedDesignSystem(_ extracted: ExtractedRepoDesignSystem, bindToActiveProject: Bool = true) {
+    public func adoptExtractedDesignSystem(_ extracted: ExtractedRepoDesignSystem, bindToActiveProject: Bool = true, projectID: String? = nil) {
         let model = extracted.designSystem
         recordSnapshot()
         if let existing = designSystems.firstIndex(where: { $0.id == model.id }) {
@@ -3514,9 +3528,9 @@ public final class StudioStore {
         } else {
             designSystems.append(model)
         }
-        activeDesignSystemID = model.id
+        if isActiveProject(projectID) { activeDesignSystemID = model.id }
         _ = try? persistence.saveDesignSystem(model)
-        if bindToActiveProject, let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) {
+        if bindToActiveProject, let pIdx = projectIndex(projectID) {
             projects[pIdx].designSystemId = model.id
             try? persistence.saveProjects(projects)
         }
