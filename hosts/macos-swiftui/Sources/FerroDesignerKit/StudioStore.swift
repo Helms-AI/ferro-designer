@@ -1244,7 +1244,7 @@ public final class StudioStore {
     }
 
     /// Makes one tool call one undo step, unless the operation recorded its own.
-    func performUndoable<T>(_ operation: () async throws -> T) async rethrows -> T {
+    func performUndoable<T: Sendable>(_ operation: @MainActor () async throws -> T) async rethrows -> T {
         let before = captureSnapshot()
         let depth = undoStack.count
         let result = try await operation()
