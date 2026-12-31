@@ -136,6 +136,19 @@ struct ProjectsView: View {
                                 .foregroundStyle(Color(rgb: p.accent))
                                 .disabled(store.isScanningAdherence)
                                 .padding(.trailing, 8)
+
+                                Button("Heal All Drift") {
+                                    let patches = store.healAllProjectDrift()
+                                    if patches.isEmpty {
+                                        store.lastSyncMessage = "No drift patches needed across linked repositories."
+                                    } else {
+                                        store.lastSyncMessage = "Generated \(patches.count) drift patch\(patches.count == 1 ? "" : "es") across linked repositories."
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .padding(.trailing, 8)
                             }
                             Text("\(proj.repos.count) linked")
                                 .font(.system(size: 11, design: .monospaced))
