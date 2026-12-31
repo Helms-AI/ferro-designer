@@ -320,12 +320,6 @@ struct DesignSystemStudioView: View {
                                 }
                                 .fixedSize()
                             }
-                            if ds.origin?.inheritanceMode == .linkedBase {
-                                FerroSecondaryButton(title: "Upstream Drift", palette: p) {
-                                    showUpstreamDriftSheet = true
-                                }
-                                .fixedSize()
-                            }
                             let sysRefCount = ds.references.filter { $0.targetScope == "system" }.count
                             FerroSecondaryButton(
                                 title: sysRefCount > 0 ? "References (\(sysRefCount))" : "References",
@@ -334,40 +328,59 @@ struct DesignSystemStudioView: View {
                                 referenceTarget = ReferenceSheetTarget(scope: "system", title: ds.name)
                             }
                             .fixedSize()
-                            if activeSectionID == 0 {
-                                FerroSecondaryButton(title: "Evolve…", palette: p) {
+                            Menu {
+                                if activeSectionID == 0 {
+                                    Button("Evolve Design System…") {
+                                        Task {
+                                            _ = await store.startWizard(
+                                                flow: .evolveDesignSystem,
+                                                goal: "Evolve \(ds.name) tokens and hierarchy"
+                                            )
+                                        }
+                                    }
+                                } else if let domainTag = Self.craftDomainTag(for: activeSectionID) {
+                                    Button("Refine \(domainTag)…") {
+                                        Task {
+                                            _ = await store.startWizard(
+                                                flow: .refineCraftDomain,
+                                                goal: "Refine \(domainTag) for \(ds.name)",
+                                                domainTag: domainTag
+                                            )
+                                        }
+                                    }
+                                }
+                                Button("Explore Directions…") {
                                     Task {
                                         _ = await store.startWizard(
-                                            flow: .evolveDesignSystem,
-                                            goal: "Evolve \(ds.name) tokens and hierarchy"
+                                            flow: .creativeDirection,
+                                            goal: "Explore an evolved visual direction for \(ds.name)"
                                         )
                                     }
                                 }
-                                .fixedSize()
-                            } else if let domainTag = Self.craftDomainTag(for: activeSectionID) {
-                                FerroSecondaryButton(title: "Refine…", palette: p) {
-                                    Task {
-                                        _ = await store.startWizard(
-                                            flow: .refineCraftDomain,
-                                            goal: "Refine \(domainTag) for \(ds.name)",
-                                            domainTag: domainTag
-                                        )
+                                if ds.origin?.inheritanceMode == .linkedBase {
+                                    Button("Check Upstream Drift…") {
+                                        showUpstreamDriftSheet = true
                                     }
                                 }
-                                .fixedSize()
-                            }
-                            FerroSecondaryButton(title: "Explore…", palette: p) {
-                                Task {
-                                    _ = await store.startWizard(
-                                        flow: .creativeDirection,
-                                        goal: "Explore an evolved visual direction for \(ds.name)"
-                                    )
+                                Divider()
+                                Button("Cut Release…") {
+                                    showCutReleaseSheet = true
                                 }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("Actions")
+                                        .font(.system(size: 12, weight: .medium))
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9, weight: .semibold))
+                                }
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.clear)
+                                .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                             }
-                            .fixedSize()
-                            FerroSecondaryButton(title: "Cut Release…", palette: p) {
-                                showCutReleaseSheet = true
-                            }
+                            .menuStyle(.borderlessButton)
                             .fixedSize()
                             let contrastAudits = ColorScience.auditContrastMatrix(for: ds, lightMode: isLight)
                             let failingPairs = contrastAudits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
@@ -384,6 +397,7 @@ struct DesignSystemStudioView: View {
                             FerroPrimaryButton(title: "Save Bundle", palette: p) {
                                 store.saveActiveDesignSystemToDisk()
                             }
+                            .fixedSize()
                         }
 
                         switch activeSectionID {
