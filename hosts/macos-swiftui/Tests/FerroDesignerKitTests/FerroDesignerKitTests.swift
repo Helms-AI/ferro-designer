@@ -4291,6 +4291,104 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertFalse(colorHits.contains(where: { $0.foundValue.lowercased() == "#000" || $0.foundValue.lowercased() == "#fff" || $0.foundValue.lowercased() == "#000000" || $0.foundValue.lowercased() == "#123456" }))
         XCTAssertTrue(colorHits.contains(where: { $0.foundValue.lowercased() == "#abcdef" }))
     }
+
+    // MARK: - PR #36: Legacy Lock Compatibility, Strict --system & Font Token Propagation
+
+    func testLoadBundleAcceptsLegacyTokensOnlyLockSha256AndUpgradesOnSave() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-legacy-lock-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        var ds = DesignSystemModel.ferroCoreDefault()
+        ds.id = "legacy-bundle"
+        ds.name = "Legacy Bundle"
+        let fullLock = try ds.saveBundle(to: tmp)
+        let legacyLock = ds.computeLegacyTokensOnlyLockSha256()
+        XCTAssertNotEqual(fullLock, legacyLock, "Full lock must cover more than legacy tokens-only lock")
+
+        // Simulate pre-PR #35 bundle written with legacy tokens-only lock.sha256
+        let lockURL = tmp.appendingPathComponent("receipts/lock.sha256")
+        try Data("\(legacyLock)  design-system.json\n".utf8).write(to: lockURL, options: .atomic)
+
+        // loadBundle must accept legacy lock without throwing
+        let loaded = try DesignSystemModel.loadBundle(from: tmp, verifyLock: true)
+        XCTAssertEqual(loaded.id, "legacy-bundle")
+        XCTAssertEqual(loaded.name, "Legacy Bundle")
+
+        // Truly tampered lock must still throw lockMismatch
+        try Data("deadbeefdeadbeefdeadbeefdeadbeef  design-system.json\n".utf8).write(to: lockURL, options: .atomic)
+        XCTAssertThrowsError(try DesignSystemModel.loadBundle(from: tmp, verifyLock: true))
+
+        // Re-saving upgrades lock.sha256 to canonical full lock
+        let upgraded = try loaded.saveBundle(to: tmp)
+        XCTAssertEqual(upgraded, fullLock)
+        let lockText = try String(contentsOf: lockURL, encoding: .utf8)
+        XCTAssertTrue(lockText.hasPrefix(fullLock))
+    }
+
+    func testStudioCommandExecutorRejectsUnknownExplicitSystemWithoutMutatingFallback() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-strict-ds-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = DiskPersistenceStore(rootURL: tmp)
+        var ds = DesignSystemModel.ferroCoreDefault()
+        ds.id = "ferro-web"
+        ds.name = "Ferro Web"
+        ds.version = "1.0.0"
+        _ = try store.saveDesignSystem(ds)
+
+        let bridge = FerroCoreBridge(binaryURL: nil)
+        let caps: [(StudioCapabilityID, [String: String])] = [
+            (.releaseCut, ["system": "missing-ds", "bump": "patch", "data_dir": tmp.path]),
+            (.exportBundle, ["system": "missing-ds", "target": "web-css", "data_dir": tmp.path]),
+            (.dsUpdateToken, ["system": "missing-ds", "name": "color.accent", "dark_value": "#ff0000", "data_dir": tmp.path]),
+            (.dsUpsertComponent, ["system": "missing-ds", "name": "GhostCard", "data_dir": tmp.path]),
+            (.dsSelect, ["system": "missing-ds", "data_dir": tmp.path]),
+            (.designGuardrails, ["system": "missing-ds", "data_dir": tmp.path]),
+            (.dsAssets, ["system": "missing-ds", "data_dir": tmp.path]),
+            (.widgetCatalogExport, ["system": "missing-ds", "data_dir": tmp.path]),
+            (.dsGet, ["system": "missing-ds", "data_dir": tmp.path])
+        ]
+        for (cap, args) in caps {
+            let res = StudioCommandExecutor.execute(
+                capabilityID: cap,
+                arguments: args,
+                bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false
+            )
+            XCTAssertTrue(res.isError, "Expected error for unknown explicit --system on \(cap.rawValue), got: \(res.json)")
+            XCTAssertTrue(res.json.contains("design system not found: missing-ds"), "Unexpected error on \(cap.rawValue): \(res.json)")
+        }
+
+        // ferro-web must remain completely untouched
+        let reloaded = try XCTUnwrap(store.loadDesignSystems().first(where: { $0.id == "ferro-web" }))
+        XCTAssertEqual(reloaded.version, "1.0.0")
+        XCTAssertFalse(reloaded.components.contains(where: { $0.name == "GhostCard" }))
+    }
+
+    func testDsUpdateTokenFontFamiliesPropagatesToWebCssExport() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-font-prop-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = DiskPersistenceStore(rootURL: tmp)
+        var ds = DesignSystemModel.ferroCoreDefault()
+        ds.id = "ferro-web"
+        ds.name = "Ferro Web"
+        _ = try store.saveDesignSystem(ds)
+
+        let bridge = FerroCoreBridge(binaryURL: nil)
+        XCTAssertFalse(StudioCommandExecutor.execute(capabilityID: .dsUpdateToken, arguments: ["system": "ferro-web", "name": "font.display", "dark_value": "Space Grotesk", "data_dir": tmp.path], bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false).isError)
+        XCTAssertFalse(StudioCommandExecutor.execute(capabilityID: .dsUpdateToken, arguments: ["system": "ferro-web", "name": "font.sans", "dark_value": "Geist", "data_dir": tmp.path], bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false).isError)
+        XCTAssertFalse(StudioCommandExecutor.execute(capabilityID: .dsUpdateToken, arguments: ["system": "ferro-web", "name": "font.mono", "dark_value": "Geist Mono", "data_dir": tmp.path], bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false).isError)
+
+        let reloaded = try XCTUnwrap(store.loadDesignSystems().first(where: { $0.id == "ferro-web" }))
+        XCTAssertEqual(reloaded.fontFamilies["display"], "Space Grotesk")
+        XCTAssertEqual(reloaded.fontFamilies["sans"], "Geist")
+        XCTAssertEqual(reloaded.fontFamilies["mono"], "Geist Mono")
+
+        let cssRes = StudioCommandExecutor.execute(capabilityID: .exportBundle, arguments: ["system": "ferro-web", "target": "web-css", "data_dir": tmp.path], bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false)
+        XCTAssertFalse(cssRes.isError)
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(cssRes.json.utf8)) as? [String: Any])
+        let css = try XCTUnwrap(parsed["content"] as? String)
+        XCTAssertTrue(css.contains(#"--font-display: "Space Grotesk", sans-serif;"#), "Missing display font stack in:\n\(css)")
+        XCTAssertTrue(css.contains(#"--font-sans: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;"#), "Missing sans font stack in:\n\(css)")
+        XCTAssertTrue(css.contains(#"--font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;"#), "Missing mono font stack in:\n\(css)")
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {

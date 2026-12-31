@@ -33,18 +33,27 @@ public enum StudioCommandExecutor {
         let target = arguments["target"] ?? "ferro-ui"
         let templateName = arguments["template"]
 
-        func resolveDS() -> DesignSystemModel {
+        func resolveExplicitDS() -> Result<DesignSystemModel, ValidationError> {
             let systems = persistence.loadDesignSystems()
             let settings = persistence.loadSettings()
-            if let systemID, !systemID.isEmpty,
-               let found = systems.first(where: { $0.id == systemID }) {
-                return found
+            if let systemID, !systemID.isEmpty {
+                if let found = systems.first(where: { $0.id == systemID }) {
+                    return .success(found)
+                }
+                return .failure(.invalidBundle("design system not found: \(systemID)"))
             }
             if let activeID = settings.activeDesignSystemID,
                let found = systems.first(where: { $0.id == activeID }) {
-                return found
+                return .success(found)
             }
-            return systems.first ?? DesignSystemModel.ferroCoreDefault()
+            return .success(systems.first ?? DesignSystemModel.ferroCoreDefault())
+        }
+
+        func resolveDS() -> DesignSystemModel {
+            switch resolveExplicitDS() {
+            case .success(let ds): return ds
+            case .failure: return DesignSystemModel.ferroCoreDefault()
+            }
         }
 
         func encode(_ obj: [String: Any], isError: Bool = false) -> StudioCommandResult {
@@ -94,6 +103,9 @@ public enum StudioCommandExecutor {
                     "assets_count": ds.assets.count
                 ])
             }
+            if let systemID, !systemID.isEmpty {
+                return fail("design system not found: \(systemID)")
+            }
             var args = ["ds-inspect", "--json"]
             if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
             if let systemID { args.append(contentsOf: ["--system", systemID]) }
@@ -108,10 +120,14 @@ public enum StudioCommandExecutor {
             if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
             let r = bridge.run(args: args); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .widgetCatalogExport:
-            let ds = resolveDS()
+            guard case .success(let ds) = resolveExplicitDS() else {
+                return fail("design system not found: \(systemID ?? "")")
+            }
             return StudioCommandResult(isError: false, json: ds.exportTarget("widget-catalog"))
         case .exportBundle:
-            let ds = resolveDS()
+            guard case .success(let ds) = resolveExplicitDS() else {
+                return fail("design system not found: \(systemID ?? "")")
+            }
             switch target {
             case "web-css":
                 return encode(["schema_version": 1, "ok": true, "target": "web-css", "design_system_id": ds.id, "content": generateWebCSS(for: ds)])
@@ -252,7 +268,9 @@ public enum StudioCommandExecutor {
             }
             return encode(["schema_version": 1, "project_id": proj.id, "design_system_id": ds.id, "rows": encoded])
         case .dsAssets:
-            let ds = resolveDS()
+            guard case .success(let ds) = resolveExplicitDS() else {
+                return fail("design system not found: \(systemID ?? "")")
+            }
             let bundleDir = persistence.bundleDirectoryURL(for: ds.id)
             let assets = ds.assets.map { a in
                 ["id": a.id, "name": a.name, "category": a.category, "mime_type": a.mimeType, "relative_path": a.relativePath, "absolute_path": bundleDir.appendingPathComponent(a.relativePath).path]
@@ -271,7 +289,9 @@ public enum StudioCommandExecutor {
 
         case .dsUpdateToken:
             guard let name = arguments["name"], !name.isEmpty else { return fail("missing required argument: name") }
-            var ds = resolveDS()
+            guard case .success(var ds) = resolveExplicitDS() else {
+                return fail("design system not found: \(systemID ?? "")")
+            }
             let darkVal = arguments["dark_value"]
             let lightVal = arguments["light_value"]
             let dtcgType = arguments["type"] ?? ((darkVal ?? lightVal ?? "").hasPrefix("#") ? "color" : "dimension")
@@ -282,6 +302,12 @@ public enum StudioCommandExecutor {
                     ds.tokens.append(DesignToken(tier: .semantic, name: name, dtcgType: dtcgType, value: darkVal, cssVar: "--\(name.replacingOccurrences(of: ".", with: "-"))", group: "semantic"))
                 }
                 ds.darkTokenOverrides[name] = darkVal
+                if name.hasPrefix("font.") {
+                    let role = String(name.dropFirst("font.".count))
+                    if ["display", "sans", "mono"].contains(role) {
+                        ds.fontFamilies[role] = darkVal
+                    }
+                }
             }
             if let lightVal, !lightVal.isEmpty {
                 ds.lightTokenOverrides[name] = lightVal
@@ -295,7 +321,9 @@ public enum StudioCommandExecutor {
 
         case .dsUpsertComponent:
             guard let name = arguments["name"], !name.isEmpty else { return fail("missing required argument: name") }
-            var ds = resolveDS()
+            guard case .success(var ds) = resolveExplicitDS() else {
+                return fail("design system not found: \(systemID ?? "")")
+            }
             let tier = arguments["tier"] ?? "molecule"
             let role = arguments["role"] ?? name.lowercased()
             let spec = ComponentSpec(name: name, tierLabel: tier, states: ["default", "hover", "focus", "disabled"], collapsePx: 320, roleContract: role)
@@ -368,7 +396,9 @@ public enum StudioCommandExecutor {
 
         // Background Design Ops
         case .designGuardrails:
-            let ds = resolveDS()
+            guard case .success(let ds) = resolveExplicitDS() else {
+                return fail("design system not found: \(systemID ?? "")")
+            }
             let g = ds.guardrails
             return encode([
                 "schema_version": 1, "ok": true, "design_system_id": ds.id,
@@ -487,7 +517,9 @@ public enum StudioCommandExecutor {
             }
 
         case .releaseCut:
-            var ds = resolveDS()
+            guard case .success(var ds) = resolveExplicitDS() else {
+                return fail("design system not found: \(systemID ?? "")")
+            }
             let prev = ds
             let bump = SemVerBump(rawValue: (arguments["bump"] ?? "patch").lowercased()) ?? .patch
             let nextVersion = ReleaseManagerService.bumpVersion(ds.version, by: bump)
@@ -587,7 +619,13 @@ public enum StudioCommandExecutor {
             }
             let isMono = (role.lowercased() == "mono") || lower.contains("mono") || lower.contains("code") || lower.contains("courier")
             let quoted = trimmed.contains(" ") ? "\"\(trimmed)\"" : trimmed
-            return isMono ? "\(quoted), ui-monospace, SFMono-Regular, Menlo, monospace" : "\(quoted), sans-serif"
+            if isMono {
+                return "\(quoted), ui-monospace, SFMono-Regular, Menlo, monospace"
+            }
+            if role.lowercased() == "sans" {
+                return #"\#(quoted), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif"#
+            }
+            return "\(quoted), sans-serif"
         }
 
         func buildBlock(selector: String, lightMode: Bool) -> String {
@@ -601,7 +639,12 @@ public enum StudioCommandExecutor {
                     .replacingOccurrences(of: "{", with: "")
                     .replacingOccurrences(of: "}", with: "")
                 resolvedByName[tok.name] = resolved
-                lines.append("  \(cssName): \(resolved);")
+                if tok.name.hasPrefix("font.") {
+                    let role = String(tok.name.dropFirst("font.".count))
+                    lines.append("  \(cssName): \(formatCSSFontStack(role: role, rawFamily: resolved));")
+                } else {
+                    lines.append("  \(cssName): \(resolved);")
+                }
             }
             // Ensure canonical font stacks are valid CSS with sensible fallbacks
             var resolvedFonts = ds.fontFamilies
