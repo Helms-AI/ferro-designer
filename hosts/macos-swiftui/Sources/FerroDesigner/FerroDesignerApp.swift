@@ -66,15 +66,18 @@ struct FerroDesignerApp: App {
                     let capturedStore = store
                     appDelegate.onWillTerminate = { [weak capturedStore] in
                         capturedStore?.stopWorkspaceWatcher()
+                        capturedStore?.stopToolBridge()
                         capturedStore?.stopLiveRepoPreviewSync()
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.stopWorkspaceWatcher()
+                    store.stopToolBridge()
                     store.stopLiveRepoPreviewSync()
                 }
                 .task {
                     await store.bootstrap()
+                    store.startToolBridge()
                 }
         }
         .windowStyle(.hiddenTitleBar)

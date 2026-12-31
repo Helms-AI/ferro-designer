@@ -138,7 +138,19 @@ public final class StudioStore {
     public var assistantScopePreference: AssistantScopePreference = .activeProject
     public var assistantThreads: [AssistantThread] = []
     public var activeAssistantThreadID: String = ""
-    public var stagedRepoPatches: [StagedRepoPatch] = []
+    /// Tool calls waiting for the person to approve or decline.
+    public internal(set) var pendingToolApproval: PendingToolApproval? = nil
+    @ObservationIgnored var toolApprovalContinuation: CheckedContinuation<Bool, Never>? = nil
+    @ObservationIgnored private var bridgeServer: StudioBridgeServer? = nil
+    /// Saved on every change, so a reload from disk can't drop them.
+    public var stagedRepoPatches: [StagedRepoPatch] = [] {
+        didSet {
+            guard stagedRepoPatches != oldValue, stagedRepoPatches != persistence.loadStagedPatches() else { return }
+            do { try persistence.saveStagedPatches(stagedRepoPatches) } catch {
+                log("patches", "Could not save staged patches: \(error.localizedDescription)")
+            }
+        }
+    }
     public var pendingAdherenceScanRepo: String? = nil
 
     // Adherence Scanner & Live Repo Preview
@@ -383,7 +395,8 @@ public final class StudioStore {
 
     // MARK: - Live Bootstrap & Refresh
 
-    public func bootstrap() async {
+    /// Loads everything saved on disk. No probing, networking or file watching.
+    public func loadPersistedState() {
         let settings = persistence.loadSettings()
         self.screen = settings.activeScreen
         self.paletteID = settings.paletteID
@@ -427,7 +440,10 @@ public final class StudioStore {
         if let savedEffort = settings.aiEffort {
             self.aiEffort = savedEffort
         }
+    }
 
+    public func bootstrap() async {
+        loadPersistedState()
         await refreshHarnesses()
         await refreshConnectorsAndStorageAsync()
         refreshDiscoveredClaudeSystems()
@@ -439,6 +455,33 @@ public final class StudioStore {
         let ev = auditLogger.append(category: "session", detail: "Studio loaded (\(projects.count) projects, \(designSystems.count) systems, \(detectedHarnessIDs.count) harnesses)")
         auditEvents.insert(ev, at: 0)
         hasBootstrapped = true
+    }
+
+    /// Lets the CLI and MCP server act on this open app instead of only its files.
+    public func startToolBridge() {
+        guard bridgeServer == nil else { return }
+        let server = StudioBridgeServer(rootURL: persistence.rootURL) { [weak self] request in
+            guard let self else {
+                return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"error":"the app is closing"}"#)
+            }
+            return await StudioToolDispatcher(store: self, isLiveApp: true).execute(
+                request.tool,
+                arguments: request.arguments,
+                origin: request.origin,
+                clientName: request.clientName,
+                allowances: request.allowances
+            )
+        }
+        if server.start() {
+            bridgeServer = server
+        } else {
+            log("bridge", "Tool bridge is unavailable; another copy of the app may be open")
+        }
+    }
+
+    public func stopToolBridge() {
+        bridgeServer?.stop()
+        bridgeServer = nil
     }
 
     public func refreshConnectorsAndStorage() {
@@ -1221,6 +1264,18 @@ public final class StudioStore {
         try? persistence.saveSettings(settings)
     }
 
+    /// Makes one tool call one undo step, unless the operation recorded its own.
+    func performUndoable<T>(_ operation: () async throws -> T) async rethrows -> T {
+        let before = captureSnapshot()
+        let depth = undoStack.count
+        let result = try await operation()
+        if undoStack.count == depth, captureSnapshot() != before {
+            undoStack.append(before)
+            redoStack.removeAll()
+        }
+        return result
+    }
+
     private func captureSnapshot(appliedProposalID: String? = nil) -> Snapshot {
         var appliedStates: [String: Bool] = [:]
         for msg in messages {
@@ -1241,7 +1296,7 @@ public final class StudioStore {
         )
     }
 
-    private func recordSnapshot(appliedProposalID: String? = nil) {
+    func recordSnapshot(appliedProposalID: String? = nil) {
         undoStack.append(captureSnapshot(appliedProposalID: appliedProposalID))
         redoStack.removeAll()
     }
@@ -1290,14 +1345,7 @@ public final class StudioStore {
     }
 
     public func designSystemSectionTitle(for index: Int) -> String {
-        switch index {
-        case 0: return "Overview"
-        case 1: return "Colors & Tokens"
-        case 2: return "Typography"
-        case 3: return "Components"
-        case 4: return "Assets & Guidelines"
-        default: return "Overview"
-        }
+        DesignSystemSection(navigationID: index).title
     }
 
     private func applyPaletteSilently(_ id: ThemePaletteID) {
@@ -1646,13 +1694,15 @@ public final class StudioStore {
         persistActiveConversationScope(autoTitleFrom: prompt)
         log("assistant", "Prompt via \(selectedModelID) (\(executionMode.rawValue), \(assistantConfig.accessMode.rawValue)): \(prompt)")
 
-        if screen == .assetForge {
+        if screen == .assetForge, ForgePromptIntent.classify(prompt) == .generate {
             generateForgeAsset(prompt: prompt)
         } else {
             assistantTask?.cancel()
             isAssisting = true
             let engine = assistantEngine
-            let specialties = CapabilityDispatchResolver.classify(prompt: prompt, screen: screen)
+            let specialties = screen == .assetForge
+                ? [CapabilitySpecialty.uiDesignEye]
+                : CapabilityDispatchResolver.classify(prompt: prompt, screen: screen)
             let targets = specialties.map { resolvedDispatchTarget(for: $0) }
             let primaryTarget = targets.first ?? resolvedDispatchTarget(for: .uiDesignEye)
             let currentProject = activeProject
@@ -1735,13 +1785,12 @@ public final class StudioStore {
                                 conversationHistory: priorHistory,
                                 timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                             )
-                            group.addTask {
-                                let res = await engine.respond(
-                                    prompt: prompt,
-                                    modelID: target.modelID,
-                                    modelLabel: target.modelLabel,
-                                    context: ctx
-                                )
+                            group.addTask { [weak self] in
+                                // Only the lead route gets tools, so parallel routes can't repeat a change.
+                                guard let self else { return (index, target, .failure(.cancelled)) }
+                                let res = index == 0
+                                    ? await self.respondUsingTools(engine: engine, prompt: prompt, target: target, context: ctx)
+                                    : await engine.respond(prompt: prompt, modelID: target.modelID, modelLabel: target.modelLabel, context: ctx)
                                 return (index, target, res)
                             }
                         }
@@ -1821,15 +1870,10 @@ public final class StudioStore {
                         conversationHistory: priorHistory,
                         timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                     )
-                    let result = await engine.respond(
-                        prompt: prompt,
-                        modelID: primaryTarget.modelID,
-                        modelLabel: primaryTarget.modelLabel,
-                        context: ctx
-                    )
+                    guard let self else { return }
+                    let result = await self.respondUsingTools(engine: engine, prompt: prompt, target: primaryTarget, context: ctx)
                     if Task.isCancelled { return }
                     await MainActor.run {
-                        guard let self else { return }
                         self.isAssisting = false
                         let tag = primaryTarget.specialty.title
                         let fallbackSuffix = primaryTarget.usedFallback ? " (fallback)" : ""
@@ -1879,6 +1923,7 @@ public final class StudioStore {
 
     public func cancelAssistant() {
         cancelForge()
+        resolveToolApproval(approved: false)
         assistantTask?.cancel()
         assistantTask = nil
         isAssisting = false
@@ -2660,6 +2705,57 @@ public final class StudioStore {
             workspaceLayout = diskSettings.workspaceLayout
             didChange = true
         }
+        if diskSettings.activeScreen != screen {
+            screen = diskSettings.activeScreen
+            didChange = true
+        }
+        if diskSettings.executionMode != executionMode {
+            executionMode = diskSettings.executionMode
+            didChange = true
+        }
+        if diskSettings.activePreviewTarget != activePreviewTarget {
+            activePreviewTarget = diskSettings.activePreviewTarget
+            didChange = true
+        }
+        if let model = diskSettings.selectedModelID, model != selectedModelID {
+            selectedModelID = model
+            didChange = true
+        }
+        if let effort = diskSettings.aiEffort, effort != aiEffort {
+            aiEffort = effort
+            didChange = true
+        }
+        if diskSettings.dismissedRepoRecommendationsByProject != dismissedRepoRecommendationsByProject {
+            dismissedRepoRecommendationsByProject = diskSettings.dismissedRepoRecommendationsByProject
+            didChange = true
+        }
+        let routesChanged = diskSettings.routeOverrides != routeOverrides
+        let servicesChanged = diskSettings.storageConfigs != storageConfigs || diskSettings.connectorConfigs != connectorConfigs
+        if routesChanged || servicesChanged {
+            routeOverrides = diskSettings.routeOverrides
+            storageConfigs = diskSettings.storageConfigs
+            connectorConfigs = diskSettings.connectorConfigs
+            didChange = true
+            Task {
+                if routesChanged { await refreshHarnesses() }
+                if servicesChanged { await refreshConnectorsAndStorageAsync() }
+            }
+        }
+        let lightModesChanged = diskSettings.designSystemLightModeByID != designSystemLightModeByID
+        if lightModesChanged {
+            designSystemLightModeByID = diskSettings.designSystemLightModeByID
+            didChange = true
+        }
+        let diskForgeHistory = persistence.loadForgeHistory()
+        if diskForgeHistory != forgeHistory {
+            forgeHistory = diskForgeHistory
+            if let current = currentForgeAsset {
+                currentForgeAsset = diskForgeHistory.first(where: { $0.id == current.id }) ?? diskForgeHistory.first
+            } else {
+                currentForgeAsset = diskForgeHistory.first
+            }
+            didChange = true
+        }
         if diskSettings.assistantScopePreference != assistantScopePreference {
             assistantScopePreference = diskSettings.assistantScopePreference
             didChange = true
@@ -2691,6 +2787,7 @@ public final class StudioStore {
             restoreLightModeForActiveDesignSystem()
             didChange = true
         }
+        if lightModesChanged { restoreLightModeForActiveDesignSystem() }
         if diskProjects != projects {
             projects = diskProjects
             didChange = true

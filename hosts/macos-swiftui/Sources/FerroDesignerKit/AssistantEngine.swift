@@ -19,6 +19,10 @@ public struct AssistantContext: Sendable {
     public let workingDirectory: URL?
     public let conversationHistory: [AssistantMessage]
     public let timeoutSeconds: TimeInterval?
+    /// Studio tools offered to the model; empty when this route has none.
+    public var toolCatalog: String = ""
+    /// Calls already made for this request, oldest first.
+    public var toolExchanges: [AssistantToolExchange] = []
 
     public init(
         screen: StudioScreen,
@@ -62,13 +66,16 @@ public struct AssistantReply: Equatable, Sendable {
     public let modelLabel: String
     public let proposal: DesignProposal?
     public let capabilityTag: String?
+    public let toolCalls: [AssistantToolCall]
 
     public init(
         text: String,
         modelLabel: String,
         proposal: DesignProposal? = nil,
-        capabilityTag: String? = nil
+        capabilityTag: String? = nil,
+        toolCalls: [AssistantToolCall] = []
     ) {
+        self.toolCalls = toolCalls
         self.text = text
         self.modelLabel = modelLabel
         self.proposal = proposal
@@ -202,11 +209,14 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
             historyBlock = "\nRecent conversation history:\n" + formattedTurns.joined(separator: "\n") + "\n"
         }
 
+        let toolBlock = AssistantToolPrompt.block(catalog: context.toolCatalog, exchanges: context.toolExchanges)
+
         return """
         You are the Ferro Designer assistant embedded in a native cross-platform design studio.
         \(modeGuidance)
         \(surfaceLines.joined(separator: "\n"))
         \(historyBlock)
+        \(toolBlock)
         Respond concisely in plain text OR with a single JSON object if proposing design changes:
         {"reply":"Brief explanation","proposal":{"title":"Short title","detail":"What changes","capabilityTag":"Token Architecture","actions":[{"type":"set_palette","palette":"ferro-light"},{"type":"update_token","name":"color.accent","darkValue":"#38bdf8","lightValue":"#0369a1"},{"type":"upsert_component","component":{"name":"Badge","tierLabel":"atom","states":["default","active"],"collapsePx":200,"roleContract":"status"}},{"type":"trigger_asset_forge","prompt":"minimal icon"},{"type":"run_adherence_scan","repoFullName":"owner/repo"},{"type":"stage_repo_patch","repoFullName":"owner/repo","relativePath":"src/tokens.css","summary":"Sync accent","patchContent":"@@ -1 +1 @@"},{"type":"link_recommended_repos","fullNames":["owner/repo"]}]}}
         Valid set_palette values: ferro, ferro-light, obsidian, paper, cobalt, cobalt-light, high-contrast.
@@ -219,6 +229,12 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
     private struct RawReplyPayload: Decodable {
         let reply: String?
         let proposal: RawProposal?
+        let toolCalls: [AssistantToolCall]?
+
+        enum CodingKeys: String, CodingKey {
+            case reply, proposal
+            case toolCalls = "tool_calls"
+        }
     }
 
     private struct RawProposal: Decodable {
@@ -238,8 +254,8 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         if let jsonString = LiveHarnessAssetGenerator.extractOutermostJSONObject(from: raw),
            let data = jsonString.data(using: .utf8),
            let parsed = try? JSONDecoder().decode(RawReplyPayload.self, from: data),
-           let text = parsed.reply?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !text.isEmpty {
+           case let text = parsed.reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+           !text.isEmpty || parsed.toolCalls?.isEmpty == false {
             var proposal: DesignProposal? = nil
             var resolvedTag = capabilityTag
             if let rp = parsed.proposal,
@@ -258,7 +274,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
                     applied: false
                 )
             }
-            return AssistantReply(text: text, modelLabel: modelLabel, proposal: proposal, capabilityTag: resolvedTag)
+            return AssistantReply(text: text, modelLabel: modelLabel, proposal: proposal, capabilityTag: resolvedTag, toolCalls: parsed.toolCalls ?? [])
         }
         return AssistantReply(
             text: raw.trimmingCharacters(in: .whitespacesAndNewlines),

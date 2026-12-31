@@ -29,51 +29,25 @@ public enum StudioCommandExecutor {
         let persistence = DiskPersistenceStore(rootURL: rootURL)
         let auditLogger = AuditLogger(fileURL: rootURL?.appendingPathComponent("audit.jsonl"))
         let trafficStore = McpTrafficStore(fileURL: rootURL?.appendingPathComponent("mcp-events.jsonl"))
-        let normalizedClient = McpTrafficNarrator.normalizeClientName(clientName)
-
-        let rawArgsJSON: String = {
-            var filtered = arguments
-            filtered.removeValue(forKey: "data_dir")
-            guard let data = try? JSONSerialization.data(withJSONObject: filtered, options: [.sortedKeys, .withoutEscapingSlashes]) else {
-                return "{}"
-            }
-            return String(decoding: data, as: UTF8.self)
-        }()
 
         func finalize(_ result: StudioCommandResult, outcomeOverride: McpTrafficOutcome? = nil) -> StudioCommandResult {
-            auditLogger.append(category: source, detail: "exec \(capabilityID.rawValue)")
-            if capabilityID != .mcpEvents {
-                let elapsedMs = max(0, Int((Date().timeIntervalSince(startTime) * 1000.0).rounded()))
-                let outcome = outcomeOverride ?? (result.isError ? .error : .ok)
-                let (narration, jumpTarget) = McpTrafficNarrator.narrate(
-                    capabilityID: capabilityID,
-                    arguments: arguments,
-                    resultJSON: result.json,
-                    outcome: outcome
-                )
-                let desc = StudioCapabilityCatalog.descriptor(for: capabilityID)
-                let targetRepo = (arguments["repo"]?.isEmpty == false ? arguments["repo"] : nil)
-                    ?? (arguments["repo_path"].map { URL(fileURLWithPath: $0).lastPathComponent })
-                trafficStore.append(McpTrafficEvent(
-                    toolName: capabilityID.rawValue,
-                    source: source,
-                    clientName: normalizedClient,
-                    narration: narration,
-                    targetSystemId: arguments["system"],
-                    targetRepo: targetRepo,
-                    mutatesDisk: desc?.mutatesDisk ?? false,
-                    outcome: outcome,
-                    durationMs: elapsedMs,
-                    rawArgsJSON: rawArgsJSON,
-                    rawResultPreview: result.json,
-                    jumpTarget: jumpTarget
-                ))
-            }
+            recordTraffic(
+                capabilityID: capabilityID,
+                arguments: arguments,
+                result: result,
+                source: source,
+                clientName: clientName,
+                startedAt: startTime,
+                outcome: outcomeOverride ?? (result.isError ? .error : .ok),
+                auditLogger: auditLogger,
+                trafficStore: trafficStore
+            )
             return result
         }
 
         if let desc = StudioCapabilityCatalog.descriptor(for: capabilityID),
            desc.mutatesDisk,
+           source != StudioToolOrigin.assistant.rawValue,
            persistence.loadSettings().policy.pauseExternalMcpWrites {
             let blocked = StudioCommandResult(
                 isError: true,
@@ -93,6 +67,41 @@ public enum StudioCommandExecutor {
             trafficStore: trafficStore
         )
         return finalize(result)
+    }
+
+    static func recordTraffic(
+        capabilityID: StudioCapabilityID,
+        arguments: [String: String],
+        result: StudioCommandResult,
+        source: String,
+        clientName: String,
+        startedAt: Date,
+        outcome: McpTrafficOutcome,
+        auditLogger: AuditLogger,
+        trafficStore: McpTrafficStore
+    ) {
+        auditLogger.append(category: source, detail: "exec \(capabilityID.rawValue)")
+        guard capabilityID != .mcpEvents else { return }
+        let (narration, jumpTarget) = McpTrafficNarrator.narrate(
+            capabilityID: capabilityID, arguments: arguments, resultJSON: result.json, outcome: outcome
+        )
+        let repo = (arguments["repo"]?.isEmpty == false ? arguments["repo"] : nil)
+            ?? arguments["repo_path"].map { URL(fileURLWithPath: $0).lastPathComponent }
+        let rawArguments = ToolValue.object(arguments.filter { $0.key != "data_dir" }.mapValues(ToolValue.string)).jsonString
+        trafficStore.append(McpTrafficEvent(
+            toolName: capabilityID.rawValue,
+            source: source,
+            clientName: McpTrafficNarrator.normalizeClientName(clientName),
+            narration: narration,
+            targetSystemId: arguments["system"],
+            targetRepo: repo,
+            mutatesDisk: StudioCapabilityCatalog.descriptor(for: capabilityID)?.mutatesDisk ?? false,
+            outcome: outcome,
+            durationMs: max(0, Int((Date().timeIntervalSince(startedAt) * 1000.0).rounded())),
+            rawArgsJSON: rawArguments,
+            rawResultPreview: result.json,
+            jumpTarget: jumpTarget
+        ))
     }
 
     private static func runCapability(
@@ -1074,6 +1083,8 @@ public enum StudioCommandExecutor {
             case .failure(let err):
                 return fail(err.localizedDescription)
             }
+        default:
+            return fail("\(capabilityID.rawValue) runs through StudioToolDispatcher, not the disk executor")
         }
     }
 

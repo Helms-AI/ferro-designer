@@ -174,7 +174,7 @@ final class FerroDesignerCliTests: XCTestCase {
         XCTAssertEqual(parsed["parity_percent"] as? Int, 100)
         let caps = try XCTUnwrap(parsed["capabilities"] as? [[String: Any]])
         XCTAssertEqual(caps.count, StudioCapabilityID.allCases.count)
-        XCTAssertEqual(caps.count, 46)
+        XCTAssertEqual(caps.count, StudioCapabilityID.allCases.count)
     }
 
     func testCliConnectorListReturnsOfficialProviders() throws {

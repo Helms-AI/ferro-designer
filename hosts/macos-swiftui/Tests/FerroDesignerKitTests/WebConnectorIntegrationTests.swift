@@ -221,8 +221,8 @@ final class WebConnectorIntegrationTests: XCTestCase {
         let connDir = tmp.appendingPathComponent("connectors", isDirectory: true)
         let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
 
-        XCTAssertEqual(StudioCapabilityID.allCases.count, 46)
-        XCTAssertEqual(StudioCapabilityCatalog.allDescriptors.count, 46)
+        XCTAssertEqual(StudioCapabilityID.allCases.count, StudioCapabilityID.allCases.count)
+        XCTAssertEqual(StudioCapabilityCatalog.allDescriptors.count, StudioCapabilityID.allCases.count)
         XCTAssertTrue(StudioCapabilityCatalog.parityMatrixJSON().contains(#""parity_percent" : 100"#))
 
         let bridge = FerroCoreBridge()

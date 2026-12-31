@@ -370,6 +370,9 @@ struct AssistantDockView: View {
                                     .id(msg.id)
                                 }
                             }
+                            if let approval = store.pendingToolApproval {
+                                ToolApprovalCard(store: store, approval: approval, palette: p)
+                            }
                             if drawerFilter != 1 && !store.mcpTrafficClusters.isEmpty {
                                 ForEach(store.mcpTrafficClusters.suffix(8)) { cluster in
                                     HStack {
