@@ -214,6 +214,51 @@ public enum AppDesignerTools: StudioToolModule {
             }
             try await ctx.store.setDesignPreviewSide(side)
             return status(ctx.store)
+        },
+        tool(.appComponentPlace, "place-component", "Put a component of the project's design system on the running page, next to the element a CSS selector finds. The After side shows it; the repository does not change", changes: true, inputs: [
+            "component": ToolInput.text("Name of a component that has markup"),
+            "anchor": ToolInput.text("CSS selector of an element on the page; the first match is used. app_dom_probe lists selectors"),
+            "position": ToolInput.text("before, after (default), first (first child), last (last child) or replace (hides the element and shows the component in its place)"),
+            "values": ToolInput.object("Text for the component's properties, such as {\"title\": \"Team\"}. A property left out shows its example")
+        ], required: ["component", "anchor"]) { ctx in
+            let position = try ctx.arguments.choice("position", ComponentPlacementPosition.self) ?? .after
+            let values = try ctx.arguments.decode("values", as: [String: String].self) ?? [:]
+            let result = try await ctx.store.placeComponent(
+                named: ctx.arguments.requiredText("component"), anchor: ctx.arguments.requiredText("anchor"), position: position, values: values)
+            return [
+                "placement": try ToolValue(encoding: result.placement),
+                "placed": .bool(result.shown.isPlaced),
+                "note": .string(result.shown.note(on: .after)),
+                "anchor_matches": .int(result.anchorMatches),
+                "design_preview": designPreview(ctx.store)
+            ]
+        },
+        tool(.appComponentRemove, "remove-component", "Take a placed component off the page, or all of them", changes: true, inputs: [
+            "placement": ToolInput.text("Placement ID from app_component_placements"),
+            "all": ToolInput.flag("True to remove every placed component of this repository")
+        ]) { ctx in
+            let all = try ctx.arguments.bool("all") == true
+            let id = ctx.arguments.text("placement")
+            guard all || id != nil else { throw StudioToolError.missingArgument("placement or all") }
+            let removed = try await ctx.store.removeComponentPlacements(all ? nil : id.map { [$0] })
+            return ["removed": .strings(removed), "design_preview": designPreview(ctx.store)]
+        },
+        tool(.appComponentPlacements, "placements", "List the components placed on this repository's pages, and the components that can be placed") { ctx in
+            let store = ctx.store
+            let report = store.appDesigner.previewReport
+            let shown = report?.placements ?? []
+            let placements = try store.componentPlacements.map { placement -> ToolValue in
+                guard case .object(var row) = try ToolValue(encoding: placement) else { return .null }
+                let state = shown.first { $0.id == placement.id }
+                row["placed"] = state.map { .bool($0.isPlaced) } ?? .null
+                row["note"] = .text(state?.note(on: report?.side ?? .after))
+                return .object(row)
+            }
+            let components = (store.projectDesignSystem?.components ?? []).compactMap { spec -> ToolValue? in
+                guard let definition = spec.definition else { return nil }
+                return ["name": .string(spec.name), "tier": .string(spec.tierLabel), "properties": .strings(definition.properties.map(\.name))]
+            }
+            return ["placements": .array(placements), "components": .array(components)]
         }
     ]
 
@@ -267,6 +312,9 @@ public enum AppDesignerTools: StudioToolModule {
             })
             body["not_defined_by_site"] = .strings(report.addedPropertyNames)
             body["skipped"] = .strings(report.skippedPropertyNames)
+            body["components"] = .array(report.placements.map {
+                ["id": .string($0.id), "component": .string($0.component), "placed": .bool($0.isPlaced), "note": .string($0.note(on: report.side))]
+            })
         }
         return .object(body)
     }

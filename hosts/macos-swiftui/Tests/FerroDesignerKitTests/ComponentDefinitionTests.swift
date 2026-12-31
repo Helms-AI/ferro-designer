@@ -156,13 +156,13 @@ final class ComponentDefinitionTests: XCTestCase {
     func testOnlyCustomPropertiesOfTheSystemOrOfTheComponentAreUsed() {
         XCTAssertEqual(
             problems(styles: ".fd-pricing-card { color: var(--color-brand); gap: var(--space-4, 16px); }"),
-            ["The styles use var(--color-brand), which the design system does not define."])
+            ["The styles use var(--color-brand), which the design system does not define. Use a token it has, or add this one with ds_update_token."])
         XCTAssertEqual(
             problems(styles: ".fd-pricing-card { --fd-pricing-card-gap: var(--space-3); gap: var(--fd-pricing-card-gap); }"), [])
         XCTAssertEqual(
             problems(styles: ".fd-pricing-card { --gap: 4px; gap: var(--gap); }"),
             ["The styles set --gap. A component's own custom properties start with --fd-pricing-card-.",
-             "The styles use var(--gap), which the design system does not define."])
+             "The styles use var(--gap), which the design system does not define. Use a token it has, or add this one with ds_update_token."])
     }
 
     func testStylesCannotLoadFilesOrLeaveTheirStyleElement() {
@@ -290,7 +290,7 @@ final class ComponentDefinitionTests: XCTestCase {
         let inCore = await h.call(.dsUpsertComponent, arguments)
         XCTAssertEqual(inCore.body["error"], """
         PricingCard was not saved. Fix these and call again:
-        - The styles use var(--color-brand), which the design system does not define.
+        - The styles use var(--color-brand), which the design system does not define. Use a token it has, or add this one with ds_update_token.
         """)
         arguments["system"] = "brand"
         let inBrand = await h.call(.dsUpsertComponent, arguments)

@@ -21,7 +21,11 @@ public struct AssistantDesignScope: Equatable, Sendable {
         var lines = [
             "Design scope: change how \(repositoryName) looks only through the design system \(systemName) (\(systemID)).",
             "The design-system tools act on \(systemName) unless you name another system. The After side of the page shows each change at once.",
-            "To follow a known brand, find its file with design_md_library and apply it with design_md_apply."
+            "To follow a known brand, find its file with design_md_library and apply it with design_md_apply.",
+            "To add something to the page, save it as a component with ds_upsert_component (markup, styles, properties), then put it on the page with app_component_place.",
+            "A component's root element has the class fd- plus its name in kebab-case (QuoteBand gives fd-quote-band), and every selector in its styles starts with that class.",
+            "Text that differs from one use to the next is a property: {{name}} in the markup, listed in properties with an example.",
+            "A placed component shows on the After side only. The repository does not change."
         ]
         if let repositoryPath {
             lines.append("Do not create, edit or delete files in \(repositoryPath). Read them when you need to.")

@@ -26,6 +26,84 @@ public struct DesignPreviewChange: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+/// What became of one placed component the last time a side was shown.
+public struct DesignPreviewPlacement: Identifiable, Codable, Equatable, Sendable {
+    public enum Outcome: String, Codable, Sendable {
+        /// On the page on After. On Before: After would place it.
+        case placed
+        case anchorMissing = "missing"
+        case invalidAnchor = "selector"
+        case noMarkup = "empty"
+        case noComponent = "component"
+    }
+
+    public let id: String
+    public let component: String
+    public let anchor: String
+    public let position: ComponentPlacementPosition
+    public let outcome: Outcome
+
+    public init(id: String, component: String, anchor: String, position: ComponentPlacementPosition, outcome: Outcome) {
+        self.id = id
+        self.component = component
+        self.anchor = anchor
+        self.position = position
+        self.outcome = outcome
+    }
+
+    public var isPlaced: Bool { outcome == .placed }
+
+    /// One sentence a person or a model can act on. Before shows the site untouched, so there
+    /// a placed component is described as what After shows.
+    public func note(on side: DesignPreviewSide) -> String {
+        switch outcome {
+        case .placed:
+            let place = position.phrase(anchor: anchor)
+            return side == .after ? "\(component) is on the page, \(place)" : "After shows \(component) \(place)"
+        case .anchorMissing: return "Nothing on this page matches \(anchor), so \(component) is not shown"
+        case .invalidAnchor: return "\(anchor) is not a CSS selector, so \(component) is not shown"
+        case .noMarkup: return "\(component) has no markup to show"
+        case .noComponent: return "\(component) is no longer a component with markup in the design system"
+        }
+    }
+}
+
+/// The components After adds to a page: their styles, and each one at its anchor.
+public struct DesignPreviewComponents: Equatable, Sendable {
+    public struct Placed: Equatable, Sendable {
+        public let id: String
+        public let anchor: String
+        public let position: ComponentPlacementPosition
+        /// The component's markup with its properties filled in.
+        public let html: String
+
+        public init(id: String, anchor: String, position: ComponentPlacementPosition, html: String) {
+            self.id = id
+            self.anchor = anchor
+            self.position = position
+            self.html = html
+        }
+    }
+
+    /// The styles of every component of the system.
+    public let styles: String
+    public let placed: [Placed]
+
+    public init(styles: String, placed: [Placed]) {
+        self.styles = styles
+        self.placed = placed
+    }
+
+    public static let none = DesignPreviewComponents(styles: "", placed: [])
+
+    /// What follows the token rules in the preview stylesheet. Empty when there are no components.
+    /// The first rule hides an element a placed component replaces.
+    public var css: String {
+        guard !styles.isEmpty || !placed.isEmpty else { return "" }
+        return "[data-ferro-replaced] { display: none !important; }\n" + styles
+    }
+}
+
 /// What the page reported the last time a side was shown.
 public struct DesignPreviewReport: Codable, Equatable, Sendable {
     public let side: DesignPreviewSide
@@ -38,6 +116,8 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
     public let changes: [DesignPreviewChange]
     /// Properties left out because their value could not be written safely.
     public let skippedPropertyNames: [String]
+    /// The components placed in this repository, each with what the page made of it.
+    public let placements: [DesignPreviewPlacement]
 
     public init(
         side: DesignPreviewSide,
@@ -46,7 +126,8 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
         pageIsLight: Bool,
         propertyCount: Int,
         changes: [DesignPreviewChange],
-        skippedPropertyNames: [String]
+        skippedPropertyNames: [String],
+        placements: [DesignPreviewPlacement] = []
     ) {
         self.side = side
         self.systemName = systemName
@@ -55,6 +136,7 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
         self.propertyCount = propertyCount
         self.changes = changes
         self.skippedPropertyNames = skippedPropertyNames
+        self.placements = placements
     }
 
     /// Changes to properties the site defines itself. These are the ones a person can see.
@@ -66,25 +148,40 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
     /// False when the site defines none of the system's properties, so After cannot change it.
     public var siteUsesTheSystem: Bool { propertyCount == 0 || addedPropertyNames.count < propertyCount }
 
+    /// "adds 2 components", or "adds 1 of 2 components" when the page has no place for some.
+    private var componentEffect: String? {
+        guard !placements.isEmpty else { return nil }
+        let shown = placements.filter(\.isPlaced).count
+        let noun = placements.count == 1 ? "component" : "components"
+        return shown == placements.count ? "adds \(shown) \(noun)" : "adds \(shown) of \(placements.count) \(noun)"
+    }
+
     public var summary: String {
         guard siteUsesTheSystem else {
+            if let componentEffect { return "\(systemName) \(componentEffect). This site does not use its properties" }
             return "This site does not use \(systemName)'s properties, so both sides look the same"
         }
         let count = visibleChanges.count
         let effect = "changes \(count) \(count == 1 ? "property" : "properties")"
         switch side {
         case .after:
-            return "\(systemName) v\(systemVersion) " + (count == 0 ? "matches the site" : effect)
+            let tokens = "\(systemName) v\(systemVersion) " + (count == 0 ? "matches the site" : effect)
+            return componentEffect.map { "\(tokens) and \($0)" } ?? tokens
         case .before:
-            return count == 0 ? "The site as it runs now" : "The site as it runs now. After \(effect)"
+            let after = [count == 0 ? nil : effect, componentEffect].compactMap { $0 }.joined(separator: " and ")
+            return after.isEmpty ? "The site as it runs now" : "The site as it runs now. After \(after)"
         }
     }
 
     /// The same fact for a bar too narrow for `summary`.
     public var shortSummary: String {
-        guard siteUsesTheSystem else { return "Not used" }
-        let count = visibleChanges.count
-        return count == 0 ? "No changes" : "\(count) changed"
+        guard siteUsesTheSystem || !placements.isEmpty else { return "Not used" }
+        let count = siteUsesTheSystem ? visibleChanges.count : 0
+        let parts = [
+            count == 0 ? nil : "\(count) changed",
+            placements.isEmpty ? nil : "\(placements.filter(\.isPlaced).count) added"
+        ].compactMap { $0 }
+        return parts.isEmpty ? "No changes" : parts.joined(separator: ", ")
     }
 }
 
@@ -190,11 +287,33 @@ public enum DesignPreviewBridge {
     public static let messageHandlerName = "ferroDesignPreview"
     static let reportedChangeLimit = 400
 
+    /// What the page made of one placed component. `reason` is empty when it has a place.
+    public struct Placed: Codable, Equatable, Sendable {
+        public let id: String
+        public let placed: Bool
+        public let reason: String
+
+        public init(id: String, placed: Bool, reason: String) {
+            self.id = id
+            self.placed = placed
+            self.reason = reason
+        }
+    }
+
     /// What the page answers.
     public struct Reply: Codable, Equatable, Sendable {
         /// The colour mode the page showed before the stylesheet was added.
         public let light: Bool
         public let changes: [DesignPreviewChange]
+        /// One entry per component sent. Before places nothing and reports what After would place.
+        public let placements: [Placed]
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            light = try c.decode(Bool.self, forKey: .light)
+            changes = try c.decode([DesignPreviewChange].self, forKey: .changes)
+            placements = (try? c.decodeIfPresent([Placed].self, forKey: .placements)) ?? []
+        }
     }
 
     /// Adds the stylesheet, compares each property with the site's own value, and takes the
@@ -204,14 +323,25 @@ public enum DesignPreviewBridge {
     /// the page has loaded, and a site can switch themes, so the page posts `styles-changed` to
     /// `messageHandlerName` when its own stylesheets or theme change. The preview's own
     /// stylesheet does not count.
-    public static func showScript(_ sheet: DesignPreviewStylesheet, side: DesignPreviewSide) -> String {
+    ///
+    /// After also adds the components' styles and puts each placed component at its anchor.
+    /// Each call takes the earlier ones away first, so Before shows the page untouched. A site
+    /// can draw its page again and drop a placed component; a second watcher then posts
+    /// `components-changed`, at most 20 times a minute.
+    public static func showScript(
+        _ sheet: DesignPreviewStylesheet, side: DesignPreviewSide, components: DesignPreviewComponents = .none
+    ) -> String {
         let text = LiveInspectBridge.jsString
         let names = "[" + sheet.propertyNames.map(text).joined(separator: ",") + "]"
+        let placed = "[" + components.placed.map {
+            "{id: \(text($0.id)), anchor: \(text($0.anchor)), position: \(text($0.position.rawValue)), html: \(text($0.html))}"
+        }.joined(separator: ",") + "]"
         return """
         (function() {
           var id = \(text(styleElementID)), side = \(text(side.rawValue)), names = \(names);
           var handler = \(text(messageHandlerName));
           var css = {dark: \(text(sheet.css(pageIsLight: false))), light: \(text(sheet.css(pageIsLight: true)))};
+          var componentCss = \(text(components.css)), placed = \(placed);
           var root = document.documentElement, probe = document.body || root;
           function plain(value) {
             var v = String(value || "").replace(/\\s+/g, " ").trim();
@@ -244,7 +374,7 @@ public enum DesignPreviewBridge {
           var light = isLight(), before = read();
           var sheet = document.createElement("style");
           sheet.id = id;
-          sheet.textContent = light ? css.light : css.dark;
+          sheet.textContent = (light ? css.light : css.dark) + componentCss;
           document.head.appendChild(sheet);
           var after = read(), changes = [];
           names.forEach(function(name) {
@@ -252,6 +382,35 @@ public enum DesignPreviewBridge {
               changes.push({name: name, before: before[name], after: after[name]});
             }
           });
+          var placements = [];
+          if (document.querySelectorAll) {
+            [].slice.call(document.querySelectorAll("[data-ferro-placement]")).forEach(function(node) { node.remove(); });
+            [].slice.call(document.querySelectorAll("[data-ferro-replaced]")).forEach(function(node) {
+              node.removeAttribute("data-ferro-replaced");
+            });
+            placed.forEach(function(item) {
+              function answer(reason) { placements.push({id: item.id, placed: !reason, reason: reason}); }
+              var target = null;
+              try { target = document.querySelector(item.anchor); } catch (e) { return answer("selector"); }
+              var inside = item.position === "first" || item.position === "last";
+              if (!target || (!inside && !target.parentNode)) return answer("missing");
+              var holder = document.createElement("template");
+              holder.innerHTML = item.html;
+              var node = holder.content ? holder.content.firstElementChild : null;
+              if (!node) return answer("empty");
+              answer("");
+              if (side !== "after") return;
+              node.setAttribute("data-ferro-placement", item.id);
+              if (item.position === "first") target.insertBefore(node, target.firstChild);
+              else if (item.position === "last") target.appendChild(node);
+              else if (item.position === "after") target.parentNode.insertBefore(node, target.nextSibling);
+              else {
+                target.parentNode.insertBefore(node, target);
+                if (item.position === "replace") target.setAttribute("data-ferro-replaced", item.id);
+              }
+            });
+          }
+          window.__ferroPlaced = side === "after" ? placed.map(function(item) { return {id: item.id, anchor: item.anchor}; }) : [];
           if (side === "before") sheet.remove();
           if (!window.__ferroDesignPreviewWatch && typeof MutationObserver !== "undefined") {
             window.__ferroDesignPreviewWatch = true;
@@ -291,8 +450,29 @@ public enum DesignPreviewBridge {
             watcher.observe(root, theme);
             if (document.head) watcher.observe(document.head, {childList: true, subtree: true, characterData: true});
             if (document.body) watcher.observe(document.body, theme);
+            // A placed component that has an anchor on the page and is no longer there is put back.
+            var asks = [], waiting = 0;
+            var placedWatcher = new MutationObserver(function() {
+              if (waiting) clearTimeout(waiting);
+              waiting = setTimeout(function() {
+                waiting = 0;
+                var gone = (window.__ferroPlaced || []).some(function(item) {
+                  try {
+                    return !!document.querySelector(item.anchor)
+                      && !document.querySelector('[data-ferro-placement="' + item.id + '"]');
+                  } catch (e) { return false; }
+                });
+                var now = Date.now();
+                asks = asks.filter(function(time) { return now - time < 60000; });
+                if (!gone || asks.length >= 20) return;
+                asks.push(now);
+                var port = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[handler];
+                if (port) port.postMessage("components-changed");
+              }, 200);
+            });
+            if (document.body) placedWatcher.observe(document.body, {childList: true, subtree: true});
           }
-          return JSON.stringify({light: light, changes: changes});
+          return JSON.stringify({light: light, changes: changes, placements: placements});
         })();
         """
     }
