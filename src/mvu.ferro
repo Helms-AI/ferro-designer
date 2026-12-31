@@ -66,7 +66,7 @@ priv fn push_undo(mut hist: HistoryStack, snap: DesignerState) {
 
 @noinline
 pub fn state_frame_json(st: DesignerState) -> str {
-    let p: ThemePalette = resolve_palette(st.theme_id)
+    let p: ThemeTokens = resolve_theme_by_id(st.theme_id)
     let ratio_x100: u64 = wcag_contrast_x100(p.text_primary, p.bg_canvas)
     let req: u64 = if p.id == "high-contrast" { 700u64 } else { 450u64 }
     let wcag_ok: bool = ratio_x100 >= req

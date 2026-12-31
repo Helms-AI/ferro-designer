@@ -90,7 +90,11 @@ private struct MockClaudeAuthProcessRunner: ProcessRunning {
 }
 
 final class FerroDesignerKitTests: XCTestCase {
-    func testAllSixPalettesPassWCAG() {
+    func testAllSevenBrandNeutralPalettesPassWCAG() {
+        XCTAssertEqual(
+            ThemePaletteID.allCases.map(\.rawValue),
+            ["ferro", "ferro-light", "obsidian", "paper", "cobalt", "cobalt-light", "high-contrast"]
+        )
         for id in ThemePaletteID.allCases {
             let p = ThemePalette.resolve(id)
             XCTAssertTrue(p.passesWCAG, "Palette \(id.rawValue) failed WCAG threshold")

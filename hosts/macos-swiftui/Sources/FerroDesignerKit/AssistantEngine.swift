@@ -177,7 +177,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
 
         Respond concisely in plain text OR with a single JSON object if proposing design changes:
         {"reply":"Brief explanation","proposal":{"title":"Short title","detail":"What changes","capabilityTag":"Token Architecture","actions":[{"type":"set_palette","palette":"ferro-light"},{"type":"update_token","name":"color.accent","darkValue":"#38bdf8","lightValue":"#0369a1"},{"type":"upsert_component","component":{"name":"Badge","tierLabel":"atom","states":["default","active"],"collapsePx":200,"roleContract":"status"}},{"type":"trigger_asset_forge","prompt":"minimal icon"},{"type":"run_adherence_scan","repoFullName":"owner/repo"},{"type":"stage_repo_patch","repoFullName":"owner/repo","relativePath":"src/tokens.css","summary":"Sync accent","patchContent":"@@ -1 +1 @@"},{"type":"link_recommended_repos","fullNames":["owner/repo"]}]}}
-        Valid set_palette values: ferro, ferro-light, obsidian, paper, helms, high-contrast.
+        Valid set_palette values: ferro, ferro-light, obsidian, paper, cobalt, cobalt-light, high-contrast.
         Legacy targetPalette / tokenUpdates fields are also accepted when actions is omitted.
 
         User request: \(prompt)

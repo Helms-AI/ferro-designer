@@ -3,14 +3,14 @@
   "resolvedOrder": [
     "ferro-hub"
   ],
-  "pulledAt": "2026-12-29T22:16:06.680Z",
+  "pulledAt": "2026-12-31T03:36:35.723Z",
   "hubs": {
     "ferro-hub": {
       "direct": true,
       "via": [],
       "parents": [],
       "remote": "github:Helms-AI/ferro-rulebook-hub",
-      "commit": "9e46470d47f99a30a73c93ede6ea8c1a2339f285",
+      "commit": "ec32dff3a8961b241e56074d738c3e4c9989a0d4",
       "packs": [
         "app",
         "base",
@@ -30,6 +30,14 @@
       "source": "rules/global/centralized-workflows.md",
       "kind": "rule",
       "sha256": "11b482cebbb8423c777ac3733e7fece4efa86889c54493991fb0aa5b36b1fbb8",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/cli-domains-and-no-scripts.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/cli-domains-and-no-scripts.md",
+      "kind": "rule",
+      "sha256": "1005600a5f6f890dba7a447a4ab21487cd605494532e193bb01c59164c2a5912",
       "locked": true,
       "viaHubs": []
     },
@@ -57,11 +65,19 @@
       "locked": true,
       "viaHubs": []
     },
+    "hub/ferro-hub/global/northstar-project-management.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/northstar-project-management.md",
+      "kind": "rule",
+      "sha256": "e4091e910837eb8a41a812435df0a2755d1a90b05bc44643c8929de825f81ad6",
+      "locked": false,
+      "viaHubs": []
+    },
     "hub/ferro-hub/global/pure-ferro-patterns.md": {
       "hub": "ferro-hub",
       "source": "rules/global/pure-ferro-patterns.md",
       "kind": "rule",
-      "sha256": "8a5a508a3b9551bb68ff6c80425ed504c7a27727da1cf1488602fcb011a97cd0",
+      "sha256": "48f60ac29c9cffdd2f95e9a8c5e0f637f23277b4aa75d6df7bd3c18726100ef0",
       "locked": true,
       "viaHubs": []
     },
@@ -95,6 +111,14 @@
       "kind": "rule",
       "sha256": "370cb158329ed7cdd9c81766727e1f092eaa545bf2a9a95cbcafaf8d3fb6b2b0",
       "locked": false,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/stacks/atomic-ui-architecture.md": {
+      "hub": "ferro-hub",
+      "source": "rules/stacks/atomic-ui-architecture.md",
+      "kind": "rule",
+      "sha256": "abcd661eee54f9025d26724dc11cc79a62ade789ab64c6e62b3f3ad066478e9d",
+      "locked": true,
       "viaHubs": []
     },
     "hub/ferro-hub/stacks/ferro-compiler-pitfalls.md": {
@@ -141,7 +165,7 @@
       "hub": "ferro-hub",
       "source": "rules/stacks/ui.md",
       "kind": "rule",
-      "sha256": "012488e6f5e9a9f5f92d6d9412e617bc4761dfe32f8a301eef646fbfc5adfa38",
+      "sha256": "e1d73456b08a55303b0a74b659f020e1f8796397770f9f626b67d8880ad7ae9d",
       "locked": false,
       "viaHubs": []
     },

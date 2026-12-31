@@ -2,7 +2,7 @@
 namespace designer.tests;
 
 test "designer_01_version_and_contract_ids" {
-    assert ferro_designer_version() == "0.1.0"
+    assert ferro_designer_version() == "0.2.0"
     assert ferro_designer_name() == "ferro-designer"
     assert design_studio_contract_id() == "@ferro/design-studio@1"
     assert ai_capability_contract_id() == "@ferro/ai-capability@1"
@@ -14,7 +14,7 @@ test "designer_01_version_and_contract_ids" {
 
     let info: DesignerInfo = designer_info()
     assert info.name == "ferro-designer"
-    assert info.version == "0.1.0"
+    assert info.version == "0.2.0"
     assert info.schema_version == 1u32
 }
 
@@ -40,6 +40,7 @@ test "designer_02_status_and_help_json_contracts" {
     assert status.contains("linux-gtk4")
     assert status.contains("web-react")
     assert status.contains("ios-android")
+    assert status.contains("\"theme_contract\":\"@ferro/theme@2\"")
     assert status.contains("ferro-ui")
 
     let help: str = designer_help_json()
@@ -60,7 +61,7 @@ test "designer_03_help_llms_compact_budget" {
     let llms: str = designer_help_llms()
     assert llms.len() > 0u64
     assert llms.len() < 2048u64
-    assert llms.contains("ferro-designer v0.1.0")
+    assert llms.contains("ferro-designer v0.2.0")
     assert llms.contains("7 @ferro/*@1 contracts")
     assert llms.contains("status --json")
     assert llms.contains("help --json")
