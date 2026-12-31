@@ -168,6 +168,12 @@ public final class StudioStore {
     public var latestVisualRegression: VisualDiffMetric? = nil
     public var latestVisualRegressionBaselineVersion: String? = nil
 
+    // Wave 3: Autonomous Art Direction Exploration & DNA Extraction
+    public var latestArtDirectionResult: ArtDirectionExplorationResult? = nil
+    public var isExploringArtDirections: Bool = false
+    public var latestExtractedRepoDS: ExtractedRepoDesignSystem? = nil
+    public var latestReferenceDNA: ReferenceDNAReport? = nil
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -2754,6 +2760,105 @@ public final class StudioStore {
             log("visual_regression", "Failed saving baseline snapshot: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    // MARK: - Wave 3 Art Direction Exploration & DNA Extraction
+
+    @discardableResult
+    public func exploreArtDirections(brief: String) async -> ArtDirectionExplorationResult? {
+        isExploringArtDirections = true
+        defer { isExploringArtDirections = false }
+
+        let result = await ArtDirectionExplorerService.explore(
+            brief: brief,
+            baseSystem: activeDesignSystem,
+            assistantEngine: assistantEngine,
+            routes: routes,
+            providerGroups: providerGroups,
+            selectedModelID: selectedModelID
+        )
+        latestArtDirectionResult = result
+        log("art_direction", "Explored \(result.candidates.count) directions for '\(result.brief.prefix(48))' via \(result.sourceLabel)")
+        return result
+    }
+
+    public func applyArtDirection(_ candidate: ArtDirectionCandidate, layers: Set<ArtDirectionLayer>) {
+        guard !layers.isEmpty,
+              let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        ArtDirectionExplorerService.applyLayers(from: candidate, layers: layers, to: &designSystems[idx])
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        if layers.contains(.brandMark) {
+            let bundleURL = persistence.bundleDirectoryURL(for: designSystems[idx].id)
+            let assetsDir = bundleURL.appendingPathComponent("assets", isDirectory: true)
+            try? FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let emblemURL = assetsDir.appendingPathComponent("art-direction-emblem.svg")
+            if PathValidator.isContained(child: emblemURL, within: bundleURL) {
+                try? Data(SVGSanitizer.sanitize(candidate.emblemSVG).utf8).write(to: emblemURL, options: .atomic)
+            }
+        }
+        scheduleMultiRepoRippleRecompute()
+        let labelList = layers.map(\.label).sorted().joined(separator: ", ")
+        log("art_direction", "Applied \(candidate.title) layers: \(labelList)")
+    }
+
+    @discardableResult
+    public func extractDesignSystemFromRepo(fullName: String) -> Result<ExtractedRepoDesignSystem, Error> {
+        guard let repo = projects.flatMap(\.repos).first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+            return .failure(RepoDesignExtractorError.missingLocalCheckout(fullName))
+        }
+        let result = RepoDesignExtractorService.extract(repo: repo)
+        if case .success(let extracted) = result {
+            latestExtractedRepoDS = extracted
+            log("extract_ds", "Extracted \(extracted.colorClusters.count) OKLCH clusters & \(extracted.detectedComponents.count) components from \(fullName)")
+        }
+        return result
+    }
+
+    public func adoptExtractedDesignSystem(_ extracted: ExtractedRepoDesignSystem, bindToActiveProject: Bool = true) {
+        let model = extracted.designSystem
+        recordSnapshot()
+        if let existing = designSystems.firstIndex(where: { $0.id == model.id }) {
+            designSystems[existing] = model
+        } else {
+            designSystems.append(model)
+        }
+        activeDesignSystemID = model.id
+        _ = try? persistence.saveDesignSystem(model)
+        if bindToActiveProject, let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }) {
+            projects[pIdx].designSystemId = model.id
+            try? persistence.saveProjects(projects)
+        }
+        persistSettings()
+        restoreLightModeForActiveDesignSystem()
+        scheduleMultiRepoRippleRecompute()
+        log("extract_ds", "Adopted extracted design system '\(model.name)' (\(model.id))")
+    }
+
+    @discardableResult
+    public func extractReferenceDNA(imageURL: URL?, reference: DesignReferenceAttachment?) async -> Result<ReferenceDNAReport, Error> {
+        let result = await ReferenceDNAExtractorService.extract(
+            imageURL: imageURL,
+            reference: reference,
+            activeDesignSystem: activeDesignSystem,
+            assistantEngine: assistantEngine,
+            routes: routes,
+            providerGroups: providerGroups,
+            selectedModelID: selectedModelID
+        )
+        if case .success(let report) = result {
+            latestReferenceDNA = report
+            messages.append(AssistantMessage(
+                id: "dna-msg-\(UUID().uuidString.prefix(8))",
+                isUser: false,
+                author: "Ferro Assistant",
+                modelLabel: report.aiModelLabel,
+                text: "Extracted visual DNA from \(report.sourceLabel) (\(report.swatches.count) OKLCH swatches · \(report.isDarkDominant ? "dark" : "light") dominant). Review and apply or undo below.",
+                proposal: report.proposal
+            ))
+            log("reference_dna", "Extracted DNA from \(report.sourceLabel) (\(report.swatches.count) swatches)")
+        }
+        return result
     }
 
     public func deleteDesignSystem(id: String) {

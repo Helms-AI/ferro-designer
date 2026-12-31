@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import WebKit
+import UniformTypeIdentifiers
 import FerroDesignerKit
 
 // MARK: - Cubic-Bezier Curve Parser Helper
@@ -45,6 +46,7 @@ struct DesignSystemStudioView: View {
     @State private var showMultiRepoBatchSheet = false
     @State private var showCutReleaseSheet = false
     @State private var showUpstreamDriftSheet = false
+    @State private var showArtDirectionSheet = false
     @State private var referenceTarget: ReferenceSheetTarget? = nil
     @State private var scaffoldComponentSpec: ComponentSpec? = nil
     @State private var motionReplayToken = 0
@@ -279,24 +281,30 @@ struct DesignSystemStudioView: View {
                                 Text(navTitle(for: activeSectionID))
                                     .font(.system(size: 20, weight: .bold))
                                     .foregroundStyle(Color(rgb: stagePalette.textPrimary))
-                                Text("\(ds.name) v\(ds.version)" + (ds.origin.map { " · \(Self.humanInheritanceLabel($0.inheritanceMode))" } ?? "") + " · \(ds.densityProfile.label) · \(tokens.prefersSquareGeometry ? "Square geometry" : "Rounded geometry")")
+                                    .lineLimit(1)
+                                Text("\(ds.name) v\(ds.version)" + (ds.origin.map { " · \(Self.humanInheritanceLabel($0.inheritanceMode))" } ?? "") + " · \(ds.densityProfile.label) · \(tokens.prefersSquareGeometry ? "Square" : "Rounded")")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(Color(rgb: stagePalette.textSecondary))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
-                            Spacer()
+                            .layoutPriority(1)
+                            Spacer(minLength: 8)
                             if store.rippleSummary.affectedCount > 0 {
                                 let count = store.rippleSummary.affectedCount
                                 FerroSecondaryButton(
-                                    title: "\(count) linked repo\(count == 1 ? "" : "s") affected",
+                                    title: "\(count) repo\(count == 1 ? "" : "s") affected",
                                     palette: p
                                 ) {
                                     showMultiRepoBatchSheet = true
                                 }
+                                .fixedSize()
                             }
                             if ds.origin?.inheritanceMode == .linkedBase {
                                 FerroSecondaryButton(title: "Upstream Drift", palette: p) {
                                     showUpstreamDriftSheet = true
                                 }
+                                .fixedSize()
                             }
                             let sysRefCount = ds.references.filter { $0.targetScope == "system" }.count
                             FerroSecondaryButton(
@@ -305,9 +313,15 @@ struct DesignSystemStudioView: View {
                             ) {
                                 referenceTarget = ReferenceSheetTarget(scope: "system", title: ds.name)
                             }
+                            .fixedSize()
+                            FerroSecondaryButton(title: "Explore…", palette: p) {
+                                showArtDirectionSheet = true
+                            }
+                            .fixedSize()
                             FerroSecondaryButton(title: "Cut Release…", palette: p) {
                                 showCutReleaseSheet = true
                             }
+                            .fixedSize()
                             let contrastAudits = ColorScience.auditContrastMatrix(for: ds, lightMode: isLight)
                             let failingPairs = contrastAudits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
                             let passingPairs = contrastAudits.count - failingPairs
@@ -374,6 +388,9 @@ struct DesignSystemStudioView: View {
             }
             .sheet(isPresented: $showCutReleaseSheet) {
                 CutReleaseSheet(store: store)
+            }
+            .sheet(isPresented: $showArtDirectionSheet) {
+                ArtDirectionExplorerSheet(store: store)
             }
             .sheet(isPresented: $showUpstreamDriftSheet) {
                 UpstreamDriftSheet(store: store)
@@ -2693,6 +2710,10 @@ private struct DesignReferencesSheet: View {
     @State private var refTitle: String = ""
     @State private var urlOrPath: String = ""
     @State private var notes: String = ""
+    @State private var dnaImageURL: URL? = nil
+    @State private var isExtractingDNA: Bool = false
+    @State private var dnaError: String? = nil
+    @State private var dnaProposalAdded: Bool = false
 
     private var scopedRefs: [DesignReferenceAttachment] {
         (store.activeDesignSystem?.references ?? []).filter { $0.targetScope == targetScope }
@@ -2767,8 +2788,108 @@ private struct DesignReferencesSheet: View {
                         }
                     }
                 }
-                .frame(maxHeight: 200)
+                .frame(maxHeight: 160)
             }
+
+            Divider().overlay(Color(rgb: p.borderSubtle))
+
+            // Extract DNA from local image
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("EXTRACT DESIGN DNA")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        Text(dnaImageURL?.lastPathComponent ?? "Sample dominant OKLCH colors from a local image.")
+                            .font(.system(size: 11.5, design: dnaImageURL == nil ? .default : .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .lineLimit(dnaImageURL == nil ? 2 : 1)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    FerroSecondaryButton(title: "Choose Image…", palette: p) {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = true
+                        panel.canChooseDirectories = false
+                        panel.allowedContentTypes = [.png, .jpeg, .webP]
+                        if panel.runModal() == .OK, let url = panel.url {
+                            dnaImageURL = url
+                            dnaError = nil
+                            dnaProposalAdded = false
+                        }
+                    }
+                    FerroSecondaryButton(
+                        title: isExtractingDNA ? "Extracting…" : "Extract DNA",
+                        palette: p,
+                        isDisabled: (dnaImageURL == nil && scopedRefs.isEmpty) || isExtractingDNA
+                    ) {
+                        Task {
+                            isExtractingDNA = true
+                            dnaError = nil
+                            dnaProposalAdded = false
+                            let res = await store.extractReferenceDNA(
+                                imageURL: dnaImageURL,
+                                reference: scopedRefs.first
+                            )
+                            isExtractingDNA = false
+                            switch res {
+                            case .success:
+                                dnaProposalAdded = true
+                            case .failure(let err):
+                                dnaError = err.localizedDescription
+                            }
+                        }
+                    }
+                }
+
+                if let report = store.latestReferenceDNA, !report.swatches.isEmpty {
+                    HStack(spacing: 2) {
+                        ForEach(report.swatches) { swatch in
+                            let rgb = PaletteRGB(hex: swatch.hex)
+                            let fg: Color = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: "#ffffff"), rgb) >= 4.5
+                                ? .white
+                                : Color(rgb: PaletteRGB(hex: "#0b0d12"))
+                            VStack(spacing: 2) {
+                                Text(swatch.hex)
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(fg)
+                                    .lineLimit(1)
+                                Text("\(swatch.role) · \(Int(round(swatch.proportion * 100)))%")
+                                    .font(.system(size: 8.5))
+                                    .foregroundStyle(fg.opacity(0.9))
+                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 4)
+                            .frame(maxWidth: .infinity)
+                            .background(Color(rgb: rgb))
+                            .clipShape(RoundedRectangle(cornerRadius: max(2, p.radiusSm)))
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Text("\(report.isDarkDominant ? "Dark dominant" : "Light dominant") · \(String(format: "%.1f:1", report.suggestedContrastRatio)) · \(report.aiModelLabel)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        Spacer()
+                        if dnaProposalAdded {
+                            Text("Proposal added to Assistant")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(rgb: p.success))
+                        }
+                    }
+                }
+
+                if let dnaError {
+                    Text(dnaError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.danger))
+                }
+            }
+            .padding(10)
+            .background(Color(rgb: p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
 
             Divider().overlay(Color(rgb: p.borderSubtle))
 
@@ -2837,8 +2958,295 @@ private struct DesignReferencesSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 580)
+        .frame(width: 620)
         .background(Color(rgb: p.bgSurface))
+    }
+}
+
+// MARK: - Art Direction Explorer Sheet (3 Parallel Variants + Layer Cherry-Pick)
+
+private struct ArtDirectionExplorerSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var brief: String = ""
+    @State private var selectedCandidateID: String? = nil
+    @State private var selectedLayers: Set<ArtDirectionLayer> = Set(ArtDirectionLayer.allCases)
+    @State private var appliedBanner: String? = nil
+
+    private var selectedCandidate: ArtDirectionCandidate? {
+        guard let candidates = store.latestArtDirectionResult?.candidates, !candidates.isEmpty else {
+            return nil
+        }
+        return candidates.first(where: { $0.id == selectedCandidateID }) ?? candidates[0]
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let result = store.latestArtDirectionResult
+        let hasCandidates = !(result?.candidates.isEmpty ?? true)
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Creative Explore")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text(result?.sourceLabel ?? "Generate 3 distinct visual directions in parallel from one creative brief.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            // Brief bar
+            HStack(alignment: .bottom, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Creative brief")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("Describe tone, audience, or density…", text: $brief)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5))
+                }
+                if hasCandidates {
+                    FerroSecondaryButton(
+                        title: store.isExploringArtDirections ? "Exploring…" : "Explore 3 Directions",
+                        palette: p,
+                        isDisabled: store.isExploringArtDirections || brief.trimmingCharacters(in: .whitespaces).isEmpty
+                    ) {
+                        Task { await runExplore() }
+                    }
+                } else {
+                    FerroPrimaryButton(
+                        title: store.isExploringArtDirections ? "Exploring…" : "Explore 3 Directions",
+                        palette: p,
+                        isDisabled: store.isExploringArtDirections || brief.trimmingCharacters(in: .whitespaces).isEmpty,
+                        isLoading: store.isExploringArtDirections
+                    ) {
+                        Task { await runExplore() }
+                    }
+                }
+            }
+
+            if store.isExploringArtDirections {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Exploring 3 distinct visual directions in parallel…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: 280, alignment: .center)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            } else if let candidates = result?.candidates, !candidates.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(candidates) { candidate in
+                        candidateCard(
+                            candidate,
+                            isSelected: (selectedCandidate?.id == candidate.id),
+                            chrome: p
+                        )
+                        .onTapGesture {
+                            selectedCandidateID = candidate.id
+                            appliedBanner = nil
+                        }
+                    }
+                }
+            } else {
+                VStack(spacing: 8) {
+                    Text("No directions explored yet")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Enter a brief (for example, \"Calm technical workbench with crisp borders\") and click Explore 3 Directions.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(32)
+                .frame(maxWidth: .infinity, minHeight: 240, alignment: .center)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            }
+
+            if hasCandidates {
+                Divider().overlay(Color(rgb: p.borderSubtle))
+
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("CHERRY-PICK LAYERS")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        HStack(spacing: 14) {
+                            ForEach(ArtDirectionLayer.allCases) { layer in
+                                let isOn = selectedLayers.contains(layer)
+                                Button {
+                                    if isOn { selectedLayers.remove(layer) }
+                                    else { selectedLayers.insert(layer) }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        StudioSquareCheckbox(
+                                            isChecked: isOn,
+                                            accent: Color(rgb: p.accent),
+                                            onAccent: Color(rgb: p.accentFg),
+                                            border: Color(rgb: p.borderStrong),
+                                            surface: Color(rgb: p.bgCanvas),
+                                            radius: p.radiusSm
+                                        )
+                                        Text(layer.label)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(Color(rgb: p.textPrimary))
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Spacer()
+                    if let appliedBanner {
+                        Text(appliedBanner)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.success))
+                    }
+                    FerroPrimaryButton(
+                        title: "Apply Selected",
+                        palette: p,
+                        isDisabled: selectedCandidate == nil || selectedLayers.isEmpty
+                    ) {
+                        guard let cand = selectedCandidate else { return }
+                        store.applyArtDirection(cand, layers: selectedLayers)
+                        appliedBanner = "Applied \(cand.title) (⌘Z to undo)"
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 960)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            if brief.isEmpty {
+                brief = store.latestArtDirectionResult?.brief ?? "High-contrast technical workbench with calm surfaces"
+            }
+            if selectedCandidateID == nil {
+                selectedCandidateID = store.latestArtDirectionResult?.candidates.first?.id
+            }
+        }
+    }
+
+    private func runExplore() async {
+        appliedBanner = nil
+        let res = await store.exploreArtDirections(brief: brief.trimmingCharacters(in: .whitespacesAndNewlines))
+        selectedCandidateID = res?.candidates.first?.id
+    }
+
+    private func candidateCard(_ candidate: ArtDirectionCandidate, isSelected: Bool, chrome p: ThemePalette) -> some View {
+        let lightMode = store.designSystemPreviewLightMode
+        let tokens = ResolvedDesignTokens(system: candidate.designSystem, fallback: p, lightMode: lightMode)
+        let btnSpec = ComponentSpec(name: "Button", tierLabel: "atom", states: [], collapsePx: 220, roleContract: "button", group: "Actions", ferroUIControlId: "UiButton")
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // Emblem + Title header
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                        .fill(tokens.canvas)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                                .stroke(tokens.border, lineWidth: 1)
+                        )
+                    if let svgData = candidate.emblemSVG.data(using: .utf8),
+                       let img = NSImage(data: svgData) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .padding(6)
+                    } else {
+                        RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                            .fill(tokens.accent)
+                            .frame(width: 18, height: 18)
+                    }
+                }
+                .frame(width: 40, height: 40)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(candidate.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .lineLimit(1)
+                    Text(candidate.modelLabel)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(candidate.rationale)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // Live token-driven mini specimen
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(Array([tokens.canvas, tokens.surface, tokens.elevated, tokens.accent, tokens.textPrimary].enumerated()), id: \.offset) { _, swatch in
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(swatch)
+                            .frame(height: 16)
+                            .overlay(RoundedRectangle(cornerRadius: 2).stroke(tokens.borderSubtle, lineWidth: 0.7))
+                    }
+                }
+
+                Text("Precision design token preview")
+                    .font(tokens.displayFont(size: 13, weight: .semibold))
+                    .foregroundStyle(tokens.textPrimary)
+                    .lineLimit(1)
+
+                FerroUIDynamicControl(controlId: "UiButton", spec: btnSpec, tokens: tokens) { _ in }
+                    .scaleEffect(0.86, anchor: .topLeading)
+                    .frame(height: 60, alignment: .topLeading)
+                    .clipped()
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tokens.canvas)
+            .overlay(RoundedRectangle(cornerRadius: max(2, tokens.radiusPanel)).stroke(tokens.border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: max(2, tokens.radiusPanel)))
+
+            // Honest metrics strip
+            HStack(spacing: 10) {
+                metricPill("WCAG", String(format: "%.1f:1", candidate.wcagMinRatio), ok: candidate.wcagMinRatio >= 4.5, palette: p)
+                metricPill("APCA", String(format: "Lc %.0f", abs(candidate.apcaMinLc)), ok: abs(candidate.apcaMinLc) >= 60, palette: p)
+                Spacer()
+                Text("Score \(candidate.guardrailScore)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(rgb: candidate.guardrailScore >= 80 ? p.success : p.warning))
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color(rgb: isSelected ? p.bgElevated : p.bgCanvas))
+        .overlay(
+            RoundedRectangle(cornerRadius: p.radiusSm + 4)
+                .stroke(isSelected ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: isSelected ? 2 : 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
+    }
+
+    private func metricPill(_ label: String, _ value: String, ok: Bool, palette p: ThemePalette) -> some View {
+        HStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(Color(rgb: p.textMuted))
+            Text(value)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(Color(rgb: ok ? p.textPrimary : p.warning))
+        }
     }
 }
 
