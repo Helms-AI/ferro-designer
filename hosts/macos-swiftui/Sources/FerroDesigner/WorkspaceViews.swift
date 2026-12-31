@@ -1420,6 +1420,8 @@ struct DesignSystemView: View {
 @MainActor
 final class LocalPreviewWebController: AppPreviewSurface {
     weak var webView: WKWebView?
+    /// Runs when the page's own styles may have changed: it finished loading, or it said so.
+    var onPageStylesChanged: (() -> Void)?
     private var hasFinishedLoading = false
 
     var isPageLoaded: Bool { webView != nil && hasFinishedLoading }
@@ -1431,7 +1433,12 @@ final class LocalPreviewWebController: AppPreviewSurface {
     }
 
     func pageWillLoad() { hasFinishedLoading = false }
-    func pageDidLoad() { hasFinishedLoading = true }
+    func pageDidLoad() {
+        hasFinishedLoading = true
+        onPageStylesChanged?()
+    }
+
+    func pageStylesDidChange() { onPageStylesChanged?() }
 
     func evaluate(_ script: String) async throws -> String {
         guard let webView else { throw StudioToolError.failed("the preview page is closed") }
@@ -1685,6 +1692,9 @@ struct AppDesignerView: View {
         }
         .onAppear {
             store.appDesigner.surface = webController
+            webController.onPageStylesChanged = { [store] in
+                Task { await store.syncDesignPreview() }
+            }
             if let repo = selectedRepo, store.projectDesignSystem != nil, store.adherenceReportsByRepo[repo.fullName] == nil {
                 _ = store.scanRepoAdherence(fullName: repo.fullName)
             }
@@ -1703,6 +1713,64 @@ struct AppDesignerView: View {
                 webController.pageWillLoad()
             }
         }
+        // After follows the design system: every change to it reaches the page at once.
+        .onChange(of: store.designPreviewStylesheet) { _, _ in
+            Task { await store.syncDesignPreview() }
+        }
+    }
+
+    /// Before and After, centred over the page. Docked, so it never covers the page.
+    private func designPreviewBar(palette p: ThemePalette) -> some View {
+        let hasSystem = store.projectDesignSystem != nil
+        return HStack(spacing: 12) {
+            Spacer(minLength: 0).frame(maxWidth: .infinity)
+            Picker("Design preview", selection: Binding(
+                get: { hasSystem ? store.appDesigner.previewSide : .before },
+                set: { store.showDesignPreviewSide($0) }
+            )) {
+                ForEach(DesignPreviewSide.allCases) { side in
+                    Text(side.label).tag(side)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 148)
+            .disabled(!hasSystem)
+            .help("Before is the site as it runs. After is the same page with the project's design system applied.")
+            designPreviewNote(palette: p)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+        }
+    }
+
+    /// What the chosen side shows. A narrow bar gets the short form, then nothing.
+    @ViewBuilder
+    private func designPreviewNote(palette p: ThemePalette) -> some View {
+        let state = store.appDesigner
+        if store.projectDesignSystem == nil {
+            designPreviewText("Bind a design system to this project to see After", color: p.textMuted, wraps: true)
+        } else if let problem = state.previewError {
+            designPreviewText(problem, color: p.danger, wraps: true)
+        } else if let report = state.previewReport {
+            ViewThatFits(in: .horizontal) {
+                designPreviewText(report.summary, color: p.textSecondary)
+                designPreviewText(report.shortSummary, color: p.textSecondary)
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+    }
+
+    private func designPreviewText(_ text: String, color: PaletteRGB, wraps: Bool = false) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(Color(rgb: color))
+            .lineLimit(wraps ? 2 : 1)
+            .fixedSize(horizontal: !wraps, vertical: true)
     }
 
     /// The person asked for these, so the inspector comes forward: in front of the Assistant
@@ -1750,6 +1818,7 @@ struct AppDesignerView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             if let url = store.liveRepoURL {
+                designPreviewBar(palette: p)
                 GeometryReader { geo in
                     // The page always lays out at the viewport width. A narrower pane scales it down.
                     let fit = store.appDesigner.viewport.fit(availableWidth: geo.size.width)
@@ -2205,6 +2274,10 @@ struct LocalPreviewWebView: NSViewRepresentable {
         weak var controller: LocalPreviewWebController? = nil
 
         func handleScriptMessage(_ message: WKScriptMessage) {
+            if message.name == DesignPreviewBridge.messageHandlerName {
+                Task { @MainActor in controller?.pageStylesDidChange() }
+                return
+            }
             guard message.name == "ferroInspect",
                   let body = message.body as? String else { return }
             Task { @MainActor in
@@ -2249,6 +2322,7 @@ struct LocalPreviewWebView: NSViewRepresentable {
         let contentController = WKUserContentController()
         let handler = WeakScriptHandler(target: context.coordinator)
         contentController.add(handler, name: "ferroInspect")
+        contentController.add(handler, name: DesignPreviewBridge.messageHandlerName)
         cfg.userContentController = contentController
 
         let web = WKWebView(frame: .zero, configuration: cfg)

@@ -186,6 +186,8 @@ public extension StudioStore {
         liveRepoURL = nil
         liveRepoFailedStage = nil
         liveRepoState = .stopped
+        appDesigner.previewReport = nil
+        appDesigner.previewError = nil
     }
 
     private static func state(for stage: RunStage, command: String) -> LiveRepoSessionState {

@@ -205,6 +205,15 @@ public enum AppDesignerTools: StudioToolModule {
                 if open { store.appDesigner.bringInspectorForward() } else { store.appDesigner.hideInspector() }
             }
             return status(store)
+        },
+        tool(.appDesignPreviewSet, "design-preview", "Show the running page as it is (before) or with the project's design system applied (after). Reports each CSS custom property the system changes. The page follows later design system changes by itself", inputs: [
+            "side": ToolInput.text("before or after")
+        ], required: ["side"]) { ctx in
+            guard let side = try ctx.arguments.choice("side", DesignPreviewSide.self) else {
+                throw StudioToolError.missingArgument("side")
+            }
+            try await ctx.store.setDesignPreviewSide(side)
+            return status(ctx.store)
         }
     ]
 
@@ -242,6 +251,26 @@ public enum AppDesignerTools: StudioToolModule {
         return ["width": .number(size.width.rounded()), "height": .number(size.height.rounded())]
     }
 
+    /// The comparison on the page: the side shown, and what After changes.
+    @MainActor
+    private static func designPreview(_ store: StudioStore) -> ToolValue {
+        let view = store.appDesigner
+        var body: [String: ToolValue] = ["side": .string(view.previewSide.rawValue), "error": .text(view.previewError)]
+        if let report = view.previewReport {
+            body["system"] = .string(report.systemName)
+            body["version"] = .string(report.systemVersion)
+            body["page_mode"] = .string(report.pageIsLight ? "light" : "dark")
+            body["properties"] = .int(report.propertyCount)
+            body["summary"] = .string(report.summary)
+            body["changed"] = .array(report.visibleChanges.map {
+                ["name": .string($0.name), "before": .string($0.before), "after": .string($0.after)]
+            })
+            body["not_defined_by_site"] = .strings(report.addedPropertyNames)
+            body["skipped"] = .strings(report.skippedPropertyNames)
+        }
+        return .object(body)
+    }
+
     @MainActor
     private static func status(_ store: StudioStore, logLines: Int = 0) -> StudioToolOutput {
         let state: String
@@ -269,6 +298,7 @@ public enum AppDesignerTools: StudioToolModule {
             "rendered_size": renderedSize(store),
             "target": .string(store.activePreviewTarget),
             "light_mode": .bool(store.designSystemPreviewLightMode),
+            "design_preview": designPreview(store),
             "inspector": [
                 "open": .bool(store.isInspectorShown),
                 "docked_with_assistant": .bool(store.inspectorSharesAssistantDock),

@@ -324,7 +324,7 @@ public enum LiveInspectBridge {
     }
 
     /// Quotes text as a JavaScript string literal. Everything except plain characters is \\u-escaped.
-    private static func jsString(_ raw: String) -> String {
+    static func jsString(_ raw: String) -> String {
         let body = raw.utf16.map { unit -> String in
             let isPlain = (0x20...0x7E).contains(unit) && ![0x22, 0x27, 0x3C, 0x5C].contains(unit)
             return isPlain ? String(UnicodeScalar(UInt8(unit))) : String(format: "\\u%04x", Int(unit))

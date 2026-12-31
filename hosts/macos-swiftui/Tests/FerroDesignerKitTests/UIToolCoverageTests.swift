@@ -280,6 +280,8 @@ final class UIToolCoverageTests: XCTestCase {
         "designSystemPreviewLightMode =": .tool(.appPreviewOptionsSet),
         "buildCritiqueFixPatch()": .tool(.appCritiqueFix),
         "isLiveInspectMode =": .tool(.appInspectElement),
+        "showDesignPreviewSide()": .tool(.appDesignPreviewSet),
+        "syncDesignPreview()": .excluded("Puts the chosen side back on the page after it loads or the design system changes"),
 
         // Asset Forge
         "generateForgeAsset()": .tool(.forgeObject3d),
