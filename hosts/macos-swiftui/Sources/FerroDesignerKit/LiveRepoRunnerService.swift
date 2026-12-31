@@ -485,16 +485,14 @@ public enum RepoDriftPatchBuilder {
         var diffSections: [String] = []
         var patchedFiles: [String] = []
 
-        // 1. Token sync file diff if drifted (respect syncPath file extension over fallback target)
-        let expectedTokens = designSystem.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
-        if !repo.syncPath.isEmpty,
-           let localPath = repo.localPath, !localPath.isEmpty {
-            let syncURL = URL(fileURLWithPath: localPath, isDirectory: true).appendingPathComponent(repo.syncPath)
-            let existing = (try? String(contentsOf: syncURL, encoding: .utf8)) ?? ""
-            if existing != expectedTokens {
-                fileReplacements[repo.syncPath] = expectedTokens
+        // 1. The token file, with the system's values written into the repository's own layout.
+        if !repo.syncPath.isEmpty, let localPath = repo.localPath, !localPath.isEmpty {
+            let existing = repo.currentTokenFile()
+            let sync = designSystem.tokenFileSync(platformTarget: repo.platformTarget, syncPath: repo.syncPath, current: existing)
+            if sync.hasChanges {
+                fileReplacements[repo.syncPath] = sync.content
                 patchedFiles.append(repo.syncPath)
-                diffSections.append(UnifiedDiff.make(path: repo.syncPath, old: existing, new: expectedTokens))
+                diffSections.append(UnifiedDiff.make(path: repo.syncPath, old: existing ?? "", new: sync.content))
             }
         }
 

@@ -1020,9 +1020,7 @@ public final class StudioStore {
                 metadataChanged = true
             }
             let repo = projects[pIdx].repos[rIdx]
-            let content = ds.exportTarget(repo.platformTarget)
-            let diff = githubService.inspectRepoDiff(repo: repo, exportedContent: content)
-            projects[pIdx].repos[rIdx].syncStatus = diff.summary
+            projects[pIdx].repos[rIdx].syncStatus = pendingSyncDiff(for: repo, designSystem: ds).summary
         }
         if metadataChanged {
             try? persistence.saveProjects(projects)
@@ -1035,8 +1033,7 @@ public final class StudioStore {
               let repo = project(projectID)?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
             return nil
         }
-        let content = ds.exportTarget(repo.platformTarget)
-        return githubService.inspectRepoDiff(repo: repo, exportedContent: content)
+        return pendingSyncDiff(for: repo, designSystem: ds)
     }
 
     public func cloneAndLinkRepo(fullName: String, platformTarget: String? = nil, cloneParent: URL?, projectID: String? = nil) async -> Result<Void, GitHubServiceError> {
@@ -1144,7 +1141,7 @@ public final class StudioStore {
               let pIdx = projects.firstIndex(where: { $0.id == activeProjectID }),
               let rIdx = projects[pIdx].repos.firstIndex(where: { $0.fullName == fullName }) else { return }
         let repo = projects[pIdx].repos[rIdx]
-        let content = ds.exportTarget(repo.platformTarget)
+        let content = ds.tokenFileSync(for: repo).content
         let res = await githubService.createSyncPR(repo: repo, designSystem: ds, exportedContent: content, policy: policy)
         switch res {
         case .success(let pr):
@@ -1159,13 +1156,6 @@ public final class StudioStore {
             projects[pIdx].repos[rIdx].syncStatus = "Sync blocked"
             lastSyncMessage = msg
             log("github_error", msg)
-        }
-    }
-
-    public func syncActiveProjectToRepos() async {
-        guard let proj = activeProject else { return }
-        for repo in proj.repos {
-            await syncRepo(repo.fullName)
         }
     }
 
@@ -2446,10 +2436,7 @@ public final class StudioStore {
         var totalLines = 0
         for rIdx in projects[pIdx].repos.indices {
             let repo = projects[pIdx].repos[rIdx]
-            let expected = repo.syncPath.isEmpty
-                ? ds.exportTarget(repo.platformTarget)
-                : ds.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
-            let diff = githubService.inspectRepoDiff(repo: repo, exportedContent: expected)
+            let diff = pendingSyncDiff(for: repo, designSystem: ds)
             projects[pIdx].repos[rIdx].syncStatus = diff.summary
             if diff.hasChanges {
                 affected.append(diff)
@@ -2491,9 +2478,7 @@ public final class StudioStore {
                 continue
             }
             let repo = projects[pIdx].repos[rIdx]
-            let content = repo.syncPath.isEmpty
-                ? ds.exportTarget(repo.platformTarget)
-                : ds.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
+            let content = ds.tokenFileSync(for: repo).content
             let res = await githubService.createSyncPR(repo: repo, designSystem: ds, exportedContent: content, policy: policy)
             // The project list may have changed while the request ran.
             var updated = repo

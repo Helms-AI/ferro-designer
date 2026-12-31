@@ -148,9 +148,21 @@ public enum ProjectTools: StudioToolModule {
             _ = try cloneURL(repo)
             guard !repo.syncPath.isEmpty else { throw StudioToolError.failed("\(repo.fullName) has no sync path; use repo_redetect_stack or repo_update") }
             let diff = ctx.store.pendingSyncDiff(for: repo, designSystem: system)
+            let sync = system.tokenFileSync(for: repo)
+            let plan = system.syncPullRequestPlan
             return [
                 "repo": .string(repo.fullName), "sync_path": .string(repo.syncPath), "has_changes": .bool(diff.hasChanges),
-                "changed_lines": .int(diff.changedLines), "summary": .string(diff.summary), "diff": .string(diff.diffPreview)
+                "changed_lines": .int(diff.changedLines), "summary": .string(diff.summary),
+                "layout": .string(sync.layout.rawValue), "effect": .string(sync.effect),
+                "changes": .array(sync.changes.map { change in
+                    ["name": .string(change.name), "scope": .string(change.scope), "current": .text(change.current), "expected": .string(change.expected)]
+                }),
+                "repository_only": .array(sync.repositoryOnly.map(ToolValue.string)),
+                "pull_request": [
+                    "branch": .string(plan.branch), "title": .string(plan.title),
+                    "also_writes": .array(plan.companionFiles.map(ToolValue.string))
+                ],
+                "diff": .string(diff.diffPreview)
             ]
         },
         tool(.repoClone, "repo", "clone",

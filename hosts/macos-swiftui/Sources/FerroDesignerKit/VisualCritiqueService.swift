@@ -437,10 +437,6 @@ public enum VisualCritiqueService {
         var patchedFiles: [String] = []
         var diffSections: [String] = []
 
-        let expectedTokens = repo.syncPath.isEmpty
-            ? designSystem.exportTarget(repo.platformTarget)
-            : designSystem.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
-
         guard let localPath = repo.localPath, !localPath.isEmpty else {
             return RepoDriftPatch(
                 repoFullName: repo.fullName,
@@ -458,11 +454,12 @@ public enum VisualCritiqueService {
         if !repo.syncPath.isEmpty {
             let syncURL = repoRoot.appendingPathComponent(repo.syncPath)
             if PathValidator.isContained(child: syncURL, within: repoRoot) {
-                let existing = (try? String(contentsOf: syncURL, encoding: .utf8)) ?? ""
-                if existing != expectedTokens {
-                    fileReplacements[repo.syncPath] = expectedTokens
+                let existing = try? String(contentsOf: syncURL, encoding: .utf8)
+                let sync = designSystem.tokenFileSync(platformTarget: repo.platformTarget, syncPath: repo.syncPath, current: existing)
+                if sync.hasChanges {
+                    fileReplacements[repo.syncPath] = sync.content
                     patchedFiles.append(repo.syncPath)
-                    diffSections.append(UnifiedDiff.make(path: repo.syncPath, old: existing, new: expectedTokens))
+                    diffSections.append(UnifiedDiff.make(path: repo.syncPath, old: existing ?? "", new: sync.content))
                 }
             }
         }

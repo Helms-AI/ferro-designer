@@ -51,6 +51,8 @@ final class ProjectDesignSystemTests: XCTestCase {
     }
 
     private var webExport: String { webSystem.exportTarget("web-react") }
+    /// What a sync writes: the checkout's file, with the project's system added to it.
+    private var webSync: String { "/* stale */\n\n" + webExport }
 
     func testTheTwoSystemsExportDifferentTokens() throws {
         let core = try XCTUnwrap(h.store.designSystems.first { $0.id == "ferro-core" })
@@ -83,14 +85,14 @@ final class ProjectDesignSystemTests: XCTestCase {
 
     func testTheDiffComparesTheRepositoryWithTheProjectSystem() {
         _ = h.store.previewDiff(for: "acme/site")
-        XCTAssertEqual(github.compared["acme/site"], webExport)
+        XCTAssertEqual(github.compared["acme/site"], webSync)
     }
 
     func testRepositoryStatusComparesWithTheProjectSystem() {
         h.store.inspectRepoDiffs()
-        XCTAssertEqual(github.compared["acme/site"], webExport)
+        XCTAssertEqual(github.compared["acme/site"], webSync)
         h.store.recomputeMultiRepoRippleNow()
-        XCTAssertEqual(github.compared["acme/site"], webExport)
+        XCTAssertEqual(github.compared["acme/site"], webSync)
     }
 
     func testSyncSendsTheProjectSystem() async {
@@ -100,7 +102,7 @@ final class ProjectDesignSystemTests: XCTestCase {
 
     func testTheDriftPatchWritesTheProjectSystemTokens() throws {
         let patch = try XCTUnwrap(h.store.previewDriftPatch(for: "acme/site"))
-        XCTAssertEqual(patch.fileReplacements[tokenPath], webExport)
+        XCTAssertEqual(patch.fileReplacements[tokenPath], webSync)
     }
 
     func testAPatchPullRequestCarriesTheProjectSystem() async throws {

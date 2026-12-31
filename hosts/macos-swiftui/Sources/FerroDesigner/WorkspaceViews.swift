@@ -15,6 +15,8 @@ struct ProjectsView: View {
     @State private var extractRepoTarget: LinkedRepo? = nil
     @State private var repoActionError: String? = nil
     @State private var selectedRecommendedRepos: Set<String> = []
+    @State private var showSyncReview: Bool = false
+    @State private var projectPendingDeletion: GitHubProject? = nil
 
     var body: some View {
         let p = store.activePalette
@@ -46,19 +48,17 @@ struct ProjectsView: View {
                             store.showLinkRepoSheet = true
                         }
                         FerroPrimaryButton(
-                            title: "Sync Design to Repos",
+                            title: "Sync Design to Repos…",
                             palette: p,
                             isDisabled: (store.activeProject?.repos.isEmpty ?? true) || store.projectDesignSystem == nil
                         ) {
-                            Task { await store.syncActiveProjectToRepos() }
+                            showSyncReview = true
                         }
                         Menu {
                             Button("New Project…") { store.showNewProjectSheet = true }
                             Divider()
-                            Button("Delete Project", role: .destructive) {
-                                if let id = store.activeProject?.id {
-                                    store.deleteProject(id: id)
-                                }
+                            Button("Delete Project…", role: .destructive) {
+                                projectPendingDeletion = store.activeProject
                             }
                         } label: {
                             Image(systemName: "ellipsis")
@@ -102,6 +102,13 @@ struct ProjectsView: View {
                                 .foregroundStyle(Color(rgb: p.textMuted))
                         }
                     }
+                }
+
+                if case .missing = store.projectSystemAlignment {
+                    noticeRow(
+                        "This project's design system is not in the library. Choose another above to compare and sync its repositories.",
+                        tone: Color(rgb: p.warning), palette: p
+                    )
                 }
 
                 if let ghError = store.githubError {
@@ -213,6 +220,25 @@ struct ProjectsView: View {
         }
         .sheet(item: $extractRepoTarget) { repo in
             ExtractDesignSystemSheet(store: store, repo: repo)
+        }
+        .sheet(isPresented: $showSyncReview) {
+            SyncReviewSheet(store: store)
+        }
+        .confirmationDialog(
+            "Delete “\(projectPendingDeletion?.name ?? "")”?",
+            isPresented: Binding(
+                get: { projectPendingDeletion != nil },
+                set: { if !$0 { projectPendingDeletion = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: projectPendingDeletion
+        ) { project in
+            Button("Delete Project", role: .destructive) {
+                store.deleteProject(id: project.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { project in
+            Text(project.deletionNotice)
         }
     }
 
@@ -468,7 +494,7 @@ struct ProjectsView: View {
             StatusTag(repo.syncStatus, tone: statusTone, cornerRadius: p.radiusSm)
 
             if isCloned {
-                FerroSecondaryButton(title: "Diff", palette: p, isDisabled: store.projectDesignSystem == nil || !isDetected) {
+                FerroSecondaryButton(title: "Review Sync…", palette: p, isDisabled: store.projectDesignSystem == nil || !isDetected) {
                     diffSheetRepo = repo
                 }
             } else {
@@ -499,10 +525,6 @@ struct ProjectsView: View {
             if let prURLStr = repo.openPrUrl, let prURL = URL(string: prURLStr), let num = repo.openPrNumber {
                 FerroSecondaryButton(title: "PR #\(num)", palette: p) {
                     _ = store.urlOpener.open(prURL)
-                }
-            } else {
-                FerroSecondaryButton(title: "Sync PR", palette: p, isDisabled: store.projectDesignSystem == nil || !isCloned || !isDetected) {
-                    Task { await store.syncRepo(repo.fullName) }
                 }
             }
 
@@ -610,21 +632,31 @@ private struct RepoDiffPreviewSheet: View {
     let repo: LinkedRepo
     var onOpenDriftPatch: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
-    @State private var activeTab: Int = 0
+    @State private var pane: Pane = .changes
+    @State private var isOpeningPR: Bool = false
+
+    private enum Pane: Hashable {
+        case changes, fileDiff, adherence
+    }
+
+    private var canSyncPR: Bool {
+        !store.policy.readOnlyDefault && store.policy.allowStorageSync
+    }
 
     var body: some View {
         let p = store.activePalette
         let diff = store.previewDiff(for: repo.fullName)
+        let sync = store.tokenFileSync(for: repo.fullName)
         let report = store.adherenceReportsByRepo[repo.fullName]
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(activeTab == 0 ? "Token Diff — \(repo.fullName)" : "Adherence — \(repo.fullName)")
+                    Text(pane == .adherence ? "Adherence — \(repo.fullName)" : "Review Sync — \(repo.fullName)")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text(activeTab == 0
-                         ? "\(repo.syncPath) · \(diff?.summary ?? "Unavailable")"
-                         : (report.map { "\($0.scannedFiles) files scanned · \($0.violationCount) violation\($0.violationCount == 1 ? "" : "s")" } ?? "Not scanned yet"))
+                    Text(pane == .adherence
+                         ? (report.map { "\($0.scannedFiles) files scanned · \($0.violationCount) violation\($0.violationCount == 1 ? "" : "s")" } ?? "Not scanned yet")
+                         : "\(repo.syncPath) · \(diff?.summary ?? "Unavailable")")
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }
@@ -632,66 +664,72 @@ private struct RepoDiffPreviewSheet: View {
                 FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
             }
 
-            Picker("View", selection: $activeTab) {
-                Text("Token Diff").tag(0)
-                Text(report.map { "Adherence Violations (\($0.violationCount))" } ?? "Adherence Violations").tag(1)
+            Picker("View", selection: $pane) {
+                Text("Changes").tag(Pane.changes)
+                Text("File Diff").tag(Pane.fileDiff)
+                Text(report.map { "Adherence Violations (\($0.violationCount))" } ?? "Adherence Violations").tag(Pane.adherence)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 340)
+            .frame(width: 440)
 
-            if activeTab == 0 {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(diff?.hasChanges == true ? (diff?.diffPreview ?? "") : "Repository file matches the active design system export.")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textPrimary))
-                        .textSelection(.enabled)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-                .frame(minHeight: 280, maxHeight: 420)
-                .background(Color(rgb: p.bgCanvas))
-                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-                HStack {
-                    Spacer()
-                    if diff?.hasChanges == true {
-                        FerroPrimaryButton(title: "Open Sync PR", palette: p) {
-                            Task {
-                                await store.syncRepo(repo.fullName)
-                                dismiss()
-                            }
+            let hasChanges = diff?.hasChanges == true
+            switch pane {
+            case .changes:
+                if let sync, hasChanges || !sync.repositoryOnly.isEmpty {
+                    framed(palette: p) {
+                        ScrollView {
+                            changeList(sync, palette: p)
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
                         }
                     }
+                } else {
+                    statement(sync?.effect ?? "The project has no design system to compare with.", palette: p)
                 }
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let report {
-                            if report.violations.isEmpty {
-                                Text("No hardcoded colors, off-scale spacing/radii, contrast issues, or token drift found across \(report.scannedFiles) files.")
+                if hasChanges { syncFooter(palette: p) }
+            case .fileDiff:
+                if hasChanges {
+                    framed(palette: p) {
+                        ScrollView([.vertical, .horizontal]) {
+                            Text(diff?.diffPreview ?? "")
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                .textSelection(.enabled)
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                    }
+                    syncFooter(palette: p)
+                } else {
+                    statement("No line of the file changes.", palette: p)
+                }
+            case .adherence:
+                framed(palette: p) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let report {
+                                if report.violations.isEmpty {
+                                    Text("No hardcoded colors, off-scale spacing/radii, contrast issues, or token drift found across \(report.scannedFiles) files.")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .padding(14)
+                                } else {
+                                    ForEach(report.violations) { v in
+                                        AdherenceViolationRow(violation: v, palette: p)
+                                    }
+                                }
+                            } else {
+                                Text("Click Scan Now to audit this repository against the project's design system.")
                                     .font(.system(size: 12.5))
                                     .foregroundStyle(Color(rgb: p.textSecondary))
                                     .padding(14)
-                            } else {
-                                ForEach(report.violations) { v in
-                                    AdherenceViolationRow(violation: v, palette: p)
-                                }
                             }
-                        } else {
-                            Text("Click Scan Now to audit this repository against the active design system.")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                                .padding(14)
                         }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(minHeight: 280, maxHeight: 420)
-                .background(Color(rgb: p.bgCanvas))
-                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
 
                 HStack(spacing: 8) {
                     FerroSecondaryButton(title: store.isScanningAdherence ? "Scanning…" : (report == nil ? "Scan Now" : "Rescan"), palette: p, isDisabled: store.projectDesignSystem == nil || store.isScanningAdherence) {
@@ -699,7 +737,7 @@ private struct RepoDiffPreviewSheet: View {
                     }
                     Spacer()
                     if let report, report.violationCount > 0, let onOpenDriftPatch {
-                        FerroPrimaryButton(title: "Patch Drift", palette: p) {
+                        FerroPrimaryButton(title: "Patch Drift…", palette: p) {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                                 onOpenDriftPatch()
@@ -712,6 +750,128 @@ private struct RepoDiffPreviewSheet: View {
         .padding(20)
         .frame(width: 700)
         .background(Color(rgb: p.bgSurface))
+    }
+
+    private func framed<Content: View>(palette p: ThemePalette, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(minHeight: 280, maxHeight: 420)
+            .background(Color(rgb: p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+    }
+
+    /// One sentence in place of a list, when there is nothing to list.
+    private func statement(_ text: String, palette p: ThemePalette) -> some View {
+        Text(text)
+            .font(.system(size: 12.5))
+            .foregroundStyle(Color(rgb: p.textSecondary))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(rgb: p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+    }
+
+    /// What the sync changes, token by token and block by block.
+    private func changeList(_ sync: TokenFileSync, palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(sync.effect)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .fixedSize(horizontal: false, vertical: true)
+
+            ForEach(scopes(of: sync.changes), id: \.self) { scope in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(scope)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .textSelection(.enabled)
+                    ForEach(sync.changes.filter { $0.scope == scope }) { change in
+                        changeRow(change, palette: p)
+                    }
+                }
+            }
+
+            if !sync.repositoryOnly.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Only in the repository, kept")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    Text(sync.repositoryOnly.joined(separator: "  "))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func scopes(of changes: [TokenValueChange]) -> [String] {
+        var seen = Set<String>()
+        return changes.map(\.scope).filter { seen.insert($0).inserted }
+    }
+
+    private func changeRow(_ change: TokenValueChange, palette p: ThemePalette) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(change.name)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .frame(width: 210, alignment: .leading)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(change.name)
+            Text(change.current ?? "not declared")
+                .font(.system(size: 11.5, design: change.current == nil ? .default : .monospaced))
+                .foregroundStyle(Color(rgb: p.textMuted))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Image(systemName: "arrow.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(Color(rgb: p.textMuted))
+                .accessibilityLabel("changes to")
+            Text(change.expected)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        .textSelection(.enabled)
+    }
+
+    /// Says what the pull request does besides the token file, and holds the one button that opens it.
+    private func syncFooter(palette p: ThemePalette) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(footerNote)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color(rgb: p.textMuted))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            FerroPrimaryButton(
+                title: isOpeningPR ? "Opening…" : "Open Sync PR",
+                palette: p,
+                isDisabled: !canSyncPR || isOpeningPR,
+                isLoading: isOpeningPR
+            ) {
+                isOpeningPR = true
+                Task {
+                    await store.syncRepo(repo.fullName)
+                    isOpeningPR = false
+                    dismiss()
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    private var footerNote: String {
+        guard let plan = store.projectDesignSystem?.syncPullRequestPlan else { return "" }
+        guard canSyncPR else {
+            return "Read-only policy is active. Enable Storage Sync in Settings → CLI / MCP & Audit to open a pull request."
+        }
+        return "The pull request opens from a new branch, \(plan.branch), and also writes \(plan.companionFiles.joined(separator: " and ")). The local checkout stays on that branch."
     }
 }
 

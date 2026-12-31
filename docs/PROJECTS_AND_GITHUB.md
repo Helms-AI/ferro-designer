@@ -41,8 +41,11 @@
 
 ## 3. Multi-Repo Design System Synchronization
 
-- **One Source, Many Targets:** Updating a Design System token, theme, or component calculates exact per-repo deltas across every linked repository (`In Sync`, `N token diffs`, `PR #M Open`).
-- **PR-Based Sync (Respects Branch Protection):** Clicking **`Sync Design to Repos`** compiles each repo's target format (`ferro-ui`, `macos-swiftui`, `windows-winui3`, `linux-gtk4`, `web-react`, `ios-android`) and opens a reviewable pull request per repository — never force-pushing or bypassing required CI checks.
+- **One source, many targets:** Each linked repository is compared with the project's design system by token name. The status counts the lines a sync would change (`In Sync`, `2 diffs`, `PR #7`). The same values in another layout, order or letter case are not a difference.
+- **The repository's file keeps its layout:** In a CSS or SCSS token file, a sync replaces the values that differ where they stand and adds missing tokens to each theme block. Comments, order, selectors and the repository's own declarations stay. A stylesheet with no token block gets the system's tokens added at its end. A repository with no token file gets the export for its target (`ferro-ui`, `macos-swiftui`, `windows-winui3`, `linux-gtk4`, `web-react`, `ios-android`). Other formats are replaced by that export.
+- **Review before every sync:** **`Sync Design to Repos…`** and a row's **`Review Sync…`** open a review first. It lists what changes, and names the branch (`design-sync/<system>-v<version>`) and the two files written beside the token file (`DESIGN_AGENT.md`, `llms.txt`). Pull requests open only for the repositories left checked, after **`Open Sync PR`**. Nothing is force-pushed, and required CI checks are not bypassed. The local checkout stays on the sync branch.
+- **A failed sync leaves the checkout as it was:** If the commit or the push fails, the written files, the new branch and the branch switch are undone. A sync does not start when the working tree has uncommitted changes, or when the base branch holds another version of the token file.
+- **Deleting a project asks first.** The question says what is kept: the repositories, their local checkouts and the design system.
 
 ## 4. 1:1 CLI == stdio MCP Surface
 
