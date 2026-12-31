@@ -51,6 +51,8 @@ struct DesignSystemStudioView: View {
     @State private var easingPlayToken = 0
     @State private var copiedTokenName: String? = nil
     @State private var lastDispatchLog = "Click any control below to test live dispatch."
+    @State private var collapsedGroups: Set<String> = []
+    @State private var componentsViewMode: Int = 0 // 0 = Specimens, 1 = State Matrix
 
     // Inline creation fields
     @State private var newPrinciple = ""
@@ -65,19 +67,64 @@ struct DesignSystemStudioView: View {
     @State private var newCompGroup = "Actions"
     @State private var newCompStates = "default, hover, focus, disabled"
 
-    private let navItems: [(title: String, icon: String)] = [
-        ("Overview", "book.pages"),
-        ("Colors", "paintpalette"),
-        ("Typography", "textformat"),
-        ("Spacing", "arrow.left.and.right.square"),
-        ("Corner radius", "viewfinder"),
-        ("Shadows", "square.on.square"),
-        ("Duration", "timer"),
-        ("Easing", "point.topleft.down.to.point.bottomright.curvepath"),
-        ("Components", "cube"),
-        ("Assets", "photo.on.rectangle"),
-        ("Files", "folder")
+    private struct NavItem: Identifiable {
+        let id: Int
+        let title: String
+        let icon: String
+    }
+
+    private struct NavGroup: Identifiable {
+        let id: String
+        let title: String
+        let items: [NavItem]
+    }
+
+    private let navGroups: [NavGroup] = [
+        NavGroup(
+            id: "foundations",
+            title: "Foundations",
+            items: [
+                NavItem(id: 0, title: "Overview", icon: "book.pages"),
+                NavItem(id: 1, title: "Colors", icon: "paintpalette"),
+                NavItem(id: 2, title: "Typography", icon: "textformat"),
+                NavItem(id: 5, title: "Surfaces & Z-Index", icon: "square.on.square"),
+                NavItem(id: 11, title: "Layout & Density", icon: "rectangle.grid.3x2"),
+                NavItem(id: 3, title: "Spacing", icon: "arrow.left.and.right.square"),
+                NavItem(id: 4, title: "Corner radius", icon: "viewfinder")
+            ]
+        ),
+        NavGroup(
+            id: "behavior",
+            title: "Behavior & Guardrails",
+            items: [
+                NavItem(id: 12, title: "Interaction States", icon: "cursorarrow.click.2"),
+                NavItem(id: 6, title: "Motion", icon: "point.topleft.down.to.point.bottomright.curvepath"),
+                NavItem(id: 13, title: "Guardrails & A11y", icon: "checkmark.shield")
+            ]
+        ),
+        NavGroup(
+            id: "inventory",
+            title: "Inventory",
+            items: [
+                NavItem(id: 8, title: "Components", icon: "cube"),
+                NavItem(id: 9, title: "Assets", icon: "photo.on.rectangle"),
+                NavItem(id: 10, title: "Files", icon: "folder")
+            ]
+        )
     ]
+
+    private var activeSectionID: Int {
+        store.designSystemSection == 7 ? 6 : store.designSystemSection
+    }
+
+    private func navTitle(for id: Int) -> String {
+        for group in navGroups {
+            if let item = group.items.first(where: { $0.id == id }) {
+                return item.title
+            }
+        }
+        return "Overview"
+    }
 
     var body: some View {
         let p = store.activePalette
@@ -87,10 +134,13 @@ struct DesignSystemStudioView: View {
             let isLight = store.designSystemPreviewLightMode
             let tokens = ResolvedDesignTokens(system: ds, fallback: p, lightMode: isLight, bundleURL: bundleURL)
             let stagePalette = Self.makeStagePalette(system: ds, fallback: p, tokens: tokens, lightMode: isLight)
+            let isSearching = !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
+            let stageSpacing = CGFloat(max(14, Int(round(24.0 * tokens.density.spacingMultiplier))))
+            let stagePadding = CGFloat(max(18, Int(round(28.0 * tokens.density.spacingMultiplier))))
 
             HStack(spacing: 0) {
-                // Left sidebar matching Claude Design
-                VStack(alignment: .leading, spacing: 4) {
+                // Left sidebar with collapsible architectural groups
+                VStack(alignment: .leading, spacing: 6) {
                     // Search box (filters across ALL sections)
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -117,46 +167,84 @@ struct DesignSystemStudioView: View {
                     .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
                     .padding(.horizontal, 4)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 4)
 
-                    // 11 sections
-                    ForEach(Array(navItems.enumerated()), id: \.offset) { idx, item in
-                        Button {
-                            store.designSystemSection = idx
-                        } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: item.icon)
-                                    .font(.system(size: 12.5))
-                                    .frame(width: 16)
-                                    .foregroundStyle(store.designSystemSection == idx ? Color(rgb: p.textPrimary) : Color(rgb: p.textMuted))
-                                Text(item.title)
-                                    .font(.system(size: 12.5, weight: store.designSystemSection == idx ? .semibold : .regular))
-                                    .foregroundStyle(store.designSystemSection == idx ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                                Spacer()
-                                if idx == 10 {
-                                    Text("\(bundleFiles.count)")
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textMuted))
-                                } else if !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    let count = sectionMatchCount(idx, ds: ds, files: bundleFiles)
-                                    if count > 0 {
-                                        Text("\(count)")
-                                            .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(Color(rgb: p.accent))
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(navGroups) { group in
+                                let isExpanded = isSearching || !collapsedGroups.contains(group.id)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Button {
+                                        if collapsedGroups.contains(group.id) {
+                                            collapsedGroups.remove(group.id)
+                                        } else {
+                                            collapsedGroups.insert(group.id)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                                .foregroundStyle(Color(rgb: p.textMuted))
+                                                .frame(width: 10)
+                                            Text(group.title.uppercased())
+                                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                                .tracking(0.8)
+                                                .foregroundStyle(Color(rgb: p.textMuted))
+                                                .lineLimit(1)
+                                            Spacer()
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if isExpanded {
+                                        ForEach(group.items) { item in
+                                            let isSelected = activeSectionID == item.id
+                                            Button {
+                                                store.designSystemSection = item.id
+                                            } label: {
+                                                HStack(spacing: 9) {
+                                                    Image(systemName: item.icon)
+                                                        .font(.system(size: 12))
+                                                        .frame(width: 15)
+                                                        .foregroundStyle(isSelected ? Color(rgb: p.textPrimary) : Color(rgb: p.textMuted))
+                                                    Text(item.title)
+                                                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                                        .foregroundStyle(isSelected ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
+                                                        .lineLimit(1)
+                                                        .truncationMode(.tail)
+                                                    Spacer(minLength: 4)
+                                                    if item.id == 10 {
+                                                        Text("\(bundleFiles.count)")
+                                                            .font(.system(size: 10.5, design: .monospaced))
+                                                            .foregroundStyle(Color(rgb: p.textMuted))
+                                                    } else if isSearching {
+                                                        let count = sectionMatchCount(item.id, ds: ds, files: bundleFiles)
+                                                        if count > 0 {
+                                                            Text("\(count)")
+                                                                .font(.system(size: 10.5, design: .monospaced))
+                                                                .foregroundStyle(Color(rgb: p.accent))
+                                                        }
+                                                    }
+                                                }
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 6)
+                                                .background(isSelected ? Color(rgb: p.bgElevated) : Color.clear)
+                                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
                                     }
                                 }
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6.5)
-                            .background(store.designSystemSection == idx ? Color(rgb: p.bgElevated) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
                         }
-                        .buttonStyle(.plain)
                     }
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
-                    Divider().overlay(Color(rgb: p.borderSubtle)).padding(.vertical, 6)
+                    Divider().overlay(Color(rgb: p.borderSubtle)).padding(.vertical, 4)
 
                     // Dark / Light preview toggle for this design system
                     VStack(alignment: .leading, spacing: 6) {
@@ -184,14 +272,14 @@ struct DesignSystemStudioView: View {
 
                 // Right rendered editorial stage (fully themed to active Dark/Light preview)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: stageSpacing) {
                         // Top contextual header
                         HStack(alignment: .center, spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(navItems[min(store.designSystemSection, navItems.count - 1)].title)
+                                Text(navTitle(for: activeSectionID))
                                     .font(.system(size: 20, weight: .bold))
                                     .foregroundStyle(Color(rgb: stagePalette.textPrimary))
-                                Text("\(ds.name) v\(ds.version)" + (ds.origin.map { " · \(Self.humanInheritanceLabel($0.inheritanceMode))" } ?? "") + " · \(tokens.prefersSquareGeometry ? "Square geometry" : "Rounded geometry")")
+                                Text("\(ds.name) v\(ds.version)" + (ds.origin.map { " · \(Self.humanInheritanceLabel($0.inheritanceMode))" } ?? "") + " · \(ds.densityProfile.label) · \(tokens.prefersSquareGeometry ? "Square geometry" : "Rounded geometry")")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(Color(rgb: stagePalette.textSecondary))
                             }
@@ -220,9 +308,16 @@ struct DesignSystemStudioView: View {
                             FerroSecondaryButton(title: "Cut Release…", palette: p) {
                                 showCutReleaseSheet = true
                             }
+                            let contrastAudits = ColorScience.auditContrastMatrix(for: ds, lightMode: isLight)
+                            let failingPairs = contrastAudits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
+                            let passingPairs = contrastAudits.count - failingPairs
                             StatusTag(
-                                tokens.contrastGrade,
-                                tone: tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning),
+                                failingPairs > 0
+                                    ? "\(passingPairs)/\(contrastAudits.count) contrast"
+                                    : tokens.contrastGrade,
+                                tone: failingPairs > 0
+                                    ? Color(rgb: stagePalette.warning)
+                                    : (tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning)),
                                 cornerRadius: stagePalette.radiusSm
                             )
                             FerroPrimaryButton(title: "Save Bundle", palette: p) {
@@ -230,22 +325,38 @@ struct DesignSystemStudioView: View {
                             }
                         }
 
-                        switch store.designSystemSection {
+                        switch activeSectionID {
                         case 0: overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
                         case 1: colorsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
                         case 2: typographySection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 3: spacingSection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 4: radiusSection(ds: ds, tokens: tokens, palette: stagePalette)
-                        case 5: shadowsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
-                        case 6: durationSection(ds: ds, tokens: tokens, palette: stagePalette)
-                        case 7: easingSection(ds: ds, tokens: tokens, palette: stagePalette)
+                        case 5:
+                            SurfacesAndZIndexView(
+                                store: store,
+                                ds: ds,
+                                tokens: tokens,
+                                palette: stagePalette,
+                                lightMode: isLight,
+                                shadowTokensContent: AnyView(shadowsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight))
+                            )
+                        case 6, 7:
+                            motionSection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 8: componentsSection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 9: assetsSection(ds: ds, bundleURL: bundleURL, palette: stagePalette)
-                        default: filesSection(ds: ds, files: bundleFiles, palette: stagePalette)
+                        case 10: filesSection(ds: ds, files: bundleFiles, palette: stagePalette)
+                        case 11:
+                            LayoutAndDensityView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
+                        case 12:
+                            InteractionStatesView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
+                        case 13:
+                            GuardrailsPolicyView(store: store, ds: ds, palette: stagePalette)
+                        default:
+                            overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
                         }
                     }
-                    .padding(28)
-                    .frame(maxWidth: 1000, alignment: .leading)
+                    .padding(stagePadding)
+                    .frame(maxWidth: 1020, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(tokens.canvas)
@@ -317,10 +428,10 @@ struct DesignSystemStudioView: View {
             return ds.tokens.filter { $0.dtcgType == "radius" && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
         case 5:
             return ds.tokens.filter { $0.dtcgType == "shadow" && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
-        case 6:
-            return ds.tokens.filter { $0.dtcgType == "duration" && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
-        case 7:
-            return ds.tokens.filter { $0.dtcgType == "cubicBezier" && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
+                + ds.surfaceElevation.filter { matches($0.name, $0.usage) }.count
+                + ds.zIndexLayers.filter { matches($0.name, $0.usage) }.count
+        case 6, 7:
+            return ds.tokens.filter { ($0.dtcgType == "duration" || $0.dtcgType == "cubicBezier") && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
                 + ds.motionEffects.filter { matches($0.whereLabel, $0.whenTrigger, $0.whatHappens) }.count
         case 8:
             return ds.components.filter { matches($0.name, $0.group, $0.summary, $0.ferroUIControlId) }.count
@@ -328,6 +439,12 @@ struct DesignSystemStudioView: View {
             return ds.assets.filter { matches($0.name, $0.category, $0.relativePath) }.count
         case 10:
             return files.filter { matches($0.relativePath, $0.name) }.count
+        case 11:
+            return ds.layoutGrid.breakpoints.filter { matches($0.name) }.count
+        case 12:
+            return matches("focus", "hover", "active", "disabled", "skeleton", "state matrix") ? 1 : 0
+        case 13:
+            return matches("guardrail", "a11y", "contrast", "picker", "badge", "cta", "hit target", "reduced motion") ? 1 : 0
         default:
             return 0
         }
@@ -471,6 +588,11 @@ struct DesignSystemStudioView: View {
         let grouped = groupColorTokens(colorTokens)
 
         return VStack(alignment: .leading, spacing: 20) {
+            if normalizedQuery.isEmpty {
+                OklchTonalGeneratorCard(store: store, ds: ds, tokens: t, palette: p, lightMode: lightMode)
+                ContrastMatrixHeatmapView(store: store, ds: ds, palette: p, lightMode: lightMode)
+            }
+
             if colorTokens.isEmpty {
                 Text("No color tokens match your search.")
                     .font(.system(size: 13))
@@ -649,6 +771,10 @@ struct DesignSystemStudioView: View {
         let filteredScale = ds.typeScale.filter { matches($0.role, $0.cssVar, $0.family, $0.usage) }
 
         return VStack(alignment: .leading, spacing: 18) {
+            if normalizedQuery.isEmpty {
+                TypographyCraftPanel(ds: ds, tokens: t, palette: p)
+            }
+
             // Font family cards
             if !ds.fontFamilies.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -721,6 +847,26 @@ struct DesignSystemStudioView: View {
                         Text(entry.usage)
                             .font(.system(size: 11.5))
                             .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                    if !entry.fluidClamp.isEmpty || entry.tabularNums || entry.maxMeasureCh != nil {
+                        HStack(spacing: 12) {
+                            if !entry.fluidClamp.isEmpty {
+                                Text(entry.fluidClamp)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(t.accentText)
+                                    .lineLimit(1)
+                            }
+                            if entry.tabularNums {
+                                Text("tabular-nums")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                            }
+                            if let ch = entry.maxMeasureCh {
+                                Text("max \(ch)ch")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                            }
+                        }
                     }
                 }
                 .padding(16)
@@ -908,7 +1054,17 @@ struct DesignSystemStudioView: View {
         }
     }
 
-    // MARK: - Section 6: Duration (Replay All + Per-Row Click-to-Replay)
+    // MARK: - Section 6: Unified Motion Studio (Duration + Easing + Rules & Effects)
+
+    private func motionSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            durationSection(ds: ds, tokens: t, palette: p)
+            Divider().overlay(Color(rgb: p.borderSubtle))
+            easingSection(ds: ds, tokens: t, palette: p)
+        }
+    }
+
+    // MARK: - Section 6a: Duration (Replay All + Per-Row Click-to-Replay)
 
     private func durationSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette) -> some View {
         let items = ds.tokens.filter { $0.dtcgType == "duration" && matches($0.name, $0.cssVar, $0.value, $0.usage) }
@@ -1018,28 +1174,40 @@ struct DesignSystemStudioView: View {
         let grouped = groupComponents(filtered)
 
         return VStack(alignment: .leading, spacing: 20) {
-            // Live action dispatch telemetry bar
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(t.signalNode)
-                    .frame(width: 7, height: 7)
-                Text("LIVE DISPATCH")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(Color(rgb: p.textMuted))
-                Text(lastDispatchLog)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(Color(rgb: p.textPrimary))
-                    .lineLimit(1)
-                Spacer()
-                Text("\(filtered.count) interactive controls")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(rgb: p.textMuted))
+            // View mode switcher + live action dispatch telemetry bar
+            HStack(spacing: 12) {
+                Picker("View Mode", selection: $componentsViewMode) {
+                    Text("Specimens").tag(0)
+                    Text("State Matrix").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 196)
+
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(t.signalNode)
+                        .frame(width: 7, height: 7)
+                    Text(componentsViewMode == 1 ? "6 states · 4 control families" : lastDispatchLog)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .lineLimit(1)
+                    Spacer()
+                    if componentsViewMode == 0 {
+                        Text("\(filtered.count) interactive controls")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color(rgb: p.bgSurface))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(rgb: p.bgSurface))
-            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+
+            if componentsViewMode == 1 {
+                ComponentStateMatrixView(tokens: t, palette: p, spec: ds.interactionStates)
+            } else {
 
             if filtered.isEmpty {
                 Text("No components match your search. Add a component specification below or import a design system bundle.")
@@ -1130,6 +1298,7 @@ struct DesignSystemStudioView: View {
                     newCompName = ""
                 }
             }
+            } // end specimens mode
         }
     }
 
@@ -1482,11 +1651,6 @@ struct DesignSystemStudioView: View {
             }
             return PaletteRGB(hex: def)
         }
-        let defMuted = lightMode ? "#526074" : p.textMuted.hexString
-        let defSec = lightMode ? "#334155" : p.textSecondary.hexString
-        let defBorder = lightMode ? "#cbd5e1" : p.borderSubtle.hexString
-        let defBorderStrong = lightMode ? "#94a3b8" : p.borderStrong.hexString
-        let defElev = lightMode ? "#eef2f6" : p.bgElevated.hexString
         let defOk = lightMode ? "#15803d" : p.success.hexString
         let defWarn = lightMode ? "#b45309" : p.warning.hexString
         let defDanger = lightMode ? "#be123c" : p.danger.hexString
@@ -1500,12 +1664,12 @@ struct DesignSystemStudioView: View {
             isDark: !lightMode,
             bgCanvas: t.canvasRGB,
             bgSurface: t.surfaceRGB,
-            bgElevated: hex(["color.elevated", "bg-300"], defElev),
-            borderSubtle: hex(["color.border.subtle", "color.border", "line-100", "line-200"], defBorder),
-            borderStrong: hex(["color.border.strong", "line-300"], defBorderStrong),
+            bgElevated: t.elevatedRGB,
+            borderSubtle: t.borderSubtleRGB,
+            borderStrong: t.borderStrongRGB,
             textPrimary: t.textPrimaryRGB,
-            textSecondary: hex(["color.text.secondary", "text-200"], defSec),
-            textMuted: hex(["color.text.muted", "text-300"], defMuted),
+            textSecondary: t.textSecondaryRGB,
+            textMuted: t.textMutedRGB,
             accent: accentRGB,
             accentFg: accentFg,
             success: hex(["color.success", "success"], defOk),

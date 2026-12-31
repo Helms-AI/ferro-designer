@@ -2506,6 +2506,142 @@ public final class StudioStore {
         scheduleMultiRepoRippleRecompute()
     }
 
+    // MARK: - Wave 1 Craft Foundations & Guardrails Mutations
+
+    public func applyOklchTonalRamp(prefix: String, seedHex: String) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        let cleaned = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let basePrefix: String
+        if cleaned.isEmpty {
+            basePrefix = "palette.brand"
+        } else if cleaned.contains(".") {
+            basePrefix = cleaned
+        } else {
+            basePrefix = "palette.\(cleaned)"
+        }
+        let stops = ColorScience.generateTonalRamp(seedHex: seedHex)
+        recordSnapshot()
+        for stop in stops {
+            let name = "\(basePrefix).\(stop.step)"
+            let token = DesignToken(
+                tier: .primitive,
+                name: name,
+                dtcgType: "color",
+                value: stop.hex,
+                usage: "OKLCH tonal stop \(stop.step)",
+                cssVar: "--\(name.replacingOccurrences(of: ".", with: "-"))",
+                group: basePrefix
+            )
+            if let existing = designSystems[idx].tokens.firstIndex(where: { $0.name == name }) {
+                designSystems[idx].tokens[existing] = token
+            } else {
+                designSystems[idx].tokens.append(token)
+            }
+        }
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("color_science", "Generated 11-stop OKLCH ramp '\(basePrefix)' from \(seedHex)")
+    }
+
+    public func applyDerivedThemeTwins(brandHex: String, neutralSeedHex: String? = nil) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        let twins = ColorScience.deriveThemeTwins(brandHex: brandHex, neutralSeedHex: neutralSeedHex)
+        recordSnapshot()
+        for key in twins.dark.keys.sorted() {
+            guard let darkHex = twins.dark[key] else { continue }
+            let token = DesignToken(
+                tier: .semantic,
+                name: key,
+                dtcgType: "color",
+                value: darkHex,
+                usage: "Derived OKLCH theme twin token",
+                cssVar: "--\(key.replacingOccurrences(of: ".", with: "-"))",
+                group: "semantic"
+            )
+            if let existing = designSystems[idx].tokens.firstIndex(where: { $0.name == key }) {
+                designSystems[idx].tokens[existing] = token
+            } else {
+                designSystems[idx].tokens.append(token)
+            }
+            designSystems[idx].darkTokenOverrides[key] = darkHex
+        }
+        for (key, lightHex) in twins.light {
+            designSystems[idx].lightTokenOverrides[key] = lightHex
+        }
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("color_science", "Applied derived dark/light OKLCH theme twins from \(brandHex)")
+    }
+
+    @discardableResult
+    public func autoFixContrastMatrix(lightMode: Bool) -> Int {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return 0 }
+        var candidate = designSystems[idx]
+        let fixedCount = ColorScience.autoFixFailingPairs(in: &candidate, lightMode: lightMode)
+        guard fixedCount > 0 else { return 0 }
+        recordSnapshot()
+        designSystems[idx] = candidate
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("contrast", "Auto-fixed \(fixedCount) contrast token\(fixedCount == 1 ? "" : "s") (\(lightMode ? "light" : "dark") mode)")
+        return fixedCount
+    }
+
+    public func setDensityProfile(_ profile: DensityProfile) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        guard designSystems[idx].densityProfile != profile else { return }
+        recordSnapshot()
+        designSystems[idx].densityProfile = profile
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("craft", "Set density profile to \(profile.rawValue)")
+    }
+
+    public func updateGuardrails(_ policy: DesignGuardrailsPolicy) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        designSystems[idx].guardrails = policy
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("guardrails", "Updated design guardrails policy")
+    }
+
+    public func updateZIndexLayers(_ layers: [ZIndexLayerToken]) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        designSystems[idx].zIndexLayers = layers
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("craft", "Updated z-index layers (\(layers.count))")
+    }
+
+    public func updateLayoutGrid(_ grid: LayoutGridSpec) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        designSystems[idx].layoutGrid = grid
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("craft", "Updated layout grid spec (\(grid.columns) columns)")
+    }
+
+    public func updateInteractionStates(_ spec: InteractionStateSpec) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        designSystems[idx].interactionStates = spec
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("craft", "Updated interaction state spec")
+    }
+
+    public func updateSurfaceElevation(_ steps: [SurfaceElevationStep]) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        recordSnapshot()
+        designSystems[idx].surfaceElevation = steps
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("craft", "Updated surface elevation stack (\(steps.count) steps)")
+    }
+
     public func deleteDesignSystem(id: String) {
         try? persistence.deleteDesignSystem(id: id)
         designSystems.removeAll { $0.id == id }

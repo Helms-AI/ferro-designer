@@ -18,22 +18,29 @@ public struct ResolvedDesignTokens: Sendable {
     public let surface: Color
     public let surfaceRGB: PaletteRGB
     public let elevated: Color
+    public let elevatedRGB: PaletteRGB
     public let overlay: Color
     public let border: Color
+    public let borderRGB: PaletteRGB
     public let borderSubtle: Color
+    public let borderSubtleRGB: PaletteRGB
     public let borderStrong: Color
+    public let borderStrongRGB: PaletteRGB
 
     // Text
     public let textPrimary: Color
     public let textPrimaryRGB: PaletteRGB
     public let textSecondary: Color
+    public let textSecondaryRGB: PaletteRGB
     public let textMuted: Color
+    public let textMutedRGB: PaletteRGB
 
     // Accent & Signal
     public let accent: Color
     public let accentRGB: PaletteRGB
     public let onAccent: Color
     public let accentText: Color
+    public let accentTextRGB: PaletteRGB
     public let signal: Color
     public let signalNode: Color
     public let nodeRing: Color
@@ -85,6 +92,12 @@ public struct ResolvedDesignTokens: Sendable {
     // Bundled logo URL (if discovered in assets/)
     public let logoURL: URL?
 
+    // Wave 1 Craft Foundations
+    public let density: DensityProfile
+    public let interactionStates: InteractionStateSpec
+    public let layoutGrid: LayoutGridSpec
+    public let guardrails: DesignGuardrailsPolicy
+
     public init(system: DesignSystemModel, fallback p: ThemePalette, lightMode: Bool, bundleURL: URL? = nil) {
         self.systemId = system.id
         self.systemName = system.name
@@ -133,34 +146,52 @@ public struct ResolvedDesignTokens: Sendable {
             return max(0.04, val / 1000.0)
         }
 
-        let defCanvas = lightMode ? "#f8fafc" : p.bgCanvas.hexString
+        let defCanvas = lightMode ? "#f8fafc" : (p.isDark ? p.bgCanvas.hexString : "#0b0d12")
         let defDeep = lightMode ? "#eef2f6" : "#060911"
-        let defSurface = lightMode ? "#ffffff" : p.bgSurface.hexString
-        let defElevated = lightMode ? "#f1f5f9" : p.bgElevated.hexString
-        let defBorder = lightMode ? "#cbd5e1" : p.borderSubtle.hexString
-        let defBorderStrong = lightMode ? "#94a3b8" : p.borderStrong.hexString
-        let defText = lightMode ? "#0f172a" : p.textPrimary.hexString
-        let defText2 = lightMode ? "#475569" : p.textSecondary.hexString
-        let defMuted = lightMode ? "#64748b" : p.textMuted.hexString
+        let defSurface = lightMode ? "#ffffff" : (p.isDark ? p.bgSurface.hexString : "#131720")
+        let defElevated = lightMode ? "#f1f5f9" : (p.isDark ? p.bgElevated.hexString : "#1b2130")
+        let defBorder = lightMode ? "#cbd5e1" : (p.isDark ? p.borderSubtle.hexString : "#262f40")
+        let defBorderSubtle = lightMode ? "#e2e8f0" : defBorder
+        let defBorderStrong = lightMode ? "#94a3b8" : (p.isDark ? p.borderStrong.hexString : "#364156")
+        let defText = lightMode ? "#0f172a" : (p.isDark ? p.textPrimary.hexString : "#f8fafc")
+        let defText2 = lightMode ? "#334155" : (p.isDark ? p.textSecondary.hexString : "#cbd5e1")
+        let defMuted = lightMode ? "#526074" : (p.isDark ? p.textMuted.hexString : "#94a3b8")
 
-        let canvasHex = resolveHex(["color.canvas", "bg-100", "bg-canvas", "surface.canvas"], defaultHex: defCanvas)
-        let deepHex = resolveHex(["color.canvas.deep", "bg-0", "bg-000", "color.bg.0"], defaultHex: defDeep)
-        let surfaceHex = resolveHex(["color.surface", "bg-200", "bg-surface", "surface.default"], defaultHex: defSurface)
-        let elevatedHex = resolveHex(["color.elevated", "bg-300", "bg-elevated", "surface.elevated"], defaultHex: defElevated)
-        let overlayHex = resolveHex(["color.overlay", "bg-400", "surface.overlay"], defaultHex: elevatedHex)
-        let borderHex = resolveHex(["color.border", "line-200", "line-default", "border.default"], defaultHex: defBorder)
-        let borderSubtleHex = resolveHex(["color.border.subtle", "line-100", "line-subtle", "border.subtle"], defaultHex: borderHex)
-        let borderStrongHex = resolveHex(["color.border.strong", "line-300", "line-strong", "border.strong"], defaultHex: defBorderStrong)
+        // Detect polarity mismatch when a single-theme Design System has no light/dark overrides.
+        let probedCanvas = resolveHex(["color.canvas", "bg-100", "bg-canvas", "surface.canvas"], defaultHex: defCanvas)
+        let canvasLuminance = OklchColor(hex: probedCanvas).l
+        let polarityMismatch = lightMode ? (canvasLuminance < 0.55) : (canvasLuminance >= 0.55)
 
-        let textHex = resolveHex(["color.text.primary", "text-100", "text-primary"], defaultHex: defText)
-        let text2Hex = resolveHex(["color.text.secondary", "text-200", "text-secondary"], defaultHex: defText2)
-        let mutedHex = resolveHex(["color.text.muted", "text-300", "text-muted"], defaultHex: defMuted)
+        func resolveSurfaceHex(_ candidates: [String], defaultHex: String) -> String {
+            if polarityMismatch {
+                for name in candidates {
+                    if let override = system.lightTokenOverrides[name], lightMode, override.hasPrefix("#") {
+                        return override
+                    }
+                }
+                return defaultHex
+            }
+            return resolveHex(candidates, defaultHex: defaultHex)
+        }
+
+        let canvasHex = resolveSurfaceHex(["color.canvas", "bg-100", "bg-canvas", "surface.canvas"], defaultHex: defCanvas)
+        let deepHex = resolveSurfaceHex(["color.canvas.deep", "bg-0", "bg-000", "color.bg.0"], defaultHex: defDeep)
+        let surfaceHex = resolveSurfaceHex(["color.surface", "bg-200", "bg-surface", "surface.default"], defaultHex: defSurface)
+        let elevatedHex = resolveSurfaceHex(["color.elevated", "bg-300", "bg-elevated", "surface.elevated"], defaultHex: defElevated)
+        let overlayHex = resolveSurfaceHex(["color.overlay", "bg-400", "surface.overlay"], defaultHex: elevatedHex)
+        let borderHex = resolveSurfaceHex(["color.border", "line-200", "line-default", "border.default"], defaultHex: defBorder)
+        let borderSubtleHex = resolveSurfaceHex(["color.border.subtle", "line-100", "line-subtle", "border.subtle"], defaultHex: polarityMismatch ? defBorderSubtle : borderHex)
+        let borderStrongHex = resolveSurfaceHex(["color.border.strong", "line-300", "line-strong", "border.strong"], defaultHex: defBorderStrong)
+
+        let textHex = resolveSurfaceHex(["color.text.primary", "text-100", "text-primary"], defaultHex: defText)
+        let text2Hex = resolveSurfaceHex(["color.text.secondary", "text-200", "text-secondary"], defaultHex: defText2)
+        let mutedHex = resolveSurfaceHex(["color.text.muted", "text-300", "text-muted"], defaultHex: defMuted)
 
         let accentHex = resolveHex(["color.accent", "accent", "color.primary", "brand.primary"], defaultHex: p.accent.hexString)
         let accentRGB = PaletteRGB(hex: accentHex)
         let onAccentDefault = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: "#ffffff"), accentRGB) >= 4.5 ? "#ffffff" : "#0b0d12"
         let onAccentHex = resolveHex(["color.on.accent", "on-accent", "accent-fg"], defaultHex: onAccentDefault)
-        let accentTextHex = resolveHex(["color.accent.text", "accent-text"], defaultHex: accentHex)
+        let accentTextRawHex = resolveHex(["color.accent.text", "accent-text"], defaultHex: accentHex)
         let signalHex = resolveHex(["color.signal", "signal", "color.accent.signal"], defaultHex: lightMode ? "#b45309" : "#ff6b16")
         let signalNodeHex = resolveHex(["color.signal.node", "signal-node"], defaultHex: signalHex)
         let nodeRingHex = resolveHex(["color.node.ring", "node-ring"], defaultHex: signalHex)
@@ -168,29 +199,51 @@ public struct ResolvedDesignTokens: Sendable {
         let okHex = resolveHex(["color.success", "success", "color.status.success"], defaultHex: lightMode ? "#15803d" : "#34d399")
         let warnHex = resolveHex(["color.warning", "warning", "color.status.warning"], defaultHex: lightMode ? "#b45309" : "#fbbf24")
         let errHex = resolveHex(["color.danger", "rose", "danger", "color.error", "color.status.error"], defaultHex: lightMode ? "#be123c" : "#fb7185")
-        let infoHex = resolveHex(["color.info", "info", "color.status.info"], defaultHex: accentTextHex)
+        let infoHex = resolveHex(["color.info", "info", "color.status.info"], defaultHex: accentTextRawHex)
 
         self.canvasRGB = PaletteRGB(hex: canvasHex)
         self.surfaceRGB = PaletteRGB(hex: surfaceHex)
+        self.elevatedRGB = PaletteRGB(hex: elevatedHex)
+        self.borderRGB = PaletteRGB(hex: borderHex)
+        self.borderSubtleRGB = PaletteRGB(hex: borderSubtleHex)
+        self.borderStrongRGB = PaletteRGB(hex: borderStrongHex)
         self.textPrimaryRGB = PaletteRGB(hex: textHex)
+        self.textSecondaryRGB = PaletteRGB(hex: text2Hex)
+        self.textMutedRGB = PaletteRGB(hex: mutedHex)
         self.accentRGB = accentRGB
 
         self.canvas = Color(rgb: self.canvasRGB)
         self.canvasDeep = Color(rgb: PaletteRGB(hex: deepHex))
         self.surface = Color(rgb: self.surfaceRGB)
-        self.elevated = Color(rgb: PaletteRGB(hex: elevatedHex))
+        self.elevated = Color(rgb: self.elevatedRGB)
         self.overlay = Color(rgb: PaletteRGB(hex: overlayHex))
-        self.border = Color(rgb: PaletteRGB(hex: borderHex))
-        self.borderSubtle = Color(rgb: PaletteRGB(hex: borderSubtleHex))
-        self.borderStrong = Color(rgb: PaletteRGB(hex: borderStrongHex))
+        self.border = Color(rgb: self.borderRGB)
+        self.borderSubtle = Color(rgb: self.borderSubtleRGB)
+        self.borderStrong = Color(rgb: self.borderStrongRGB)
 
         self.textPrimary = Color(rgb: self.textPrimaryRGB)
-        self.textSecondary = Color(rgb: PaletteRGB(hex: text2Hex))
-        self.textMuted = Color(rgb: PaletteRGB(hex: mutedHex))
+        self.textSecondary = Color(rgb: self.textSecondaryRGB)
+        self.textMuted = Color(rgb: self.textMutedRGB)
 
         self.accent = Color(rgb: accentRGB)
         self.onAccent = Color(rgb: PaletteRGB(hex: onAccentHex))
-        self.accentText = Color(rgb: PaletteRGB(hex: accentTextHex))
+        // Ensure foreground accent text always clears WCAG AA (4.5:1) against both canvas and surface.
+        let rawAccentTextRGB = PaletteRGB(hex: accentTextRawHex)
+        let canvasRatio = PaletteRGB.wcagContrastRatio(rawAccentTextRGB, self.canvasRGB)
+        let surfaceRatio = PaletteRGB.wcagContrastRatio(rawAccentTextRGB, self.surfaceRGB)
+        if canvasRatio < 4.5 || surfaceRatio < 4.5 {
+            let tighterBg = surfaceRatio <= canvasRatio ? self.surfaceRGB : self.canvasRGB
+            let fixed = ColorScience.suggestFixedHex(
+                foreground: rawAccentTextRGB,
+                background: tighterBg,
+                minWcag: 4.8,
+                minApcaLc: 50
+            )
+            self.accentTextRGB = PaletteRGB(hex: fixed)
+        } else {
+            self.accentTextRGB = rawAccentTextRGB
+        }
+        self.accentText = Color(rgb: self.accentTextRGB)
         self.signal = Color(rgb: PaletteRGB(hex: signalHex))
         self.signalNode = Color(rgb: PaletteRGB(hex: signalNodeHex))
         self.nodeRing = Color(rgb: PaletteRGB(hex: nodeRingHex))
@@ -250,6 +303,10 @@ public struct ResolvedDesignTokens: Sendable {
         let ratio = PaletteRGB.wcagContrastRatio(self.textPrimaryRGB, self.canvasRGB)
         self.contrastRatio = ratio
         self.contrastGrade = ratio >= 7.0 ? "WCAG AAA" : (ratio >= 4.5 ? "WCAG AA" : "Contrast Warn")
+        self.density = system.densityProfile
+        self.interactionStates = system.interactionStates
+        self.layoutGrid = system.layoutGrid
+        self.guardrails = system.guardrails
 
         // Pick best logo asset from bundled assets if available.
         // Prefer compact square marks (symbol / favicon / icon) over wide horizontal lockups.
@@ -410,7 +467,7 @@ struct FerroUIControlCard: View {
                 tokens: tokens,
                 onDispatch: onDispatch
             )
-            .padding(16)
+            .padding(CGFloat(max(8, Int(round(16.0 * tokens.density.spacingMultiplier)))))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(tokens.canvas)
 
@@ -438,7 +495,7 @@ struct FerroUIControlCard: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(rgb: chrome.accent))
+                        .foregroundStyle(tokens.accentText)
                     }
                 }
                 .padding(.horizontal, 14)
