@@ -228,7 +228,7 @@ final class DesignPreviewTests: XCTestCase {
         let context = try watchablePage()
         _ = try run(.after, sheet: sheet, on: context)
         _ = try run(.after, sheet: sheet, on: context)
-        XCTAssertEqual(context.evaluateScript("observers.length")?.toInt32(), 1, "one watcher for the page, however often a side is shown")
+        XCTAssertEqual(context.evaluateScript("observers.length")?.toInt32(), 2, "one watcher for styles and one for placed components, however often a side is shown")
         XCTAssertEqual(context.evaluateScript("observers[0].watched.length")?.toInt32(), 3, "the root, the head and the body")
 
         XCTAssertEqual(posts(context, after: "[{target: document.head, addedNodes: [siteStyle], removedNodes: []}]"), 1, "a new stylesheet")

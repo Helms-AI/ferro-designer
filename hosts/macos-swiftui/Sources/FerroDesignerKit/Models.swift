@@ -1516,6 +1516,8 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
     public var syncMode: String
     /// How App Designer runs this repository, once the person has changed what detection chose.
     public var runSetting: RepoRunSetting?
+    /// Components placed in this repository's pages. Nil when there are none; read `placements`.
+    public var componentPlacements: [ComponentPlacement]?
 
     public init(
         fullName: String,
@@ -1528,7 +1530,8 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
         openPrNumber: Int? = nil,
         lastSyncedSha: String? = nil,
         syncMode: String = "pr",
-        runSetting: RepoRunSetting? = nil
+        runSetting: RepoRunSetting? = nil,
+        componentPlacements: [ComponentPlacement]? = nil
     ) {
         self.fullName = fullName
         self.platformTarget = platformTarget
@@ -1541,6 +1544,7 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
         self.lastSyncedSha = lastSyncedSha
         self.syncMode = syncMode
         self.runSetting = runSetting
+        self.componentPlacements = componentPlacements
     }
 }
 

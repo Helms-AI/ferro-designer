@@ -80,10 +80,11 @@ final class AppDesignerToolsTests: XCTestCase {
         return String(decoding: try JSONEncoder().encode([metric]), as: UTF8.self)
     }
 
-    func testAllFifteenToolsAreRegisteredAndNeedTheApp() async {
+    func testAllEighteenToolsAreRegisteredAndNeedTheApp() async {
         let ids: Set<StudioCapabilityID> = [
             .appSourceSelect, .appPreviewStart, .appPreviewStop, .appPreviewStatus, .appRunSettingSet, .appViewportSet, .appPreviewOptionsSet,
-            .appSnapshot, .appDomProbe, .appCritiqueRun, .appCritiqueFix, .appInspectElement, .appCssOverride, .appInspectorSet, .appDesignPreviewSet
+            .appSnapshot, .appDomProbe, .appCritiqueRun, .appCritiqueFix, .appInspectElement, .appCssOverride, .appInspectorSet, .appDesignPreviewSet,
+            .appComponentPlace, .appComponentRemove, .appComponentPlacements
         ]
         XCTAssertEqual(Set(AppDesignerTools.tools.map(\.descriptor.id)), ids)
         XCTAssertTrue(AppDesignerTools.tools.allSatisfy(\.descriptor.requiresRunningApp))

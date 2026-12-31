@@ -31,13 +31,27 @@ public extension StudioStore {
         return try? await showDesignPreview(on: surface)
     }
 
-    private func showDesignPreview(on surface: any AppPreviewSurface) async throws -> DesignPreviewReport {
+    internal func showDesignPreview(on surface: any AppPreviewSurface) async throws -> DesignPreviewReport {
         do {
             guard let sheet = designPreviewStylesheet else { throw DesignPreviewProblem.noDesignSystem }
             let side = appDesigner.previewSide
-            let raw = try await surface.evaluate(DesignPreviewBridge.showScript(sheet, side: side))
+            let stored = componentPlacements
+            let components = designPreviewComponents
+            let raw = try await surface.evaluate(DesignPreviewBridge.showScript(sheet, side: side, components: components))
             guard let reply = try? JSONDecoder().decode(DesignPreviewBridge.Reply.self, from: Data(raw.utf8)) else {
                 throw DesignPreviewProblem.unreadableAnswer
+            }
+            let placements = stored.map { placement -> DesignPreviewPlacement in
+                let outcome: DesignPreviewPlacement.Outcome
+                if !components.placed.contains(where: { $0.id == placement.id }) {
+                    outcome = .noComponent
+                } else if let answer = reply.placements.first(where: { $0.id == placement.id }) {
+                    outcome = answer.placed ? .placed : DesignPreviewPlacement.Outcome(rawValue: answer.reason) ?? .anchorMissing
+                } else {
+                    outcome = .anchorMissing
+                }
+                return DesignPreviewPlacement(
+                    id: placement.id, component: placement.component, anchor: placement.anchor, position: placement.position, outcome: outcome)
             }
             let report = DesignPreviewReport(
                 side: side,
@@ -46,7 +60,8 @@ public extension StudioStore {
                 pageIsLight: reply.light,
                 propertyCount: sheet.propertyNames.count,
                 changes: reply.changes,
-                skippedPropertyNames: sheet.skippedPropertyNames)
+                skippedPropertyNames: sheet.skippedPropertyNames,
+                placements: placements)
             appDesigner.previewReport = report
             appDesigner.previewError = nil
             return report

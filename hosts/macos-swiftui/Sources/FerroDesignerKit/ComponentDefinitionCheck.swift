@@ -342,7 +342,7 @@ public struct ComponentDefinitionCheck: Sendable {
         for use in value.matches(of: /var\(\s*(--[A-Za-z0-9_\-]+)/) {
             let name = String(use.output.1)
             if !customProperties.contains(name), !name.hasPrefix(ownPrefix) {
-                found.add("The styles use var(\(name)), which the design system does not define.")
+                found.add("The styles use var(\(name)), which the design system does not define. Use a token it has, or add this one with ds_update_token.")
             }
         }
     }

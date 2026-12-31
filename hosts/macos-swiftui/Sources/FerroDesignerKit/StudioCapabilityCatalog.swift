@@ -139,6 +139,9 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appCssOverride = "app_css_override"
     case appInspectorSet = "app_inspector_set"
     case appDesignPreviewSet = "app_design_preview_set"
+    case appComponentPlace = "app_component_place"
+    case appComponentRemove = "app_component_remove"
+    case appComponentPlacements = "app_component_placements"
 
     // Asset Forge
     case forgeAssetList = "forge_asset_list"

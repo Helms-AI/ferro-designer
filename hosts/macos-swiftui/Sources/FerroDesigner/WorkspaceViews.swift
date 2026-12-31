@@ -1717,6 +1717,10 @@ struct AppDesignerView: View {
         .onChange(of: store.designPreviewStylesheet) { _, _ in
             Task { await store.syncDesignPreview() }
         }
+        // So do the project's components and what is placed on this repository's pages.
+        .onChange(of: store.designPreviewComponents) { _, _ in
+            Task { await store.syncDesignPreview() }
+        }
     }
 
     /// Before and After, centred over the page. Docked, so it never covers the page.
