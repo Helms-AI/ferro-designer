@@ -47,13 +47,19 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case wizardApply = "wizard_apply"
     case mcpEvents = "mcp_events"
 
-    // Enhanced Assistant Persistence, Autonomy & Dockable Layout (42/42 parity)
+    // Enhanced Assistant Persistence, Autonomy & Dockable Layout
     case assistantThreads = "assistant_threads"
     case assistantThreadCreate = "assistant_thread_create"
     case assistantThreadSelect = "assistant_thread_select"
     case assistantThreadClear = "assistant_thread_clear"
     case assistantConfigSet = "assistant_config_set"
     case layoutPanelSet = "layout_panel_set"
+
+    // Multi-App Connector Registry & Mobbin Reference Browser (46/46 parity)
+    case connectorList = "connector_list"
+    case connectorAddCustom = "connector_add_custom"
+    case connectorDiscoverOAuth = "connector_discover_oauth"
+    case mobbinSearch = "mobbin_search"
 }
 
 public extension ProposalAction {
@@ -315,6 +321,33 @@ public enum StudioCapabilityCatalog {
             "app_inspector_width": prop("App Designer inspector width in px (240..520)"),
             "asset_inspector_width": prop("Asset Forge inspector width in px (220..440)"),
             "reset": prop("Set true to restore default layout sizes and dock"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .connectorList, cliVerb: "connector", cliSubverb: "list", category: "connectors", summary: "List official, MDM, and custom OAuth/MCP services and linked metadata-only accounts", mutatesDisk: false, inputProperties: [
+            "connectors_dir": prop("Optional connector registry directory override"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .connectorAddCustom, cliVerb: "connector", cliSubverb: "add-custom", category: "connectors", summary: "Register a custom OAuth or MCP service in the shared connector registry", mutatesDisk: true, inputProperties: [
+            "id": prop("Service slug ID (e.g. my-api)"),
+            "display_name": prop("Human-readable service name"),
+            "issuer_url": prop("HTTPS issuer or MCP URL"),
+            "authorize_url": prop("Optional OAuth authorize endpoint URL"),
+            "token_url": prop("Optional OAuth token endpoint URL"),
+            "scopes": prop("Optional space-separated OAuth scopes"),
+            "account_label": prop("Optional initial account label (e.g. work)"),
+            "connectors_dir": prop("Optional connector registry directory override"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .connectorDiscoverOAuth, cliVerb: "connector", cliSubverb: "discover-oauth", category: "connectors", summary: "Discover RFC 9728 / RFC 8414 OAuth endpoints for an issuer or MCP URL (requires --allow-connector-network)", mutatesDisk: false, inputProperties: [
+            "url": prop("HTTPS issuer or MCP resource URL"),
+            "connectors_dir": prop("Optional connector registry directory override"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .mobbinSearch, cliVerb: "mobbin", cliSubverb: "search", category: "connectors", summary: "Search Mobbin reference screens via active MCP bridge or OAuth lease", mutatesDisk: false, inputProperties: [
+            "query": prop("Search keywords (e.g. onboarding)"),
+            "platform": prop("web, ios, or android (default: web)"),
+            "limit": prop("Maximum screens to return (1..50)"),
+            "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ])
     ]

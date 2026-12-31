@@ -113,10 +113,34 @@ struct CapabilityRouterView: View {
     }
 }
 
-// MARK: - 3rd-Party Connectors (Truthful Keychain / MCP / Claude Statuses + Browser PKCE)
+// MARK: - Multi-App Connectors Registry (ferro-web@v0.1.0 + Browser PKCE + Custom Services)
 
 struct ConnectorsView: View {
     @Bindable var store: StudioStore
+    @State private var searchQuery = ""
+    @State private var categoryFilter = "all"
+    @State private var showAddServiceSheet = false
+
+    private var filteredConnectors: [ConnectorRecord] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return store.connectors.filter { conn in
+            let matchesCategory: Bool = {
+                switch categoryFilter {
+                case "design": return conn.category == "design_system" || conn.category == "design_reference"
+                case "code": return conn.category == "code_hosting" || conn.category == "issue_tracking" || conn.category == "knowledge_base"
+                case "storage": return conn.category == "cloud_storage"
+                case "custom": return conn.sourceLayer == "user_custom" || conn.category == "custom"
+                default: return true
+                }
+            }()
+            if !matchesCategory { return false }
+            if q.isEmpty { return true }
+            return conn.name.lowercased().contains(q)
+                || conn.id.lowercased().contains(q)
+                || conn.categoryDisplayName.lowercased().contains(q)
+                || conn.resourcesSummary.lowercased().contains(q)
+        }
+    }
 
     var body: some View {
         let p = store.activePalette
@@ -127,15 +151,16 @@ struct ConnectorsView: View {
             },
             set: { store.configuringConnectorID = $0?.id }
         )
+        let connectedCount = store.connectors.filter(\.isConnected).count
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Connectors")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("Browser OAuth 2.0 PKCE (S256) credentials live exclusively inside macOS Keychain.")
+                        Text("\(store.connectors.count) services · \(connectedCount) connected · Shared Keychain registry")
                             .font(.system(size: 12))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -143,12 +168,55 @@ struct ConnectorsView: View {
                     FerroSecondaryButton(title: "Refresh", palette: p) {
                         Task { await store.refreshConnectorsAndStorageAsync() }
                     }
-                    FerroSecondaryButton(title: "Import Local Bundle…", palette: p) {
-                        importLocalFile()
+                    Menu {
+                        Button("Import from Claude Design…") {
+                            store.showClaudeImportSheet = true
+                        }
+                        Button("Import Local Bundle…") {
+                            importLocalFile()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Import")
+                                .font(.system(size: 12, weight: .medium))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                     }
-                    FerroPrimaryButton(title: "Import from Claude Design", palette: p) {
-                        store.showClaudeImportSheet = true
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    FerroPrimaryButton(title: "Add Service", palette: p) {
+                        showAddServiceSheet = true
                     }
+                }
+
+                // Single compact filter bar (toolbar ceiling <= 2)
+                HStack(spacing: 10) {
+                    TextField("", text: $searchQuery, prompt: Text("Filter services…").foregroundStyle(Color(rgb: p.textSecondary)))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 280)
+                    StudioMenuPicker(
+                        selection: $categoryFilter,
+                        options: ["all", "design", "code", "storage", "custom"],
+                        label: { id in
+                            switch id {
+                            case "design": return "Design"
+                            case "code": return "Code & Issues"
+                            case "storage": return "Storage"
+                            case "custom": return "Custom"
+                            default: return "All Categories"
+                            }
+                        },
+                        palette: p
+                    )
+                    .frame(width: 152)
+                    Spacer()
                 }
 
                 if !store.lastConnectorStatus.isEmpty {
@@ -165,45 +233,18 @@ struct ConnectorsView: View {
                     }
                 }
 
-                ForEach(store.connectors) { conn in
-                    let isAuthenticating = store.authenticatingConnectorID == conn.id
-                    let hasKeychain = store.secretStore.hasSecret(account: "connector.\(conn.id)")
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(conn.name)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Color(rgb: p.textPrimary))
-                            Text("\(conn.authLabel) · \(conn.resourcesSummary)")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                        }
-                        Spacer()
-                        StatusTag(conn.status, tone: conn.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary), cornerRadius: p.radiusSm)
-                        FerroSecondaryButton(title: "Open Web", palette: p) {
-                            store.openConnectorPortal(id: conn.id)
-                        }
-                        FerroSecondaryButton(title: "Configure", palette: p) {
-                            store.configuringConnectorID = conn.id
-                        }
-                        if isAuthenticating {
-                            ProgressView()
-                                .controlSize(.small)
-                            FerroSecondaryButton(title: "Cancel", palette: p) {
-                                store.cancelConnectorAuth()
-                            }
-                        } else if hasKeychain {
-                            FerroSecondaryButton(title: "Disconnect", palette: p) {
-                                store.disconnectConnector(id: conn.id)
-                            }
-                        } else {
-                            FerroSecondaryButton(title: conn.isConnected ? "Re-auth (Browser)" : "Sign in (Browser)", palette: p) {
-                                store.connectConnector(id: conn.id)
-                            }
-                        }
+                if filteredConnectors.isEmpty {
+                    Text("No services match this filter.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(rgb: p.bgSurface))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                } else {
+                    ForEach(filteredConnectors) { conn in
+                        connectorRow(conn, palette: p)
                     }
-                    .padding(14)
-                    .background(Color(rgb: p.bgSurface))
-                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 }
             }
             .padding(24)
@@ -212,6 +253,117 @@ struct ConnectorsView: View {
         .sheet(item: configBinding) { conn in
             ConnectorConfigSheet(store: store, connector: conn)
         }
+        .sheet(isPresented: $showAddServiceSheet) {
+            AddCustomConnectorSheet(store: store)
+        }
+    }
+
+    @ViewBuilder
+    private func connectorRow(_ conn: ConnectorRecord, palette p: ThemePalette) -> some View {
+        let isAuthenticating = store.authenticatingConnectorID == conn.id
+        let hasKeychain = store.secretStore.hasSecret(account: "connector.\(conn.id)")
+        let hasPortal = conn.portalURL != nil && !(conn.portalURL?.isEmpty ?? true)
+
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(conn.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text(conn.sourceLayer == "user_custom" ? "Custom" : conn.categoryDisplayName)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+                Text("\(conn.authLabel) · \(conn.resourcesSummary)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+
+            if !conn.accounts.isEmpty {
+                Menu {
+                    ForEach(conn.accounts) { account in
+                        Button {
+                            store.setDefaultConnectorAccount(handleID: account.accountHandleID)
+                        } label: {
+                            if account.isDefault {
+                                Label("\(account.label) (Default)", systemImage: "checkmark")
+                            } else {
+                                Text(account.label)
+                            }
+                        }
+                    }
+                    if let active = conn.accounts.first(where: \.isDefault) ?? conn.accounts.first {
+                        Divider()
+                        Button("Disconnect \(active.label)", role: .destructive) {
+                            store.disconnectConnectorAccount(handleID: active.accountHandleID, providerID: conn.id)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(conn.defaultAccountLabel ?? "Account")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+
+            StatusTag(
+                conn.status,
+                tone: conn.blockedByPolicy ? Color(rgb: p.warning) : (conn.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary)),
+                cornerRadius: p.radiusSm
+            )
+
+            if hasPortal {
+                FerroSecondaryButton(title: "Open Web", palette: p) {
+                    store.openConnectorPortal(id: conn.id)
+                }
+            }
+            FerroSecondaryButton(title: "Configure", palette: p) {
+                store.configuringConnectorID = conn.id
+            }
+            if conn.blockedByPolicy {
+                // Policy-locked services do not expose sign-in actions.
+            } else if isAuthenticating {
+                ProgressView()
+                    .controlSize(.small)
+                FerroSecondaryButton(title: "Cancel", palette: p) {
+                    store.cancelConnectorAuth()
+                }
+            } else if hasKeychain {
+                FerroSecondaryButton(title: "Disconnect", palette: p) {
+                    store.disconnectConnector(id: conn.id)
+                }
+            } else {
+                FerroSecondaryButton(title: conn.isConnected ? "Re-auth" : "Sign in", palette: p) {
+                    store.connectConnector(id: conn.id)
+                }
+            }
+            if conn.sourceLayer == "user_custom" {
+                Button {
+                    store.removeCustomConnectorService(id: conn.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+                .buttonStyle(.plain)
+                .help("Remove custom service")
+            }
+        }
+        .padding(14)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
     }
 
     private func importLocalFile() {
@@ -225,6 +377,163 @@ struct ConnectorsView: View {
     }
 }
 
+private struct AddCustomConnectorSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var step = 1
+    @State private var serviceID = ""
+    @State private var displayName = ""
+    @State private var endpointURL = ""
+    @State private var accountLabel = ""
+    @State private var clientID = ""
+    @State private var authorizeURL = ""
+    @State private var tokenURL = ""
+    @State private var scopes = ""
+    @State private var isDiscovering = false
+    @State private var statusNote: String? = nil
+    @State private var errorMessage: String? = nil
+
+    private var step1MissingReason: String? {
+        if serviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter a service ID to continue."
+        }
+        if endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter an issuer or MCP URL."
+        }
+        return nil
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Add OAuth or MCP Service")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Step \(step) of 2 · Shared across Ferro apps")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            Divider().overlay(Color(rgb: p.borderSubtle))
+
+            if step == 1 {
+                labeledInput("Service ID", placeholder: "e.g. figma-enterprise", text: $serviceID, palette: p)
+                labeledInput("Display Name", placeholder: "e.g. Figma Enterprise", text: $displayName, palette: p)
+                labeledInput("Issuer or MCP URL", placeholder: "https://mcp.example.com", text: $endpointURL, palette: p)
+                labeledInput("Account Label (optional)", placeholder: "work or personal", text: $accountLabel, palette: p)
+            } else {
+                Text("Confirm OAuth endpoints and optional client ID.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                labeledInput("OAuth Client ID (optional)", placeholder: "Client ID", text: $clientID, palette: p)
+                labeledInput("Authorize URL", placeholder: "https://auth.example.com/authorize", text: $authorizeURL, palette: p)
+                labeledInput("Token URL", placeholder: "https://auth.example.com/token", text: $tokenURL, palette: p)
+                labeledInput("Scopes (space-separated)", placeholder: "read offline_access", text: $scopes, palette: p)
+            }
+
+            if let statusNote {
+                Text(statusNote)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+            }
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.danger))
+            }
+
+            HStack {
+                if step > 1 {
+                    FerroSecondaryButton(title: "Previous Step", palette: p) {
+                        step = 1
+                    }
+                }
+                Spacer()
+                if step == 1 {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        FerroPrimaryButton(
+                            title: isDiscovering ? "Discovering…" : "Discover & Continue",
+                            palette: p,
+                            isDisabled: step1MissingReason != nil || isDiscovering
+                        ) {
+                            Task { await discoverAndContinue() }
+                        }
+                        if let reason = step1MissingReason {
+                            Text(reason)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                        }
+                    }
+                } else {
+                    FerroPrimaryButton(title: "Add Service", palette: p) {
+                        saveCustomService()
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .background(Color(rgb: p.bgSurface))
+    }
+
+    private func labeledInput(_ title: String, placeholder: String, text: Binding<String>, palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+            TextField("", text: text, prompt: Text(placeholder).foregroundStyle(Color(rgb: p.textMuted)))
+                .textFieldStyle(.roundedBorder)
+        }
+    }
+
+    @MainActor
+    private func discoverAndContinue() async {
+        errorMessage = nil
+        statusNote = nil
+        isDiscovering = true
+        defer { isDiscovering = false }
+
+        let result = await store.discoverOAuthService(url: endpointURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        switch result {
+        case .success(let summary):
+            authorizeURL = summary.authorizeURL
+            tokenURL = summary.tokenURL
+            statusNote = "Discovered OAuth metadata supporting PKCE S256."
+        case .failure:
+            statusNote = "No .well-known metadata found — enter endpoints manually or continue for MCP."
+        }
+        step = 2
+    }
+
+    private func saveCustomService() {
+        errorMessage = nil
+        let scopeList = scopes
+            .split(whereSeparator: { $0 == " " || $0 == "," })
+            .map(String.init)
+        let res = store.addCustomConnectorService(
+            id: serviceID,
+            displayName: displayName,
+            issuerURL: endpointURL,
+            authorizeURL: authorizeURL,
+            tokenURL: tokenURL,
+            scopes: scopeList,
+            accountLabel: accountLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : accountLabel,
+            clientId: clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : clientID
+        )
+        switch res {
+        case .success:
+            dismiss()
+        case .failure(let err):
+            errorMessage = err.localizedDescription
+        }
+    }
+}
+
 private struct ConnectorConfigSheet: View {
     @Bindable var store: StudioStore
     let connector: ConnectorRecord
@@ -233,6 +542,8 @@ private struct ConnectorConfigSheet: View {
     @State private var authorizeURL = ""
     @State private var tokenURL = ""
     @State private var scopes = ""
+    @State private var isDiscovering = false
+    @State private var discoveryNote: String? = nil
 
     var body: some View {
         let p = store.activePalette
@@ -255,17 +566,42 @@ private struct ConnectorConfigSheet: View {
                     .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("Authorize URL (HTTPS)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                TextField(connector.id == "figma" ? "https://www.figma.com/oauth" : "https://...", text: $authorizeURL)
+                HStack {
+                    Text("Authorize URL (HTTPS)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    Spacer()
+                    if let target = connector.issuerURL ?? connector.portalURL, !target.isEmpty {
+                        FerroSecondaryButton(
+                            title: isDiscovering ? "Discovering…" : "Discover .well-known",
+                            palette: p,
+                            isDisabled: isDiscovering
+                        ) {
+                            Task {
+                                isDiscovering = true
+                                discoveryNote = nil
+                                let res = await store.discoverOAuthService(url: target)
+                                isDiscovering = false
+                                switch res {
+                                case .success(let summary):
+                                    authorizeURL = summary.authorizeURL
+                                    tokenURL = summary.tokenURL
+                                    discoveryNote = "Updated endpoints from \(summary.issuer)."
+                                case .failure(let err):
+                                    discoveryNote = err.localizedDescription
+                                }
+                            }
+                        }
+                    }
+                }
+                TextField(connector.authorizeURL ?? "https://...", text: $authorizeURL)
                     .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Token URL (HTTPS)")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color(rgb: p.textSecondary))
-                TextField(connector.id == "figma" ? "https://api.figma.com/v1/oauth/token" : "https://...", text: $tokenURL)
+                TextField(connector.tokenURL ?? "https://...", text: $tokenURL)
                     .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -274,6 +610,11 @@ private struct ConnectorConfigSheet: View {
                     .foregroundStyle(Color(rgb: p.textSecondary))
                 TextField(connector.id == "figma" ? "file_content:read" : "read", text: $scopes)
                     .textFieldStyle(.roundedBorder)
+            }
+            if let discoveryNote {
+                Text(discoveryNote)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
             }
 
             HStack {
@@ -294,13 +635,13 @@ private struct ConnectorConfigSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 460)
+        .frame(width: 480)
         .background(Color(rgb: p.bgSurface))
         .onAppear {
             let existing = store.connectorConfigs[connector.id]
             clientId = existing?.clientId ?? ""
-            authorizeURL = existing?.authorizeURL ?? ""
-            tokenURL = existing?.tokenURL ?? ""
+            authorizeURL = existing?.authorizeURL ?? connector.authorizeURL ?? ""
+            tokenURL = existing?.tokenURL ?? connector.tokenURL ?? ""
             scopes = existing?.scopes ?? ""
         }
     }

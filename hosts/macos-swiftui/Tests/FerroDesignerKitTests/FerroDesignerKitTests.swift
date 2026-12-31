@@ -2,6 +2,7 @@ import XCTest
 import CoreGraphics
 import ImageIO
 @testable import FerroDesignerKit
+import FerroWebConnectorsKit
 
 private struct MockAssetGenerator: AssetGenerating {
     let result: Result<ForgeAsset, ForgeGenerationError>
@@ -208,7 +209,7 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(PKCEHelper.challenge(forVerifier: ch.verifier).challenge, ch.challenge)
 
         let dirty = "Authorization: Bearer tok123 Basic dXNlcjpwYXNz key=sk-ant-abc999 gh=ghp_12345 pat=github_pat_xyz fig=figd_abc99 aws=AKIAIOSFODNN7EXAMPLE url=https://alice:s3cr3t@example.com/repo access_token=at123 client_secret=cs999"
-        let clean = SecretRedactor.redact(dirty)
+        let clean = FerroDesignerKit.SecretRedactor.redact(dirty)
         for leak in ["tok123", "dXNlcjpwYXNz", "sk-ant-abc999", "ghp_12345", "github_pat_xyz", "figd_abc99", "AKIAIOSFODNN7EXAMPLE", "s3cr3t", "at123", "cs999"] {
             XCTAssertFalse(clean.contains(leak), "Secret leaked: \(leak) in \(clean)")
         }
@@ -460,7 +461,7 @@ final class FerroDesignerKitTests: XCTestCase {
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 
         let secrets = InMemorySecretStore()
-        let svc = LiveConnectorService()
+        let svc = LiveConnectorService(registry: WebConnectorRegistryBridge(configDirectory: tmp, mdmPolicyURL: nil, vault: InMemorySecretVault()))
         let unauth = svc.probeConnectors(secretStore: secrets, configuredMcpServers: ["mobbin"])
         XCTAssertEqual(unauth.first(where: { $0.id == "claude-design" })?.isConnected, false)
         XCTAssertEqual(unauth.first(where: { $0.id == "figma" })?.isConnected, false)
@@ -555,13 +556,18 @@ final class FerroDesignerKitTests: XCTestCase {
     }
 
     func testConnectorBrowserPKCEFlowForFigmaAndClaude() async {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-conn-pkce-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let isolatedRegistry = WebConnectorRegistryBridge(configDirectory: tmp, mdmPolicyURL: nil, vault: InMemorySecretVault())
         let secrets = InMemorySecretStore()
         let opted = ProcessPolicy(readOnlyDefault: false, allowStorageSync: false, allowConnectorNetwork: true, allowLocal3dTools: false)
 
         // 1. Figma without clientId -> honest missingClientConfiguration error
         let figmaSvc = LiveConnectorService(
             processRunner: EmptyProcessRunner(),
-            tokenExchanger: MockTokenExchanger(result: .success("figd_mock_token_123"))
+            tokenExchanger: MockTokenExchanger(result: .success("figd_mock_token_123")),
+            registry: isolatedRegistry
         )
         let missingRes = await figmaSvc.authenticate(connectorId: "figma", config: nil, policy: opted, secretStore: secrets, urlOpener: MockURLOpener())
         XCTAssertEqual(missingRes, .failure(.missingClientConfiguration("figma")))
@@ -602,7 +608,7 @@ final class FerroDesignerKitTests: XCTestCase {
             loginExitCode: 0,
             loginOutput: "Opening https://claude.ai/oauth/authorize?code=true"
         )
-        let claudeSvc = LiveConnectorService(processRunner: claudeRunner)
+        let claudeSvc = LiveConnectorService(processRunner: claudeRunner, registry: isolatedRegistry)
         let claudeRes = await claudeSvc.authenticate(
             connectorId: "claude-design",
             config: nil,

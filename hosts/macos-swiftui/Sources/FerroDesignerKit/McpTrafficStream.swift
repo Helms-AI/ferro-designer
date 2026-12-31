@@ -377,6 +377,31 @@ public enum McpTrafficNarrator {
         case .layoutPanelSet:
             let edge = (parsed["assistant_dock_edge"] as? String) ?? arguments["assistant_dock_edge"] ?? "layout"
             return ("Updated workspace panel layout (\(edge)).", nil)
+        case .connectorList:
+            let count = (parsed["provider_count"] as? Int) ?? 0
+            return (
+                "Listed \(count) connector service\(count == 1 ? "" : "s").",
+                McpJumpTarget(label: "Open Connectors", screen: .connectors)
+            )
+        case .connectorAddCustom:
+            let name = (parsed["display_name"] as? String) ?? arguments["display_name"] ?? arguments["id"] ?? "service"
+            return (
+                "Added custom connector \(name) to shared registry.",
+                McpJumpTarget(label: "Open Connectors", screen: .connectors)
+            )
+        case .connectorDiscoverOAuth:
+            let issuer = (parsed["issuer"] as? String) ?? arguments["url"] ?? "endpoint"
+            return (
+                "Discovered OAuth endpoints for \(issuer).",
+                McpJumpTarget(label: "Open Connectors", screen: .connectors)
+            )
+        case .mobbinSearch:
+            let q = arguments["query"] ?? "screens"
+            let count = (parsed["count"] as? Int) ?? 0
+            return (
+                "Searched Mobbin for \"\(q)\" (\(count) result\(count == 1 ? "" : "s")).",
+                nil
+            )
         default:
             return (
                 "Ran \(capabilityID.rawValue)\(sysSuffix).",
