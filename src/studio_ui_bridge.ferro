@@ -1,5 +1,5 @@
 // Ferro Designer — Shared Atomic UI & Chart Bridge.
-// Composes Layer 0 (ferro-theme v0.3.0) + Layer 1A (ferro-ui v0.5.1) + Layer 1B (ferro-charts v0.5.0).
+// Composes Layer 0 (ferro-theme v0.3.1) + Layer 1A (ferro-ui v0.7.0) + Layer 1B (ferro-charts v0.5.1).
 namespace designer;
 
 @noinline
@@ -32,13 +32,19 @@ pub fn build_designer_assistant_dock(
     let thread: ChatThread = ChatThread.new("fd_thread")
     let composer: PromptComposer = PromptComposer.new(
         "fd_composer",
-        "Ask anything...",
+        "Ask anything…",
         "",
         "Auto-Route",
         "MCP",
-        "42/42 parity",
+        "46/46 parity",
         false,
     )
+    composer.add_slash_command("/audit", "Audit contrast, guardrails, and repo drift")
+    composer.add_slash_command("/components", "Jump to Design System components")
+    composer.add_slash_command("/palette", "List available studio palettes")
+    composer.add_slash_command("/export", "Export transcript as Markdown")
+    composer.add_slash_command("/clear", "Clear the active conversation")
+    composer.add_slash_command("/help", "Show available commands and tool parity")
     let level: ExecutionAccessLevel = designer_access_level_from_slug(access_mode)
     let badge: ExecutionAccessBadge = ExecutionAccessBadge.new(
         "fd_access",
@@ -55,6 +61,9 @@ pub fn build_designer_assistant_dock(
         badge,
     )
     dock_view.pinned = pinned
+    dock_view.with_stream_status("Ready")
+    dock_view.add_starter_prompt("Audit active design system contrast")
+    dock_view.add_starter_prompt("Summarize linked repository drift")
     dock_view
 }
 
@@ -69,6 +78,39 @@ pub fn render_designer_assistant_html(
     let t: ThemeTokens = resolve_theme_by_id(theme_id)
     let view: AssistantDock = build_designer_assistant_dock(theme_id, project_label, access_mode, dock, pinned)
     view.render_html(t)
+}
+
+@noinline
+pub fn render_designer_assistant_stream_sample_html(theme_id: str) -> str {
+    let t: ThemeTokens = resolve_theme_by_id(theme_id)
+    let dock_view: AssistantDock = build_designer_assistant_dock(theme_id, "Studio", "workspace", DockPosition.Bottom, true)
+    let ev1: AssistantStreamEvent = AssistantStreamEvent.turn_start("t1", "m1", 1u64, "Auto-Route")
+    let ev2: AssistantStreamEvent = AssistantStreamEvent.tool_start("t1", "m1", 2u64, "tc1", "ds_get", "{}")
+    let ev3: AssistantStreamEvent = AssistantStreamEvent.tool_result("t1", "m1", 3u64, "tc1", "ds_get", "succeeded", "{\"ok\":true}", 24u32)
+    let ev4: AssistantStreamEvent = AssistantStreamEvent.text_delta("t1", "m1", 4u64, "All **accent** tokens pass AA.")
+    let ev5: AssistantStreamEvent = AssistantStreamEvent.turn_done("t1", "m1", 5u64, 120u32)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev1)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev2)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev3)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev4)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev5)
+    dock_view.render_html(t)
+}
+
+@noinline
+pub fn export_designer_assistant_sample_markdown() -> str {
+    let dock_view: AssistantDock = build_designer_assistant_dock("ferro", "Studio", "workspace", DockPosition.Bottom, true)
+    let ev1: AssistantStreamEvent = AssistantStreamEvent.turn_start("t1", "m1", 1u64, "Auto-Route")
+    let ev2: AssistantStreamEvent = AssistantStreamEvent.tool_start("t1", "m1", 2u64, "tc1", "ds_list", "{}")
+    let ev3: AssistantStreamEvent = AssistantStreamEvent.tool_result("t1", "m1", 3u64, "tc1", "ds_list", "succeeded", "{\"ok\":true}", 15u32)
+    let ev4: AssistantStreamEvent = AssistantStreamEvent.text_delta("t1", "m1", 4u64, "Found active systems.")
+    let ev5: AssistantStreamEvent = AssistantStreamEvent.turn_done("t1", "m1", 5u64, 42u32)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev1)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev2)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev3)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev4)
+    let _ = apply_assistant_stream_event(mut dock_view.thread, ev5)
+    export_chat_thread_markdown(dock_view.thread, "Studio Transcript")
 }
 
 @noinline

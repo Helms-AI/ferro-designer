@@ -3,6 +3,7 @@ import WebKit
 import AppKit
 import UniformTypeIdentifiers
 import FerroDesignerKit
+import FerroUIAssistant
 
 // MARK: - Projects & GitHub Multi-Repo Sync
 
@@ -1474,7 +1475,7 @@ struct AppDesignerView: View {
                             .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
                         if showInspector {
                             FerroSplitter(
-                                orientation: .horizontal,
+                                orientation: .vertical,
                                 inverted: true,
                                 value: Binding(
                                     get: { store.workspaceLayout.appDesignerInspectorWidth },
@@ -1482,8 +1483,9 @@ struct AppDesignerView: View {
                                 ),
                                 range: WorkspaceLayoutState.appInspectorWidthRange,
                                 defaultValue: 320,
-                                palette: p,
-                                onCommit: { store.persistSettings() }
+                                tokens: p.ferroThemeTokens,
+                                accessibilityLabel: "Resize App Designer inspector width",
+                                onCommit: { _ in store.persistSettings() }
                             )
                             driftInspectorPane(repo: repo, palette: p)
                                 .frame(width: store.workspaceLayout.appDesignerInspectorWidth)

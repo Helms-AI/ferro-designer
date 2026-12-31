@@ -4,6 +4,8 @@ import Foundation
 
 let ferroWebSwiftPath = ProcessInfo.processInfo.environment["FERRO_WEB_SWIFT_PATH"]
     ?? "../../../ferro-web/hosts/swift"
+let ferroUISwiftPath = ProcessInfo.processInfo.environment["FERRO_UI_SWIFT_PATH"]
+    ?? "../../../ferro-ui/hosts/swift-ferro-ui"
 
 let package = Package(
     name: "FerroDesigner",
@@ -17,6 +19,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: ferroWebSwiftPath),
+        .package(path: ferroUISwiftPath),
     ],
     targets: [
         .target(
@@ -25,6 +28,7 @@ let package = Package(
                 .product(name: "FerroWebConnectorsKit", package: "swift"),
                 .product(name: "FerroWebConnectorsOAuth", package: "swift"),
                 .product(name: "FerroWebConnectorsMobbin", package: "swift"),
+                .product(name: "FerroUIKit", package: "swift-ferro-ui"),
             ]
         ),
         .executableTarget(
@@ -39,6 +43,8 @@ let package = Package(
                 .product(name: "FerroWebConnectorsOAuth", package: "swift"),
                 .product(name: "FerroWebConnectorsMobbin", package: "swift"),
                 .product(name: "FerroWebConnectorsUI", package: "swift"),
+                .product(name: "FerroUIKit", package: "swift-ferro-ui"),
+                .product(name: "FerroUIAssistant", package: "swift-ferro-ui"),
             ]
         ),
         .testTarget(
@@ -48,6 +54,8 @@ let package = Package(
                 .product(name: "FerroWebConnectorsKit", package: "swift"),
                 .product(name: "FerroWebConnectorsOAuth", package: "swift"),
                 .product(name: "FerroWebConnectorsMobbin", package: "swift"),
+                .product(name: "FerroUIKit", package: "swift-ferro-ui"),
+                .product(name: "FerroUIAssistant", package: "swift-ferro-ui"),
             ]
         ),
         .testTarget(

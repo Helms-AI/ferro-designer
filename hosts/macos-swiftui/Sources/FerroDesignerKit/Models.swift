@@ -2347,6 +2347,56 @@ public struct AssistantScopeArchive: Codable, Equatable, Sendable {
     }
 }
 
+public struct AssistantToolTrace: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let toolName: String
+    public let status: String // "running" | "succeeded" | "failed" | "denied"
+    public let durationMs: Int
+    public let inputJSON: String
+    public let outputJSON: String
+
+    public init(
+        id: String = UUID().uuidString,
+        toolName: String,
+        status: String,
+        durationMs: Int = 0,
+        inputJSON: String = "",
+        outputJSON: String = ""
+    ) {
+        self.id = id
+        self.toolName = toolName
+        self.status = status
+        self.durationMs = durationMs
+        self.inputJSON = inputJSON
+        self.outputJSON = outputJSON
+    }
+}
+
+public struct AssistantCitation: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let index: Int
+    public let label: String
+    public let sourcePath: String
+    public let excerpt: String
+    public let url: String?
+
+    public init(
+        id: String = UUID().uuidString,
+        index: Int,
+        label: String,
+        sourcePath: String = "",
+        excerpt: String = "",
+        url: String? = nil
+    ) {
+        self.id = id
+        self.index = index
+        self.label = label
+        self.sourcePath = sourcePath
+        self.excerpt = excerpt
+        self.url = url
+    }
+}
+
 public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let isUser: Bool
@@ -2355,6 +2405,11 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
     public let text: String
     public var proposal: DesignProposal?
     public let timestamp: String?
+    public var toolTraces: [AssistantToolTrace]
+    public var citations: [AssistantCitation]
+    public var thinkingText: String?
+    public var latencyMs: Int?
+    public var feedback: String?
 
     public init(
         id: String,
@@ -2363,7 +2418,12 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         modelLabel: String,
         text: String,
         proposal: DesignProposal? = nil,
-        timestamp: String? = nil
+        timestamp: String? = nil,
+        toolTraces: [AssistantToolTrace] = [],
+        citations: [AssistantCitation] = [],
+        thinkingText: String? = nil,
+        latencyMs: Int? = nil,
+        feedback: String? = nil
     ) {
         self.id = id
         self.isUser = isUser
@@ -2372,10 +2432,16 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         self.text = text
         self.proposal = proposal
         self.timestamp = timestamp
+        self.toolTraces = toolTraces
+        self.citations = citations
+        self.thinkingText = thinkingText
+        self.latencyMs = latencyMs
+        self.feedback = feedback
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, isUser, author, modelLabel, text, proposal, timestamp
+        case toolTraces, citations, thinkingText, latencyMs, feedback
     }
 
     public init(from decoder: Decoder) throws {
@@ -2387,6 +2453,11 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         self.text = try c.decode(String.self, forKey: .text)
         self.proposal = try? c.decodeIfPresent(DesignProposal.self, forKey: .proposal)
         self.timestamp = try? c.decodeIfPresent(String.self, forKey: .timestamp)
+        self.toolTraces = (try? c.decodeIfPresent([AssistantToolTrace].self, forKey: .toolTraces)) ?? []
+        self.citations = (try? c.decodeIfPresent([AssistantCitation].self, forKey: .citations)) ?? []
+        self.thinkingText = try? c.decodeIfPresent(String.self, forKey: .thinkingText)
+        self.latencyMs = try? c.decodeIfPresent(Int.self, forKey: .latencyMs)
+        self.feedback = try? c.decodeIfPresent(String.self, forKey: .feedback)
     }
 }
 

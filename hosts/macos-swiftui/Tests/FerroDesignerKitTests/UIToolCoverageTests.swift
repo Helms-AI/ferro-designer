@@ -156,6 +156,10 @@ final class UIToolCoverageTests: XCTestCase {
         "resolveToolApproval()": .excluded(personOnly),
         "cancelAssistant()": .excluded("The person's stop button for the assistant itself"),
         "aiInput =": .excluded("The person's unsent message"),
+        "setAssistantMessageFeedback()": .excluded("Saves local thumbs-up or thumbs-down display feedback on a chat message"),
+        "regenerateAssistantMessage()": .tool(.assistantAsk),
+        "handleAssistantSlashCommand()": .tool(.assistantAsk),
+        "exportActiveAssistantThreadMarkdown()": .excluded("Formats the active transcript as Markdown for the local save dialog"),
 
         // Projects and repositories
         "selectProject()": .tool(.projectSelect),
