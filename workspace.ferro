@@ -10,6 +10,8 @@ workspace {
         "../ferro-ui/src/ui/sys_controls",
         "../ferro-ui/src/ui/genui",
         "../ferro-ui/src/ui/renderers",
+        "../ferro-ui/src/ui/real-time",
+        "../ferro-ui/src/ui/docs",
         "../ferro-charts/src/charts",
         "src",
         "tests",
