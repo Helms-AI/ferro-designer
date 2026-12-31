@@ -183,6 +183,7 @@ public final class StudioStore {
     public var isRunningVisualCritique: Bool = false
     public var inspectedElement: InspectedElementSnapshot? = nil
     public var isLiveInspectMode: Bool = false
+    public let appDesigner = AppDesignerState()
     public var latestVisualRegression: VisualDiffMetric? = nil
     public var latestVisualRegressionBaselineVersion: String? = nil
 

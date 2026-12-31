@@ -182,11 +182,38 @@ public enum LiveInspectBridge {
         "window.__ferroInspectActive = \(enabled ? "true" : "false"); if (!window.__ferroInspectActive) { var o = document.getElementById('__ferro_inspect_overlay'); if (o) o.style.display = 'none'; }"
     }
 
-    /// Returns a safe, escaped JS expression setting a CSS custom property on `:root`.
+    /// Sets a CSS custom property on `:root` and returns the value the page now holds.
     public static func cssOverrideScript(varName: String, value: String) -> String {
-        let safeVar = sanitizeCSSIdentifier(varName)
-        let safeVal = escapeJSStringLiteral(value)
-        return "document.documentElement.style.setProperty('\(safeVar)', '\(safeVal)');"
+        let name = jsString(sanitizeCSSIdentifier(varName))
+        return "document.documentElement.style.setProperty(\(name), \(jsString(value))); document.documentElement.style.getPropertyValue(\(name));"
+    }
+
+    /// Returns the first match's computed styles as JSON, or `{"error": …}`.
+    public static func inspectElementScript(selector: String) -> String {
+        """
+        (function() {
+          function toHex(c) {
+            var m = (c || "").match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([0-9.]+))?\\)/i);
+            if (!m || (m[4] !== undefined && parseFloat(m[4]) === 0)) return "";
+            return "#" + [m[1], m[2], m[3]].map(function(v) { return parseInt(v, 10).toString(16).padStart(2, "0"); }).join("");
+          }
+          var selector = \(jsString(selector)), el;
+          try { el = document.querySelector(selector); } catch (e) { return JSON.stringify({error: "not a valid CSS selector"}); }
+          if (!el) return JSON.stringify({error: "no element matches this selector"});
+          var bg = "";
+          for (var cur = el; cur && !bg; cur = cur.parentElement) bg = toHex(window.getComputedStyle(cur).backgroundColor);
+          var cs = window.getComputedStyle(el);
+          return JSON.stringify({
+            selector: selector,
+            tag: el.tagName.toLowerCase(),
+            text: (el.innerText || el.value || "").trim().slice(0, 80),
+            computedColorHex: toHex(cs.color),
+            computedBackgroundHex: bg,
+            computedRadiusPx: parseFloat(cs.borderRadius) || 0,
+            computedPadding: cs.padding || "0px"
+          });
+        })();
+        """
     }
 
     /// Parses an element snapshot payload and maps computed styles against the active Design System.
@@ -296,18 +323,13 @@ public enum LiveInspectBridge {
         return filtered.hasPrefix("--") ? filtered : "--\(filtered)"
     }
 
-    private static func escapeJSStringLiteral(_ raw: String) -> String {
-        var out = ""
-        for ch in raw {
-            switch ch {
-            case "\\", "'", "\"", "\n", "\r", ";", "(", ")":
-                // Strip control/script-breaking delimiters for CSS values
-                continue
-            default:
-                out.append(ch)
-            }
+    /// Quotes text as a JavaScript string literal. Everything except plain characters is \\u-escaped.
+    private static func jsString(_ raw: String) -> String {
+        let body = raw.utf16.map { unit -> String in
+            let isPlain = (0x20...0x7E).contains(unit) && ![0x22, 0x27, 0x3C, 0x5C].contains(unit)
+            return isPlain ? String(UnicodeScalar(UInt8(unit))) : String(format: "\\u%04x", Int(unit))
         }
-        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "\"\(body.joined())\""
     }
 
     private static func normalizeHex(_ raw: String) -> String {
