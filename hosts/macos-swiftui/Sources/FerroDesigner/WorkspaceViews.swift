@@ -11,6 +11,7 @@ struct ProjectsView: View {
     @State private var diffSheetRepo: LinkedRepo? = nil
     @State private var driftPatchRepo: LinkedRepo? = nil
     @State private var editingRepo: LinkedRepo? = nil
+    @State private var extractRepoTarget: LinkedRepo? = nil
     @State private var repoActionError: String? = nil
     @State private var selectedRecommendedRepos: Set<String> = []
 
@@ -200,6 +201,9 @@ struct ProjectsView: View {
         }
         .sheet(item: $editingRepo) { repo in
             EditLinkedRepoSheet(store: store, repo: repo)
+        }
+        .sheet(item: $extractRepoTarget) { repo in
+            ExtractDesignSystemSheet(store: store, repo: repo)
         }
     }
 
@@ -477,6 +481,12 @@ struct ProjectsView: View {
                 }
             }
 
+            if isCloned && store.activeDesignSystem == nil {
+                FerroSecondaryButton(title: "Extract DS", palette: p) {
+                    extractRepoTarget = repo
+                }
+            }
+
             if let prURLStr = repo.openPrUrl, let prURL = URL(string: prURLStr), let num = repo.openPrNumber {
                 FerroSecondaryButton(title: "PR #\(num)", palette: p) {
                     _ = store.urlOpener.open(prURL)
@@ -492,6 +502,9 @@ struct ProjectsView: View {
                     Button("Open on GitHub") { _ = store.urlOpener.open(url) }
                 }
                 if let local = repo.localPath, !local.isEmpty {
+                    Button("Extract Design System…") {
+                        extractRepoTarget = repo
+                    }
                     Button("Scan Adherence") {
                         _ = store.scanRepoAdherence(fullName: repo.fullName)
                     }
@@ -993,6 +1006,203 @@ private struct EditLinkedRepoSheet: View {
         .padding(20)
         .frame(width: 480)
         .background(Color(rgb: p.bgSurface))
+    }
+}
+
+// MARK: - Extract Design System From Repo Sheet
+
+private struct ExtractDesignSystemSheet: View {
+    @Bindable var store: StudioStore
+    let repo: LinkedRepo
+    @Environment(\.dismiss) private var dismiss
+    @State private var extracted: ExtractedRepoDesignSystem? = nil
+    @State private var errorMessage: String? = nil
+    @State private var isExtracting: Bool = true
+    @State private var bindToActiveProject: Bool = true
+
+    var body: some View {
+        let p = store.activePalette
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Extract Design System — \(repo.fullName)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Mine OKLCH color clusters, spacing, radii, typography, and components from local source files.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            if isExtracting {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Scanning repository files and clustering OKLCH colors…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: 200, alignment: .center)
+            } else if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(rgb: p.danger))
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.danger).opacity(0.4), lineWidth: 1))
+            } else if let ext = extracted {
+                // Scrollable middle body so whole cluster cards render cleanly without mid-row slicing
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // Summary strip
+                        HStack(spacing: 12) {
+                            extractStat("Files", "\(ext.scannedFiles)", palette: p)
+                            extractStat("Color clusters", "\(ext.colorClusters.count)", palette: p)
+                            extractStat("Spacing steps", "\(ext.spacingValuesPx.count)", palette: p)
+                            extractStat("Radii", "\(ext.radiusValuesPx.count)", palette: p)
+                            extractStat("Fonts", "\(ext.fontFamilies.count)", palette: p)
+                            extractStat("Components", "\(ext.detectedComponents.count)", palette: p)
+                        }
+
+                        // Mined OKLCH color clusters (full unclipped grid)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("OKLCH COLOR CLUSTERS")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                                ForEach(ext.colorClusters) { cluster in
+                                    HStack(spacing: 8) {
+                                        RoundedRectangle(cornerRadius: max(2, p.radiusSm))
+                                            .fill(Color(rgb: PaletteRGB(hex: cluster.representativeHex)))
+                                            .frame(width: 28, height: 28)
+                                            .overlay(RoundedRectangle(cornerRadius: max(2, p.radiusSm)).stroke(Color(rgb: p.borderStrong), lineWidth: 1))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(cluster.suggestedTokenName)
+                                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                                .lineLimit(1)
+                                            Text("\(cluster.representativeHex) · \(cluster.occurrences) hit\(cluster.occurrences == 1 ? "" : "s") · \(cluster.memberHexes.count) merged")
+                                                .font(.system(size: 10, design: .monospaced))
+                                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(8)
+                                    .background(Color(rgb: p.bgCanvas))
+                                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                }
+                            }
+                        }
+
+                        // Inferred scales & components line
+                        VStack(alignment: .leading, spacing: 4) {
+                            if !ext.spacingValuesPx.isEmpty {
+                                Text("Spacing: \(ext.spacingValuesPx.prefix(10).map { "\($0)px" }.joined(separator: " · "))")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                            }
+                            if !ext.radiusValuesPx.isEmpty {
+                                Text("Radii: \(ext.radiusValuesPx.prefix(8).map { "\($0)px" }.joined(separator: " · "))")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                            }
+                            if !ext.fontFamilies.isEmpty {
+                                Text("Fonts: \(ext.fontFamilies.prefix(5).joined(separator: ", "))")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                                    .lineLimit(1)
+                            }
+                            if !ext.detectedComponents.isEmpty {
+                                Text("Components: \(ext.detectedComponents.prefix(8).joined(separator: ", "))")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        // Migration CSS Diff preview
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("MIGRATION TOKEN DIFF PREVIEW")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                            ScrollView(.horizontal) {
+                                Text(ext.migrationPatch.diffPreview.isEmpty ? "No token diff generated." : ext.migrationPatch.diffPreview)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                    .textSelection(.enabled)
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                            }
+                            .background(Color(rgb: p.bgCanvas))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .frame(minHeight: 460, idealHeight: 520, maxHeight: 580)
+
+                HStack {
+                    Button {
+                        bindToActiveProject.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            StudioSquareCheckbox(
+                                isChecked: bindToActiveProject,
+                                accent: Color(rgb: p.accent),
+                                onAccent: Color(rgb: p.accentFg),
+                                border: Color(rgb: p.borderStrong),
+                                surface: Color(rgb: p.bgCanvas),
+                                radius: p.radiusSm
+                            )
+                            Text("Bind new design system to active project")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    FerroPrimaryButton(title: "Create Design System", palette: p) {
+                        store.adoptExtractedDesignSystem(ext, bindToActiveProject: bindToActiveProject)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 720)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            let res = store.extractDesignSystemFromRepo(fullName: repo.fullName)
+            isExtracting = false
+            switch res {
+            case .success(let value):
+                extracted = value
+            case .failure(let err):
+                errorMessage = err.localizedDescription
+            }
+        }
+    }
+
+    private func extractStat(_ label: String, _ value: String, palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(Color(rgb: p.textMuted))
+            Text(value)
+                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(Color(rgb: p.textPrimary))
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgCanvas))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
     }
 }
 

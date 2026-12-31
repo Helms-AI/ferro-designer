@@ -3397,6 +3397,204 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertFalse(offSystem.contains(where: { $0.title.contains("#f8fafc") }), "Near-identical #f8fafc should not flood critique warnings")
         XCTAssertEqual(offSystem.filter { $0.title.contains("#12ab34") }.count, 1, "Repeated off-system hex should be consolidated into 1 high-signal finding")
     }
+
+    // MARK: - Wave 3: Art Direction Explorer, Repo DNA Extraction & Reference DNA
+
+    @MainActor
+    func testArtDirectionExplorerProducesThreeDistinctVariantsAndPerLayerCherryPickWithUndo() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave3-art-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: MockFailingAssistant(),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Base Studio")
+        let originalAccent = store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: "")
+        let originalTypeScale = store.activeDesignSystem?.typeScale
+
+        let result = await store.exploreArtDirections(brief: "Calm surgical developer workbench with crisp grids and clear hierarchy")
+        XCTAssertNotNil(result)
+        let unwrapped = try XCTUnwrap(result)
+        XCTAssertEqual(unwrapped.candidates.count, 3)
+
+        // All 3 directions must have distinct accents/titles, sanitized SVG, and honest scores
+        let titles = Set(unwrapped.candidates.map(\.title))
+        XCTAssertEqual(titles.count, 3)
+        let accents = Set(unwrapped.candidates.map { $0.designSystem.resolvedColorHex(named: "color.accent", lightMode: false, fallback: "") })
+        XCTAssertEqual(accents.count, 3)
+        for cand in unwrapped.candidates {
+            XCTAssertTrue(cand.emblemSVG.contains("<svg"))
+            XCTAssertFalse(cand.emblemSVG.lowercased().contains("<script"))
+            XCTAssertGreaterThan(cand.wcagMinRatio, 0)
+            XCTAssertGreaterThan(cand.apcaMinLc, 0)
+            XCTAssertGreaterThanOrEqual(cand.guardrailScore, 0)
+            XCTAssertLessThanOrEqual(cand.guardrailScore, 100)
+            // Must not leak base ferro-core palette.forge.600 (#dc2626) into unrelated direction primitives
+            XCTAssertNil(cand.designSystem.tokens.first(where: { $0.name == "palette.forge.600" }), "Stale base primitive leaked into \(cand.title)")
+        }
+
+        // Cherry-pick ONLY .colors layer — typography must remain unchanged
+        let chosen = unwrapped.candidates[2]
+        let chosenAccent = chosen.designSystem.resolvedColorHex(named: "color.accent", lightMode: false, fallback: "")
+        store.applyArtDirection(chosen, layers: [.colors])
+        XCTAssertEqual(store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), chosenAccent)
+        XCTAssertEqual(store.activeDesignSystem?.typeScale, originalTypeScale)
+
+        // Undo rolls back colors cleanly
+        store.undo()
+        XCTAssertEqual(store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), originalAccent)
+
+        // Cherry-pick .surfacesAndRadius + .brandMark persists sanitized SVG into bundle
+        store.applyArtDirection(chosen, layers: [.surfacesAndRadius, .brandMark])
+        XCTAssertTrue(store.activeDesignSystem?.assets.contains(where: { $0.relativePath == "assets/art-direction-emblem.svg" }) == true)
+        let bundleURL = persistence.bundleDirectoryURL(for: store.activeDesignSystemID)
+        let emblemPath = bundleURL.appendingPathComponent("assets/art-direction-emblem.svg")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: emblemPath.path))
+    }
+
+    @MainActor
+    func testRepoDesignExtractorClustersOklchColorsMinesScalesAndBuildsValidMigrationPatch() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave3-extract-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let repoDir = tmp.appendingPathComponent("messy-web", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir.appendingPathComponent("src"), withIntermediateDirectories: true)
+
+        let css = """
+        body { font-family: "Inter", sans-serif; background: #0b0d12; color: #f1f5f9; padding: 16px; gap: 8px; }
+        .card { background: #131720; border-radius: 8px; padding: 24px; color: #f2f6fa; }
+        .btn { background: #2563eb; border-radius: 6px; padding: 12px; color: #f1f5f9; }
+        .btn-alt { background: #2462ea; color: #f2f5f9; }
+        """
+        let tsx = """
+        export function MetricCard() { return <div className="card">42</div>; }
+        export const StatusBanner = () => <div>OK</div>;
+        """
+        try Data(css.utf8).write(to: repoDir.appendingPathComponent("src/styles.css"))
+        try Data(tsx.utf8).write(to: repoDir.appendingPathComponent("src/widgets.tsx"))
+
+        let res = RepoDesignExtractorService.extract(
+            repoRoot: repoDir,
+            repoFullName: "org/messy-web",
+            syncPath: "src/tokens.css",
+            platformTarget: "web-react"
+        )
+        let extracted = try res.get()
+        XCTAssertEqual(extracted.scannedFiles, 2)
+        // Near-duplicate blues (#2563eb / #2462ea) and near-white inks (#f1f5f9 / #f2f6fa / #f2f5f9) must cluster together
+        XCTAssertTrue(extracted.colorClusters.contains(where: { $0.memberHexes.count >= 2 }))
+        XCTAssertTrue(extracted.spacingValuesPx.contains(8))
+        XCTAssertTrue(extracted.spacingValuesPx.contains(16))
+        XCTAssertTrue(extracted.spacingValuesPx.contains(24))
+        XCTAssertTrue(extracted.radiusValuesPx.contains(6))
+        XCTAssertTrue(extracted.radiusValuesPx.contains(8))
+        XCTAssertTrue(extracted.fontFamilies.contains(where: { $0.lowercased().contains("inter") }))
+        XCTAssertTrue(extracted.detectedComponents.contains("MetricCard"))
+        XCTAssertTrue(extracted.detectedComponents.contains("StatusBanner"))
+
+        // Generated DesignSystemModel has Dark & Light twins
+        XCTAssertFalse(extracted.designSystem.lightTokenOverrides.isEmpty)
+
+        // Migration patch emits valid CSS without raw DTCG alias braces
+        let tokensCSS = try XCTUnwrap(extracted.migrationPatch.fileReplacements["src/tokens.css"])
+        XCTAssertEqual(tokensCSS.components(separatedBy: ":root {").count - 1, 1)
+        for line in tokensCSS.split(separator: "\n") {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("--") {
+                XCTAssertFalse(t.contains("{") || t.contains("}"), "Invalid CSS alias leaked: \(t)")
+            }
+        }
+
+        // Adopt in StudioStore persists & binds to active project
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createProject(name: "Messy", designSystemId: "")
+        store.adoptExtractedDesignSystem(extracted, bindToActiveProject: true)
+        XCTAssertEqual(store.activeDesignSystemID, extracted.designSystem.id)
+        XCTAssertEqual(store.activeProject?.designSystemId, extracted.designSystem.id)
+        XCTAssertNotNil(persistence.loadDesignSystems().first(where: { $0.id == extracted.designSystem.id }))
+    }
+
+    @MainActor
+    func testReferenceDNAExtractorSamplesRealTwoTonePNGAndCreatesUndoableProposal() async throws {
+        // Generate synthetic 2-tone PNG: 75% deep slate (#0f172a), 25% vibrant coral (#f97316)
+        let width = 40, height = 40
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let bg = PaletteRGB(hex: "#0f172a")
+        let fg = PaletteRGB(hex: "#f97316")
+        for y in 0..<height {
+            for x in 0..<width {
+                let isAccent = (y >= 30) // bottom 25%
+                let c = isAccent ? fg : bg
+                let i = (y * width + x) * 4
+                bytes[i] = c.r; bytes[i + 1] = c.g; bytes[i + 2] = c.b; bytes[i + 3] = 255
+            }
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+        let cg = try XCTUnwrap(CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4, space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        ))
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave3-dna-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let imgURL = tmp.appendingPathComponent("two-tone.png")
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(imgURL as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cg, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            assistantEngine: MockFailingAssistant(),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "DNA Base")
+
+        let dnaRes = await store.extractReferenceDNA(imageURL: imgURL, reference: nil)
+        let report = try dnaRes.get()
+        XCTAssertTrue(report.isDarkDominant)
+        XCTAssertGreaterThanOrEqual(report.swatches.count, 2)
+        // Dominant swatch recovers #0f172a (~75%) and secondary recovers #f97316 (~25%)
+        let top = report.swatches[0]
+        XCTAssertLessThan(ColorScience.deltaE(a: top.oklch, b: OklchColor(hex: "#0f172a")), 0.04)
+        XCTAssertEqual(top.proportion, 0.75, accuracy: 0.08)
+        XCTAssertTrue(report.swatches.contains(where: { ColorScience.deltaE(a: $0.oklch, b: OklchColor(hex: "#f97316")) < 0.05 }))
+        XCTAssertFalse(report.proposal.effectiveActions.isEmpty)
+
+        // Proposal appended to Assistant messages and is apply+undoable
+        let msg = try XCTUnwrap(store.messages.last(where: { $0.proposal?.id == report.proposal.id }))
+        let beforeAccent = store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: "")
+        store.applyProposal(msg.proposal!.id)
+        XCTAssertTrue(store.messages.first(where: { $0.proposal?.id == report.proposal.id })?.proposal?.applied == true)
+        store.undoProposal(msg.proposal!.id)
+        XCTAssertEqual(store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), beforeAccent)
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {
