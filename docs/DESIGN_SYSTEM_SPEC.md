@@ -125,3 +125,36 @@ The system records the file under its references. One undo step takes an applied
 
 - Files without front matter are refused. Eight of the 135 library files use that older prose-only form.
 - A file names its fonts but does not ship them. A page shows a font only if the page loads it.
+
+## 8. Component Definitions
+
+A component starts as a contract: name, tier, role and states. With a definition it also has a body that can be shown and placed in a page.
+
+### What a definition holds
+
+| Part | Content |
+| :--- | :--- |
+| `markup` | An HTML fragment with one root element. `{{name}}` marks a property. |
+| `styles` | CSS for that markup. |
+| `properties` | The names the markup uses, each with an example text for previews. |
+
+The definition belongs to no application stack. An application's own code, in whatever framework it uses, is written from it.
+
+`ds_upsert_component` (CLI: `ferro-designer ds upsert-component`) saves a definition with `markup`, `styles` and `properties`. An edit that names one part keeps the others. The tier is `atom`, `molecule`, `organism`, `template` or `page`.
+
+### Rules a definition must meet
+
+The tool refuses a definition that breaks a rule, lists every fault, and saves nothing.
+
+1. **One root with the root class.** The root class is `fd-` plus the component's name in kebab-case: `PricingCard` gives `fd-pricing-card`. Every element is closed.
+2. **Styles stay inside the component.** Every selector starts with the root class: `.fd-pricing-card`, `.fd-pricing-card:hover`, `.fd-pricing-card .title`, `.fd-pricing-card__title` or `.fd-pricing-card--featured`. `@media`, `@supports`, `@container` and `@layer` are allowed. An animation's name starts with `fd-pricing-card-`.
+3. **Colours come from the design system.** No hex value, colour function or named colour. `var(--color-accent)` and `color-mix()` over tokens are allowed. `var()` names a custom property the system defines, or one of the component's own that starts with `--fd-pricing-card-`.
+4. **A component cannot run code or load files.** No `<script>`, `<style>`, `<iframe>` or similar element, no event handlers, no `style` attributes, no `javascript:` links, no `@import`, no `url()`.
+5. **Properties match the markup.** Each `{{name}}` is listed, and each listed property is used.
+
+Rule 3 is why a component follows the system: change a token and every component that uses it changes with it, in both colour modes.
+
+### What reads a definition
+
+- `ComponentRendering.html(of:values:)` fills the properties. A value is text: it cannot add markup or an attribute.
+- `ComponentRendering.stylesheet(for:)` gives the styles of all components of a system as one stylesheet.

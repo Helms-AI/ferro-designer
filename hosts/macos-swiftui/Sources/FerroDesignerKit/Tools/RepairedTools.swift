@@ -49,17 +49,20 @@ public enum RepairedTools: StudioToolModule {
 
     private static let upsertComponent = StudioTool(StudioCapabilityDescriptor(
         id: .dsUpsertComponent, cliVerb: "ds", cliSubverb: "upsert-component", category: "design_system",
-        summary: "Create a component contract, or change only the given fields of an existing one", mutatesDisk: true,
+        summary: "Create a component, or change only the given fields of an existing one. With markup and styles the component can be shown and placed in a page", mutatesDisk: true,
         inputProperties: [
             "system": ToolInput.system,
             "name": ToolInput.text("Component name"),
-            "tier": ToolInput.text("atom, molecule or organism"),
+            "tier": ToolInput.text("atom, molecule, organism, template or page"),
             "role": ToolInput.text("Accessibility role contract"),
             "states": ToolInput.list("Interaction states, for example default, hover, focus, disabled"),
             "group": ToolInput.text("Group shown in the component list"),
             "summary": ToolInput.text("What the component is for"),
             "collapse_px": ToolInput.integer("Width in px at which it collapses"),
-            "ferro_ui_control_id": ToolInput.text("Matching Ferro UI control ID")
+            "ferro_ui_control_id": ToolInput.text("Matching Ferro UI control ID"),
+            "markup": ToolInput.text("HTML with one root element whose class is fd-<name in kebab-case>, for example fd-pricing-card. Write {{name}} where a property goes. No scripts, event handlers or style attributes"),
+            "styles": ToolInput.text("CSS. Every selector starts with the root class, for example .fd-pricing-card or .fd-pricing-card__title. Take every colour from the system's custom properties, for example var(--color-accent)"),
+            "properties": ToolInput.list("The properties the markup uses, each as {\"name\": \"title\", \"example\": \"Team\"}", items: "object")
         ],
         requiredInputs: ["name"]
     )) { context in
@@ -71,18 +74,29 @@ public enum RepairedTools: StudioToolModule {
         var spec = index.map { system.components[$0] } ?? ComponentSpec(
             name: name, tierLabel: "molecule", states: ["default", "hover", "focus", "disabled"], collapsePx: 320, roleContract: name.lowercased()
         )
-        if let tier = arguments.text("tier")?.lowercased() {
-            guard ["atom", "molecule", "organism"].contains(tier) else {
-                throw StudioToolError.invalidArgument(name: "tier", reason: "'\(tier)' is not one of atom, molecule, organism")
-            }
-            spec.tierLabel = tier
-        }
+        if let tier = try arguments.choice("tier", ComponentTier.self) { spec.tierLabel = tier.rawValue }
         if let role = arguments.text("role") { spec.roleContract = role }
         if let states = arguments.textList("states") { spec.states = states }
         if let group = arguments.text("group") { spec.group = group }
         if let summary = arguments.text("summary") { spec.summary = summary }
         if let width = try arguments.int("collapse_px", in: 0...10_000) { spec.collapsePx = width }
         if let control = arguments.text("ferro_ui_control_id") { spec.ferroUIControlId = control }
+
+        let markup = arguments.text("markup")
+        let styles = arguments.text("styles")
+        let properties = try arguments.decode("properties", as: [ComponentProperty].self)
+        if markup != nil || styles != nil || properties != nil {
+            var definition = spec.definition ?? ComponentDefinition(markup: "")
+            if let markup { definition.markup = markup }
+            if let styles { definition.styles = styles }
+            if let properties { definition.properties = properties }
+            let problems = ComponentDefinitionCheck(rootClass: spec.rootClass, designSystem: system).problems(in: definition)
+            guard problems.isEmpty else {
+                throw StudioToolError.failed(
+                    (["\(spec.name) was not saved. Fix these and call again:"] + problems.map { "- \($0.message)" }).joined(separator: "\n"))
+            }
+            spec.definition = definition
+        }
 
         if let index { system.components[index] = spec } else { system.components.append(spec) }
         let lock = try store.persistence.saveDesignSystem(system)
@@ -93,7 +107,8 @@ public enum RepairedTools: StudioToolModule {
         store.log("design_system", "\(index == nil ? "Added" : "Updated") component '\(spec.name)' in \(system.name)")
         return [
             "design_system_id": .string(system.id), "component": .string(spec.name), "created": .bool(index == nil),
-            "spec": try ToolValue(encoding: spec), "lock_sha256": .string(lock)
+            "spec": try ToolValue(encoding: spec), "lock_sha256": .string(lock),
+            "root_class": .string(spec.rootClass), "preview_html": ToolValue.text(ComponentRendering.html(of: spec))
         ]
     }
 
