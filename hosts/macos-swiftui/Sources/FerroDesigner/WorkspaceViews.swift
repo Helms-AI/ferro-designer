@@ -1344,6 +1344,7 @@ struct AppDesignerView: View {
     @State private var showCritiquePins: Bool = true
     @State private var selectedAnnotationID: String? = nil
     @State private var webController = LocalPreviewWebController()
+    @State private var showReferencesSheet: Bool = false
     @State private var editVarName: String = "--color-accent"
     @State private var editTokenName: String = "color.accent"
     @State private var editTokenValue: String = ""
@@ -1500,6 +1501,9 @@ struct AppDesignerView: View {
                         tone: contrastRatio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.warning),
                         cornerRadius: p.radiusSm
                     )
+                    FerroSecondaryButton(title: "References", palette: p) {
+                        showReferencesSheet = true
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -1574,6 +1578,11 @@ struct AppDesignerView: View {
                 overridePatch: target.patch,
                 titlePrefix: "Auto-Fix Visual Critique"
             )
+        }
+        .sheet(isPresented: $showReferencesSheet) {
+            let scope = selectedRepo.map { "repo:\($0.fullName)" } ?? "screen:\(store.activePreviewTarget)"
+            let label = selectedRepo?.fullName ?? store.activePreviewTarget
+            DesignReferencesSheet(store: store, targetScope: scope, title: label)
         }
         .onChange(of: store.liveRepoURL) { _, newURL in
             if newURL == nil {

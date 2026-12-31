@@ -174,7 +174,32 @@ final class FerroDesignerCliTests: XCTestCase {
         XCTAssertEqual(parsed["parity_percent"] as? Int, 100)
         let caps = try XCTUnwrap(parsed["capabilities"] as? [[String: Any]])
         XCTAssertEqual(caps.count, StudioCapabilityID.allCases.count)
-        XCTAssertEqual(caps.count, 42)
+        XCTAssertEqual(caps.count, 46)
+    }
+
+    func testCliConnectorListReturnsOfficialProviders() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-cli-conn-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let connDir = tmp.appendingPathComponent("connectors", isDirectory: true)
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let cliURL = productsDir.appendingPathComponent("ferro-designer")
+
+        let proc = Process()
+        proc.executableURL = cliURL
+        proc.arguments = ["connector", "list", "--connectors-dir", connDir.path, "--data-dir", dataDir.path, "--json"]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = outPipe
+        try proc.run()
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0)
+
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(parsed["schema_version"] as? Int, 1)
+        XCTAssertEqual(parsed["ok"] as? Bool, true)
+        XCTAssertEqual(parsed["provider_count"] as? Int, 12)
     }
 
     func testMcpProjectLinkReposAcceptsJsonArrayAndLocalPath() throws {

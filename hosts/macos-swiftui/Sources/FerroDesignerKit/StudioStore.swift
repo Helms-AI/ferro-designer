@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import FerroWebConnectorsKit
 
 @MainActor
 @Observable
@@ -204,11 +205,11 @@ public final class StudioStore {
     public var authenticatingConnectorID: String? = nil
     public var configuringConnectorID: String? = nil
     public var routes: [CapabilityRoute] = []
-    public var connectors: [ConnectorRecord] = [
-        ConnectorRecord(id: "claude-design", name: "Claude Design", authLabel: "OAuth PKCE / Local Import", status: "Not connected", isConnected: false, resourcesSummary: "Import Claude design systems (fork or linked base)"),
-        ConnectorRecord(id: "figma", name: "Figma", authLabel: "OAuth PKCE / Local MCP", status: "Not connected", isConnected: false, resourcesSummary: "Variables, Styles, frames & components"),
-        ConnectorRecord(id: "mobbin", name: "Mobbin", authLabel: "OAuth PKCE / Local MCP", status: "Not connected", isConnected: false, resourcesSummary: "Saved flows, screens & real-app references")
-    ]
+    public var connectors: [ConnectorRecord] = []
+    public var mobbinSearchResults: [MobbinScreenSummary] = []
+    public var mobbinSearchLoading: Bool = false
+    public var mobbinSearchError: String? = nil
+    private let connectorWatcher: ConnectorFileWatcher
     public var storageProviders: [StorageProviderRecord] = [
         StorageProviderRecord(id: "local-vault", name: "Local Vault", protocolLabel: "Filesystem", status: "Connected", isConnected: true, requiresNetwork: false, platformNote: "Zero network default"),
         StorageProviderRecord(id: "git", name: "Git / GitHub", protocolLabel: "Git HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Configure repository"),
@@ -262,6 +263,8 @@ public final class StudioStore {
     public let githubService: any GitHubServing
     public let repoRecommender: any RepoRecommending
     public let connectorService: any ConnectorServing
+    public let webConnectorRegistry: WebConnectorRegistryBridge
+    public let mobbinBridge: MobbinBridgeService
     public let storageSyncService: any StorageSyncing
     public let claudeDiscovery: any ClaudeDesignDiscovering
     public let urlOpener: any URLOpening
@@ -281,7 +284,9 @@ public final class StudioStore {
         assistantEngine: any AssistantServing = LiveAssistantEngine(),
         githubService: any GitHubServing = LiveGitHubService(),
         repoRecommender: any RepoRecommending = LiveRepoRecommendationService(),
-        connectorService: any ConnectorServing = LiveConnectorService(),
+        connectorService: (any ConnectorServing)? = nil,
+        webConnectorRegistry: WebConnectorRegistryBridge = WebConnectorRegistryBridge(),
+        mobbinBridge: MobbinBridgeService? = nil,
         storageSyncService: any StorageSyncing = LiveStorageSyncService(),
         claudeDiscovery: any ClaudeDesignDiscovering = LiveClaudeDesignDiscoveryService(),
         urlOpener: any URLOpening = WorkspaceURLOpener(),
@@ -299,13 +304,21 @@ public final class StudioStore {
         self.assistantEngine = assistantEngine
         self.githubService = githubService
         self.repoRecommender = repoRecommender
-        self.connectorService = connectorService
+        self.webConnectorRegistry = webConnectorRegistry
+        self.connectorService = connectorService ?? LiveConnectorService(processRunner: processRunner, registry: webConnectorRegistry)
+        self.mobbinBridge = mobbinBridge ?? MobbinBridgeService(registry: webConnectorRegistry)
+        self.connectorWatcher = webConnectorRegistry.makeWatcher()
         self.storageSyncService = storageSyncService
         self.claudeDiscovery = claudeDiscovery
         self.urlOpener = urlOpener
         self.processRunner = processRunner
         self.auditEvents = auditLogger.loadRecent(limit: 60)
         self.mcpTrafficEvents = self.mcpTrafficStore.loadRecent(limit: 120)
+        self.connectors = webConnectorRegistry.buildConnectorRecords(
+            secretStore: secretStore,
+            configuredMcpServers: [],
+            claudeAuth: nil
+        )
     }
 
     // MARK: - Computed State (Safe Optionals)
@@ -652,9 +665,153 @@ public final class StudioStore {
 
     public func disconnectConnector(id: String) {
         connectorService.disconnect(connectorId: id, secretStore: secretStore)
+        for account in webConnectorRegistry.loadAccounts() where account.providerID == id {
+            try? webConnectorRegistry.disconnectAccount(handleID: account.accountHandleID)
+        }
         Task { await refreshConnectorsAndStorageAsync() }
         lastConnectorStatus = "Disconnected \(id)."
         log("connector", lastConnectorStatus)
+    }
+
+    public func addCustomConnectorService(
+        id: String,
+        displayName: String,
+        issuerURL: String,
+        authorizeURL: String,
+        tokenURL: String,
+        scopes: [String],
+        accountLabel: String?,
+        clientId: String? = nil
+    ) -> Result<String, Error> {
+        do {
+            let spec = try webConnectorRegistry.addCustomService(
+                id: id,
+                displayName: displayName,
+                issuerURL: issuerURL,
+                authorizeURL: authorizeURL,
+                tokenURL: tokenURL,
+                scopes: scopes,
+                accountLabel: accountLabel
+            )
+            let trimmedClient = clientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmedClient.isEmpty || !authorizeURL.isEmpty || !tokenURL.isEmpty {
+                connectorConfigs[spec.id] = ConnectorOAuthConfig(
+                    clientId: trimmedClient.isEmpty ? nil : trimmedClient,
+                    authorizeURL: authorizeURL.isEmpty ? nil : authorizeURL,
+                    tokenURL: tokenURL.isEmpty ? nil : tokenURL,
+                    scopes: scopes.isEmpty ? nil : scopes.joined(separator: " ")
+                )
+                persistSettings()
+            }
+            refreshConnectorsAndStorage()
+            lastConnectorStatus = "Added custom service \(spec.displayName)."
+            log("connector", lastConnectorStatus)
+            return .success(spec.id)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+            return .failure(error)
+        }
+    }
+
+    public func removeCustomConnectorService(id: String) {
+        do {
+            let removed = try webConnectorRegistry.removeCustomService(id: id)
+            if removed {
+                connectorConfigs.removeValue(forKey: id)
+                persistSettings()
+                refreshConnectorsAndStorage()
+                lastConnectorStatus = "Removed custom service \(id)."
+                log("connector", lastConnectorStatus)
+            }
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func linkConnectorAccount(providerID: String, label: String, authSource: String, makeDefault: Bool = true) {
+        do {
+            let rec = try webConnectorRegistry.linkAccount(providerID: providerID, label: label, authSource: authSource, makeDefault: makeDefault)
+            refreshConnectorsAndStorage()
+            lastConnectorStatus = "Linked account \(rec.label) for \(providerID)."
+            log("connector", lastConnectorStatus)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func setDefaultConnectorAccount(handleID: String) {
+        do {
+            try webConnectorRegistry.setDefaultAccount(handleID: handleID)
+            refreshConnectorsAndStorage()
+            lastConnectorStatus = "Updated default account."
+            log("connector", lastConnectorStatus)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func disconnectConnectorAccount(handleID: String, providerID: String) {
+        do {
+            try webConnectorRegistry.disconnectAccount(handleID: handleID)
+            refreshConnectorsAndStorage()
+            lastConnectorStatus = "Disconnected account for \(providerID)."
+            log("connector", lastConnectorStatus)
+        } catch {
+            lastConnectorStatus = error.localizedDescription
+            log("connector_error", lastConnectorStatus)
+        }
+    }
+
+    public func discoverOAuthService(url: String) async -> Result<OAuthDiscoverySummary, Error> {
+        guard !policy.readOnlyDefault && policy.allowConnectorNetwork else {
+            return .failure(ConnectorError.policyDenied("Enable Connector Network in Settings → CLI / MCP & Audit to run .well-known discovery."))
+        }
+        do {
+            let summary = try await webConnectorRegistry.discoverOAuth(resourceOrIssuerURL: url)
+            lastConnectorStatus = "Discovered OAuth endpoints for \(summary.issuer)."
+            log("connector", lastConnectorStatus)
+            return .success(summary)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    @discardableResult
+    public func searchMobbinReferences(query: String, platform: String = "web") async -> [MobbinScreenSummary] {
+        mobbinSearchLoading = true
+        mobbinSearchError = nil
+        defer { mobbinSearchLoading = false }
+        do {
+            let results = try await mobbinBridge.searchScreens(
+                query: query,
+                platform: platform,
+                limit: 12,
+                configuredMcpServers: configuredMcpServerNames
+            )
+            mobbinSearchResults = results
+            return results
+        } catch {
+            mobbinSearchResults = []
+            mobbinSearchError = error.localizedDescription
+            return []
+        }
+    }
+
+    public func attachMobbinReference(_ screen: MobbinScreenSummary, targetScope: String) {
+        let ref = DesignReferenceAttachment(
+            id: "mobbin-\(screen.id)",
+            source: "mobbin",
+            title: "\(screen.appName) — \(screen.title)",
+            urlOrPath: screen.imageURL ?? "https://mobbin.com/screens/\(screen.id)",
+            notes: "Platform: \(screen.platformDisplay)",
+            targetScope: targetScope,
+            attachedAt: ISO8601DateFormatter().string(from: Date())
+        )
+        attachReference(ref)
     }
 
     public func importLocalDesignBundle(from url: URL, mode: InheritanceMode) {
@@ -2472,6 +2629,11 @@ public final class StudioStore {
         workspaceWatcherStatus = isWatchingWorkspace
             ? "Watching \(count) repo\(count == 1 ? "" : "s") + live store"
             : "Idle"
+        connectorWatcher.start { [weak self] in
+            Task { @MainActor in
+                await self?.refreshConnectorsAndStorageAsync()
+            }
+        }
     }
 
     /// Hot-reloads externally persisted CLI/MCP state when it differs from in-memory state.
@@ -2617,6 +2779,7 @@ public final class StudioStore {
 
     public func stopWorkspaceWatcher() {
         workspaceWatcher.stop()
+        connectorWatcher.stop()
         isWatchingWorkspace = false
         workspaceWatcherStatus = "Idle"
     }

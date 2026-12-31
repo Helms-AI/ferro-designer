@@ -919,6 +919,161 @@ public enum StudioCommandExecutor {
             } catch {
                 return fail(error.localizedDescription)
             }
+
+        case .connectorList:
+            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
+            let records = registry.buildConnectorRecords(
+                secretStore: KeychainSecretStore(),
+                configuredMcpServers: [],
+                claudeAuth: nil
+            )
+            let rows: [[String: Any]] = records.map { rec in
+                var row: [String: Any] = [
+                    "id": rec.id,
+                    "name": rec.name,
+                    "category": rec.category,
+                    "category_display": rec.categoryDisplayName,
+                    "status": rec.status,
+                    "is_connected": rec.isConnected,
+                    "source_layer": rec.sourceLayer,
+                    "blocked_by_policy": rec.blockedByPolicy,
+                    "account_count": rec.accounts.count
+                ]
+                if let label = rec.defaultAccountLabel { row["default_account"] = label }
+                if let portal = rec.portalURL { row["portal_url"] = portal }
+                return row
+            }
+            return encode([
+                "schema_version": 1,
+                "ok": true,
+                "connectors_dir": registry.configDirectory.path,
+                "provider_count": rows.count,
+                "providers": rows
+            ])
+
+        case .connectorAddCustom:
+            guard let id = arguments["id"], !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return fail("missing required argument: id")
+            }
+            let displayName = arguments["display_name"] ?? id
+            let issuerURL = arguments["issuer_url"] ?? ""
+            let authURL = arguments["authorize_url"] ?? ""
+            let tokenURL = arguments["token_url"] ?? ""
+            let scopes = (arguments["scopes"] ?? "")
+                .split(whereSeparator: { $0 == " " || $0 == "," })
+                .map(String.init)
+            let accountLabel = arguments["account_label"]
+            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
+            do {
+                let spec = try registry.addCustomService(
+                    id: id,
+                    displayName: displayName,
+                    issuerURL: issuerURL,
+                    authorizeURL: authURL,
+                    tokenURL: tokenURL,
+                    scopes: scopes,
+                    accountLabel: accountLabel
+                )
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "id": spec.id,
+                    "display_name": spec.displayName,
+                    "issuer_url": spec.issuer,
+                    "source_layer": "user_custom",
+                    "connectors_dir": registry.configDirectory.path
+                ])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .connectorDiscoverOAuth:
+            if !allowConnector {
+                return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-connector-network to run RFC 9728/8414 OAuth discovery"}"#)
+            }
+            guard let rawURL = arguments["url"], !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return fail("missing required argument: url")
+            }
+            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
+            final class DiscBox: @unchecked Sendable { var result: Result<OAuthDiscoverySummary, Error>? }
+            let box = DiscBox()
+            let sem = DispatchSemaphore(value: 0)
+            Task {
+                do {
+                    box.result = .success(try await registry.discoverOAuth(resourceOrIssuerURL: rawURL))
+                } catch {
+                    box.result = .failure(error)
+                }
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 20)
+            guard let res = box.result else { return fail("OAuth discovery timed out") }
+            switch res {
+            case .success(let meta):
+                var payload: [String: Any] = [
+                    "schema_version": 1,
+                    "ok": true,
+                    "issuer": meta.issuer,
+                    "authorize_url": meta.authorizeURL,
+                    "token_url": meta.tokenURL,
+                    "supports_pkce_s256": meta.supportsPKCES256
+                ]
+                if let reg = meta.registrationURL { payload["registration_url"] = reg }
+                if let dev = meta.deviceAuthorizeURL { payload["device_authorize_url"] = dev }
+                return encode(payload)
+            case .failure(let err):
+                return fail(err.localizedDescription)
+            }
+
+        case .mobbinSearch:
+            guard let query = arguments["query"], !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return fail("missing required argument: query")
+            }
+            let platform = arguments["platform"] ?? "web"
+            let limit = arguments["limit"].flatMap(Int.init) ?? 12
+            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
+            let mobbin = MobbinBridgeService(registry: registry)
+            final class MobbinBox: @unchecked Sendable { var result: Result<[MobbinScreenSummary], Error>? }
+            let box = MobbinBox()
+            let sem = DispatchSemaphore(value: 0)
+            Task {
+                do {
+                    box.result = .success(try await mobbin.searchScreens(query: query, platform: platform, limit: limit))
+                } catch {
+                    box.result = .failure(error)
+                }
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 25)
+            guard let res = box.result else { return fail("Mobbin search timed out") }
+            switch res {
+            case .success(let screens):
+                let list: [[String: Any]] = screens.map { s in
+                    var row: [String: Any] = [
+                        "id": s.id,
+                        "app_name": s.appName,
+                        "title": s.title,
+                        "platform": s.platform,
+                        "platform_display": s.platformDisplay
+                    ]
+                    if let img = s.imageURL { row["image_url"] = img }
+                    return row
+                }
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "query": query,
+                    "platform": platform,
+                    "count": list.count,
+                    "screens": list
+                ])
+            case .failure(let err):
+                return fail(err.localizedDescription)
+            }
         }
     }
 

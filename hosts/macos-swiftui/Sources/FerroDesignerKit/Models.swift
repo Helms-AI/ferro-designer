@@ -1562,6 +1562,82 @@ public struct GitHubProject: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public struct ConnectorAccountSummary: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { accountHandleID }
+    public var accountHandleID: String
+    public var providerID: String
+    public var label: String
+    public var isDefault: Bool
+    public var status: String
+    public var authSource: String
+
+    public init(
+        accountHandleID: String,
+        providerID: String,
+        label: String,
+        isDefault: Bool,
+        status: String,
+        authSource: String
+    ) {
+        self.accountHandleID = accountHandleID
+        self.providerID = providerID
+        self.label = label
+        self.isDefault = isDefault
+        self.status = status
+        self.authSource = authSource
+    }
+}
+
+public struct OAuthDiscoverySummary: Codable, Equatable, Sendable {
+    public var issuer: String
+    public var authorizeURL: String
+    public var tokenURL: String
+    public var registrationURL: String?
+    public var deviceAuthorizeURL: String?
+    public var supportsPKCES256: Bool
+
+    public init(
+        issuer: String,
+        authorizeURL: String,
+        tokenURL: String,
+        registrationURL: String? = nil,
+        deviceAuthorizeURL: String? = nil,
+        supportsPKCES256: Bool = true
+    ) {
+        self.issuer = issuer
+        self.authorizeURL = authorizeURL
+        self.tokenURL = tokenURL
+        self.registrationURL = registrationURL
+        self.deviceAuthorizeURL = deviceAuthorizeURL
+        self.supportsPKCES256 = supportsPKCES256
+    }
+}
+
+public struct MobbinScreenSummary: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var appName: String
+    public var title: String
+    public var platform: String
+    public var platformDisplay: String
+    public var imageURL: String?
+
+    public init(
+        id: String,
+        appName: String,
+        title: String,
+        platform: String,
+        platformDisplay: String,
+        imageURL: String? = nil
+    ) {
+        self.id = id
+        self.appName = appName
+        self.title = title
+        self.platform = platform
+        self.platformDisplay = platformDisplay
+        self.imageURL = imageURL
+    }
+}
+
 public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var name: String
@@ -1570,6 +1646,16 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     public var isConnected: Bool
     public var resourcesSummary: String
     public var mcpSource: String?
+    public var category: String
+    public var categoryDisplayName: String
+    public var portalURL: String?
+    public var issuerURL: String?
+    public var authorizeURL: String?
+    public var tokenURL: String?
+    public var sourceLayer: String
+    public var blockedByPolicy: Bool
+    public var accounts: [ConnectorAccountSummary]
+    public var defaultAccountLabel: String?
 
     public init(
         id: String,
@@ -1578,7 +1664,17 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         status: String,
         isConnected: Bool,
         resourcesSummary: String,
-        mcpSource: String? = nil
+        mcpSource: String? = nil,
+        category: String = "custom",
+        categoryDisplayName: String = "Custom Service",
+        portalURL: String? = nil,
+        issuerURL: String? = nil,
+        authorizeURL: String? = nil,
+        tokenURL: String? = nil,
+        sourceLayer: String = "official",
+        blockedByPolicy: Bool = false,
+        accounts: [ConnectorAccountSummary] = [],
+        defaultAccountLabel: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -1587,6 +1683,43 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         self.isConnected = isConnected
         self.resourcesSummary = resourcesSummary
         self.mcpSource = mcpSource
+        self.category = category
+        self.categoryDisplayName = categoryDisplayName
+        self.portalURL = portalURL
+        self.issuerURL = issuerURL
+        self.authorizeURL = authorizeURL
+        self.tokenURL = tokenURL
+        self.sourceLayer = sourceLayer
+        self.blockedByPolicy = blockedByPolicy
+        self.accounts = accounts
+        self.defaultAccountLabel = defaultAccountLabel
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, authLabel, status, isConnected, resourcesSummary, mcpSource
+        case category, categoryDisplayName, portalURL, issuerURL, authorizeURL, tokenURL
+        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.authLabel = try c.decode(String.self, forKey: .authLabel)
+        self.status = try c.decode(String.self, forKey: .status)
+        self.isConnected = try c.decode(Bool.self, forKey: .isConnected)
+        self.resourcesSummary = try c.decode(String.self, forKey: .resourcesSummary)
+        self.mcpSource = try c.decodeIfPresent(String.self, forKey: .mcpSource)
+        self.category = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? "custom"
+        self.categoryDisplayName = (try? c.decodeIfPresent(String.self, forKey: .categoryDisplayName)) ?? "Custom Service"
+        self.portalURL = try? c.decodeIfPresent(String.self, forKey: .portalURL)
+        self.issuerURL = try? c.decodeIfPresent(String.self, forKey: .issuerURL)
+        self.authorizeURL = try? c.decodeIfPresent(String.self, forKey: .authorizeURL)
+        self.tokenURL = try? c.decodeIfPresent(String.self, forKey: .tokenURL)
+        self.sourceLayer = (try? c.decodeIfPresent(String.self, forKey: .sourceLayer)) ?? "official"
+        self.blockedByPolicy = (try? c.decodeIfPresent(Bool.self, forKey: .blockedByPolicy)) ?? false
+        self.accounts = (try? c.decodeIfPresent([ConnectorAccountSummary].self, forKey: .accounts)) ?? []
+        self.defaultAccountLabel = try? c.decodeIfPresent(String.self, forKey: .defaultAccountLabel)
     }
 }
 

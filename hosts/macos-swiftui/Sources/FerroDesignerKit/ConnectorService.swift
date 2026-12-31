@@ -78,16 +78,22 @@ public protocol ConnectorServing: Sendable {
 public struct LiveConnectorService: ConnectorServing, Sendable {
     public let processRunner: any ProcessRunning
     public let tokenExchanger: any OAuthTokenExchanging
+    public let registry: WebConnectorRegistryBridge
 
     public init(
         processRunner: any ProcessRunning = LiveProcessRunner(),
-        tokenExchanger: any OAuthTokenExchanging = LiveOAuthTokenExchanger()
+        tokenExchanger: any OAuthTokenExchanging = LiveOAuthTokenExchanger(),
+        registry: WebConnectorRegistryBridge = WebConnectorRegistryBridge()
     ) {
         self.processRunner = processRunner
         self.tokenExchanger = tokenExchanger
+        self.registry = registry
     }
 
     public func portalURL(for connectorId: String) -> URL? {
+        if let url = registry.portalURL(for: connectorId) {
+            return url
+        }
         switch connectorId {
         case "claude-design": return URL(string: "https://claude.ai/design")
         case "figma": return URL(string: "https://www.figma.com")
@@ -114,49 +120,11 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
         configuredMcpServers: [String],
         claudeAuth: ClaudeAuthStatus?
     ) -> [ConnectorRecord] {
-        let mcpSet = Set(configuredMcpServers.map { $0.lowercased() })
-        let specs: [(id: String, name: String, auth: String, summary: String, mcpMatch: String)] = [
-            ("claude-design", "Claude Design", "Browser OAuth / Local Import", "Import .ferro-ds or DTCG token systems (fork or linked base)", "claude"),
-            ("figma", "Figma", "OAuth 2.0 PKCE / Local MCP", "Variables, styles, frames & components", "figma"),
-            ("mobbin", "Mobbin", "OAuth 2.0 PKCE / Local MCP", "Saved flows, screens & real-app references", "mobbin")
-        ]
-
-        return specs.map { spec in
-            let hasKeychain = secretStore.hasSecret(account: "connector.\(spec.id)")
-            let hasMcp = mcpSet.contains(where: { $0.contains(spec.mcpMatch) })
-            let status: String
-            let connected: Bool
-            let mcpSource: String?
-
-            if hasKeychain {
-                status = "Connected · Keychain"
-                connected = true
-                mcpSource = nil
-            } else if spec.id == "claude-design", let auth = claudeAuth, auth.loggedIn {
-                let label = auth.email?.isEmpty == false ? auth.email! : (auth.authMethod ?? "claude.ai")
-                status = "Connected · \(label)"
-                connected = true
-                mcpSource = nil
-            } else if hasMcp {
-                status = "Connected · MCP"
-                connected = true
-                mcpSource = configuredMcpServers.first(where: { $0.lowercased().contains(spec.mcpMatch) })
-            } else {
-                status = "Not connected"
-                connected = false
-                mcpSource = nil
-            }
-
-            return ConnectorRecord(
-                id: spec.id,
-                name: spec.name,
-                authLabel: spec.auth,
-                status: status,
-                isConnected: connected,
-                resourcesSummary: spec.summary,
-                mcpSource: mcpSource
-            )
-        }
+        registry.buildConnectorRecords(
+            secretStore: secretStore,
+            configuredMcpServers: configuredMcpServers,
+            claudeAuth: claudeAuth
+        )
     }
 
     public func beginPKCEAuth(connectorId: String, policy: ProcessPolicy) -> Result<PKCEChallenge, ConnectorError> {
@@ -263,6 +231,14 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
                 return .failure(err)
             case .success(let accessToken):
                 _ = secretStore.save(account: "connector.\(connectorId)", secret: accessToken)
+                if let acct = try? registry.linkAccount(
+                    providerID: connectorId,
+                    label: "default",
+                    authSource: "oauth_pkce",
+                    makeDefault: true
+                ) {
+                    _ = registry.storeAccessToken(for: acct.accountHandleID, accessToken: accessToken)
+                }
                 return .success(ConnectorAuthOutcome(
                     connectorId: connectorId,
                     summary: "Connected \(connectorId) via browser OAuth PKCE (saved in Keychain).",
@@ -355,21 +331,17 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
         let authStr = config?.authorizeURL?.trimmingCharacters(in: .whitespacesAndNewlines)
         let tokenStr = config?.tokenURL?.trimmingCharacters(in: .whitespacesAndNewlines)
         let scopeStr = config?.scopes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaults = registry.defaultOAuthEndpoints(for: connectorId)
 
-        switch connectorId {
-        case "figma":
-            return (
-                URL(string: (authStr?.isEmpty == false) ? authStr! : "https://www.figma.com/oauth"),
-                URL(string: (tokenStr?.isEmpty == false) ? tokenStr! : "https://api.figma.com/v1/oauth/token"),
-                (scopeStr?.isEmpty == false) ? scopeStr : "file_content:read"
-            )
-        default:
-            return (
-                (authStr?.isEmpty == false) ? URL(string: authStr!) : nil,
-                (tokenStr?.isEmpty == false) ? URL(string: tokenStr!) : nil,
-                (scopeStr?.isEmpty == false) ? scopeStr : nil
-            )
-        }
+        let resolvedAuth = (authStr?.isEmpty == false) ? authStr : defaults.authorizeURL
+        let resolvedToken = (tokenStr?.isEmpty == false) ? tokenStr : defaults.tokenURL
+        let resolvedScopes = (scopeStr?.isEmpty == false) ? scopeStr : defaults.scopes
+
+        return (
+            resolvedAuth.flatMap(URL.init(string:)),
+            resolvedToken.flatMap(URL.init(string:)),
+            resolvedScopes
+        )
     }
 
     private static func generateStateNonce() throws -> String {
