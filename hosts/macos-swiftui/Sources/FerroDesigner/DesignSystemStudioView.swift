@@ -328,7 +328,7 @@ struct DesignSystemStudioView: View {
                                 referenceTarget = ReferenceSheetTarget(scope: "system", title: ds.name)
                             }
                             .fixedSize()
-                            Menu {
+                            StudioActionMenu(title: "Actions", palette: p) {
                                 if activeSectionID == 0 {
                                     Button("Evolve Design System…") {
                                         Task {
@@ -366,23 +366,7 @@ struct DesignSystemStudioView: View {
                                 Button("Cut Release…") {
                                     showCutReleaseSheet = true
                                 }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text("Actions")
-                                        .font(.system(size: 12, weight: .medium))
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 9, weight: .semibold))
-                                }
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.clear)
-                                .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                             }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
                             let contrastAudits = ColorScience.auditContrastMatrix(for: ds, lightMode: isLight)
                             let failingPairs = contrastAudits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
                             let passingPairs = contrastAudits.count - failingPairs
