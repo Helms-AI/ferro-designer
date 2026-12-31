@@ -127,6 +127,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var connectorConfigs: [String: ConnectorOAuthConfig] = [:]
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var designSystemLightModeByID: [String: Bool] = [:]
+    public var dismissedRepoRecommendationsByProject: [String: [String]] = [:]
 
     public init(
         schemaVersion: Int = 1,
@@ -142,7 +143,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         storageConfigs: [String: StorageProviderConfig] = [:],
         connectorConfigs: [String: ConnectorOAuthConfig] = [:],
         activePreviewTarget: String = "macOS · SwiftUI",
-        designSystemLightModeByID: [String: Bool] = [:]
+        designSystemLightModeByID: [String: Bool] = [:],
+        dismissedRepoRecommendationsByProject: [String: [String]] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.activeScreen = activeScreen
@@ -158,6 +160,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.connectorConfigs = connectorConfigs
         self.activePreviewTarget = activePreviewTarget
         self.designSystemLightModeByID = designSystemLightModeByID
+        self.dismissedRepoRecommendationsByProject = dismissedRepoRecommendationsByProject
     }
 
     public init(from decoder: Decoder) throws {
@@ -176,6 +179,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.connectorConfigs = (try? c.decodeIfPresent([String: ConnectorOAuthConfig].self, forKey: .connectorConfigs)) ?? [:]
         self.activePreviewTarget = (try? c.decodeIfPresent(String.self, forKey: .activePreviewTarget)) ?? "macOS · SwiftUI"
         self.designSystemLightModeByID = (try? c.decodeIfPresent([String: Bool].self, forKey: .designSystemLightModeByID)) ?? [:]
+        self.dismissedRepoRecommendationsByProject = (try? c.decodeIfPresent([String: [String]].self, forKey: .dismissedRepoRecommendationsByProject)) ?? [:]
     }
 }
 
@@ -221,6 +225,24 @@ public protocol PersistenceStoring: Sendable {
     func loadForgeHistory() -> [ForgeAsset]
     func saveForgeAsset(_ asset: ForgeAsset) throws
     func deleteForgeAsset(id: String) throws
+
+    func loadAdherenceBaselines() -> [String: Int]
+    func saveAdherenceBaselines(_ baselines: [String: Int]) throws
+
+    func loadWizardSessions() -> [WizardSession]
+    func saveWizardSessions(_ sessions: [WizardSession]) throws
+
+    func loadStagedPatches() -> [StagedRepoPatch]
+    func saveStagedPatches(_ patches: [StagedRepoPatch]) throws
+}
+
+public extension PersistenceStoring {
+    func loadAdherenceBaselines() -> [String: Int] { [:] }
+    func saveAdherenceBaselines(_ baselines: [String: Int]) throws {}
+    func loadWizardSessions() -> [WizardSession] { [] }
+    func saveWizardSessions(_ sessions: [WizardSession]) throws {}
+    func loadStagedPatches() -> [StagedRepoPatch] { [] }
+    func saveStagedPatches(_ patches: [StagedRepoPatch]) throws {}
 }
 
 public final class DiskPersistenceStore: PersistenceStoring, Sendable {
@@ -238,6 +260,9 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
     private var projectsURL: URL { rootURL.appendingPathComponent("projects.json") }
     private var dlqURL: URL { rootURL.appendingPathComponent("dlq.json") }
     private var forgeHistoryURL: URL { rootURL.appendingPathComponent("forge-history.json") }
+    private var adherenceBaselinesURL: URL { rootURL.appendingPathComponent("adherence-baselines.json") }
+    private var wizardSessionsURL: URL { rootURL.appendingPathComponent("wizard-sessions.json") }
+    private var stagedPatchesURL: URL { rootURL.appendingPathComponent("staged-patches.json") }
 
     public init(rootURL: URL? = nil) {
         if let rootURL {
@@ -480,5 +505,50 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
         var ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
         ids.removeAll { $0 == safeID }
         try atomicWrite(encodeJSON(ForgeHistoryEnvelope(assetIds: ids)), to: forgeHistoryURL)
+    }
+
+    // MARK: - Adherence Ratchet Baselines
+
+    private struct AdherenceBaselinesEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var baselines: [String: Int]
+    }
+
+    public func loadAdherenceBaselines() -> [String: Int] {
+        decodeJSON(AdherenceBaselinesEnvelope.self, from: adherenceBaselinesURL)?.baselines ?? [:]
+    }
+
+    public func saveAdherenceBaselines(_ baselines: [String: Int]) throws {
+        try atomicWrite(encodeJSON(AdherenceBaselinesEnvelope(baselines: baselines)), to: adherenceBaselinesURL)
+    }
+
+    // MARK: - Adaptive Wizard Sessions
+
+    private struct WizardSessionsEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var sessions: [WizardSession]
+    }
+
+    public func loadWizardSessions() -> [WizardSession] {
+        decodeJSON(WizardSessionsEnvelope.self, from: wizardSessionsURL)?.sessions ?? []
+    }
+
+    public func saveWizardSessions(_ sessions: [WizardSession]) throws {
+        try atomicWrite(encodeJSON(WizardSessionsEnvelope(sessions: sessions)), to: wizardSessionsURL)
+    }
+
+    // MARK: - Staged Repository Patches
+
+    private struct StagedPatchesEnvelope: Codable {
+        var schemaVersion: Int = 1
+        var patches: [StagedRepoPatch]
+    }
+
+    public func loadStagedPatches() -> [StagedRepoPatch] {
+        decodeJSON(StagedPatchesEnvelope.self, from: stagedPatchesURL)?.patches ?? []
+    }
+
+    public func saveStagedPatches(_ patches: [StagedRepoPatch]) throws {
+        try atomicWrite(encodeJSON(StagedPatchesEnvelope(patches: patches)), to: stagedPatchesURL)
     }
 }

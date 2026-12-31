@@ -4,7 +4,12 @@ import FerroDesignerKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var onWillTerminate: (() -> Void)?
+    private var sigtermSource: DispatchSourceSignal?
+    private var sigintSource: DispatchSourceSignal?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installSignalHandlers()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
@@ -15,8 +20,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        onWillTerminate?()
+        LiveRepoSessionManager.terminateAllRegisteredSync()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    private func installSignalHandlers() {
+        signal(SIGTERM, SIG_IGN)
+        let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        term.setEventHandler { [weak self] in
+            self?.onWillTerminate?()
+            LiveRepoSessionManager.terminateAllRegisteredSync()
+            exit(0)
+        }
+        term.resume()
+        sigtermSource = term
+
+        signal(SIGINT, SIG_IGN)
+        let intr = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        intr.setEventHandler { [weak self] in
+            self?.onWillTerminate?()
+            LiveRepoSessionManager.terminateAllRegisteredSync()
+            exit(0)
+        }
+        intr.resume()
+        sigintSource = intr
     }
 }
 
@@ -30,6 +62,17 @@ struct FerroDesignerApp: App {
             StudioShellView(store: store)
                 .frame(minWidth: 1080, minHeight: 700)
                 .preferredColorScheme(store.activePalette.isDark ? .dark : .light)
+                .onAppear {
+                    let capturedStore = store
+                    appDelegate.onWillTerminate = { [weak capturedStore] in
+                        capturedStore?.stopWorkspaceWatcher()
+                        capturedStore?.stopLiveRepoPreviewSync()
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    store.stopWorkspaceWatcher()
+                    store.stopLiveRepoPreviewSync()
+                }
                 .task {
                     await store.bootstrap()
                 }

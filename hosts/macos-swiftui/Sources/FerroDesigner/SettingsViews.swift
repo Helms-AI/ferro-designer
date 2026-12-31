@@ -44,43 +44,64 @@ struct CapabilityRouterView: View {
                 }
 
                 ForEach(store.routes) { route in
+                    let specialty = CapabilitySpecialty(rawValue: route.specialty)
+                    let resolved = specialty.map { store.resolvedDispatchTarget(for: $0) }
+                    let displayAvailability: String = {
+                        guard let resolved else { return route.availability }
+                        if resolved.model == nil && resolved.modelID.isEmpty { return "Unavailable" }
+                        if resolved.usedFallback { return "Fallback" }
+                        return route.availability
+                    }()
+                    let providerOptions = candidateProviders.contains(route.providerId)
+                        ? candidateProviders
+                        : [route.providerId] + candidateProviders
+
                     HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(route.title)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Color(rgb: p.textPrimary))
                             Text("\(route.specialty) · fallback: \(route.fallbackChain.joined(separator: " → "))")
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(Color(rgb: p.textMuted))
-                        }
-                        Spacer()
-                        Menu {
-                            ForEach(candidateProviders, id: \.self) { pid in
-                                Button(pid) {
-                                    store.setRouteOverride(specialty: route.specialty, providerId: pid)
-                                }
+                            if let resolved {
+                                let fallbackNote = resolved.usedFallback ? " (fallback via \(resolved.providerId))" : ""
+                                Text("Resolved → \(resolved.modelLabel)\(fallbackNote)")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(resolvedColor(for: resolved, palette: p))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
-                        } label: {
-                            Text("\(route.providerId)")
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.textPrimary))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(rgb: p.bgElevated))
-                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        StatusTag(route.availability, tone: availabilityColor(route.availability, palette: p), cornerRadius: p.radiusSm)
+                        Spacer(minLength: 10)
+                        StudioMenuPicker(
+                            selection: Binding(
+                                get: { route.providerId },
+                                set: { store.setRouteOverride(specialty: route.specialty, providerId: $0) }
+                            ),
+                            options: providerOptions,
+                            label: { $0 },
+                            palette: p
+                        )
+                        .frame(width: 140)
+                        StatusTag(displayAvailability, tone: availabilityColor(displayAvailability, palette: p), cornerRadius: p.radiusSm)
                     }
                     .padding(12)
                     .background(Color(rgb: p.bgSurface))
                     .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
                 }
             }
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
+    }
+
+    private func resolvedColor(for target: ResolvedDispatchTarget, palette p: ThemePalette) -> Color {
+        if target.model == nil && target.modelID.isEmpty {
+            return Color(rgb: p.textMuted)
+        }
+        return target.usedFallback ? Color(rgb: p.warning) : Color(rgb: p.textSecondary)
     }
 
     private func availabilityColor(_ status: String, palette p: ThemePalette) -> Color {
@@ -473,6 +494,24 @@ struct CliMcpAuditView: View {
     @Bindable var store: StudioStore
     @State private var selectedCategory: String = "all"
 
+    private let mcpTools: [(name: String, summary: String)] = [
+        ("repo_design_context", "Bound tokens, Dark/Light overrides, components, assets, and drift violations for a repo."),
+        ("audit_repo", "Scan a repository against active Design System adherence rules (schema_version: 1)."),
+        ("component_parity", "Cross-repo component implementation parity matrix for a project."),
+        ("ds_assets", "List bundled assets with absolute paths and categories."),
+        ("designer_status", "Runtime version, 7 contracts, execution modes, and targets."),
+        ("designer_tck", "Run all 7 zero-vtable contract TCK suites."),
+        ("ds_get", "Inspect a persisted design system bundle and SHA-256 lock."),
+        ("export_bundle", "Compile a design system to a target format."),
+        ("router_get", "List detected local AI harnesses alphabetically."),
+        ("gate_audit_wcag", "Audit official palettes against WCAG 2.1 AA/AAA."),
+        ("project_list", "List persisted GitHub Projects from projects.json."),
+        ("storage_sync", "Sync design system bundle to a configured storage provider."),
+        ("connector_connect", "Start PKCE OAuth flow for a connector."),
+        ("forge_object_3d", "Generate a live 2D/3D asset using an installed local harness."),
+        ("widget_catalog_export", "Export constrained token-bound adaptive widget catalog.")
+    ]
+
     var body: some View {
         let p = store.activePalette
         let categories = ["all"] + Array(Set(store.auditEvents.map(\.category))).sorted()
@@ -497,6 +536,66 @@ struct CliMcpAuditView: View {
                     }
                     FerroPrimaryButton(title: "Run 7 Contract Checks", palette: p) {
                         store.runCoreTCK()
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("LIVE WORKSPACE WATCHER & MCP SERVER")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(rgb: p.textMuted))
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("ferro-designer mcp")
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                            Text(store.workspaceWatcherStatus)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer()
+                        StatusTag(
+                            store.isWatchingWorkspace ? "Watching" : "Idle",
+                            tone: store.isWatchingWorkspace ? Color(rgb: p.success) : Color(rgb: p.textMuted),
+                            cornerRadius: p.radiusSm
+                        )
+                    }
+                    .padding(10)
+                    .background(Color(rgb: p.bgSurface))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
+                    HStack {
+                        Text("CAPABILITY CATALOG (\(StudioCapabilityCatalog.allDescriptors.count) · 100% CLI & MCP PARITY)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .tracking(0.8)
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        Spacer()
+                    }
+                    .padding(.top, 4)
+
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                        ForEach(StudioCapabilityCatalog.allDescriptors) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.mcpToolName)
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                    .lineLimit(1)
+                                Text(item.summary)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(rgb: p.bgSurface))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                        }
                     }
                 }
 
@@ -547,13 +646,13 @@ struct CliMcpAuditView: View {
                             .tracking(0.8)
                             .foregroundStyle(Color(rgb: p.textMuted))
                         Spacer()
-                        Picker("Category", selection: $selectedCategory) {
-                            ForEach(categories, id: \.self) { cat in
-                                Text(cat == "all" ? "All categories" : cat).tag(cat)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 150)
+                        StudioMenuPicker(
+                            selection: $selectedCategory,
+                            options: categories,
+                            label: { $0 == "all" ? "All categories" : $0 },
+                            palette: p
+                        )
+                        .frame(width: 170)
                     }
 
                     ForEach(filteredEvents) { ev in
@@ -579,7 +678,7 @@ struct CliMcpAuditView: View {
     }
 
     private func policyToggle(_ key: String, isOn: Binding<Bool>, description: String, palette p: ThemePalette) -> some View {
-        Toggle(isOn: isOn) {
+        HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(key)
                     .font(.system(size: 12, design: .monospaced))
@@ -588,11 +687,16 @@ struct CliMcpAuditView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Color(rgb: p.textSecondary))
             }
+            Spacer(minLength: 12)
+            Toggle(key, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
         }
-        .toggleStyle(.switch)
         .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(rgb: p.bgSurface))
         .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
     }
 
     private func exportAuditLog() {

@@ -254,6 +254,36 @@ public protocol AssetGenerating: Sendable {
         palette: ThemePalette,
         currentAsset: ForgeAsset?
     ) async -> Result<ForgeAsset, ForgeGenerationError>
+
+    func generate(
+        prompt: String,
+        modelID: String,
+        providerLabel: String,
+        palette: ThemePalette,
+        currentAsset: ForgeAsset?,
+        designSystem: DesignSystemModel?,
+        lightMode: Bool
+    ) async -> Result<ForgeAsset, ForgeGenerationError>
+}
+
+public extension AssetGenerating {
+    func generate(
+        prompt: String,
+        modelID: String,
+        providerLabel: String,
+        palette: ThemePalette,
+        currentAsset: ForgeAsset?,
+        designSystem: DesignSystemModel?,
+        lightMode: Bool
+    ) async -> Result<ForgeAsset, ForgeGenerationError> {
+        await generate(
+            prompt: prompt,
+            modelID: modelID,
+            providerLabel: providerLabel,
+            palette: palette,
+            currentAsset: currentAsset
+        )
+    }
 }
 
 public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
@@ -286,8 +316,34 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
         palette: ThemePalette,
         currentAsset: ForgeAsset?
     ) async -> Result<ForgeAsset, ForgeGenerationError> {
+        await generate(
+            prompt: prompt,
+            modelID: modelID,
+            providerLabel: providerLabel,
+            palette: palette,
+            currentAsset: currentAsset,
+            designSystem: nil,
+            lightMode: !palette.isDark
+        )
+    }
+
+    public func generate(
+        prompt: String,
+        modelID: String,
+        providerLabel: String,
+        palette: ThemePalette,
+        currentAsset: ForgeAsset?,
+        designSystem: DesignSystemModel?,
+        lightMode: Bool
+    ) async -> Result<ForgeAsset, ForgeGenerationError> {
         if Task.isCancelled { return .failure(.cancelled) }
-        let instruction = Self.buildInstruction(prompt: prompt, palette: palette, currentAsset: currentAsset)
+        let instruction = Self.buildInstruction(
+            prompt: prompt,
+            palette: palette,
+            currentAsset: currentAsset,
+            designSystem: designSystem,
+            lightMode: lightMode
+        )
         let rawResult = await invokeSelectedHarness(modelID: modelID, instruction: instruction)
         if Task.isCancelled { return .failure(.cancelled) }
 
@@ -302,15 +358,96 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
         }
     }
 
-    public static func buildInstruction(prompt: String, palette: ThemePalette, currentAsset: ForgeAsset?) -> String {
+    public static func buildInstruction(
+        prompt: String,
+        palette: ThemePalette,
+        currentAsset: ForgeAsset?,
+        designSystem: DesignSystemModel? = nil,
+        lightMode: Bool? = nil
+    ) -> String {
         var contextBlock = ""
         if let currentAsset {
             contextBlock = "\nCurrent displayed object: title=\"\(currentAsset.title)\", kind=\"\(currentAsset.kind.rawValue)\". Modify or replace it as requested."
         }
+
+        let isLight = lightMode ?? !palette.isDark
+        var designSystemBlock = ""
+        if let ds = designSystem {
+            var lines: [String] = [
+                "",
+                "Active Design System Conditioning: \(ds.name) v\(ds.version) (Active mode: \(isLight ? "Light" : "Dark"))"
+            ]
+
+            // Full Dark + Light color token pairs
+            var colorLines: [String] = []
+            for tok in ds.tokens {
+                let darkVal = ds.resolvedTokenValue(named: tok.name, lightMode: false, fallback: "")
+                let lightVal = ds.resolvedTokenValue(named: tok.name, lightMode: true, fallback: "")
+                let isColor = tok.dtcgType == "color" || darkVal.hasPrefix("#") || lightVal.hasPrefix("#")
+                if isColor {
+                    if !lightVal.isEmpty && lightVal != darkVal {
+                        colorLines.append("  - \(tok.name): dark=\(darkVal), light=\(lightVal)")
+                    } else {
+                        colorLines.append("  - \(tok.name): \(darkVal)")
+                    }
+                }
+            }
+            if !colorLines.isEmpty {
+                lines.append("Color tokens (use exact system hex values):")
+                lines.append(contentsOf: colorLines.prefix(48))
+            }
+
+            // Corner radius / geometry grammar
+            if ds.prefersSquareGeometry {
+                lines.append("Geometry grammar: STRICT SQUARE GEOMETRY — use chamfer: 0.0 (crisp rectilinear edges, 0px border-radius, rx=\"0\" in SVG).")
+            } else {
+                let radiusPairs = ds.tokens
+                    .filter { $0.dtcgType == "radius" || $0.name.lowercased().contains("radius") }
+                    .prefix(12)
+                    .map { "\($0.name)=\($0.value)" }
+                let radiusSummary = radiusPairs.isEmpty ? "moderate rounded edges" : radiusPairs.joined(separator: ", ")
+                lines.append("Geometry grammar: rounded corners matching system radius tokens (\(radiusSummary)).")
+            }
+
+            // Typography families
+            var fonts: [String] = []
+            for (role, family) in ds.fontFamilies.sorted(by: { $0.key < $1.key }) where !family.isEmpty {
+                fonts.append("\(role): \(family)")
+            }
+            if fonts.isEmpty {
+                let uniqueFamilies = Array(Set(ds.typeScale.map(\.family))).sorted()
+                fonts = uniqueFamilies
+            }
+            if !fonts.isEmpty {
+                lines.append("Typography families: \(fonts.joined(separator: ", ")).")
+            }
+
+            // Voice & principles
+            let guidance = (ds.voiceGuidelines + ds.principles).prefix(8)
+            if !guidance.isEmpty {
+                lines.append("Voice & design principles:")
+                for rule in guidance {
+                    lines.append("  - \(rule)")
+                }
+            }
+
+            // Existing brand marks & assets
+            if !ds.assets.isEmpty {
+                let assetList = ds.assets.prefix(12).map { "\($0.name) [\($0.category)] (\($0.relativePath))" }.joined(separator: ", ")
+                lines.append("Existing brand marks & assets (harmonize silhouette and stroke weight): \(assetList).")
+            }
+
+            // Iconography rules
+            let iconGrids = ds.iconography.gridSizesPx.map { "\($0)px" }.joined(separator: "/")
+            lines.append("Iconography rules: stroke-width \(ds.iconography.strokeWidthPx)px, stroke-linecap \(ds.iconography.lineCap), stroke-linejoin \(ds.iconography.lineJoin), grid sizes \(iconGrids), optical padding \(ds.iconography.opticalPaddingPx)px, corner radius \(ds.iconography.cornerRadiusPx)px.")
+
+            designSystemBlock = lines.joined(separator: "\n") + "\n"
+        }
+
         return """
         You are generating an asset for a live interactive design viewer.
         Respond with ONLY a single raw JSON object (no markdown fences, no commentary).
-        Use palette accent \(palette.accent.hexString) and background harmony for \(palette.isDark ? "dark" : "light") theme (\(palette.bgCanvas.hexString)).\(contextBlock)
+        Use palette accent \(palette.accent.hexString) and background harmony for \(isLight ? "light" : "dark") theme (\(palette.bgCanvas.hexString)).\(contextBlock)\(designSystemBlock)
 
         For 3D objects, hardware, architecture, vehicles, furniture, characters, or spatial scenes, return:
         {"kind":"scene3d","title":"Short Title","summary":"One concise sentence","scene3d":{"cameraPosition":[4.2,2.8,4.8],"autoRotate":true,"parts":[{"name":"body","shape":"box","width":2.0,"height":0.6,"length":1.4,"radius":0.5,"position":[0,0,0],"rotationDeg":[0,0,0],"colorHex":"#2a3140","metalness":0.75,"roughness":0.28,"emissiveHex":null,"emissiveIntensity":0.0,"chamfer":0.08,"opacity":1.0}]}}

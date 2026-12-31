@@ -5,13 +5,87 @@ import Foundation
 public struct GitHubRepoSummary: Identifiable, Codable, Equatable, Sendable {
     public var id: String { nameWithOwner }
     public let nameWithOwner: String
+    public let owner: String
     public let defaultBranch: String
     public let isPrivate: Bool
+    public let isArchived: Bool
+    public let description: String
+    public let htmlUrl: String
+    public let canPush: Bool
+    public let updatedAt: String
 
-    public init(nameWithOwner: String, defaultBranch: String = "main", isPrivate: Bool = false) {
+    public init(
+        nameWithOwner: String,
+        owner: String? = nil,
+        defaultBranch: String = "main",
+        isPrivate: Bool = false,
+        isArchived: Bool = false,
+        description: String = "",
+        htmlUrl: String = "",
+        canPush: Bool = false,
+        updatedAt: String = ""
+    ) {
         self.nameWithOwner = nameWithOwner
-        self.defaultBranch = defaultBranch
+        self.owner = owner ?? nameWithOwner.split(separator: "/").first.map(String.init) ?? ""
+        self.defaultBranch = defaultBranch.isEmpty ? "main" : defaultBranch
         self.isPrivate = isPrivate
+        self.isArchived = isArchived
+        self.description = description
+        self.htmlUrl = htmlUrl.isEmpty ? "https://github.com/\(nameWithOwner)" : htmlUrl
+        self.canPush = canPush
+        self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case nameWithOwner, owner, defaultBranch, isPrivate, isArchived, description, htmlUrl, canPush, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let full = try c.decode(String.self, forKey: .nameWithOwner)
+        let decodedOwner = try c.decodeIfPresent(String.self, forKey: .owner)
+        let branch = try c.decodeIfPresent(String.self, forKey: .defaultBranch) ?? "main"
+        let priv = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
+        let archived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
+        let desc = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        let url = try c.decodeIfPresent(String.self, forKey: .htmlUrl) ?? ""
+        let push = try c.decodeIfPresent(Bool.self, forKey: .canPush) ?? false
+        let updated = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+        self.init(
+            nameWithOwner: full,
+            owner: decodedOwner,
+            defaultBranch: branch,
+            isPrivate: priv,
+            isArchived: archived,
+            description: desc,
+            htmlUrl: url,
+            canPush: push,
+            updatedAt: updated
+        )
+    }
+}
+
+public struct GitHubAuthAccount: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { login }
+    public let login: String
+    public let isActive: Bool
+
+    public init(login: String, isActive: Bool) {
+        self.login = login
+        self.isActive = isActive
+    }
+}
+
+public struct GitHubOwnerFilter: Identifiable, Equatable, Sendable {
+    public var id: String { login.lowercased() }
+    public let login: String
+    public let count: Int
+    public let isPersonal: Bool
+
+    public init(login: String, count: Int, isPersonal: Bool) {
+        self.login = login
+        self.count = count
+        self.isPersonal = isPersonal
     }
 }
 
@@ -20,12 +94,14 @@ public struct RepoDiffResult: Equatable, Sendable {
     public let changedLines: Int
     public let summary: String
     public let hasChanges: Bool
+    public let diffPreview: String
 
-    public init(fullName: String, changedLines: Int, summary: String, hasChanges: Bool) {
+    public init(fullName: String, changedLines: Int, summary: String, hasChanges: Bool, diffPreview: String = "") {
         self.fullName = fullName
         self.changedLines = changedLines
         self.summary = summary
         self.hasChanges = hasChanges
+        self.diffPreview = diffPreview
     }
 }
 
@@ -54,11 +130,38 @@ public enum GitHubServiceError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+public struct DetectedRepoStack: Equatable, Sendable {
+    public let platformTarget: String
+    public let displayName: String
+    public let syncPath: String
+    public let reason: String
+
+    public init(platformTarget: String, displayName: String, syncPath: String, reason: String) {
+        self.platformTarget = platformTarget
+        self.displayName = displayName
+        self.syncPath = syncPath
+        self.reason = reason
+    }
+}
+
 public protocol GitHubServing: Sendable {
     func currentUser() async -> Result<String, GitHubServiceError>
+    func listAuthAccounts() async -> [GitHubAuthAccount]
+    func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError>
     func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError>
     func listRepos(owner: String?) async -> Result<[GitHubRepoSummary], GitHubServiceError>
     func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError>
+    func createRepo(
+        owner: String,
+        name: String,
+        description: String,
+        isPrivate: Bool,
+        cloneParent: URL?,
+        policy: ProcessPolicy
+    ) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError>
+    func detectLocalCheckout(for fullName: String) -> URL?
+    func detectRepoStack(at repoURL: URL) -> DetectedRepoStack?
+    func detectPlatformTarget(at repoURL: URL) -> String?
     func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult
     func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError>
     func createSyncPR(
@@ -71,10 +174,25 @@ public protocol GitHubServing: Sendable {
 
 public struct LiveGitHubService: GitHubServing, Sendable {
     public let processRunner: any ProcessRunning
+    public let searchRoots: [URL]
 
-    public init(processRunner: any ProcessRunning = LiveProcessRunner()) {
+    private static let repoJQ = #".[] | {nameWithOwner: .full_name, owner: .owner.login, defaultBranch: (.default_branch // "main"), isPrivate: .private, isArchived: .archived, description: (.description // ""), htmlUrl: (.html_url // ""), canPush: (.permissions.push // false), updatedAt: (.updated_at // "")}"#
+    private static let orgJQ = #".[] | {login: .login}"#
+
+    public init(
+        processRunner: any ProcessRunning = LiveProcessRunner(),
+        searchRoots: [URL]? = nil
+    ) {
         self.processRunner = processRunner
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        self.searchRoots = searchRoots ?? [
+            home.appendingPathComponent("GitHub", isDirectory: true),
+            home.appendingPathComponent("Developer", isDirectory: true),
+            home.appendingPathComponent("Projects", isDirectory: true)
+        ]
     }
+
+    // MARK: - Auth & Accounts
 
     public func currentUser() async -> Result<String, GitHubServiceError> {
         guard let gh = processRunner.resolveExecutable("gh") else {
@@ -92,22 +210,88 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         return .success(login)
     }
 
+    public func listAuthAccounts() async -> [GitHubAuthAccount] {
+        guard let gh = processRunner.resolveExecutable("gh") else { return [] }
+        let res = await processRunner.run(executable: gh, args: ["auth", "status"], timeoutSeconds: 10)
+        let combined = res.stdout + "\n" + res.stderr
+        return Self.parseAuthStatusAccounts(from: combined)
+    }
+
+    public static func parseAuthStatusAccounts(from output: String) -> [GitHubAuthAccount] {
+        var accounts: [GitHubAuthAccount] = []
+        var pendingLogin: String? = nil
+        var seen = Set<String>()
+        let loginRegex = try? NSRegularExpression(pattern: #"account\s+([A-Za-z0-9][A-Za-z0-9_-]{0,63})\b"#)
+
+        func flush(isActive: Bool) {
+            guard let login = pendingLogin else { return }
+            let key = login.lowercased()
+            if !seen.contains(key) {
+                seen.insert(key)
+                accounts.append(GitHubAuthAccount(login: login, isActive: isActive))
+            }
+            pendingLogin = nil
+        }
+
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine).trimmingCharacters(in: .whitespaces)
+            let lower = line.lowercased()
+            // Strictly skip credential/token lines.
+            if lower.contains("token:") || lower.contains("token scopes:") { continue }
+            if lower.contains("logged in to"), let loginRegex {
+                flush(isActive: true)
+                let ns = NSRange(line.startIndex..<line.endIndex, in: line)
+                if let match = loginRegex.firstMatch(in: line, range: ns),
+                   let r = Range(match.range(at: 1), in: line) {
+                    pendingLogin = String(line[r])
+                }
+            } else if lower.contains("active account:") {
+                let isActive = lower.contains("true")
+                flush(isActive: isActive)
+            }
+        }
+        flush(isActive: accounts.isEmpty)
+        return accounts
+    }
+
+    public func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError> {
+        let trimmed = login.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isValidGitHubLogin(trimmed) else {
+            return .failure(.invalidInput("Invalid GitHub account name."))
+        }
+        guard let gh = processRunner.resolveExecutable("gh") else {
+            return .failure(.cliUnavailable("gh"))
+        }
+        let res = await processRunner.run(executable: gh, args: ["auth", "switch", "--user", trimmed], timeoutSeconds: 15)
+        guard res.exitCode == 0 else {
+            return .failure(.commandFailed(SecretRedactor.redact(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))))
+        }
+        return .success(())
+    }
+
+    // MARK: - Orgs & Full Accessible Repository Discovery
+
     public func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError> {
         guard let gh = processRunner.resolveExecutable("gh") else {
             return .failure(.cliUnavailable("gh"))
         }
-        let res = await processRunner.run(executable: gh, args: ["api", "user/orgs"], timeoutSeconds: 10)
+        let res = await processRunner.run(
+            executable: gh,
+            args: ["api", "--paginate", "user/orgs?per_page=100", "--jq", Self.orgJQ],
+            timeoutSeconds: 20
+        )
         guard res.exitCode == 0 else {
             return .failure(.commandFailed(SecretRedactor.redact(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))))
         }
-        guard let data = res.stdout.data(using: .utf8),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return .success([])
-        }
-        let orgs = arr.compactMap { entry -> GitHubOrg? in
-            guard let login = entry["login"] as? String, !login.isEmpty else { return nil }
-            let role = (entry["role"] as? String)?.capitalized ?? "Member"
-            return GitHubOrg(login: login, canCreateRepos: true, role: role)
+        var seen = Set<String>()
+        var orgs: [GitHubOrg] = []
+        for obj in Self.parseJSONObjectsOrArray(from: res.stdout) {
+            guard let login = obj["login"] as? String, !login.isEmpty else { continue }
+            let key = login.lowercased()
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+            let role = (obj["role"] as? String)?.capitalized ?? "Member"
+            orgs.append(GitHubOrg(login: login, canCreateRepos: true, role: role))
         }
         return .success(orgs)
     }
@@ -116,28 +300,97 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         guard let gh = processRunner.resolveExecutable("gh") else {
             return .failure(.cliUnavailable("gh"))
         }
-        var args = ["repo", "list"]
-        if let owner, !owner.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            args.append(owner.trimmingCharacters(in: .whitespacesAndNewlines))
+
+        let trimmedOwner = owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let res: ProcessResult
+        if trimmedOwner.isEmpty {
+            res = await processRunner.run(
+                executable: gh,
+                args: [
+                    "api", "--paginate",
+                    "user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated",
+                    "--jq", Self.repoJQ
+                ],
+                timeoutSeconds: 45
+            )
+        } else {
+            guard Self.isValidGitHubLogin(trimmedOwner) else {
+                return .failure(.invalidInput("Invalid GitHub owner name."))
+            }
+            let orgAttempt = await processRunner.run(
+                executable: gh,
+                args: [
+                    "api", "--paginate",
+                    "orgs/\(trimmedOwner)/repos?per_page=100&sort=updated",
+                    "--jq", Self.repoJQ
+                ],
+                timeoutSeconds: 45
+            )
+            if orgAttempt.exitCode == 0 {
+                res = orgAttempt
+            } else {
+                res = await processRunner.run(
+                    executable: gh,
+                    args: [
+                        "api", "--paginate",
+                        "users/\(trimmedOwner)/repos?per_page=100&sort=updated",
+                        "--jq", Self.repoJQ
+                    ],
+                    timeoutSeconds: 45
+                )
+            }
         }
-        args.append(contentsOf: ["--limit", "50", "--json", "nameWithOwner,defaultBranchRef,isPrivate"])
-        let res = await processRunner.run(executable: gh, args: args, timeoutSeconds: 15)
+
         guard res.exitCode == 0 else {
             return .failure(.commandFailed(SecretRedactor.redact(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))))
         }
-        guard let data = res.stdout.data(using: .utf8),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return .success([])
-        }
-        let repos = arr.compactMap { entry -> GitHubRepoSummary? in
-            guard let name = entry["nameWithOwner"] as? String, !name.isEmpty else { return nil }
-            let branchRef = entry["defaultBranchRef"] as? [String: Any]
-            let branch = (branchRef?["name"] as? String) ?? "main"
-            let priv = (entry["isPrivate"] as? Bool) ?? false
-            return GitHubRepoSummary(nameWithOwner: name, defaultBranch: branch, isPrivate: priv)
-        }
-        return .success(repos)
+        return .success(Self.parseRepoSummaries(from: res.stdout))
     }
+
+    public static func parseRepoSummaries(from output: String) -> [GitHubRepoSummary] {
+        var seen = Set<String>()
+        var repos: [GitHubRepoSummary] = []
+        for entry in parseJSONObjectsOrArray(from: output) {
+            let full = (entry["nameWithOwner"] as? String) ?? (entry["full_name"] as? String) ?? ""
+            guard !full.isEmpty else { continue }
+            let key = full.lowercased()
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+
+            let ownerObj = entry["owner"] as? [String: Any]
+            let owner = (entry["owner"] as? String)
+                ?? (ownerObj?["login"] as? String)
+                ?? full.split(separator: "/").first.map(String.init)
+                ?? ""
+            let branchRef = entry["defaultBranchRef"] as? [String: Any]
+            let branch = (entry["defaultBranch"] as? String)
+                ?? (entry["default_branch"] as? String)
+                ?? (branchRef?["name"] as? String)
+                ?? "main"
+            let priv = (entry["isPrivate"] as? Bool) ?? (entry["private"] as? Bool) ?? false
+            let archived = (entry["isArchived"] as? Bool) ?? (entry["archived"] as? Bool) ?? false
+            let desc = (entry["description"] as? String) ?? ""
+            let htmlUrl = (entry["htmlUrl"] as? String) ?? (entry["html_url"] as? String) ?? "https://github.com/\(full)"
+            let perms = entry["permissions"] as? [String: Any]
+            let canPush = (entry["canPush"] as? Bool) ?? (perms?["push"] as? Bool) ?? false
+            let updatedAt = (entry["updatedAt"] as? String) ?? (entry["updated_at"] as? String) ?? ""
+
+            repos.append(GitHubRepoSummary(
+                nameWithOwner: full,
+                owner: owner,
+                defaultBranch: branch,
+                isPrivate: priv,
+                isArchived: archived,
+                description: desc,
+                htmlUrl: htmlUrl,
+                canPush: canPush,
+                updatedAt: updatedAt
+            ))
+        }
+        return repos
+    }
+
+    // MARK: - Clone, Create & Local Detection
 
     public func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError> {
         let validated: String
@@ -146,16 +399,39 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         } catch {
             return .failure(.invalidInput(error.localizedDescription))
         }
-        guard let git = processRunner.resolveExecutable("git") else {
-            return .failure(.cliUnavailable("git"))
-        }
         let repoName = validated.split(separator: "/").last.map(String.init) ?? validated
         let targetURL = destinationParent.appendingPathComponent(repoName, isDirectory: true)
         guard PathValidator.isContained(child: targetURL, within: destinationParent) else {
             return .failure(.invalidInput("Clone destination escapes selected parent folder."))
         }
-        if FileManager.default.fileExists(atPath: targetURL.path) {
-            return .success(targetURL)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: targetURL.path) {
+            if fm.fileExists(atPath: targetURL.appendingPathComponent(".git").path) {
+                return .success(targetURL)
+            }
+            return .failure(.invalidInput("Folder already exists and is not a Git repository: \(targetURL.lastPathComponent)"))
+        }
+        do {
+            try fm.createDirectory(at: destinationParent, withIntermediateDirectories: true)
+        } catch {
+            return .failure(.commandFailed("Could not create parent folder: \(error.localizedDescription)"))
+        }
+
+        // Prefer `gh repo clone` so keyring credentials work seamlessly for private org repos.
+        if let gh = processRunner.resolveExecutable("gh") {
+            let res = await processRunner.run(
+                executable: gh,
+                args: ["repo", "clone", validated, targetURL.path],
+                timeoutSeconds: 120
+            )
+            if res.exitCode == 0 {
+                return .success(targetURL)
+            }
+            return .failure(.commandFailed(SecretRedactor.redact(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))))
+        }
+
+        guard let git = processRunner.resolveExecutable("git") else {
+            return .failure(.cliUnavailable("gh/git"))
         }
         let cloneURL = "https://github.com/\(validated).git"
         let res = await processRunner.run(
@@ -169,33 +445,216 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         return .success(targetURL)
     }
 
+    public func createRepo(
+        owner: String,
+        name: String,
+        description: String,
+        isPrivate: Bool,
+        cloneParent: URL?,
+        policy: ProcessPolicy
+    ) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError> {
+        guard !policy.readOnlyDefault && policy.allowStorageSync else {
+            return .failure(.policyDenied("Creating repositories requires enabling Storage Sync in Settings → CLI / MCP & Audit."))
+        }
+        let cleanOwner = owner.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validated: String
+        do {
+            validated = try PathValidator.validateRepoFullName("\(cleanOwner)/\(cleanName)")
+        } catch {
+            return .failure(.invalidInput(error.localizedDescription))
+        }
+        guard let gh = processRunner.resolveExecutable("gh") else {
+            return .failure(.cliUnavailable("gh"))
+        }
+
+        var args = ["repo", "create", validated, isPrivate ? "--private" : "--public"]
+        let desc = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !desc.isEmpty {
+            args.append(contentsOf: ["--description", desc])
+        }
+        let res = await processRunner.run(executable: gh, args: args, timeoutSeconds: 30)
+        guard res.exitCode == 0 else {
+            return .failure(.commandFailed(SecretRedactor.redact(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))))
+        }
+
+        var clonedURL: URL? = nil
+        if let parent = cloneParent {
+            switch await cloneRepo(fullName: validated, destinationParent: parent) {
+            case .success(let url):
+                clonedURL = url
+            case .failure(let err):
+                return .failure(err)
+            }
+        }
+        let summary = GitHubRepoSummary(
+            nameWithOwner: validated,
+            owner: cleanOwner,
+            defaultBranch: "main",
+            isPrivate: isPrivate,
+            description: desc,
+            htmlUrl: "https://github.com/\(validated)",
+            canPush: true
+        )
+        return .success((repo: summary, localURL: clonedURL))
+    }
+
+    public func detectLocalCheckout(for fullName: String) -> URL? {
+        guard let validated = try? PathValidator.validateRepoFullName(fullName) else { return nil }
+        let parts = validated.split(separator: "/").map(String.init)
+        guard parts.count == 2 else { return nil }
+        let owner = parts[0]
+        let ownerLower = owner.lowercased()
+        let repo = parts[1]
+        let fm = FileManager.default
+        let needle = "\(ownerLower)/\(repo.lowercased())"
+
+        var candidates: [URL] = []
+        for root in searchRoots {
+            candidates.append(root.appendingPathComponent(ownerLower, isDirectory: true).appendingPathComponent(repo, isDirectory: true))
+            if owner != ownerLower {
+                candidates.append(root.appendingPathComponent(owner, isDirectory: true).appendingPathComponent(repo, isDirectory: true))
+            }
+            candidates.append(root.appendingPathComponent(repo, isDirectory: true))
+        }
+
+        for candidate in candidates {
+            let dotGit = candidate.appendingPathComponent(".git")
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: dotGit.path, isDirectory: &isDir) else { continue }
+            let configURL: URL?
+            if isDir.boolValue {
+                configURL = dotGit.appendingPathComponent("config")
+            } else if let ptr = try? String(contentsOf: dotGit, encoding: .utf8),
+                      ptr.hasPrefix("gitdir:") {
+                let raw = ptr.replacingOccurrences(of: "gitdir:", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let gitDir = raw.hasPrefix("/") ? URL(fileURLWithPath: raw) : candidate.appendingPathComponent(raw)
+                configURL = gitDir.appendingPathComponent("config")
+            } else {
+                configURL = nil
+            }
+            if let cfg = configURL,
+               let text = try? String(contentsOf: cfg, encoding: .utf8).lowercased(),
+               text.contains("github.com/\(needle)") || text.contains("github.com:\(needle)") {
+                return candidate.standardizedFileURL
+            }
+        }
+        return nil
+    }
+
+    public func detectRepoStack(at repoURL: URL) -> DetectedRepoStack? {
+        let fm = FileManager.default
+        let exists: (String) -> Bool = { fm.fileExists(atPath: repoURL.appendingPathComponent($0).path) }
+        let rootEntries = (try? fm.contentsOfDirectory(atPath: repoURL.path)) ?? []
+
+        if exists("workspace.ferro") {
+            return DetectedRepoStack(platformTarget: "ferro-ui", displayName: "Ferro", syncPath: "src/ui/themes.ferro", reason: "workspace.ferro")
+        }
+        if exists("Package.swift") {
+            return DetectedRepoStack(platformTarget: "macos-swiftui", displayName: "SwiftUI", syncPath: "Sources/DesignTokens.swift", reason: "Package.swift")
+        }
+        if rootEntries.contains(where: { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }) {
+            return DetectedRepoStack(platformTarget: "macos-swiftui", displayName: "SwiftUI", syncPath: "Sources/DesignTokens.swift", reason: "Xcode project")
+        }
+        if exists("package.json"),
+           let data = try? Data(contentsOf: repoURL.appendingPathComponent("package.json")),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let deps = (json["dependencies"] as? [String: Any]) ?? [:]
+            let devDeps = (json["devDependencies"] as? [String: Any]) ?? [:]
+            let allDeps = Set(deps.keys.map { $0.lowercased() }).union(devDeps.keys.map { $0.lowercased() })
+            if allDeps.contains("tailwindcss") {
+                let syncPath = exists("src/styles/tokens.css") ? "src/styles/tokens.css" : "src/theme/tokens.css"
+                return DetectedRepoStack(platformTarget: "tailwind-v4", displayName: "Tailwind", syncPath: syncPath, reason: "package.json (tailwindcss)")
+            }
+            if let fw = ["next", "react", "vite", "vue", "svelte", "astro"].first(where: { allDeps.contains($0) }) {
+                return DetectedRepoStack(platformTarget: "web-react", displayName: "Web", syncPath: "src/theme/tokens.css", reason: "package.json (\(fw))")
+            }
+            if exists("index.html") {
+                return DetectedRepoStack(platformTarget: "web-react", displayName: "Web", syncPath: "tokens.css", reason: "index.html")
+            }
+        }
+        if exists("Package.appxmanifest") || rootEntries.contains(where: { $0.hasSuffix(".csproj") || $0.hasSuffix(".sln") }) {
+            return DetectedRepoStack(platformTarget: "windows-winui3", displayName: "WinUI 3", syncPath: "Themes/DesignTokens.xaml", reason: ".NET / WinUI")
+        }
+        if exists("meson.build") {
+            return DetectedRepoStack(platformTarget: "linux-gtk4", displayName: "GTK4", syncPath: "styles/tokens.css", reason: "meson.build")
+        }
+        if exists("Cargo.toml"),
+           let cargo = try? String(contentsOf: repoURL.appendingPathComponent("Cargo.toml"), encoding: .utf8).lowercased(),
+           cargo.contains("gtk4") || cargo.contains("libadwaita") || cargo.contains("relm4") {
+            return DetectedRepoStack(platformTarget: "linux-gtk4", displayName: "GTK4", syncPath: "styles/tokens.css", reason: "Cargo.toml (GTK4)")
+        }
+        if exists("pubspec.yaml") {
+            return DetectedRepoStack(platformTarget: "ios-android", displayName: "Mobile", syncPath: "design/tokens.json", reason: "pubspec.yaml")
+        }
+        if exists("build.gradle") || exists("build.gradle.kts") || exists("android/build.gradle") || exists("android/build.gradle.kts") {
+            return DetectedRepoStack(platformTarget: "ios-android", displayName: "Mobile", syncPath: "design/tokens.json", reason: "Gradle")
+        }
+        if exists("index.html") {
+            return DetectedRepoStack(platformTarget: "web-react", displayName: "Web", syncPath: "tokens.css", reason: "index.html")
+        }
+        return nil
+    }
+
+    public func detectPlatformTarget(at repoURL: URL) -> String? {
+        detectRepoStack(at: repoURL)?.platformTarget
+    }
+
+    // MARK: - Diff Preview, Open PRs & Hardened Sync PR
+
     public func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult {
         guard let localPath = repo.localPath, !localPath.isEmpty else {
-            return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Not cloned locally", hasChanges: false)
+            return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Not cloned", hasChanges: false, diffPreview: "")
+        }
+        guard !repo.platformTarget.isEmpty && repo.platformTarget != "undetected" && !repo.syncPath.isEmpty else {
+            return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Stack undetected", hasChanges: false, diffPreview: "")
         }
         let rootURL = URL(fileURLWithPath: localPath, isDirectory: true)
         let fileURL = rootURL.appendingPathComponent(repo.syncPath)
         guard PathValidator.isContained(child: fileURL, within: rootURL) else {
-            return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Invalid sync path", hasChanges: false)
+            return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "Invalid sync path", hasChanges: false, diffPreview: "")
         }
+        let newLines = exportedContent.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard let existingData = try? Data(contentsOf: fileURL) else {
-            let lineCount = exportedContent.split(separator: "\n", omittingEmptySubsequences: false).count
-            return RepoDiffResult(fullName: repo.fullName, changedLines: lineCount, summary: "New file (+\(lineCount) lines)", hasChanges: true)
+            let previewLines = (["--- /dev/null", "+++ b/\(repo.syncPath)"] + newLines.prefix(120).map { "+\($0)" })
+            let extra = newLines.count > 120 ? "\n... (\(newLines.count - 120) more lines)" : ""
+            return RepoDiffResult(
+                fullName: repo.fullName,
+                changedLines: newLines.count,
+                summary: "New file (+\(newLines.count))",
+                hasChanges: true,
+                diffPreview: previewLines.joined(separator: "\n") + extra
+            )
         }
         let existing = String(decoding: existingData, as: UTF8.self)
         if existing == exportedContent {
-            return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "In Sync", hasChanges: false)
+            return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "In Sync", hasChanges: false, diffPreview: "")
         }
-        let oldLines = existing.split(separator: "\n", omittingEmptySubsequences: false)
-        let newLines = exportedContent.split(separator: "\n", omittingEmptySubsequences: false)
+        let oldLines = existing.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let maxCount = max(oldLines.count, newLines.count)
         var changed = 0
+        var preview: [String] = ["--- a/\(repo.syncPath)", "+++ b/\(repo.syncPath)"]
         for idx in 0..<maxCount {
             let a = idx < oldLines.count ? oldLines[idx] : nil
             let b = idx < newLines.count ? newLines[idx] : nil
-            if a != b { changed += 1 }
+            if a != b {
+                changed += 1
+                if preview.count < 200 {
+                    if let a { preview.append("-\(a)") }
+                    if let b { preview.append("+\(b)") }
+                }
+            }
         }
-        return RepoDiffResult(fullName: repo.fullName, changedLines: changed, summary: "\(changed) diff\(changed == 1 ? "" : "s")", hasChanges: true)
+        if preview.count >= 200 {
+            preview.append("... (truncated to 200 lines)")
+        }
+        return RepoDiffResult(
+            fullName: repo.fullName,
+            changedLines: changed,
+            summary: "\(changed) diff\(changed == 1 ? "" : "s")",
+            hasChanges: true,
+            diffPreview: preview.joined(separator: "\n")
+        )
     }
 
     public func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError> {
@@ -216,11 +675,7 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         guard res.exitCode == 0 else {
             return .failure(.commandFailed(SecretRedactor.redact(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))))
         }
-        guard let data = res.stdout.data(using: .utf8),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return .success([])
-        }
-        let prs = arr.compactMap { entry -> GitHubPRSummary? in
+        let prs = Self.parseJSONObjectsOrArray(from: res.stdout).compactMap { entry -> GitHubPRSummary? in
             guard let num = entry["number"] as? Int,
                   let title = entry["title"] as? String,
                   let url = entry["url"] as? String else { return nil }
@@ -240,6 +695,13 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         }
         guard let localPath = repo.localPath, !localPath.isEmpty else {
             return .failure(.invalidInput("Repository \(repo.fullName) is not cloned locally."))
+        }
+        guard !repo.platformTarget.isEmpty && repo.platformTarget != "undetected" && !repo.syncPath.isEmpty else {
+            return .failure(.invalidInput("Could not automatically detect runtime/build system for \(repo.fullName)."))
+        }
+        let diff = inspectRepoDiff(repo: repo, exportedContent: exportedContent)
+        guard diff.hasChanges else {
+            return .failure(.invalidInput("Repository \(repo.fullName) is already in sync with \(designSystem.name)."))
         }
         let validatedRepo: String
         do {
@@ -261,11 +723,29 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         }
 
         let branch = "design-sync/\(PathValidator.slugify(designSystem.id))-v\(PathValidator.slugify(designSystem.version))"
-        let baseBranch = repo.defaultBranch ?? "main"
+        let status = await processRunner.run(executable: git, args: ["status", "--porcelain"], cwd: repoURL, timeoutSeconds: 10)
+        if status.exitCode == 0 && !status.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .failure(.invalidInput("Working tree has uncommitted changes. Commit or stash them before creating a Sync PR."))
+        }
 
-        let checkout = await processRunner.run(executable: git, args: ["checkout", "-B", branch], cwd: repoURL, timeoutSeconds: 15)
-        guard checkout.exitCode == 0 else {
-            return .failure(.commandFailed(SecretRedactor.redact(checkout.stderr)))
+        var baseBranch = repo.defaultBranch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if baseBranch.isEmpty {
+            let sym = await processRunner.run(executable: git, args: ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd: repoURL, timeoutSeconds: 10)
+            let ref = sym.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if sym.exitCode == 0 && ref.hasPrefix("origin/") {
+                baseBranch = String(ref.dropFirst("origin/".count))
+            } else {
+                baseBranch = "main"
+            }
+        }
+
+        _ = await processRunner.run(executable: git, args: ["fetch", "origin", baseBranch], cwd: repoURL, timeoutSeconds: 30)
+        let checkoutRemote = await processRunner.run(executable: git, args: ["checkout", "-B", branch, "origin/\(baseBranch)"], cwd: repoURL, timeoutSeconds: 15)
+        if checkoutRemote.exitCode != 0 {
+            let checkoutLocal = await processRunner.run(executable: git, args: ["checkout", "-B", branch], cwd: repoURL, timeoutSeconds: 15)
+            guard checkoutLocal.exitCode == 0 else {
+                return .failure(.commandFailed(SecretRedactor.redact(checkoutLocal.stderr)))
+            }
         }
 
         do {
@@ -275,7 +755,23 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             return .failure(.commandFailed("Failed to write \(repo.syncPath): \(error.localizedDescription)"))
         }
 
-        let add = await processRunner.run(executable: git, args: ["add", "--", repo.syncPath], cwd: repoURL, timeoutSeconds: 15)
+        var filesToAdd: [String] = [repo.syncPath]
+        let lockSha = designSystem.computeLockSha256()
+        let llmsURL = repoURL.appendingPathComponent("llms.txt")
+        let agentMDURL = repoURL.appendingPathComponent("DESIGN_AGENT.md")
+        if PathValidator.isContained(child: llmsURL, within: repoURL),
+           PathValidator.isContained(child: agentMDURL, within: repoURL) {
+            let llmsTxt = DesignAgentContractGenerator.generateLLMsTxt(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
+            let agentMd = DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
+            if (try? Data(llmsTxt.utf8).write(to: llmsURL, options: .atomic)) != nil {
+                filesToAdd.append("llms.txt")
+            }
+            if (try? Data(agentMd.utf8).write(to: agentMDURL, options: .atomic)) != nil {
+                filesToAdd.append("DESIGN_AGENT.md")
+            }
+        }
+
+        let add = await processRunner.run(executable: git, args: ["add", "--"] + filesToAdd, cwd: repoURL, timeoutSeconds: 15)
         guard add.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(add.stderr))) }
 
         let commitMsg = "feat(design): sync \(designSystem.name) v\(designSystem.version)"
@@ -293,23 +789,82 @@ public struct LiveGitHubService: GitHubServing, Sendable {
                 "--base", baseBranch,
                 "--head", branch,
                 "--title", commitMsg,
-                "--body", "Automated design system sync from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`, lock `\(designSystem.computeLockSha256().prefix(12))`)."
+                "--body", "Automated design system sync from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`, lock `\(lockSha)`)."
             ],
             cwd: repoURL,
             timeoutSeconds: 30
         )
-        guard prRes.exitCode == 0 else {
-            return .failure(.commandFailed(SecretRedactor.redact(prRes.stderr)))
+        if prRes.exitCode != 0 {
+            let errLower = prRes.stderr.lowercased()
+            if errLower.contains("already exists") {
+                let existing = await processRunner.run(
+                    executable: gh,
+                    args: ["pr", "view", branch, "--repo", validatedRepo, "--json", "number,title,url"],
+                    cwd: repoURL,
+                    timeoutSeconds: 15
+                )
+                if existing.exitCode == 0,
+                   let obj = Self.parseJSONObjectsOrArray(from: existing.stdout).first,
+                   let num = obj["number"] as? Int,
+                   let title = obj["title"] as? String,
+                   let url = obj["url"] as? String {
+                    return .success(GitHubPRSummary(number: num, title: title, url: url))
+                }
+            }
+            return .failure(.commandFailed(SecretRedactor.redact(prRes.stderr.trimmingCharacters(in: .whitespacesAndNewlines))))
         }
         let urlStr = prRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         let prNum = Int(urlStr.split(separator: "/").last ?? "") ?? 0
         return .success(GitHubPRSummary(number: prNum, title: commitMsg, url: urlStr))
+    }
+
+    // MARK: - Helpers
+
+    public static func isValidGitHubLogin(_ login: String) -> Bool {
+        let range = NSRange(login.startIndex..<login.endIndex, in: login)
+        let regex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"#)
+        return regex?.firstMatch(in: login, range: range) != nil
+    }
+
+    static func parseJSONObjectsOrArray(from raw: String) -> [[String: Any]] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if trimmed.hasPrefix("["),
+           let data = trimmed.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            return arr
+        }
+        var results: [[String: Any]] = []
+        for line in trimmed.split(whereSeparator: \.isNewline) {
+            let s = String(line).trimmingCharacters(in: .whitespaces)
+            guard s.hasPrefix("{"),
+                  let data = s.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            results.append(obj)
+        }
+        return results
     }
 }
 
 // MARK: - Live Target Exporter (Compiles Real DesignSystemModel Tokens)
 
 public extension DesignSystemModel {
+    func expectedTokenFileContent(platformTarget: String, syncPath: String) -> String {
+        let ext = URL(fileURLWithPath: syncPath).pathExtension.lowercased()
+        switch ext {
+        case "css", "scss":
+            return platformTarget == "tailwind-v4" ? exportTarget("tailwind-v4") : exportTarget("web-react")
+        case "swift":
+            return exportTarget("swiftui")
+        case "xaml":
+            return exportTarget("windows-winui3")
+        case "ferro":
+            return exportTarget("ferro-ui")
+        default:
+            return exportTarget(platformTarget)
+        }
+    }
+
     func exportTarget(_ target: String) -> String {
         let canvas = resolvedColorHex(named: "color.canvas", fallback: "#0b0d12")
         let surface = resolvedColorHex(named: "color.surface", fallback: "#131720")
@@ -319,22 +874,24 @@ public extension DesignSystemModel {
         switch target {
         case "dtcg-json":
             return dtcgJSON()
+        case "dtcg-2025":
+            return exportDTCG2025JSON()
+        case "llms-txt":
+            return DesignAgentContractGenerator.generateLLMsTxt(designSystem: self)
+        case "design-agent-md":
+            return DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: self)
         case "tailwind-v4":
             var lines = ["@import \"tailwindcss\";", "@theme {"]
-            for tok in tokens {
-                let cssName = tok.name.replacingOccurrences(of: ".", with: "-")
-                lines.append("  --\(cssName): \(tok.value);")
-            }
+            lines.append(contentsOf: cssCustomPropertyDeclarations())
             lines.append("}")
             return lines.joined(separator: "\n") + "\n"
         case "react-ts", "linux-gtk4", "web-react":
             var lines = [":root {"]
-            for tok in tokens {
-                let cssName = tok.name.replacingOccurrences(of: ".", with: "-")
-                lines.append("  --\(cssName): \(tok.value);")
-            }
+            lines.append(contentsOf: cssCustomPropertyDeclarations())
             lines.append("}")
             return lines.joined(separator: "\n") + "\n"
+        case "web-css":
+            return StudioCommandExecutor.generateWebCSS(for: self)
         case "swiftui", "macos-swiftui":
             var lines = ["// Generated by Ferro Designer for \(name) v\(version)", "import SwiftUI", "", "public enum DesignTokens {"]
             for tok in tokens {
@@ -404,6 +961,41 @@ public extension DesignSystemModel {
             return String(decoding: data, as: UTF8.self) + "\n"
         default:
             return dtcgJSON()
+        }
+    }
+
+    private func cssCustomPropertyDeclarations() -> [String] {
+        var declaredCSSNames = Set<String>()
+        var order: [String] = []
+        var values: [String: String] = [:]
+
+        for tok in tokens {
+            let cssName = "--" + tok.name.replacingOccurrences(of: ".", with: "-")
+            declaredCSSNames.insert(cssName)
+            if values[cssName] == nil {
+                order.append(cssName)
+            }
+            let raw = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw.hasPrefix("{"), raw.hasSuffix("}") {
+                let ref = String(raw.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+                let refCSS = "--" + ref.replacingOccurrences(of: ".", with: "-")
+                if declaredCSSNames.contains(refCSS) || tokens.contains(where: { $0.name == ref }) {
+                    values[cssName] = "var(\(refCSS))"
+                } else {
+                    values[cssName] = resolvedTokenValue(named: tok.name, fallback: raw)
+                        .replacingOccurrences(of: "{", with: "")
+                        .replacingOccurrences(of: "}", with: "")
+                }
+            } else {
+                values[cssName] = raw
+                    .replacingOccurrences(of: "{", with: "")
+                    .replacingOccurrences(of: "}", with: "")
+            }
+        }
+
+        return order.compactMap { name in
+            guard let val = values[name] else { return nil }
+            return "  \(name): \(val);"
         }
     }
 }

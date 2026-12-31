@@ -99,10 +99,14 @@ struct FerroPrimaryButton: View {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
             }
-            .foregroundStyle(Color(rgb: palette.accentFg).opacity(isDisabled ? 0.6 : 1.0))
+            .foregroundStyle(isDisabled ? Color(rgb: palette.textSecondary) : Color(rgb: palette.accentFg))
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(Color(rgb: palette.accent).opacity(isDisabled || isLoading ? 0.55 : 1.0))
+            .background(isDisabled ? Color(rgb: palette.bgElevated) : Color(rgb: palette.accent).opacity(isLoading ? 0.85 : 1.0))
+            .overlay(
+                RoundedRectangle(cornerRadius: palette.radiusSm)
+                    .stroke(isDisabled ? Color(rgb: palette.borderSubtle) : Color.clear, lineWidth: 1)
+            )
             .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm))
         }
         .buttonStyle(.plain)
@@ -121,10 +125,10 @@ struct FerroSecondaryButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle((isActive ? Color(rgb: palette.textPrimary) : Color(rgb: palette.textSecondary)).opacity(isDisabled ? 0.5 : 1.0))
+                .foregroundStyle(isDisabled ? Color(rgb: palette.textMuted) : (isActive ? Color(rgb: palette.textPrimary) : Color(rgb: palette.textSecondary)))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(isActive ? Color(rgb: palette.bgElevated) : Color.clear)
+                .background(isDisabled ? Color(rgb: palette.bgElevated).opacity(0.6) : (isActive ? Color(rgb: palette.bgElevated) : Color.clear))
                 .overlay(
                     RoundedRectangle(cornerRadius: palette.radiusSm)
                         .stroke(isActive ? Color(rgb: palette.borderStrong) : Color(rgb: palette.borderSubtle), lineWidth: 1)
@@ -157,27 +161,31 @@ struct StudioMenuPicker<T: Hashable>: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
-                Text(label(selection))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: palette.textPrimary))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color(rgb: palette.textMuted))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(rgb: palette.bgElevated))
-            .overlay(
-                RoundedRectangle(cornerRadius: palette.radiusSm + 2)
-                    .stroke(Color(rgb: palette.borderSubtle), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
+            Text(label(selection))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(rgb: palette.textPrimary))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.leading, 10)
+                .padding(.trailing, 24)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .background(Color(rgb: palette.bgElevated))
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(Color(rgb: palette.textMuted))
+                .padding(.trailing, 9)
+                .allowsHitTesting(false)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: palette.radiusSm + 2)
+                .stroke(Color(rgb: palette.borderSubtle), lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
     }
 }

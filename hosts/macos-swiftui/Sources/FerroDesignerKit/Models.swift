@@ -49,7 +49,7 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
     }
 }
 
-// MARK: - 6 Official @ferro/theme@1 Palettes & Exact WCAG 2.1 Contrast
+// MARK: - 7 Official @ferro/theme@2 Palettes & Exact WCAG 2.1 Contrast
 
 public struct PaletteRGB: Equatable, Codable, Sendable {
     public let r: UInt8
@@ -97,7 +97,8 @@ public enum ThemePaletteID: String, CaseIterable, Codable, Sendable, Identifiabl
     case ferroLight = "ferro-light"
     case obsidian
     case paper
-    case helms
+    case cobalt
+    case cobaltLight = "cobalt-light"
     case highContrast = "high-contrast"
 
     public var id: String { rawValue }
@@ -222,9 +223,9 @@ public struct ThemePalette: Equatable, Sendable, Identifiable {
                 success: PaletteRGB(hex: "#15803d"), warning: PaletteRGB(hex: "#b45309"),
                 danger: PaletteRGB(hex: "#b91c1c"), radiusSm: 4
             )
-        case .helms:
+        case .cobalt:
             return ThemePalette(
-                id: .helms, name: "Helms", isDark: true,
+                id: .cobalt, name: "Cobalt", isDark: true,
                 bgCanvas: PaletteRGB(hex: "#090d16"), bgSurface: PaletteRGB(hex: "#111827"),
                 bgElevated: PaletteRGB(hex: "#1c2538"), borderSubtle: PaletteRGB(hex: "#263248"),
                 borderStrong: PaletteRGB(hex: "#3f5273"), textPrimary: PaletteRGB(hex: "#f1f5f9"),
@@ -232,6 +233,17 @@ public struct ThemePalette: Equatable, Sendable, Identifiable {
                 accent: PaletteRGB(hex: "#60a5fa"), accentFg: PaletteRGB(hex: "#07101f"),
                 success: PaletteRGB(hex: "#22c55e"), warning: PaletteRGB(hex: "#f59e0b"),
                 danger: PaletteRGB(hex: "#ef4444"), radiusSm: 4
+            )
+        case .cobaltLight:
+            return ThemePalette(
+                id: .cobaltLight, name: "Cobalt Light", isDark: false,
+                bgCanvas: PaletteRGB(hex: "#f3f8ff"), bgSurface: PaletteRGB(hex: "#ffffff"),
+                bgElevated: PaletteRGB(hex: "#e6effc"), borderSubtle: PaletteRGB(hex: "#c9d8ef"),
+                borderStrong: PaletteRGB(hex: "#6e80a3"), textPrimary: PaletteRGB(hex: "#080f20"),
+                textSecondary: PaletteRGB(hex: "#33435f"), textMuted: PaletteRGB(hex: "#4f6185"),
+                accent: PaletteRGB(hex: "#1647ac"), accentFg: PaletteRGB(hex: "#ffffff"),
+                success: PaletteRGB(hex: "#006e5e"), warning: PaletteRGB(hex: "#7f5e00"),
+                danger: PaletteRGB(hex: "#b4234a"), radiusSm: 4
             )
         case .highContrast:
             return ThemePalette(
@@ -316,6 +328,9 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
     public var usage: String
     public var isUppercase: Bool
     public var fontCategory: String
+    public var fluidClamp: String
+    public var tabularNums: Bool
+    public var maxMeasureCh: Int?
 
     public init(
         role: String,
@@ -327,7 +342,10 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
         tracking: String = "",
         usage: String = "",
         isUppercase: Bool = false,
-        fontCategory: String = "sans"
+        fontCategory: String = "sans",
+        fluidClamp: String = "",
+        tabularNums: Bool = false,
+        maxMeasureCh: Int? = nil
     ) {
         self.role = role
         self.family = family
@@ -339,6 +357,9 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
         self.usage = usage
         self.isUppercase = isUppercase
         self.fontCategory = fontCategory
+        self.fluidClamp = fluidClamp
+        self.tabularNums = tabularNums
+        self.maxMeasureCh = maxMeasureCh
     }
 
     public init(from decoder: Decoder) throws {
@@ -353,6 +374,40 @@ public struct TypeScaleEntry: Identifiable, Codable, Equatable, Sendable {
         self.usage = (try? c.decodeIfPresent(String.self, forKey: .usage)) ?? ""
         self.isUppercase = (try? c.decodeIfPresent(Bool.self, forKey: .isUppercase)) ?? false
         self.fontCategory = (try? c.decodeIfPresent(String.self, forKey: .fontCategory)) ?? "sans"
+        self.fluidClamp = (try? c.decodeIfPresent(String.self, forKey: .fluidClamp)) ?? ""
+        self.tabularNums = (try? c.decodeIfPresent(Bool.self, forKey: .tabularNums)) ?? false
+        self.maxMeasureCh = try? c.decodeIfPresent(Int.self, forKey: .maxMeasureCh)
+    }
+
+    /// Generates a CSS `clamp(minRem, interceptRem + slopeVw, maxRem)` fluid type expression.
+    public static func fluidClampExpression(
+        minPx: Double,
+        maxPx: Double,
+        minViewportPx: Double = 360,
+        maxViewportPx: Double = 1440
+    ) -> String {
+        func format(_ value: Double) -> String {
+            let rounded = (value * 1000.0).rounded() / 1000.0
+            if rounded == rounded.rounded() {
+                return String(Int(rounded))
+            }
+            var str = String(format: "%.3f", rounded)
+            while str.hasSuffix("0") { str.removeLast() }
+            if str.hasSuffix(".") { str.removeLast() }
+            return str
+        }
+        let low = min(minPx, maxPx)
+        let high = max(minPx, maxPx)
+        let minRem = low / 16.0
+        let maxRem = high / 16.0
+        guard maxViewportPx > minViewportPx, high > low else {
+            return "\(format(minRem))rem"
+        }
+        let slope = (high - low) / (maxViewportPx - minViewportPx)
+        let interceptRem = (low - slope * minViewportPx) / 16.0
+        let slopeVw = slope * 100.0
+        let sign = interceptRem >= 0 ? "+" : "-"
+        return "clamp(\(format(minRem))rem, \(format(abs(interceptRem)))rem \(sign) \(format(slopeVw))vw, \(format(maxRem))rem)"
     }
 }
 
@@ -746,6 +801,34 @@ public struct DesignGuidelineCard: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public struct DesignReferenceAttachment: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let source: String
+    public let title: String
+    public let urlOrPath: String
+    public let notes: String
+    public let targetScope: String
+    public let attachedAt: String
+
+    public init(
+        id: String = UUID().uuidString,
+        source: String,
+        title: String,
+        urlOrPath: String,
+        notes: String = "",
+        targetScope: String = "system",
+        attachedAt: String = ISO8601DateFormatter().string(from: Date())
+    ) {
+        self.id = id
+        self.source = source
+        self.title = title
+        self.urlOrPath = urlOrPath
+        self.notes = notes
+        self.targetScope = targetScope
+        self.attachedAt = attachedAt
+    }
+}
+
 public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
     public var id: String
@@ -772,6 +855,17 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var coverArtRelativePath: String?
     public var exportTargets: [String]
     public var origin: DesignSystemOrigin?
+    public var references: [DesignReferenceAttachment]
+    public var surfaceElevation: [SurfaceElevationStep]
+    public var zIndexLayers: [ZIndexLayerToken]
+    public var layoutGrid: LayoutGridSpec
+    public var densityProfile: DensityProfile
+    public var interactionStates: InteractionStateSpec
+    public var guardrails: DesignGuardrailsPolicy
+    public var iconography: IconographySpec
+    public var motionStudio: MotionStudioSpec
+    public var dataViz: DataVizSpec
+    public var microcopyRules: MicrocopyRuleSpec
 
     public init(
         schemaVersion: Int = 1,
@@ -798,7 +892,18 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         guidelineCards: [DesignGuidelineCard] = [],
         coverArtRelativePath: String? = nil,
         exportTargets: [String] = ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"],
-        origin: DesignSystemOrigin? = nil
+        origin: DesignSystemOrigin? = nil,
+        references: [DesignReferenceAttachment] = [],
+        surfaceElevation: [SurfaceElevationStep] = SurfaceElevationStep.defaults,
+        zIndexLayers: [ZIndexLayerToken] = ZIndexLayerToken.defaults,
+        layoutGrid: LayoutGridSpec = .defaults,
+        densityProfile: DensityProfile = .default,
+        interactionStates: InteractionStateSpec = .defaults,
+        guardrails: DesignGuardrailsPolicy = .defaults,
+        iconography: IconographySpec = .defaults,
+        motionStudio: MotionStudioSpec = .defaults,
+        dataViz: DataVizSpec = .defaults,
+        microcopyRules: MicrocopyRuleSpec = .defaults
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -825,6 +930,17 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.coverArtRelativePath = coverArtRelativePath
         self.exportTargets = exportTargets
         self.origin = origin
+        self.references = references
+        self.surfaceElevation = surfaceElevation
+        self.zIndexLayers = zIndexLayers
+        self.layoutGrid = layoutGrid
+        self.densityProfile = densityProfile
+        self.interactionStates = interactionStates
+        self.guardrails = guardrails
+        self.iconography = iconography
+        self.motionStudio = motionStudio
+        self.dataViz = dataViz
+        self.microcopyRules = microcopyRules
     }
 
     public init(from decoder: Decoder) throws {
@@ -854,6 +970,17 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.coverArtRelativePath = try? c.decodeIfPresent(String.self, forKey: .coverArtRelativePath)
         self.exportTargets = (try? c.decodeIfPresent([String].self, forKey: .exportTargets)) ?? ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf", "widget-catalog"]
         self.origin = try? c.decodeIfPresent(DesignSystemOrigin.self, forKey: .origin)
+        self.references = (try? c.decodeIfPresent([DesignReferenceAttachment].self, forKey: .references)) ?? []
+        self.surfaceElevation = (try? c.decodeIfPresent([SurfaceElevationStep].self, forKey: .surfaceElevation)) ?? SurfaceElevationStep.defaults
+        self.zIndexLayers = (try? c.decodeIfPresent([ZIndexLayerToken].self, forKey: .zIndexLayers)) ?? ZIndexLayerToken.defaults
+        self.layoutGrid = (try? c.decodeIfPresent(LayoutGridSpec.self, forKey: .layoutGrid)) ?? .defaults
+        self.densityProfile = (try? c.decodeIfPresent(DensityProfile.self, forKey: .densityProfile)) ?? .default
+        self.interactionStates = (try? c.decodeIfPresent(InteractionStateSpec.self, forKey: .interactionStates)) ?? .defaults
+        self.guardrails = (try? c.decodeIfPresent(DesignGuardrailsPolicy.self, forKey: .guardrails)) ?? .defaults
+        self.iconography = (try? c.decodeIfPresent(IconographySpec.self, forKey: .iconography)) ?? .defaults
+        self.motionStudio = (try? c.decodeIfPresent(MotionStudioSpec.self, forKey: .motionStudio)) ?? .defaults
+        self.dataViz = (try? c.decodeIfPresent(DataVizSpec.self, forKey: .dataViz)) ?? .defaults
+        self.microcopyRules = (try? c.decodeIfPresent(MicrocopyRuleSpec.self, forKey: .microcopyRules)) ?? .defaults
     }
 
     public var isDefaultLight: Bool {
@@ -945,7 +1072,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
                 "At most 1 status badge and 1 category tag per row.",
                 "Reserve solid primary accent fill for one CTA per surface.",
                 "Preserve exact technical casing for paths, refs, and contracts.",
-                "Maintain WCAG 2.1 AA contrast across all 6 official themes."
+                "Maintain WCAG 2.1 AA contrast across all 7 official themes."
             ],
             tokens: [
                 DesignToken(tier: .primitive, name: "palette.steel.950", dtcgType: "color", value: "#0b0d12"),
@@ -1016,6 +1143,19 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         )
     }
 
+    /// Computes the pre-v2 tokens-only lock hash retained strictly for reading legacy `.ferro-ds` bundles.
+    public func computeLegacyTokensOnlyLockSha256() -> String {
+        var canonical = "ferro-ds-lock-v1|\(id)|\(version)|\(defaultTheme)"
+        if let origin {
+            canonical += "|origin:\(origin.connector):\(origin.sourceId):\(origin.inheritanceMode.rawValue)"
+        }
+        for tok in tokens {
+            canonical += "|\(tok.tier.rawValue):\(tok.name)=\(tok.value)"
+        }
+        let digest = SHA256.hash(data: Data(canonical.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     public func computeLockSha256() -> String {
         var canonical = "ferro-ds-lock-v1|\(id)|\(version)|\(defaultTheme)"
         if let origin {
@@ -1023,6 +1163,21 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         }
         for tok in tokens {
             canonical += "|\(tok.tier.rawValue):\(tok.name)=\(tok.value)"
+        }
+        for key in lightTokenOverrides.keys.sorted() {
+            if let v = lightTokenOverrides[key] { canonical += "|light:\(key)=\(v)" }
+        }
+        for key in darkTokenOverrides.keys.sorted() {
+            if let v = darkTokenOverrides[key] { canonical += "|dark:\(key)=\(v)" }
+        }
+        for entry in typeScale {
+            canonical += "|type:\(entry.role):\(entry.family):\(entry.sizePx):\(entry.weight)"
+        }
+        for comp in components {
+            canonical += "|comp:\(comp.name):\(comp.tierLabel):\(comp.roleContract)"
+        }
+        for asset in assets {
+            canonical += "|asset:\(asset.id):\(asset.relativePath)"
         }
         let digest = SHA256.hash(data: Data(canonical.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
@@ -1208,7 +1363,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
 
         var lines: [String] = [
             "// Generated by Ferro Designer for \(name) v\(version)",
-            "// Target: @ferro/theme@1 (Helms-AI/ferro-ui) · Default mode: \(lightMode ? "light" : "dark") · Square geometry: \(prefersSquareGeometry)",
+            "// Target: @ferro/theme@2 (Helms-AI/ferro-theme) · Default mode: \(lightMode ? "light" : "dark") · Square geometry: \(prefersSquareGeometry)",
             "namespace ui;",
             "",
             "pub fn resolve_\(safeSlug)_tokens() -> ThemeTokens {",
@@ -1330,7 +1485,8 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
             if let lockContent = try? String(contentsOf: lockURL, encoding: .utf8) {
                 let expected = lockContent.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
                 let actual = model.computeLockSha256()
-                if !expected.isEmpty && expected != actual {
+                let legacy = model.computeLegacyTokensOnlyLockSha256()
+                if !expected.isEmpty && expected != actual && expected != legacy {
                     throw BundleLoadError.lockMismatch(expected: expected, actual: actual)
                 }
             }
@@ -1573,13 +1729,173 @@ public struct CapabilityRoute: Identifiable, Codable, Equatable, Sendable {
 
 // MARK: - Bottom AI Assistant & Proposals
 
+public enum ProposalAction: Codable, Equatable, Sendable {
+    case setPalette(ThemePaletteID)
+    case updateToken(name: String, darkValue: String?, lightValue: String?)
+    case upsertComponent(ComponentSpec)
+    case triggerAssetForge(prompt: String)
+    case runAdherenceScan(repoFullName: String?)
+    case stageRepoPatch(repoFullName: String, relativePath: String, summary: String, patchContent: String)
+    case linkRecommendedRepos(fullNames: [String])
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case palette
+        case name
+        case darkValue
+        case lightValue
+        case component
+        case prompt
+        case repoFullName
+        case relativePath
+        case summary
+        case patchContent
+        case fullNames
+    }
+
+    public var displaySummary: String {
+        switch self {
+        case .setPalette(let paletteID):
+            return "Set palette → \(ThemePalette.resolve(paletteID).name)"
+        case .updateToken(let name, let darkValue, let lightValue):
+            switch (darkValue, lightValue) {
+            case (let dark?, let light?):
+                return "Token \(name): dark \(dark) / light \(light)"
+            case (let dark?, nil):
+                return "Token \(name) (dark) → \(dark)"
+            case (nil, let light?):
+                return "Token \(name) (light) → \(light)"
+            case (nil, nil):
+                return "Token \(name)"
+            }
+        case .upsertComponent(let spec):
+            return "Upsert component \(spec.name) (\(spec.tierLabel))"
+        case .triggerAssetForge(let prompt):
+            return "Forge asset: \(prompt)"
+        case .runAdherenceScan(let repoFullName):
+            if let repoFullName, !repoFullName.isEmpty {
+                return "Adherence scan: \(repoFullName)"
+            }
+            return "Adherence scan: all linked repos"
+        case .stageRepoPatch(let repoFullName, let relativePath, let summary, _):
+            return "Stage patch \(repoFullName): \(relativePath) — \(summary)"
+        case .linkRecommendedRepos(let fullNames):
+            return "Link \(fullNames.count) repo\(fullNames.count == 1 ? "" : "s"): \(fullNames.joined(separator: ", "))"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type).lowercased()
+        switch type {
+        case "set_palette":
+            let raw = try c.decode(String.self, forKey: .palette)
+            guard let id = ThemePaletteID(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(forKey: .palette, in: c, debugDescription: "Unknown palette '\(raw)'")
+            }
+            self = .setPalette(id)
+        case "update_token":
+            let name = try c.decode(String.self, forKey: .name)
+            let dark = try c.decodeIfPresent(String.self, forKey: .darkValue)
+            let light = try c.decodeIfPresent(String.self, forKey: .lightValue)
+            self = .updateToken(name: name, darkValue: dark, lightValue: light)
+        case "upsert_component":
+            let component = try c.decode(ComponentSpec.self, forKey: .component)
+            self = .upsertComponent(component)
+        case "trigger_asset_forge":
+            let prompt = try c.decode(String.self, forKey: .prompt)
+            self = .triggerAssetForge(prompt: prompt)
+        case "run_adherence_scan":
+            let repo = try c.decodeIfPresent(String.self, forKey: .repoFullName)
+            self = .runAdherenceScan(repoFullName: repo)
+        case "stage_repo_patch":
+            let repo = try c.decode(String.self, forKey: .repoFullName)
+            let path = try c.decode(String.self, forKey: .relativePath)
+            let summary = (try c.decodeIfPresent(String.self, forKey: .summary)) ?? "Staged design sync patch"
+            let patch = (try c.decodeIfPresent(String.self, forKey: .patchContent)) ?? ""
+            self = .stageRepoPatch(repoFullName: repo, relativePath: path, summary: summary, patchContent: patch)
+        case "link_recommended_repos":
+            let names = try c.decode([String].self, forKey: .fullNames)
+            self = .linkRecommendedRepos(fullNames: names)
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown ProposalAction type '\(type)'")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .setPalette(let paletteID):
+            try c.encode("set_palette", forKey: .type)
+            try c.encode(paletteID.rawValue, forKey: .palette)
+        case .updateToken(let name, let darkValue, let lightValue):
+            try c.encode("update_token", forKey: .type)
+            try c.encode(name, forKey: .name)
+            try c.encodeIfPresent(darkValue, forKey: .darkValue)
+            try c.encodeIfPresent(lightValue, forKey: .lightValue)
+        case .upsertComponent(let spec):
+            try c.encode("upsert_component", forKey: .type)
+            try c.encode(spec, forKey: .component)
+        case .triggerAssetForge(let prompt):
+            try c.encode("trigger_asset_forge", forKey: .type)
+            try c.encode(prompt, forKey: .prompt)
+        case .runAdherenceScan(let repoFullName):
+            try c.encode("run_adherence_scan", forKey: .type)
+            try c.encodeIfPresent(repoFullName, forKey: .repoFullName)
+        case .stageRepoPatch(let repoFullName, let relativePath, let summary, let patchContent):
+            try c.encode("stage_repo_patch", forKey: .type)
+            try c.encode(repoFullName, forKey: .repoFullName)
+            try c.encode(relativePath, forKey: .relativePath)
+            try c.encode(summary, forKey: .summary)
+            try c.encode(patchContent, forKey: .patchContent)
+        case .linkRecommendedRepos(let fullNames):
+            try c.encode("link_recommended_repos", forKey: .type)
+            try c.encode(fullNames, forKey: .fullNames)
+        }
+    }
+}
+
+public struct StagedRepoPatch: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let proposalID: String
+    public let repoFullName: String
+    public let relativePath: String
+    public let summary: String
+    public let patchContent: String
+    public let createdAt: String
+
+    public init(
+        id: String = UUID().uuidString,
+        proposalID: String,
+        repoFullName: String,
+        relativePath: String,
+        summary: String,
+        patchContent: String,
+        createdAt: String = ISO8601DateFormatter().string(from: Date())
+    ) {
+        self.id = id
+        self.proposalID = proposalID
+        self.repoFullName = repoFullName
+        self.relativePath = relativePath
+        self.summary = summary
+        self.patchContent = patchContent
+        self.createdAt = createdAt
+    }
+}
+
 public struct DesignProposal: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let detail: String
     public let targetPalette: ThemePaletteID?
     public let tokenUpdates: [String: String]
+    public let actions: [ProposalAction]
+    public var capabilityTag: String?
     public var applied: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, detail, targetPalette, tokenUpdates, actions, capabilityTag, applied
+    }
 
     public init(
         id: String,
@@ -1587,6 +1903,8 @@ public struct DesignProposal: Identifiable, Codable, Equatable, Sendable {
         detail: String,
         targetPalette: ThemePaletteID? = nil,
         tokenUpdates: [String: String] = [:],
+        actions: [ProposalAction] = [],
+        capabilityTag: String? = nil,
         applied: Bool = false
     ) {
         self.id = id
@@ -1594,7 +1912,41 @@ public struct DesignProposal: Identifiable, Codable, Equatable, Sendable {
         self.detail = detail
         self.targetPalette = targetPalette
         self.tokenUpdates = tokenUpdates
+        self.actions = actions
+        self.capabilityTag = capabilityTag
         self.applied = applied
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.detail = (try? c.decodeIfPresent(String.self, forKey: .detail)) ?? ""
+        self.targetPalette = try? c.decodeIfPresent(ThemePaletteID.self, forKey: .targetPalette)
+        self.tokenUpdates = (try? c.decodeIfPresent([String: String].self, forKey: .tokenUpdates)) ?? [:]
+        self.actions = (try? c.decodeIfPresent([ProposalAction].self, forKey: .actions)) ?? []
+        self.capabilityTag = try? c.decodeIfPresent(String.self, forKey: .capabilityTag)
+        self.applied = (try? c.decodeIfPresent(Bool.self, forKey: .applied)) ?? false
+    }
+
+    public var effectiveActions: [ProposalAction] {
+        if !actions.isEmpty { return actions }
+        var derived: [ProposalAction] = []
+        if let targetPalette {
+            derived.append(.setPalette(targetPalette))
+        }
+        for key in tokenUpdates.keys.sorted() {
+            if let value = tokenUpdates[key] {
+                derived.append(.updateToken(name: key, darkValue: value, lightValue: nil))
+            }
+        }
+        return derived
+    }
+
+    public var displaySummary: String {
+        let list = effectiveActions
+        guard !list.isEmpty else { return detail }
+        return list.map(\.displaySummary).joined(separator: " · ")
     }
 }
 
@@ -1646,5 +1998,46 @@ public struct ProcessPolicy: Codable, Equatable, Sendable {
         self.allowStorageSync = allowStorageSync
         self.allowConnectorNetwork = allowConnectorNetwork
         self.allowLocal3dTools = allowLocal3dTools
+    }
+}
+
+public struct MultiRepoRippleSummary: Equatable, Sendable {
+    public let affectedRepos: [RepoDiffResult]
+    public let totalChangedLines: Int
+    public let affectedCount: Int
+    public let computedAt: Date
+
+    public init(
+        affectedRepos: [RepoDiffResult] = [],
+        totalChangedLines: Int = 0,
+        computedAt: Date = Date()
+    ) {
+        self.affectedRepos = affectedRepos
+        self.totalChangedLines = totalChangedLines
+        self.affectedCount = affectedRepos.count
+        self.computedAt = computedAt
+    }
+}
+
+public struct BatchSyncOutcome: Identifiable, Equatable, Sendable {
+    public var id: String { repoFullName }
+    public let repoFullName: String
+    public let prURL: String?
+    public let prNumber: Int?
+    public let error: String?
+    public let succeeded: Bool
+
+    public init(
+        repoFullName: String,
+        prURL: String? = nil,
+        prNumber: Int? = nil,
+        error: String? = nil,
+        succeeded: Bool
+    ) {
+        self.repoFullName = repoFullName
+        self.prURL = prURL
+        self.prNumber = prNumber
+        self.error = error
+        self.succeeded = succeeded
     }
 }

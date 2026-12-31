@@ -1,149 +1,30 @@
-// Ferro Designer — Claude-Modeled 5-Section Design System, 6 Official Palettes, DTCG/Theme Compiler & WCAG 2.1 AA.
+// Ferro Designer — Claude-Modeled 5-Section Design System, @ferro/theme@2 Delegation, DTCG & WCAG 2.1 AA/AAA.
+// All Rgb, WCAG luminance/contrast, ThemeTokens, 7 brand-neutral providers, DTCG & CSS vars come from Helms-AI/ferro-theme.
 namespace designer;
 
-@derive(Copy)
-pub struct Rgb {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
-
-priv fn hex_nib(b: u8) -> u8 {
-    if b >= 97u8 { b - 87u8 } else { b - 48u8 }
-}
-
-priv fn push_hex_byte(mut out: str, b: u8) {
-    let lut: str = "0123456789abcdef"
-    out.push_byte(lut.byte((b >> 4u8).to_u64()))
-    out.push_byte(lut.byte((b & 15u8).to_u64()))
-}
-
-pub fn rgb_to_hex(c: Rgb) -> str {
-    let out: str = "#"
-    push_hex_byte(mut out, c.r)
-    push_hex_byte(mut out, c.g)
-    push_hex_byte(mut out, c.b)
-    out
-}
-
-@noinline
-priv fn pal_rgb(pal: str, idx: u64) -> Rgb {
-    let p: u64 = idx * 6u64
-    Rgb {
-        r: (hex_nib(pal.byte(p)) << 4u8) | hex_nib(pal.byte(p + 1u64)),
-        g: (hex_nib(pal.byte(p + 2u64)) << 4u8) | hex_nib(pal.byte(p + 3u64)),
-        b: (hex_nib(pal.byte(p + 4u64)) << 4u8) | hex_nib(pal.byte(p + 5u64)),
-    }
-}
-
-// Exact x^2.4 for x in (0, 1] using 6-step Newton fifth-root (zero libm dependency).
-priv fn pow_2_4(x: f64) -> f64 {
-    if x <= 0.0 { return 0.0 }
-    if x >= 1.0 { return 1.0 }
-    let y: f64 = x.sqrt().sqrt()
-    let i: u64 = 0u64
-    while i < 6u64 {
-        let y2: f64 = y * y
-        let y4: f64 = y2 * y2
-        y = 0.8 * y + (0.2 * x) / y4
-        i = i + 1u64
-    }
-    x * x * y * y
-}
-
-pub fn srgb_channel_linear(v: u8) -> f64 {
-    let s: f64 = v.to_f64() / 255.0
-    if s <= 0.04045 { return s / 12.92 }
-    pow_2_4((s + 0.055) / 1.055)
-}
-
-pub fn wcag_luminance(c: Rgb) -> f64 {
-    0.2126 * srgb_channel_linear(c.r)
-        + 0.7152 * srgb_channel_linear(c.g)
-        + 0.0722 * srgb_channel_linear(c.b)
-}
-
-pub fn wcag_contrast_x100(a: Rgb, b: Rgb) -> u64 {
-    let la: f64 = wcag_luminance(a)
-    let lb: f64 = wcag_luminance(b)
-    let hi: f64 = if la >= lb { la } else { lb }
-    let lo: f64 = if la >= lb { lb } else { la }
-    let ratio: f64 = (hi + 0.05) / (lo + 0.05)
-    (ratio * 100.0 + 0.000001).to_u64()
-}
-
-pub struct ThemePalette {
-    pub id: str,
-    pub name: str,
-    pub is_dark: bool,
-    pub bg_canvas: Rgb,
-    pub bg_surface: Rgb,
-    pub bg_elevated: Rgb,
-    pub border_subtle: Rgb,
-    pub border_strong: Rgb,
-    pub text_primary: Rgb,
-    pub text_secondary: Rgb,
-    pub text_muted: Rgb,
-    pub accent: Rgb,
-    pub accent_fg: Rgb,
-    pub success: Rgb,
-    pub warning: Rgb,
-    pub danger: Rgb,
-    pub radius_sm: u32,
-}
-
-@noinline
-priv fn mk_palette(id: str, name: str, is_dark: bool, pal: str, r_sm: u32) -> ThemePalette {
-    ThemePalette {
-        id: id,
-        name: name,
-        is_dark: is_dark,
-        bg_canvas: pal_rgb(pal, 0u64),
-        bg_surface: pal_rgb(pal, 1u64),
-        bg_elevated: pal_rgb(pal, 2u64),
-        border_subtle: pal_rgb(pal, 3u64),
-        border_strong: pal_rgb(pal, 4u64),
-        text_primary: pal_rgb(pal, 5u64),
-        text_secondary: pal_rgb(pal, 6u64),
-        text_muted: pal_rgb(pal, 7u64),
-        accent: pal_rgb(pal, 8u64),
-        accent_fg: pal_rgb(pal, 9u64),
-        success: pal_rgb(pal, 10u64),
-        warning: pal_rgb(pal, 11u64),
-        danger: pal_rgb(pal, 12u64),
-        radius_sm: r_sm,
-    }
-}
-
 pub fn official_palette_ids() -> Vec<str> {
-    let out: Vec<str> = Vec.new()
-    out.push("ferro")
-    out.push("ferro-light")
-    out.push("obsidian")
-    out.push("paper")
-    out.push("helms")
-    out.push("high-contrast")
-    out
+    list_official_theme_ids()
+}
+
+pub fn resolve_palette(id: str) -> ThemeTokens {
+    resolve_theme_by_id(id)
 }
 
 @noinline
-pub fn resolve_palette(id: str) -> ThemePalette {
-    if id == "obsidian" {
-        return mk_palette("obsidian", "Obsidian", true, "0b0f171218261b24362430473b4c6ee6edf39fb0c87c8ea838bdf808121f34d399fbbf24f87171", 4u32)
-    }
-    if id == "paper" {
-        return mk_palette("paper", "Paper", false, "f8fafcfffffff1f5f9e2e8f094a3b80f172a47556964748b1d4ed8ffffff15803db45309b91c1c", 4u32)
-    }
-    if id == "helms" {
-        return mk_palette("helms", "Helms", true, "090d161118271c25382632483f5273f1f5f9a5b4cf7b8ba660a5fa07101f22c55ef59e0bef4444", 4u32)
-    }
-    if id == "high-contrast" {
-        return mk_palette("high-contrast", "High Contrast", true, "0000000a0a0a161616767676ffffffffffffe5e5e5ccccccffd4000000004ade80fde047ff6b6b", 2u32)
-    }
-    if id == "ferro-light" {
-        return mk_palette("ferro-light", "Ferro Light", false, "f8fafcfffffff1f5f9e2e8f094a3b80f172a47556964748bb91c1cffffff15803db45309b91c1c", 4u32)
-    }
-    mk_palette("ferro", "Ferro", true, "0b0d121317201c212e272e3f3e4860f1f5f9a1adbf7c879bdc2626ffffff34d399fbbf24f87171", 4u32)
+pub fn run_official_theme_tcks() -> Vec<ThemeTckReport> {
+    let out: Vec<ThemeTckReport> = Vec.new()
+    out.push(run_theme_tck(FerroTheme.new()))
+    out.push(run_theme_tck(FerroLightTheme.new()))
+    out.push(run_theme_tck(ObsidianTheme.new()))
+    out.push(run_theme_tck(PaperTheme.new()))
+    out.push(run_theme_tck(CobaltTheme.new()))
+    out.push(run_theme_tck(CobaltLightTheme.new()))
+    out.push(run_theme_tck_aaa(HighContrastTheme.new()))
+    out
+}
+
+pub fn compile_theme_css_vars(theme_id: str) -> str {
+    emit_theme_css_vars(resolve_theme_by_id(theme_id))
 }
 
 @derive(Copy)
@@ -240,20 +121,33 @@ pub fn all_export_targets() -> Vec<str> {
     out
 }
 
+priv fn px_str(px: u32) -> str {
+    let out: str = ""
+    out.push_u64(px.to_u64())
+    out.push("px")
+    out
+}
+
 @noinline
 priv fn default_tokens() -> Vec<DesignToken> {
+    let t: ThemeTokens = resolve_theme_by_id("ferro")
+    let canvas_hex: str = rgb_to_hex(t.bg_canvas)
+    let surface_hex: str = rgb_to_hex(t.bg_surface)
+    let accent_hex: str = rgb_to_hex(t.accent)
+    let text_hex: str = rgb_to_hex(t.text_primary)
+    let border_hex: str = rgb_to_hex(t.border_subtle)
     let ts: Vec<DesignToken> = Vec.new()
-    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.steel.950", dtcg_type: "color", value: "#0b0d12" })
-    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.steel.900", dtcg_type: "color", value: "#131720" })
-    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.forge.600", dtcg_type: "color", value: "#dc2626" })
-    ts.push(DesignToken { tier: TokenTier.Primitive, name: "scale.space.4", dtcg_type: "dimension", value: "16px" })
-    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.canvas", dtcg_type: "color", value: "#0b0d12" })
-    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.surface", dtcg_type: "color", value: "#131720" })
-    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.text.primary", dtcg_type: "color", value: "#f1f5f9" })
-    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.accent", dtcg_type: "color", value: "#dc2626" })
+    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.steel.950", dtcg_type: "color", value: canvas_hex })
+    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.steel.900", dtcg_type: "color", value: surface_hex })
+    ts.push(DesignToken { tier: TokenTier.Primitive, name: "palette.forge.600", dtcg_type: "color", value: accent_hex })
+    ts.push(DesignToken { tier: TokenTier.Primitive, name: "scale.space.4", dtcg_type: "dimension", value: px_str(t.space_lg) })
+    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.canvas", dtcg_type: "color", value: canvas_hex })
+    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.surface", dtcg_type: "color", value: surface_hex })
+    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.text.primary", dtcg_type: "color", value: text_hex })
+    ts.push(DesignToken { tier: TokenTier.Semantic, name: "color.accent", dtcg_type: "color", value: accent_hex })
     ts.push(DesignToken { tier: TokenTier.Component, name: "button.primary.bg", dtcg_type: "color", value: "{color.accent}" })
-    ts.push(DesignToken { tier: TokenTier.Component, name: "input.border", dtcg_type: "color", value: "#272e3f" })
-    ts.push(DesignToken { tier: TokenTier.Component, name: "card.radius", dtcg_type: "dimension", value: "8px" })
+    ts.push(DesignToken { tier: TokenTier.Component, name: "input.border", dtcg_type: "color", value: border_hex })
+    ts.push(DesignToken { tier: TokenTier.Component, name: "card.radius", dtcg_type: "dimension", value: px_str(t.radius_md) })
     ts
 }
 
@@ -284,7 +178,7 @@ pub fn DesignSystemBundle.ferro_core_default() -> DesignSystemBundle {
     principles.push("At most 1 status badge and 1 category tag per row.")
     principles.push("Reserve solid primary accent fill for one CTA per surface.")
     principles.push("Preserve exact technical casing for paths, refs, and contracts.")
-    principles.push("Maintain WCAG 2.1 AA contrast across all 6 official themes.")
+    principles.push("Maintain WCAG 2.1 AA contrast across all 7 official themes.")
     DesignSystemBundle {
         schema_version: 1u32,
         id: "ferro-core",
@@ -358,70 +252,40 @@ pub fn design_system_meta_json(b: DesignSystemBundle) -> str {
 }
 
 @noinline
-priv fn push_dtcg_tier(mut out: str, b: DesignSystemBundle, want: str) {
-    let first: bool = true
-    let i: u64 = 0u64
-    while i < b.tokens.len() {
-        let tk: DesignToken = b.tokens[i]
-        if token_tier_name(tk.tier) == want {
-            if !first { out.push(",") }
-            first = false
-            out.push("\"")
-            push_json_esc(mut out, tk.name)
-            out.push("\":{\"")
-            out.push_byte(36u8)
-            out.push("type\":\"")
-            push_json_esc(mut out, tk.dtcg_type)
-            out.push("\",\"")
-            out.push_byte(36u8)
-            out.push("value\":\"")
-            push_json_esc(mut out, tk.value)
-            out.push("\"}")
-        }
-        i = i + 1u64
-    }
-}
-
-@noinline
 pub fn compile_dtcg_json(b: DesignSystemBundle) -> str {
-    let out: str = "{\"schema_version\":1,\""
-    out.push_byte(36u8)
-    out.push("description\":\"")
-    push_json_esc(mut out, b.name)
-    out.push("\",\"primitive\":{")
-    push_dtcg_tier(mut out, b, "primitive")
-    out.push("},\"semantic\":{")
-    push_dtcg_tier(mut out, b, "semantic")
-    out.push("},\"component\":{")
-    push_dtcg_tier(mut out, b, "component")
-    out.push("}}\n")
-    out
+    export_theme_dtcg_json(resolve_theme_by_id(b.default_theme))
 }
 
 @noinline
-pub fn compile_ferro_theme_source(p: ThemePalette) -> str {
-    let out: str = "// Generated @ferro/theme@1 provider for \""
-    out.push(p.id)
-    out.push("\"\nnamespace ui;\n\npub fn ")
-    out.push("resolve_")
+pub fn compile_ferro_theme_source(t: ThemeTokens) -> str {
+    let out: str = "// Generated "
+    out.push(theme_contract_id())
+    out.push(" provider for \"")
+    out.push(t.id)
+    out.push("\"\nnamespace theme;\n\npub fn resolve_")
     let i: u64 = 0u64
-    while i < p.id.len() {
-        let b: u8 = p.id.byte(i)
+    while i < t.id.len() {
+        let b: u8 = t.id.byte(i)
         if b == 45u8 { out.push_byte(95u8) } else { out.push_byte(b) }
         i = i + 1u64
     }
     out.push("_tokens() -> ThemeTokens {\n")
     out.push("    // bg_canvas: ")
-    out.push(rgb_to_hex(p.bg_canvas))
+    out.push(rgb_to_hex(t.bg_canvas))
     out.push(" · bg_surface: ")
-    out.push(rgb_to_hex(p.bg_surface))
+    out.push(rgb_to_hex(t.bg_surface))
     out.push(" · accent: ")
-    out.push(rgb_to_hex(p.accent))
+    out.push(rgb_to_hex(t.accent))
     out.push(" · signal/focus_ring: ")
-    out.push(rgb_to_hex(p.accent))
-    out.push(" · dur_fast_ms: 120 · dur_med_ms: 200 · dur_slow_ms: 400\n")
-    out.push("    resolve_theme_by_id(\"")
-    out.push(p.id)
+    out.push(rgb_to_hex(t.focus_ring))
+    out.push(" · dur_fast_ms: ")
+    out.push_u64(t.dur_fast_ms.to_u64())
+    out.push(" · dur_med_ms: ")
+    out.push_u64(t.dur_med_ms.to_u64())
+    out.push(" · dur_slow_ms: ")
+    out.push_u64(t.dur_slow_ms.to_u64())
+    out.push("\n    resolve_theme_by_id(\"")
+    out.push(t.id)
     out.push("\")\n}\n")
     out
 }

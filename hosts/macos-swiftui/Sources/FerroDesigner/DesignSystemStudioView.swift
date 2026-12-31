@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import WebKit
+import UniformTypeIdentifiers
 import FerroDesignerKit
 
 // MARK: - Cubic-Bezier Curve Parser Helper
@@ -42,10 +43,18 @@ struct DesignSystemStudioView: View {
     @State private var searchQuery = ""
     @State private var selectedFile: BundleFileEntry? = nil
     @State private var inspectedAsset: DesignAssetEntry? = nil
+    @State private var showMultiRepoBatchSheet = false
+    @State private var showCutReleaseSheet = false
+    @State private var showUpstreamDriftSheet = false
+    @State private var showArtDirectionSheet = false
+    @State private var referenceTarget: ReferenceSheetTarget? = nil
+    @State private var scaffoldComponentSpec: ComponentSpec? = nil
     @State private var motionReplayToken = 0
     @State private var easingPlayToken = 0
     @State private var copiedTokenName: String? = nil
     @State private var lastDispatchLog = "Click any control below to test live dispatch."
+    @State private var collapsedGroups: Set<String> = []
+    @State private var componentsViewMode: Int = 0 // 0 = Specimens, 1 = State Matrix
 
     // Inline creation fields
     @State private var newPrinciple = ""
@@ -60,19 +69,74 @@ struct DesignSystemStudioView: View {
     @State private var newCompGroup = "Actions"
     @State private var newCompStates = "default, hover, focus, disabled"
 
-    private let navItems: [(title: String, icon: String)] = [
-        ("Overview", "book.pages"),
-        ("Colors", "paintpalette"),
-        ("Typography", "textformat"),
-        ("Spacing", "arrow.left.and.right.square"),
-        ("Corner radius", "viewfinder"),
-        ("Shadows", "square.on.square"),
-        ("Duration", "timer"),
-        ("Easing", "point.topleft.down.to.point.bottomright.curvepath"),
-        ("Components", "cube"),
-        ("Assets", "photo.on.rectangle"),
-        ("Files", "folder")
+    private struct NavItem: Identifiable {
+        let id: Int
+        let title: String
+        let icon: String
+    }
+
+    private struct NavGroup: Identifiable {
+        let id: String
+        let title: String
+        let items: [NavItem]
+    }
+
+    private let navGroups: [NavGroup] = [
+        NavGroup(
+            id: "foundations",
+            title: "Foundations",
+            items: [
+                NavItem(id: 0, title: "Overview", icon: "book.pages"),
+                NavItem(id: 1, title: "Colors", icon: "paintpalette"),
+                NavItem(id: 2, title: "Typography", icon: "textformat"),
+                NavItem(id: 5, title: "Surfaces & Z-Index", icon: "square.on.square"),
+                NavItem(id: 11, title: "Layout & Density", icon: "rectangle.grid.3x2"),
+                NavItem(id: 3, title: "Spacing", icon: "arrow.left.and.right.square"),
+                NavItem(id: 4, title: "Corner radius", icon: "viewfinder")
+            ]
+        ),
+        NavGroup(
+            id: "behavior",
+            title: "Behavior & Guardrails",
+            items: [
+                NavItem(id: 12, title: "Interaction States", icon: "cursorarrow.click.2"),
+                NavItem(id: 6, title: "Motion", icon: "point.topleft.down.to.point.bottomright.curvepath"),
+                NavItem(id: 13, title: "Guardrails & A11y", icon: "checkmark.shield")
+            ]
+        ),
+        NavGroup(
+            id: "patterns",
+            title: "Patterns & Craft",
+            items: [
+                NavItem(id: 14, title: "Iconography", icon: "scribble.variable"),
+                NavItem(id: 15, title: "DataViz & Colorblind", icon: "chart.bar"),
+                NavItem(id: 16, title: "Microcopy & Voice", icon: "text.bubble"),
+                NavItem(id: 17, title: "Page Patterns", icon: "rectangle.3.group")
+            ]
+        ),
+        NavGroup(
+            id: "inventory",
+            title: "Inventory",
+            items: [
+                NavItem(id: 8, title: "Components", icon: "cube"),
+                NavItem(id: 9, title: "Assets", icon: "photo.on.rectangle"),
+                NavItem(id: 10, title: "Files", icon: "folder")
+            ]
+        )
     ]
+
+    private var activeSectionID: Int {
+        store.designSystemSection == 7 ? 6 : store.designSystemSection
+    }
+
+    private func navTitle(for id: Int) -> String {
+        for group in navGroups {
+            if let item = group.items.first(where: { $0.id == id }) {
+                return item.title
+            }
+        }
+        return "Overview"
+    }
 
     var body: some View {
         let p = store.activePalette
@@ -82,10 +146,13 @@ struct DesignSystemStudioView: View {
             let isLight = store.designSystemPreviewLightMode
             let tokens = ResolvedDesignTokens(system: ds, fallback: p, lightMode: isLight, bundleURL: bundleURL)
             let stagePalette = Self.makeStagePalette(system: ds, fallback: p, tokens: tokens, lightMode: isLight)
+            let isSearching = !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
+            let stageSpacing = CGFloat(max(14, Int(round(24.0 * tokens.density.spacingMultiplier))))
+            let stagePadding = CGFloat(max(18, Int(round(28.0 * tokens.density.spacingMultiplier))))
 
             HStack(spacing: 0) {
-                // Left sidebar matching Claude Design
-                VStack(alignment: .leading, spacing: 4) {
+                // Left sidebar with collapsible architectural groups
+                VStack(alignment: .leading, spacing: 6) {
                     // Search box (filters across ALL sections)
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -112,46 +179,84 @@ struct DesignSystemStudioView: View {
                     .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
                     .padding(.horizontal, 4)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 4)
 
-                    // 11 sections
-                    ForEach(Array(navItems.enumerated()), id: \.offset) { idx, item in
-                        Button {
-                            store.designSystemSection = idx
-                        } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: item.icon)
-                                    .font(.system(size: 12.5))
-                                    .frame(width: 16)
-                                    .foregroundStyle(store.designSystemSection == idx ? Color(rgb: p.textPrimary) : Color(rgb: p.textMuted))
-                                Text(item.title)
-                                    .font(.system(size: 12.5, weight: store.designSystemSection == idx ? .semibold : .regular))
-                                    .foregroundStyle(store.designSystemSection == idx ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                                Spacer()
-                                if idx == 10 {
-                                    Text("\(bundleFiles.count)")
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(Color(rgb: p.textMuted))
-                                } else if !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    let count = sectionMatchCount(idx, ds: ds, files: bundleFiles)
-                                    if count > 0 {
-                                        Text("\(count)")
-                                            .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(Color(rgb: p.accent))
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(navGroups) { group in
+                                let isExpanded = isSearching || !collapsedGroups.contains(group.id)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Button {
+                                        if collapsedGroups.contains(group.id) {
+                                            collapsedGroups.remove(group.id)
+                                        } else {
+                                            collapsedGroups.insert(group.id)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                                .foregroundStyle(Color(rgb: p.textMuted))
+                                                .frame(width: 10)
+                                            Text(group.title.uppercased())
+                                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                                .tracking(0.8)
+                                                .foregroundStyle(Color(rgb: p.textMuted))
+                                                .lineLimit(1)
+                                            Spacer()
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if isExpanded {
+                                        ForEach(group.items) { item in
+                                            let isSelected = activeSectionID == item.id
+                                            Button {
+                                                store.designSystemSection = item.id
+                                            } label: {
+                                                HStack(spacing: 9) {
+                                                    Image(systemName: item.icon)
+                                                        .font(.system(size: 12))
+                                                        .frame(width: 15)
+                                                        .foregroundStyle(isSelected ? Color(rgb: p.textPrimary) : Color(rgb: p.textMuted))
+                                                    Text(item.title)
+                                                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                                        .foregroundStyle(isSelected ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
+                                                        .lineLimit(1)
+                                                        .truncationMode(.tail)
+                                                    Spacer(minLength: 4)
+                                                    if item.id == 10 {
+                                                        Text("\(bundleFiles.count)")
+                                                            .font(.system(size: 10.5, design: .monospaced))
+                                                            .foregroundStyle(Color(rgb: p.textMuted))
+                                                    } else if isSearching {
+                                                        let count = sectionMatchCount(item.id, ds: ds, files: bundleFiles)
+                                                        if count > 0 {
+                                                            Text("\(count)")
+                                                                .font(.system(size: 10.5, design: .monospaced))
+                                                                .foregroundStyle(Color(rgb: p.accent))
+                                                        }
+                                                    }
+                                                }
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 6)
+                                                .background(isSelected ? Color(rgb: p.bgElevated) : Color.clear)
+                                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
                                     }
                                 }
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6.5)
-                            .background(store.designSystemSection == idx ? Color(rgb: p.bgElevated) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
                         }
-                        .buttonStyle(.plain)
                     }
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
-                    Divider().overlay(Color(rgb: p.borderSubtle)).padding(.vertical, 6)
+                    Divider().overlay(Color(rgb: p.borderSubtle)).padding(.vertical, 4)
 
                     // Dark / Light preview toggle for this design system
                     VStack(alignment: .leading, spacing: 6) {
@@ -179,21 +284,91 @@ struct DesignSystemStudioView: View {
 
                 // Right rendered editorial stage (fully themed to active Dark/Light preview)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: stageSpacing) {
                         // Top contextual header
                         HStack(alignment: .center, spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(navItems[min(store.designSystemSection, navItems.count - 1)].title)
+                                Text(navTitle(for: activeSectionID))
                                     .font(.system(size: 20, weight: .bold))
                                     .foregroundStyle(Color(rgb: stagePalette.textPrimary))
-                                Text("\(ds.name) v\(ds.version)" + (ds.origin.map { " · \(Self.humanInheritanceLabel($0.inheritanceMode))" } ?? "") + " · \(tokens.prefersSquareGeometry ? "Square geometry" : "Rounded geometry")")
+                                    .lineLimit(1)
+                                Text("\(ds.name) v\(ds.version)" + (ds.origin.map { " · \(Self.humanInheritanceLabel($0.inheritanceMode))" } ?? "") + " · \(ds.densityProfile.label) · \(tokens.prefersSquareGeometry ? "Square" : "Rounded")")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(Color(rgb: stagePalette.textSecondary))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
-                            Spacer()
+                            .layoutPriority(1)
+                            Spacer(minLength: 8)
+                            if store.rippleSummary.affectedCount > 0 {
+                                let count = store.rippleSummary.affectedCount
+                                FerroSecondaryButton(
+                                    title: "\(count) repo\(count == 1 ? "" : "s") affected",
+                                    palette: p
+                                ) {
+                                    showMultiRepoBatchSheet = true
+                                }
+                                .fixedSize()
+                            }
+                            if ds.origin?.inheritanceMode == .linkedBase {
+                                FerroSecondaryButton(title: "Upstream Drift", palette: p) {
+                                    showUpstreamDriftSheet = true
+                                }
+                                .fixedSize()
+                            }
+                            let sysRefCount = ds.references.filter { $0.targetScope == "system" }.count
+                            FerroSecondaryButton(
+                                title: sysRefCount > 0 ? "References (\(sysRefCount))" : "References",
+                                palette: p
+                            ) {
+                                referenceTarget = ReferenceSheetTarget(scope: "system", title: ds.name)
+                            }
+                            .fixedSize()
+                            if activeSectionID == 0 {
+                                FerroSecondaryButton(title: "Evolve…", palette: p) {
+                                    Task {
+                                        _ = await store.startWizard(
+                                            flow: .evolveDesignSystem,
+                                            goal: "Evolve \(ds.name) tokens and hierarchy"
+                                        )
+                                    }
+                                }
+                                .fixedSize()
+                            } else if let domainTag = Self.craftDomainTag(for: activeSectionID) {
+                                FerroSecondaryButton(title: "Refine…", palette: p) {
+                                    Task {
+                                        _ = await store.startWizard(
+                                            flow: .refineCraftDomain,
+                                            goal: "Refine \(domainTag) for \(ds.name)",
+                                            domainTag: domainTag
+                                        )
+                                    }
+                                }
+                                .fixedSize()
+                            }
+                            FerroSecondaryButton(title: "Explore…", palette: p) {
+                                Task {
+                                    _ = await store.startWizard(
+                                        flow: .creativeDirection,
+                                        goal: "Explore an evolved visual direction for \(ds.name)"
+                                    )
+                                }
+                            }
+                            .fixedSize()
+                            FerroSecondaryButton(title: "Cut Release…", palette: p) {
+                                showCutReleaseSheet = true
+                            }
+                            .fixedSize()
+                            let contrastAudits = ColorScience.auditContrastMatrix(for: ds, lightMode: isLight)
+                            let failingPairs = contrastAudits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
+                            let passingPairs = contrastAudits.count - failingPairs
                             StatusTag(
-                                tokens.contrastGrade,
-                                tone: tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning),
+                                failingPairs > 0
+                                    ? "\(passingPairs)/\(contrastAudits.count) contrast"
+                                    : tokens.contrastGrade,
+                                tone: failingPairs > 0
+                                    ? Color(rgb: stagePalette.warning)
+                                    : (tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning)),
                                 cornerRadius: stagePalette.radiusSm
                             )
                             FerroPrimaryButton(title: "Save Bundle", palette: p) {
@@ -201,22 +376,46 @@ struct DesignSystemStudioView: View {
                             }
                         }
 
-                        switch store.designSystemSection {
+                        switch activeSectionID {
                         case 0: overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
                         case 1: colorsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
                         case 2: typographySection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 3: spacingSection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 4: radiusSection(ds: ds, tokens: tokens, palette: stagePalette)
-                        case 5: shadowsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
-                        case 6: durationSection(ds: ds, tokens: tokens, palette: stagePalette)
-                        case 7: easingSection(ds: ds, tokens: tokens, palette: stagePalette)
+                        case 5:
+                            SurfacesAndZIndexView(
+                                store: store,
+                                ds: ds,
+                                tokens: tokens,
+                                palette: stagePalette,
+                                lightMode: isLight,
+                                shadowTokensContent: AnyView(shadowsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight))
+                            )
+                        case 6, 7:
+                            motionSection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 8: componentsSection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 9: assetsSection(ds: ds, bundleURL: bundleURL, palette: stagePalette)
-                        default: filesSection(ds: ds, files: bundleFiles, palette: stagePalette)
+                        case 10: filesSection(ds: ds, files: bundleFiles, palette: stagePalette)
+                        case 11:
+                            LayoutAndDensityView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
+                        case 12:
+                            InteractionStatesView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
+                        case 13:
+                            GuardrailsPolicyView(store: store, ds: ds, palette: stagePalette)
+                        case 14:
+                            IconographyStudioView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
+                        case 15:
+                            DataVizStudioView(store: store, ds: ds, tokens: tokens, palette: stagePalette)
+                        case 16:
+                            MicrocopyStudioView(store: store, ds: ds, palette: stagePalette)
+                        case 17:
+                            PagePatternsStudioView(store: store, ds: ds, palette: stagePalette)
+                        default:
+                            overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
                         }
                     }
-                    .padding(28)
-                    .frame(maxWidth: 1000, alignment: .leading)
+                    .padding(stagePadding)
+                    .frame(maxWidth: 1020, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(tokens.canvas)
@@ -229,9 +428,36 @@ struct DesignSystemStudioView: View {
                     palette: p
                 )
             }
+            .sheet(isPresented: $showMultiRepoBatchSheet) {
+                MultiRepoDiffBatchSheet(store: store)
+            }
+            .sheet(isPresented: $showCutReleaseSheet) {
+                CutReleaseSheet(store: store)
+            }
+            .sheet(isPresented: $showArtDirectionSheet) {
+                ArtDirectionExplorerSheet(store: store)
+            }
+            .sheet(isPresented: $showUpstreamDriftSheet) {
+                UpstreamDriftSheet(store: store)
+            }
+            .sheet(item: $referenceTarget) { target in
+                DesignReferencesSheet(store: store, targetScope: target.scope, title: target.title)
+            }
+            .sheet(item: $scaffoldComponentSpec) { spec in
+                ComponentScaffoldSheet(store: store, spec: spec)
+            }
+            .onAppear {
+                if !(store.activeProject?.repos.isEmpty ?? true) {
+                    store.refreshComponentParity()
+                }
+            }
+            .onChange(of: store.activeProjectID) { _, _ in
+                store.refreshComponentParity()
+            }
             .onChange(of: ds.id) { _, _ in
                 lastDispatchLog = "Click any control below to test live dispatch."
                 selectedFile = nil
+                store.refreshComponentParity()
             }
         } else {
             emptyState(palette: p)
@@ -264,10 +490,10 @@ struct DesignSystemStudioView: View {
             return ds.tokens.filter { $0.dtcgType == "radius" && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
         case 5:
             return ds.tokens.filter { $0.dtcgType == "shadow" && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
-        case 6:
-            return ds.tokens.filter { $0.dtcgType == "duration" && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
-        case 7:
-            return ds.tokens.filter { $0.dtcgType == "cubicBezier" && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
+                + ds.surfaceElevation.filter { matches($0.name, $0.usage) }.count
+                + ds.zIndexLayers.filter { matches($0.name, $0.usage) }.count
+        case 6, 7:
+            return ds.tokens.filter { ($0.dtcgType == "duration" || $0.dtcgType == "cubicBezier") && matches($0.name, $0.cssVar, $0.value, $0.usage) }.count
                 + ds.motionEffects.filter { matches($0.whereLabel, $0.whenTrigger, $0.whatHappens) }.count
         case 8:
             return ds.components.filter { matches($0.name, $0.group, $0.summary, $0.ferroUIControlId) }.count
@@ -275,6 +501,20 @@ struct DesignSystemStudioView: View {
             return ds.assets.filter { matches($0.name, $0.category, $0.relativePath) }.count
         case 10:
             return files.filter { matches($0.relativePath, $0.name) }.count
+        case 11:
+            return ds.layoutGrid.breakpoints.filter { matches($0.name) }.count
+        case 12:
+            return matches("focus", "hover", "active", "disabled", "skeleton", "state matrix") ? 1 : 0
+        case 13:
+            return matches("guardrail", "a11y", "contrast", "picker", "badge", "cta", "hit target", "reduced motion") ? 1 : 0
+        case 14:
+            return matches("icon", "svg", "stroke", "viewbox", "optical") ? 1 : 0
+        case 15:
+            return matches("dataviz", "chart", "colorblind", "deuteranopia", "protanopia", "tritanopia", "categorical") ? 1 : 0
+        case 16:
+            return matches("microcopy", "voice", "cta", "error formula", "exclamation") ? 1 : 0
+        case 17:
+            return PagePatternSpec.builtIns.filter { matches($0.name, $0.summary, $0.layoutHint) }.count
         default:
             return 0
         }
@@ -418,6 +658,11 @@ struct DesignSystemStudioView: View {
         let grouped = groupColorTokens(colorTokens)
 
         return VStack(alignment: .leading, spacing: 20) {
+            if normalizedQuery.isEmpty {
+                OklchTonalGeneratorCard(store: store, ds: ds, tokens: t, palette: p, lightMode: lightMode)
+                ContrastMatrixHeatmapView(store: store, ds: ds, palette: p, lightMode: lightMode)
+            }
+
             if colorTokens.isEmpty {
                 Text("No color tokens match your search.")
                     .font(.system(size: 13))
@@ -596,6 +841,10 @@ struct DesignSystemStudioView: View {
         let filteredScale = ds.typeScale.filter { matches($0.role, $0.cssVar, $0.family, $0.usage) }
 
         return VStack(alignment: .leading, spacing: 18) {
+            if normalizedQuery.isEmpty {
+                TypographyCraftPanel(ds: ds, tokens: t, palette: p)
+            }
+
             // Font family cards
             if !ds.fontFamilies.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -668,6 +917,26 @@ struct DesignSystemStudioView: View {
                         Text(entry.usage)
                             .font(.system(size: 11.5))
                             .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                    if !entry.fluidClamp.isEmpty || entry.tabularNums || entry.maxMeasureCh != nil {
+                        HStack(spacing: 12) {
+                            if !entry.fluidClamp.isEmpty {
+                                Text(entry.fluidClamp)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(t.accentText)
+                                    .lineLimit(1)
+                            }
+                            if entry.tabularNums {
+                                Text("tabular-nums")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                            }
+                            if let ch = entry.maxMeasureCh {
+                                Text("max \(ch)ch")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                            }
+                        }
                     }
                 }
                 .padding(16)
@@ -855,7 +1124,19 @@ struct DesignSystemStudioView: View {
         }
     }
 
-    // MARK: - Section 6: Duration (Replay All + Per-Row Click-to-Replay)
+    // MARK: - Section 6: Unified Motion Studio (Duration + Easing + Rules & Effects)
+
+    private func motionSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            durationSection(ds: ds, tokens: t, palette: p)
+            Divider().overlay(Color(rgb: p.borderSubtle))
+            easingSection(ds: ds, tokens: t, palette: p)
+            Divider().overlay(Color(rgb: p.borderSubtle))
+            MotionChoreographyPanel(store: store, ds: ds, tokens: t, palette: p)
+        }
+    }
+
+    // MARK: - Section 6a: Duration (Replay All + Per-Row Click-to-Replay)
 
     private func durationSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette) -> some View {
         let items = ds.tokens.filter { $0.dtcgType == "duration" && matches($0.name, $0.cssVar, $0.value, $0.usage) }
@@ -965,28 +1246,40 @@ struct DesignSystemStudioView: View {
         let grouped = groupComponents(filtered)
 
         return VStack(alignment: .leading, spacing: 20) {
-            // Live action dispatch telemetry bar
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(t.signalNode)
-                    .frame(width: 7, height: 7)
-                Text("LIVE DISPATCH")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(Color(rgb: p.textMuted))
-                Text(lastDispatchLog)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(Color(rgb: p.textPrimary))
-                    .lineLimit(1)
-                Spacer()
-                Text("\(filtered.count) interactive controls")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(rgb: p.textMuted))
+            // View mode switcher + live action dispatch telemetry bar
+            HStack(spacing: 12) {
+                Picker("View Mode", selection: $componentsViewMode) {
+                    Text("Specimens").tag(0)
+                    Text("State Matrix").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 196)
+
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(t.signalNode)
+                        .frame(width: 7, height: 7)
+                    Text(componentsViewMode == 1 ? "6 states · 4 control families" : lastDispatchLog)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .lineLimit(1)
+                    Spacer()
+                    if componentsViewMode == 0 {
+                        Text("\(filtered.count) interactive controls")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color(rgb: p.bgSurface))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(rgb: p.bgSurface))
-            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+
+            if componentsViewMode == 1 {
+                ComponentStateMatrixView(tokens: t, palette: p, spec: ds.interactionStates)
+            } else {
 
             if filtered.isEmpty {
                 Text("No components match your search. Add a component specification below or import a design system bundle.")
@@ -1011,6 +1304,8 @@ struct DesignSystemStudioView: View {
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 14)], spacing: 14) {
                         ForEach(section.items) { comp in
+                            let parityText = componentParitySummary(for: comp)
+                            let refCount = ds.references.filter { $0.targetScope == "component:\(comp.name)" }.count
                             FerroUIControlCard(
                                 spec: comp,
                                 tokens: t,
@@ -1020,6 +1315,14 @@ struct DesignSystemStudioView: View {
                                 },
                                 onDelete: {
                                     store.updateActiveDesignSystem { $0.components.removeAll { $0.name == comp.name } }
+                                },
+                                parityText: parityText,
+                                referenceCount: refCount,
+                                onScaffold: {
+                                    scaffoldComponentSpec = comp
+                                },
+                                onManageReferences: {
+                                    referenceTarget = ReferenceSheetTarget(scope: "component:\(comp.name)", title: comp.name)
                                 }
                             )
                         }
@@ -1067,7 +1370,22 @@ struct DesignSystemStudioView: View {
                     newCompName = ""
                 }
             }
+            } // end specimens mode
         }
+    }
+
+    private func componentParitySummary(for comp: ComponentSpec) -> String? {
+        guard let row = store.componentParityRows.first(where: {
+            $0.componentName.lowercased() == comp.name.lowercased()
+                || (!comp.ferroUIControlId.isEmpty && $0.ferroUIControlId == comp.ferroUIControlId)
+        }), !row.matches.isEmpty else {
+            return nil
+        }
+        return row.matches.map { match in
+            match.status == .implemented
+                ? "\(match.platformLabel) ✓"
+                : "\(match.platformLabel) missing"
+        }.joined(separator: " · ")
     }
 
     private func groupComponents(_ items: [ComponentSpec]) -> [(title: String, items: [ComponentSpec])] {
@@ -1141,16 +1459,16 @@ struct DesignSystemStudioView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
 
-                                HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(asset.name)
                                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                         .foregroundStyle(Color(rgb: p.textPrimary))
                                         .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer()
+                                        .truncationMode(.tail)
                                     Text(asset.category)
                                         .font(.system(size: 10, design: .monospaced))
                                         .foregroundStyle(Color(rgb: p.textMuted))
+                                        .lineLimit(1)
                                 }
                             }
                             .padding(10)
@@ -1282,6 +1600,8 @@ struct DesignSystemStudioView: View {
                         .foregroundStyle(Color(rgb: p.success))
                 }
             }
+
+            AgentContractsExportPanel(store: store, ds: ds, palette: p)
         }
     }
 
@@ -1381,11 +1701,13 @@ struct DesignSystemStudioView: View {
 
     private func exportExt(for target: String) -> String {
         switch target {
-        case "dtcg-json", "three-3d", "widget-catalog": return "json"
-        case "tailwind-v4", "react-ts": return "css"
+        case "dtcg-json", "dtcg-2025", "three-3d", "widget-catalog": return "json"
+        case "tailwind-v4", "react-ts", "web-css": return "css"
         case "swiftui": return "swift"
         case "ferro-ui": return "ferro"
         case "html-pdf": return "html"
+        case "design-agent-md": return "md"
+        case "llms-txt": return "txt"
         default: return "txt"
         }
     }
@@ -1405,11 +1727,6 @@ struct DesignSystemStudioView: View {
             }
             return PaletteRGB(hex: def)
         }
-        let defMuted = lightMode ? "#526074" : p.textMuted.hexString
-        let defSec = lightMode ? "#334155" : p.textSecondary.hexString
-        let defBorder = lightMode ? "#cbd5e1" : p.borderSubtle.hexString
-        let defBorderStrong = lightMode ? "#94a3b8" : p.borderStrong.hexString
-        let defElev = lightMode ? "#eef2f6" : p.bgElevated.hexString
         let defOk = lightMode ? "#15803d" : p.success.hexString
         let defWarn = lightMode ? "#b45309" : p.warning.hexString
         let defDanger = lightMode ? "#be123c" : p.danger.hexString
@@ -1423,12 +1740,12 @@ struct DesignSystemStudioView: View {
             isDark: !lightMode,
             bgCanvas: t.canvasRGB,
             bgSurface: t.surfaceRGB,
-            bgElevated: hex(["color.elevated", "bg-300"], defElev),
-            borderSubtle: hex(["color.border.subtle", "color.border", "line-100", "line-200"], defBorder),
-            borderStrong: hex(["color.border.strong", "line-300"], defBorderStrong),
+            bgElevated: t.elevatedRGB,
+            borderSubtle: t.borderSubtleRGB,
+            borderStrong: t.borderStrongRGB,
             textPrimary: t.textPrimaryRGB,
-            textSecondary: hex(["color.text.secondary", "text-200"], defSec),
-            textMuted: hex(["color.text.muted", "text-300"], defMuted),
+            textSecondary: t.textSecondaryRGB,
+            textMuted: t.textMutedRGB,
             accent: accentRGB,
             accentFg: accentFg,
             success: hex(["color.success", "success"], defOk),
@@ -1436,6 +1753,19 @@ struct DesignSystemStudioView: View {
             danger: hex(["color.danger", "rose", "danger"], defDanger),
             radiusSm: t.prefersSquareGeometry ? 0 : min(6, t.radiusControl)
         )
+    }
+
+    private static func craftDomainTag(for sectionID: Int) -> String? {
+        switch sectionID {
+        case 1: return "colors"
+        case 2: return "typography"
+        case 6, 7: return "motion"
+        case 14: return "iconography"
+        case 15: return "dataviz"
+        case 16: return "microcopy"
+        case 17: return "patterns"
+        default: return nil
+        }
     }
 
     private static func humanInheritanceLabel(_ mode: InheritanceMode) -> String {
@@ -1879,6 +2209,1464 @@ private struct BundleAssetThumbnail: View {
                 .font(.system(size: 24))
                 .foregroundStyle(Color(rgb: palette.textMuted))
         }
+    }
+}
+
+private struct MultiRepoDiffBatchSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedRepoNames: Set<String> = []
+    @State private var focusedRepoName: String? = nil
+    @State private var isSyncing: Bool = false
+    @State private var outcomesByRepo: [String: BatchSyncOutcome] = [:]
+
+    private var affected: [RepoDiffResult] {
+        store.rippleSummary.affectedRepos
+    }
+
+    private var focusedRepo: RepoDiffResult? {
+        if let focusedRepoName, let match = affected.first(where: { $0.fullName == focusedRepoName }) {
+            return match
+        }
+        return affected.first
+    }
+
+    private var canSyncPR: Bool {
+        !store.policy.readOnlyDefault && store.policy.allowStorageSync
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Multi-Repo Sync Batch")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("\(affected.count) affected repo\(affected.count == 1 ? "" : "s") · \(store.rippleSummary.totalChangedLines) changed lines")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            if !canSyncPR {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.shield")
+                        .foregroundStyle(Color(rgb: p.warning))
+                    Text("Read-only policy is active. Enable Storage Sync in Settings → CLI / MCP & Audit to open pull requests.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+
+            if affected.isEmpty {
+                Text("All linked repositories match the active design system.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    // Left repo selector with checkboxes
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button("Select All") {
+                                selectedRepoNames = Set(affected.map(\.fullName))
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.accent))
+                            Text("·")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                            Button("None") {
+                                selectedRepoNames.removeAll()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            Spacer()
+                        }
+
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 6) {
+                                ForEach(affected, id: \.fullName) { repo in
+                                    let isChecked = selectedRepoNames.contains(repo.fullName)
+                                    let isFocused = focusedRepo?.fullName == repo.fullName
+                                    let outcome = outcomesByRepo[repo.fullName]
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Button {
+                                            if isChecked {
+                                                selectedRepoNames.remove(repo.fullName)
+                                            } else {
+                                                selectedRepoNames.insert(repo.fullName)
+                                            }
+                                        } label: {
+                                            Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(Color(rgb: isChecked ? p.accent : p.textMuted))
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            focusedRepoName = repo.fullName
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(repo.fullName)
+                                                    .font(.system(size: 11.5, weight: isFocused ? .semibold : .medium, design: .monospaced))
+                                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                Text(repo.summary)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(Color(rgb: p.textMuted))
+                                                    .lineLimit(1)
+                                                if let outcome {
+                                                    if outcome.succeeded, let num = outcome.prNumber {
+                                                        Text("PR #\(num) opened")
+                                                            .font(.system(size: 10.5, weight: .medium))
+                                                            .foregroundStyle(Color(rgb: p.success))
+                                                    } else if outcome.succeeded {
+                                                        Text("Synced")
+                                                            .font(.system(size: 10.5, weight: .medium))
+                                                            .foregroundStyle(Color(rgb: p.success))
+                                                    } else if let err = outcome.error {
+                                                        Text(err)
+                                                            .font(.system(size: 10.5))
+                                                            .foregroundStyle(Color(rgb: p.danger))
+                                                            .lineLimit(2)
+                                                    }
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(8)
+                                    .background(isFocused ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: p.radiusSm)
+                                            .stroke(isFocused ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: 1)
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 268)
+
+                    // Right diff preview pane
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let focused = focusedRepo {
+                            HStack {
+                                Text(focused.fullName)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Text(focused.summary)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                            }
+                            ScrollView([.vertical, .horizontal]) {
+                                Text(focused.diffPreview.isEmpty ? "No unified diff available." : focused.diffPreview)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                    .textSelection(.enabled)
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(rgb: p.bgCanvas))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(height: 360)
+            }
+
+            HStack(spacing: 10) {
+                Text("\(selectedRepoNames.count) selected")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                Spacer()
+                FerroPrimaryButton(
+                    title: isSyncing ? "Opening PRs…" : "Open Sync PRs",
+                    palette: p,
+                    isDisabled: !canSyncPR || selectedRepoNames.isEmpty,
+                    isLoading: isSyncing
+                ) {
+                    let targets = affected.map(\.fullName).filter { selectedRepoNames.contains($0) }
+                    Task {
+                        isSyncing = true
+                        let results = await store.openBatchSyncPRs(repoFullNames: targets)
+                        for res in results {
+                            outcomesByRepo[res.repoFullName] = res
+                        }
+                        isSyncing = false
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 820)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            selectedRepoNames = Set(affected.map(\.fullName))
+            focusedRepoName = affected.first?.fullName
+        }
+    }
+}
+
+private struct ReferenceSheetTarget: Identifiable {
+    let scope: String
+    let title: String
+    var id: String { scope }
+}
+
+private struct ComponentScaffoldSheet: View {
+    @Bindable var store: StudioStore
+    let spec: ComponentSpec
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedRepoFullName: String = ""
+    @State private var statusMessage: (text: String, isError: Bool)? = nil
+
+    private var clonedRepos: [LinkedRepo] {
+        (store.activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let preview = selectedRepoFullName.isEmpty
+            ? nil
+            : store.previewComponentScaffold(spec: spec, repoFullName: selectedRepoFullName)
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Scaffold \(spec.name)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Generate token-bound starter component code inside a linked repository.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            if clonedRepos.isEmpty {
+                Text("No locally cloned repositories linked to the active project. Clone or link a repo in Projects first.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Target Repository")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    StudioMenuPicker(
+                        selection: $selectedRepoFullName,
+                        options: clonedRepos.map(\.fullName),
+                        label: { $0 },
+                        palette: p
+                    )
+                    .frame(maxWidth: 360)
+                }
+
+                if let preview {
+                    HStack(spacing: 8) {
+                        Text(preview.relativePath)
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Text(preview.language)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        if preview.fileAlreadyExists {
+                            StatusTag("Exists", tone: Color(rgb: p.warning), cornerRadius: p.radiusSm)
+                        }
+                    }
+
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(preview.content)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                            .textSelection(.enabled)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
+                    }
+                    .frame(height: 280, alignment: .topLeading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                }
+            }
+
+            if let msg = statusMessage {
+                Text(msg.text)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(Color(rgb: msg.isError ? p.danger : p.success))
+            }
+
+            HStack {
+                if let preview, preview.fileAlreadyExists {
+                    Text("Target file already exists — writing is blocked until renamed or removed.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
+                FerroPrimaryButton(
+                    title: "Write Scaffold",
+                    palette: p,
+                    isDisabled: preview == nil || (preview?.fileAlreadyExists == true)
+                ) {
+                    guard let preview else { return }
+                    switch store.writeComponentScaffold(preview) {
+                    case .success(let url):
+                        statusMessage = ("Wrote \(url.lastPathComponent)", false)
+                        store.refreshComponentParity()
+                    case .failure(let err):
+                        statusMessage = (err.localizedDescription, true)
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 680)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            if selectedRepoFullName.isEmpty {
+                selectedRepoFullName = clonedRepos.first?.fullName ?? ""
+            }
+        }
+    }
+}
+
+private struct UpstreamDriftSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var upstreamPath: String = ""
+    @State private var tokenChoices: [String: DriftResolution] = [:]
+    @State private var componentChoices: [String: DriftResolution] = [:]
+    @State private var errorMessage: String? = nil
+    @State private var statusMessage: String? = nil
+
+    var body: some View {
+        let p = store.activePalette
+        let report = store.latestUpstreamDriftReport
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Upstream Drift")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("3-way comparison (base vs. local vs. upstream) for linked design systems.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            HStack(spacing: 8) {
+                TextField(
+                    "",
+                    text: $upstreamPath,
+                    prompt: Text("Select upstream handoff JSON/MD/folder…").foregroundStyle(Color(rgb: p.textSecondary))
+                )
+                .textFieldStyle(.roundedBorder)
+                FerroSecondaryButton(title: "Choose…", palette: p) {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = true
+                    panel.allowsMultipleSelection = false
+                    if panel.runModal() == .OK, let url = panel.url {
+                        upstreamPath = url.path
+                        checkDrift(url: url)
+                    }
+                }
+                FerroSecondaryButton(
+                    title: "Re-check",
+                    palette: p,
+                    isDisabled: upstreamPath.trimmingCharacters(in: .whitespaces).isEmpty
+                ) {
+                    checkDrift(url: URL(fileURLWithPath: upstreamPath.trimmingCharacters(in: .whitespaces)))
+                }
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.danger))
+            }
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.success))
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let report {
+                        if !report.hasDrift {
+                            Text("No upstream drift detected against \(report.sourceLabel).")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color(rgb: p.success))
+                                .padding(12)
+                        } else {
+                            if !report.tokenDiffs.isEmpty {
+                                Text("TOKEN DRIFT (\(report.tokenDiffs.count))")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                                ForEach(report.tokenDiffs) { item in
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.tokenName)
+                                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                            Text("base \(item.baseValue ?? "—") · local \(item.localValue ?? "—") → upstream \(item.upstreamValue ?? "—")")
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                        Spacer()
+                                        Picker("Resolution", selection: Binding(
+                                            get: { tokenChoices[item.id] ?? item.resolution },
+                                            set: { tokenChoices[item.id] = $0 }
+                                        )) {
+                                            Text("Keep Local").tag(DriftResolution.keepLocal)
+                                            Text("Take Upstream").tag(DriftResolution.takeUpstream)
+                                        }
+                                        .pickerStyle(.segmented)
+                                        .labelsHidden()
+                                        .frame(width: 210)
+                                    }
+                                    .padding(10)
+                                    .background(Color(rgb: p.bgCanvas))
+                                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                                }
+                            }
+                            if !report.componentDiffs.isEmpty {
+                                Text("COMPONENT DRIFT (\(report.componentDiffs.count))")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                                ForEach(report.componentDiffs) { item in
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.componentName)
+                                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                            Text(item.changeSummary)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                        }
+                                        Spacer()
+                                        Picker("Resolution", selection: Binding(
+                                            get: { componentChoices[item.id] ?? item.resolution },
+                                            set: { componentChoices[item.id] = $0 }
+                                        )) {
+                                            Text("Keep Local").tag(DriftResolution.keepLocal)
+                                            Text("Take Upstream").tag(DriftResolution.takeUpstream)
+                                        }
+                                        .pickerStyle(.segmented)
+                                        .labelsHidden()
+                                        .frame(width: 210)
+                                    }
+                                    .padding(10)
+                                    .background(Color(rgb: p.bgCanvas))
+                                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Choose an upstream JSON handoff, DESIGN.md, CSS token file, or folder to compare.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .padding(14)
+                    }
+                }
+            }
+            .frame(minHeight: 220, maxHeight: 340)
+
+            HStack {
+                Spacer()
+                FerroPrimaryButton(
+                    title: "Apply Selected",
+                    palette: p,
+                    isDisabled: report?.hasDrift != true
+                ) {
+                    guard var resolved = store.latestUpstreamDriftReport else { return }
+                    for idx in resolved.tokenDiffs.indices {
+                        let id = resolved.tokenDiffs[idx].id
+                        if let choice = tokenChoices[id] {
+                            resolved.tokenDiffs[idx].resolution = choice
+                        }
+                    }
+                    for idx in resolved.componentDiffs.indices {
+                        let id = resolved.componentDiffs[idx].id
+                        if let choice = componentChoices[id] {
+                            resolved.componentDiffs[idx].resolution = choice
+                        }
+                    }
+                    store.applyUpstreamDriftResolutions(resolved)
+                    statusMessage = "Applied selected upstream drift resolutions."
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 700)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            if upstreamPath.isEmpty,
+               let root = store.activeDesignSystem?.origin?.sourceId,
+               FileManager.default.fileExists(atPath: root) {
+                upstreamPath = root
+            }
+            if let existing = store.latestUpstreamDriftReport {
+                syncChoices(from: existing)
+            }
+        }
+    }
+
+    private func checkDrift(url: URL) {
+        errorMessage = nil
+        statusMessage = nil
+        switch store.checkUpstreamDrift(upstreamURL: url) {
+        case .success(let report):
+            syncChoices(from: report)
+        case .failure(let err):
+            errorMessage = err.localizedDescription
+        }
+    }
+
+    private func syncChoices(from report: UpstreamDriftReport) {
+        var nextTokens: [String: DriftResolution] = [:]
+        for item in report.tokenDiffs { nextTokens[item.id] = item.resolution }
+        tokenChoices = nextTokens
+        var nextComps: [String: DriftResolution] = [:]
+        for item in report.componentDiffs { nextComps[item.id] = item.resolution }
+        componentChoices = nextComps
+    }
+}
+
+private struct DesignReferencesSheet: View {
+    @Bindable var store: StudioStore
+    let targetScope: String
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var source: String = "mobbin"
+    @State private var refTitle: String = ""
+    @State private var urlOrPath: String = ""
+    @State private var notes: String = ""
+    @State private var dnaImageURL: URL? = nil
+    @State private var isExtractingDNA: Bool = false
+    @State private var dnaError: String? = nil
+    @State private var dnaProposalAdded: Bool = false
+
+    private var scopedRefs: [DesignReferenceAttachment] {
+        (store.activeDesignSystem?.references ?? []).filter { $0.targetScope == targetScope }
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let canAdd = !refTitle.trimmingCharacters(in: .whitespaces).isEmpty
+            && !urlOrPath.trimmingCharacters(in: .whitespaces).isEmpty
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("References — \(title)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Attach Mobbin, Figma, or local references injected into AI assistant context.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Done", palette: p) { dismiss() }
+            }
+
+            if scopedRefs.isEmpty {
+                Text("No references attached to \(title) yet.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(rgb: p.bgCanvas))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(scopedRefs) { ref in
+                            HStack(alignment: .top, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 8) {
+                                        Text(ref.title)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(Color(rgb: p.textPrimary))
+                                        StatusTag(ref.source, tone: Color(rgb: p.textSecondary), isStatus: false, cornerRadius: p.radiusSm)
+                                    }
+                                    Text(ref.urlOrPath)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    if !ref.notes.isEmpty {
+                                        Text(ref.notes)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Color(rgb: p.textMuted))
+                                    }
+                                }
+                                Spacer()
+                                Button {
+                                    store.removeReference(id: ref.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color(rgb: p.textMuted))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove reference")
+                            }
+                            .padding(10)
+                            .background(Color(rgb: p.bgCanvas))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+                        }
+                    }
+                }
+                .frame(maxHeight: 160)
+            }
+
+            Divider().overlay(Color(rgb: p.borderSubtle))
+
+            // Extract DNA from local image
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("EXTRACT DESIGN DNA")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        Text(dnaImageURL?.lastPathComponent ?? "Sample dominant OKLCH colors from a local image.")
+                            .font(.system(size: 11.5, design: dnaImageURL == nil ? .default : .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .lineLimit(dnaImageURL == nil ? 2 : 1)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    FerroSecondaryButton(title: "Choose Image…", palette: p) {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = true
+                        panel.canChooseDirectories = false
+                        panel.allowedContentTypes = [.png, .jpeg, .webP]
+                        if panel.runModal() == .OK, let url = panel.url {
+                            dnaImageURL = url
+                            dnaError = nil
+                            dnaProposalAdded = false
+                        }
+                    }
+                    FerroSecondaryButton(
+                        title: isExtractingDNA ? "Extracting…" : "Extract DNA",
+                        palette: p,
+                        isDisabled: (dnaImageURL == nil && scopedRefs.isEmpty) || isExtractingDNA
+                    ) {
+                        Task {
+                            isExtractingDNA = true
+                            dnaError = nil
+                            dnaProposalAdded = false
+                            let res = await store.extractReferenceDNA(
+                                imageURL: dnaImageURL,
+                                reference: scopedRefs.first
+                            )
+                            isExtractingDNA = false
+                            switch res {
+                            case .success:
+                                dnaProposalAdded = true
+                            case .failure(let err):
+                                dnaError = err.localizedDescription
+                            }
+                        }
+                    }
+                }
+
+                if let report = store.latestReferenceDNA, !report.swatches.isEmpty {
+                    HStack(spacing: 2) {
+                        ForEach(report.swatches) { swatch in
+                            let rgb = PaletteRGB(hex: swatch.hex)
+                            let fg: Color = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: "#ffffff"), rgb) >= 4.5
+                                ? .white
+                                : Color(rgb: PaletteRGB(hex: "#0b0d12"))
+                            VStack(spacing: 2) {
+                                Text(swatch.hex)
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(fg)
+                                    .lineLimit(1)
+                                Text("\(swatch.role) · \(Int(round(swatch.proportion * 100)))%")
+                                    .font(.system(size: 8.5))
+                                    .foregroundStyle(fg.opacity(0.9))
+                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 4)
+                            .frame(maxWidth: .infinity)
+                            .background(Color(rgb: rgb))
+                            .clipShape(RoundedRectangle(cornerRadius: max(2, p.radiusSm)))
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Text("\(report.isDarkDominant ? "Dark dominant" : "Light dominant") · \(String(format: "%.1f:1", report.suggestedContrastRatio)) · \(report.aiModelLabel)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        Spacer()
+                        if dnaProposalAdded {
+                            Text("Proposal added to Assistant")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(rgb: p.success))
+                        }
+                        FerroSecondaryButton(title: "Guide Adaptation…", palette: p) {
+                            let activeDS = store.activeDesignSystem
+                            dismiss()
+                            Task {
+                                _ = await store.startWizard(
+                                    flow: .adaptReferenceDNA,
+                                    goal: "Adapt reference DNA from \(report.sourceLabel)",
+                                    initialDraft: WizardAccumulatedDraft(designSystem: activeDS)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if let dnaError {
+                    Text(dnaError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.danger))
+                }
+            }
+            .padding(10)
+            .background(Color(rgb: p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
+            Divider().overlay(Color(rgb: p.borderSubtle))
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("ADD REFERENCE")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Source")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        StudioMenuPicker(
+                            selection: $source,
+                            options: ["mobbin", "figma", "local"],
+                            label: { id in
+                                switch id {
+                                case "mobbin": return "Mobbin"
+                                case "figma": return "Figma"
+                                default: return "Local File"
+                                }
+                            },
+                            palette: p
+                        )
+                        .frame(width: 130)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Title")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                        TextField("", text: $refTitle, prompt: Text("e.g. Onboarding Flow").foregroundStyle(Color(rgb: p.textSecondary)))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("URL or Path")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("", text: $urlOrPath, prompt: Text("https://… or /path/to/ref").foregroundStyle(Color(rgb: p.textSecondary)))
+                        .textFieldStyle(.roundedBorder)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Notes (optional)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("", text: $notes, prompt: Text("Spacing or hierarchy takeaway").foregroundStyle(Color(rgb: p.textSecondary)))
+                        .textFieldStyle(.roundedBorder)
+                }
+                HStack {
+                    Spacer()
+                    FerroPrimaryButton(title: "Attach Reference", palette: p, isDisabled: !canAdd) {
+                        store.attachReference(DesignReferenceAttachment(
+                            id: UUID().uuidString,
+                            source: source,
+                            title: refTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+                            urlOrPath: urlOrPath.trimmingCharacters(in: .whitespacesAndNewlines),
+                            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+                            targetScope: targetScope,
+                            attachedAt: ISO8601DateFormatter().string(from: Date())
+                        ))
+                        refTitle = ""
+                        urlOrPath = ""
+                        notes = ""
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
+        .background(Color(rgb: p.bgSurface))
+    }
+}
+
+// MARK: - Art Direction Explorer Sheet (3 Parallel Variants + Layer Cherry-Pick)
+
+private struct ArtDirectionExplorerSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var brief: String = ""
+    @State private var selectedCandidateID: String? = nil
+    @State private var selectedLayers: Set<ArtDirectionLayer> = Set(ArtDirectionLayer.allCases)
+    @State private var appliedBanner: String? = nil
+
+    private var selectedCandidate: ArtDirectionCandidate? {
+        guard let candidates = store.latestArtDirectionResult?.candidates, !candidates.isEmpty else {
+            return nil
+        }
+        return candidates.first(where: { $0.id == selectedCandidateID }) ?? candidates[0]
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let result = store.latestArtDirectionResult
+        let hasCandidates = !(result?.candidates.isEmpty ?? true)
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Creative Explore")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text(result?.sourceLabel ?? "Generate 3 distinct visual directions in parallel from one creative brief.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            // Brief bar
+            HStack(alignment: .bottom, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Creative brief")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    TextField("Describe tone, audience, or density…", text: $brief)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5))
+                }
+                if hasCandidates {
+                    FerroSecondaryButton(
+                        title: store.isExploringArtDirections ? "Exploring…" : "Explore 3 Directions",
+                        palette: p,
+                        isDisabled: store.isExploringArtDirections || brief.trimmingCharacters(in: .whitespaces).isEmpty
+                    ) {
+                        Task { await runExplore() }
+                    }
+                } else {
+                    FerroPrimaryButton(
+                        title: store.isExploringArtDirections ? "Exploring…" : "Explore 3 Directions",
+                        palette: p,
+                        isDisabled: store.isExploringArtDirections || brief.trimmingCharacters(in: .whitespaces).isEmpty,
+                        isLoading: store.isExploringArtDirections
+                    ) {
+                        Task { await runExplore() }
+                    }
+                }
+            }
+
+            if store.isExploringArtDirections {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Exploring 3 distinct visual directions in parallel…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: 280, alignment: .center)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            } else if let candidates = result?.candidates, !candidates.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(candidates) { candidate in
+                        candidateCard(
+                            candidate,
+                            isSelected: (selectedCandidate?.id == candidate.id),
+                            chrome: p
+                        )
+                        .onTapGesture {
+                            selectedCandidateID = candidate.id
+                            appliedBanner = nil
+                        }
+                    }
+                }
+            } else {
+                VStack(spacing: 8) {
+                    Text("No directions explored yet")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text("Enter a brief (for example, \"Calm technical workbench with crisp borders\") and click Explore 3 Directions.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(32)
+                .frame(maxWidth: .infinity, minHeight: 240, alignment: .center)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            }
+
+            if hasCandidates {
+                Divider().overlay(Color(rgb: p.borderSubtle))
+
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("CHERRY-PICK LAYERS")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        HStack(spacing: 14) {
+                            ForEach(ArtDirectionLayer.allCases) { layer in
+                                let isOn = selectedLayers.contains(layer)
+                                Button {
+                                    if isOn { selectedLayers.remove(layer) }
+                                    else { selectedLayers.insert(layer) }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        StudioSquareCheckbox(
+                                            isChecked: isOn,
+                                            accent: Color(rgb: p.accent),
+                                            onAccent: Color(rgb: p.accentFg),
+                                            border: Color(rgb: p.borderStrong),
+                                            surface: Color(rgb: p.bgCanvas),
+                                            radius: p.radiusSm
+                                        )
+                                        Text(layer.label)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(Color(rgb: p.textPrimary))
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Spacer()
+                    if let appliedBanner {
+                        Text(appliedBanner)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.success))
+                    }
+                    FerroPrimaryButton(
+                        title: "Apply Selected",
+                        palette: p,
+                        isDisabled: selectedCandidate == nil || selectedLayers.isEmpty
+                    ) {
+                        guard let cand = selectedCandidate else { return }
+                        store.applyArtDirection(cand, layers: selectedLayers)
+                        appliedBanner = "Applied \(cand.title) (⌘Z to undo)"
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 960)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear {
+            if brief.isEmpty {
+                brief = store.latestArtDirectionResult?.brief ?? "High-contrast technical workbench with calm surfaces"
+            }
+            if selectedCandidateID == nil {
+                selectedCandidateID = store.latestArtDirectionResult?.candidates.first?.id
+            }
+        }
+    }
+
+    private func runExplore() async {
+        appliedBanner = nil
+        let res = await store.exploreArtDirections(brief: brief.trimmingCharacters(in: .whitespacesAndNewlines))
+        selectedCandidateID = res?.candidates.first?.id
+    }
+
+    private func candidateCard(_ candidate: ArtDirectionCandidate, isSelected: Bool, chrome p: ThemePalette) -> some View {
+        let lightMode = store.designSystemPreviewLightMode
+        let tokens = ResolvedDesignTokens(system: candidate.designSystem, fallback: p, lightMode: lightMode)
+        let btnSpec = ComponentSpec(name: "Button", tierLabel: "atom", states: [], collapsePx: 220, roleContract: "button", group: "Actions", ferroUIControlId: "UiButton")
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // Emblem + Title header
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                        .fill(tokens.canvas)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                                .stroke(tokens.border, lineWidth: 1)
+                        )
+                    if let svgData = candidate.emblemSVG.data(using: .utf8),
+                       let img = NSImage(data: svgData) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .padding(6)
+                    } else {
+                        RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                            .fill(tokens.accent)
+                            .frame(width: 18, height: 18)
+                    }
+                }
+                .frame(width: 40, height: 40)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(candidate.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .lineLimit(1)
+                    Text(candidate.modelLabel)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(candidate.rationale)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // Live token-driven mini specimen
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(Array([tokens.canvas, tokens.surface, tokens.elevated, tokens.accent, tokens.textPrimary].enumerated()), id: \.offset) { _, swatch in
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(swatch)
+                            .frame(height: 16)
+                            .overlay(RoundedRectangle(cornerRadius: 2).stroke(tokens.borderSubtle, lineWidth: 0.7))
+                    }
+                }
+
+                Text("Precision design token preview")
+                    .font(tokens.displayFont(size: 13, weight: .semibold))
+                    .foregroundStyle(tokens.textPrimary)
+                    .lineLimit(1)
+
+                FerroUIDynamicControl(controlId: "UiButton", spec: btnSpec, tokens: tokens) { _ in }
+                    .scaleEffect(0.86, anchor: .topLeading)
+                    .frame(height: 60, alignment: .topLeading)
+                    .clipped()
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tokens.canvas)
+            .overlay(RoundedRectangle(cornerRadius: max(2, tokens.radiusPanel)).stroke(tokens.border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: max(2, tokens.radiusPanel)))
+
+            // Honest metrics strip
+            HStack(spacing: 10) {
+                metricPill("WCAG", String(format: "%.1f:1", candidate.wcagMinRatio), ok: candidate.wcagMinRatio >= 4.5, palette: p)
+                metricPill("APCA", String(format: "Lc %.0f", abs(candidate.apcaMinLc)), ok: abs(candidate.apcaMinLc) >= 60, palette: p)
+                Spacer()
+                Text("Score \(candidate.guardrailScore)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(rgb: candidate.guardrailScore >= 80 ? p.success : p.warning))
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color(rgb: isSelected ? p.bgElevated : p.bgCanvas))
+        .overlay(
+            RoundedRectangle(cornerRadius: p.radiusSm + 4)
+                .stroke(isSelected ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: isSelected ? 2 : 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
+    }
+
+    private func metricPill(_ label: String, _ value: String, ok: Bool, palette p: ThemePalette) -> some View {
+        HStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(Color(rgb: p.textMuted))
+            Text(value)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(Color(rgb: ok ? p.textPrimary : p.warning))
+        }
+    }
+}
+
+private struct ReleaseSpecimenView: View {
+    let ds: DesignSystemModel
+    let tokens: ResolvedDesignTokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                    .fill(tokens.accent)
+                    .frame(width: 20, height: 20)
+                Text(ds.name)
+                    .font(tokens.displayFont(size: 16, weight: .bold))
+                    .foregroundStyle(tokens.textPrimary)
+                Spacer()
+                Text(ds.densityProfile.label)
+                    .font(tokens.monoFont(size: 10))
+                    .foregroundStyle(tokens.textMuted)
+            }
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                    .fill(tokens.accent)
+                    .frame(width: 96, height: 28)
+                    .overlay {
+                        Text("Primary")
+                            .font(tokens.bodyFont(size: 11, weight: .semibold))
+                            .foregroundStyle(tokens.onAccent)
+                    }
+                RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                    .fill(tokens.surface)
+                    .frame(width: 96, height: 28)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                            .stroke(tokens.border, lineWidth: 1)
+                    )
+                    .overlay {
+                        Text("Secondary")
+                            .font(tokens.bodyFont(size: 11, weight: .medium))
+                            .foregroundStyle(tokens.textPrimary)
+                    }
+                Spacer()
+            }
+            HStack(spacing: 6) {
+                ForEach(ds.tokens.filter { $0.dtcgType == "color" }.prefix(6)) { tok in
+                    let hex = ds.resolvedColorHex(named: tok.name, lightMode: tokens.lightMode, fallback: tok.value)
+                    RoundedRectangle(cornerRadius: max(1, tokens.radiusControl / 2))
+                        .fill(hex.hasPrefix("#") ? Color(rgb: PaletteRGB(hex: hex)) : tokens.elevated)
+                        .frame(height: 18)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: max(1, tokens.radiusControl / 2))
+                                .stroke(tokens.borderSubtle, lineWidth: 0.75)
+                        )
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 420, height: 112, alignment: .topLeading)
+        .background(tokens.canvas)
+    }
+}
+
+private struct CutReleaseSheet: View {
+    @Bindable var store: StudioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var bump: SemVerBump = .patch
+    @State private var syncLinkedRepos: Bool = false
+    @State private var isCutting: Bool = false
+    @State private var lastRelease: DesignSystemRelease? = nil
+    @State private var errorMessage: String? = nil
+    @State private var renderedSpecimenPNG: Data? = nil
+    @State private var savedBaselinePath: String? = nil
+
+    private var canSyncPR: Bool {
+        !store.policy.readOnlyDefault && store.policy.allowStorageSync
+    }
+
+    @MainActor
+    private func refreshVisualRegression() {
+        guard let ds = store.activeDesignSystem else {
+            renderedSpecimenPNG = nil
+            return
+        }
+        let tokens = ResolvedDesignTokens(
+            system: ds,
+            fallback: store.activePalette,
+            lightMode: store.designSystemPreviewLightMode
+        )
+        let specimen = ReleaseSpecimenView(ds: ds, tokens: tokens)
+        let renderer = ImageRenderer(content: specimen)
+        renderer.scale = 1.0
+        guard let cgImage = renderer.cgImage else { return }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        renderedSpecimenPNG = png
+        _ = store.evaluateVisualRegression(candidatePNG: png, snapshotName: "specimen")
+    }
+
+    var body: some View {
+        let p = store.activePalette
+        let preview = store.previewRelease(bump: bump)
+        let activeProviders = store.storageProviders.filter(\.isConnected)
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cut Release")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    if let ds = store.activeDesignSystem {
+                        Text("\(ds.name) · current v\(ds.version)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    }
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
+            }
+
+            HStack(spacing: 12) {
+                Picker("Version Bump", selection: $bump) {
+                    ForEach(SemVerBump.allCases) { b in
+                        Text(b.label).tag(b)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+                if let preview {
+                    Text("v\(preview.previousVersion) → v\(preview.version)")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.accent))
+                }
+                Spacer()
+            }
+
+            if let preview {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("LOCK.SHA256")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    Text(preview.lockSha256)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("CHANGELOG PREVIEW")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 3) {
+                            if preview.changelogLines.isEmpty {
+                                Text("No token or component changes since v\(preview.previousVersion).")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color(rgb: p.textMuted))
+                            } else {
+                                ForEach(Array(preview.changelogLines.enumerated()), id: \.offset) { _, line in
+                                    Text("• \(line)")
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(Color(rgb: p.textSecondary))
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(minHeight: 32, maxHeight: 110)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+
+            // Visual Regression Check
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("VISUAL REGRESSION")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    Spacer()
+                    if let metric = store.latestVisualRegression,
+                       let baseVer = store.latestVisualRegressionBaselineVersion {
+                        let label = metric.passedThreshold
+                            ? String(format: "%.1f%% visual diff", metric.diffPercent)
+                            : String(format: "%.1f%% regression vs v%@", metric.diffPercent, baseVer)
+                        StatusTag(
+                            label,
+                            tone: metric.passedThreshold ? Color(rgb: p.success) : Color(rgb: p.warning),
+                            cornerRadius: p.radiusSm
+                        )
+                    } else {
+                        StatusTag("No baseline yet", tone: Color(rgb: p.textMuted), isStatus: false, cornerRadius: p.radiusSm)
+                    }
+                }
+                if let ds = store.activeDesignSystem {
+                    let tokens = ResolvedDesignTokens(system: ds, fallback: p, lightMode: store.designSystemPreviewLightMode)
+                    ReleaseSpecimenView(ds: ds, tokens: tokens)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                }
+                if let metric = store.latestVisualRegression, let baseVer = store.latestVisualRegressionBaselineVersion {
+                    Text("\(metric.changedPixels) of \(metric.totalPixels) pixels changed vs baseline v\(baseVer) (threshold \(String(format: "%.1f%%", metric.thresholdPercent))).")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                } else {
+                    Text("Cutting this release saves the first specimen baseline under receipts/snapshots/.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(rgb: p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("STORAGE TARGETS (\(activeProviders.count) CONNECTED)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                Text(activeProviders.isEmpty ? "Local Vault only" : activeProviders.map(\.name).joined(separator: " · "))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+            }
+
+            Toggle("Open Sync PRs for linked repositories", isOn: $syncLinkedRepos)
+                .font(.system(size: 12))
+                .disabled(!canSyncPR)
+            if !canSyncPR {
+                Text("Read-only policy is active — enable Storage Sync to open remote PRs.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+            }
+
+            if let release = lastRelease {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Released v\(release.version) · \(release.storageResults.count) storage result\(release.storageResults.count == 1 ? "" : "s")")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.success))
+                    if let savedBaselinePath {
+                        Text("Baseline saved: \(savedBaselinePath)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    ForEach(release.storageResults) { out in
+                        HStack(spacing: 6) {
+                            Image(systemName: out.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(rgb: out.succeeded ? p.success : p.warning))
+                            Text("\(out.providerName): \(out.message)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Color(rgb: p.textSecondary))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(rgb: p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.danger))
+            }
+
+            HStack {
+                if !store.releasesForActiveSystem.isEmpty {
+                    Text("\(store.releasesForActiveSystem.count) recorded release\(store.releasesForActiveSystem.count == 1 ? "" : "s")")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+                Spacer()
+                FerroSecondaryButton(title: "Guided Rollout…", palette: p) {
+                    let targetVer = preview?.version ?? store.activeDesignSystem?.version
+                    dismiss()
+                    Task {
+                        _ = await store.startWizard(
+                            flow: .cutReleaseRollout,
+                            goal: "Plan and roll out release v\(targetVer ?? "next")",
+                            initialDraft: WizardAccumulatedDraft(
+                                designSystem: store.activeDesignSystem,
+                                releaseVersion: targetVer
+                            )
+                        )
+                    }
+                }
+                FerroPrimaryButton(
+                    title: isCutting ? "Cutting Release…" : "Cut Release",
+                    palette: p,
+                    isDisabled: store.activeDesignSystem == nil,
+                    isLoading: isCutting
+                ) {
+                    Task {
+                        isCutting = true
+                        errorMessage = nil
+                        refreshVisualRegression()
+                        let res = await store.cutRelease(bump: bump, syncRepos: syncLinkedRepos && canSyncPR)
+                        isCutting = false
+                        switch res {
+                        case .success(let rel):
+                            lastRelease = rel
+                            if let png = renderedSpecimenPNG,
+                               let url = store.saveReleaseVisualBaseline(pngData: png, version: rel.version, snapshotName: "specimen") {
+                                savedBaselinePath = "receipts/snapshots/\(rel.version)/\(url.lastPathComponent)"
+                                _ = store.evaluateVisualRegression(candidatePNG: png, snapshotName: "specimen")
+                            }
+                        case .failure(let err):
+                            errorMessage = err.localizedDescription
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
+        .background(Color(rgb: p.bgSurface))
+        .onAppear { refreshVisualRegression() }
+        .onChange(of: bump) { _, _ in refreshVisualRegression() }
     }
 }
 

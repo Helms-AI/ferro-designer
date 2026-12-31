@@ -1,0 +1,345 @@
+import Foundation
+
+// MARK: - Live Click-to-Inspect Bridge (Localhost WKWebView)
+
+public struct InspectedElementSnapshot: Codable, Equatable, Sendable {
+    public let selector: String
+    public let tag: String
+    public let text: String
+    public let computedColorHex: String
+    public let computedBackgroundHex: String
+    public let computedRadiusPx: Double
+    public let computedPadding: String
+    public let matchedTokens: [String: String]
+    public let violatedProperties: [String]
+    public let suggestedTokenName: String?
+    public let suggestedCssVar: String?
+
+    public init(
+        selector: String,
+        tag: String,
+        text: String,
+        computedColorHex: String,
+        computedBackgroundHex: String,
+        computedRadiusPx: Double,
+        computedPadding: String,
+        matchedTokens: [String: String] = [:],
+        violatedProperties: [String] = [],
+        suggestedTokenName: String? = nil,
+        suggestedCssVar: String? = nil
+    ) {
+        self.selector = selector
+        self.tag = tag
+        self.text = text
+        self.computedColorHex = computedColorHex
+        self.computedBackgroundHex = computedBackgroundHex
+        self.computedRadiusPx = computedRadiusPx
+        self.computedPadding = computedPadding
+        self.matchedTokens = matchedTokens
+        self.violatedProperties = violatedProperties
+        self.suggestedTokenName = suggestedTokenName
+        self.suggestedCssVar = suggestedCssVar
+    }
+}
+
+public enum LiveInspectBridge {
+    /// Localhost-only JS probe returning a JSON array of computed DOM metrics.
+    public static let DOMProbeScript: String = #"""
+    (function() {
+      function toHex(c) {
+        if (!c) return "";
+        if (c.startsWith("#")) return c.toLowerCase();
+        var m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/i);
+        if (!m) return "";
+        if (m[4] !== undefined && parseFloat(m[4]) === 0) return "";
+        return "#" + [m[1], m[2], m[3]].map(function(v) {
+          return parseInt(v, 10).toString(16).padStart(2, "0");
+        }).join("");
+      }
+      function selectorFor(el) {
+        if (el.id) return "#" + el.id;
+        var cls = (typeof el.className === "string" && el.className.trim())
+          ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".")
+          : "";
+        return el.tagName.toLowerCase() + cls;
+      }
+      var vw = Math.max(window.innerWidth || 1, 1);
+      var vh = Math.max(window.innerHeight || 1, 1);
+      var nodes = Array.from(document.querySelectorAll("h1,h2,h3,h4,p,a,button,input,select,textarea,label,span,div,section,header,nav,article,footer"));
+      var out = [];
+      for (var i = 0; i < nodes.length && out.length < 80; i++) {
+        var el = nodes[i];
+        var rect = el.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) continue;
+        if (rect.bottom < 0 || rect.top > vh) continue;
+        var cs = window.getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) continue;
+        var tag = el.tagName.toLowerCase();
+        var text = (el.innerText || el.value || "").trim().slice(0, 80);
+        var bg = toHex(cs.backgroundColor);
+        var isInteractive = tag === "button" || tag === "a" || tag === "input" || tag === "select";
+        if (!text && !bg && !isInteractive) continue;
+        var clipped = (el.scrollWidth > el.clientWidth + 1) || (el.scrollHeight > el.clientHeight + 2 && (cs.overflow === "hidden" || cs.overflowX === "hidden" || cs.overflowY === "hidden"));
+        var role = el.getAttribute("role") || "";
+        if (!role && isInteractive && (el.className || "").toString().toLowerCase().includes("primary")) role = "primary button";
+        out.push({
+          selector: selectorFor(el),
+          tag: tag,
+          text: text,
+          xPct: Math.max(0, Math.min(100, ((rect.left + rect.width / 2) / vw) * 100)),
+          yPct: Math.max(0, Math.min(100, ((rect.top + rect.height / 2) / vh) * 100)),
+          widthPx: Math.round(rect.width * 10) / 10,
+          heightPx: Math.round(rect.height * 10) / 10,
+          colorHex: toHex(cs.color),
+          bgHex: bg,
+          fontSizePx: parseFloat(cs.fontSize) || 14,
+          borderRadiusPx: parseFloat(cs.borderRadius) || 0,
+          isClipped: clipped,
+          role: role
+        });
+      }
+      return JSON.stringify(out);
+    })();
+    """#
+
+    /// Localhost-only interactive click-to-inspect overlay script posting snapshots to `ferroInspect`.
+    public static let ClickInspectScript: String = #"""
+    (function() {
+      if (window.__ferroInspectInstalled) return "already-installed";
+      window.__ferroInspectInstalled = true;
+      window.__ferroInspectActive = false;
+      var highlight = document.createElement("div");
+      highlight.id = "__ferro_inspect_overlay";
+      highlight.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #38bdf8;background:rgba(56,189,248,0.12);display:none;transition:all 60ms ease;";
+      document.documentElement.appendChild(highlight);
+
+      function toHex(c) {
+        if (!c) return "";
+        if (c.startsWith("#")) return c.toLowerCase();
+        var m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/i);
+        if (!m) return "";
+        if (m[4] !== undefined && parseFloat(m[4]) === 0) return "";
+        return "#" + [m[1], m[2], m[3]].map(function(v) {
+          return parseInt(v, 10).toString(16).padStart(2, "0");
+        }).join("");
+      }
+      function selectorFor(el) {
+        if (el.id) return "#" + el.id;
+        var cls = (typeof el.className === "string" && el.className.trim())
+          ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".")
+          : "";
+        return el.tagName.toLowerCase() + cls;
+      }
+      function resolveBg(el) {
+        var cur = el;
+        while (cur && cur.nodeType === 1) {
+          var bg = toHex(window.getComputedStyle(cur).backgroundColor);
+          if (bg) return bg;
+          cur = cur.parentElement;
+        }
+        return "";
+      }
+
+      document.addEventListener("mousemove", function(e) {
+        if (!window.__ferroInspectActive) { highlight.style.display = "none"; return; }
+        var target = e.target;
+        if (!target || target === highlight) return;
+        var r = target.getBoundingClientRect();
+        highlight.style.display = "block";
+        highlight.style.left = r.left + "px";
+        highlight.style.top = r.top + "px";
+        highlight.style.width = r.width + "px";
+        highlight.style.height = r.height + "px";
+      }, true);
+
+      document.addEventListener("click", function(e) {
+        if (!window.__ferroInspectActive) return;
+        e.preventDefault();
+        e.stopPropagation();
+        var target = e.target;
+        if (!target || target === highlight) return;
+        var cs = window.getComputedStyle(target);
+        var payload = {
+          selector: selectorFor(target),
+          tag: target.tagName.toLowerCase(),
+          text: (target.innerText || target.value || "").trim().slice(0, 80),
+          computedColorHex: toHex(cs.color),
+          computedBackgroundHex: resolveBg(target),
+          computedRadiusPx: parseFloat(cs.borderRadius) || 0,
+          computedPadding: cs.padding || "0px"
+        };
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ferroInspect) {
+          window.webkit.messageHandlers.ferroInspect.postMessage(JSON.stringify(payload));
+        }
+      }, true);
+
+      return "installed";
+    })();
+    """#
+
+    /// Toggles the installed click-to-inspect mode on or off.
+    public static func clickInspectToggleScript(enabled: Bool) -> String {
+        "window.__ferroInspectActive = \(enabled ? "true" : "false"); if (!window.__ferroInspectActive) { var o = document.getElementById('__ferro_inspect_overlay'); if (o) o.style.display = 'none'; }"
+    }
+
+    /// Returns a safe, escaped JS expression setting a CSS custom property on `:root`.
+    public static func cssOverrideScript(varName: String, value: String) -> String {
+        let safeVar = sanitizeCSSIdentifier(varName)
+        let safeVal = escapeJSStringLiteral(value)
+        return "document.documentElement.style.setProperty('\(safeVar)', '\(safeVal)');"
+    }
+
+    /// Parses an element snapshot payload and maps computed styles against the active Design System.
+    public static func resolveSnapshot(
+        from jsonString: String,
+        designSystem: DesignSystemModel,
+        lightMode: Bool
+    ) -> InspectedElementSnapshot? {
+        guard let data = jsonString.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        let selector = (dict["selector"] as? String) ?? ""
+        let tag = (dict["tag"] as? String) ?? ""
+        guard !selector.isEmpty || !tag.isEmpty else { return nil }
+        let text = (dict["text"] as? String) ?? ""
+        let colorHex = normalizeHex((dict["computedColorHex"] as? String) ?? (dict["colorHex"] as? String) ?? "")
+        let bgHex = normalizeHex((dict["computedBackgroundHex"] as? String) ?? (dict["bgHex"] as? String) ?? "")
+        let radiusPx = (dict["computedRadiusPx"] as? Double)
+            ?? Double(dict["computedRadiusPx"] as? Int ?? 0)
+        let padding = (dict["computedPadding"] as? String) ?? (dict["padding"] as? String) ?? "0px"
+
+        var colorEntries: [(name: String, cssVar: String, hex: String)] = []
+        for tok in designSystem.tokens {
+            let resolved = normalizeHex(designSystem.resolvedColorHex(named: tok.name, lightMode: lightMode, fallback: ""))
+            guard isHex6(resolved) else { continue }
+            let cssVar = tok.cssVar.isEmpty ? "--\(tok.name.replacingOccurrences(of: ".", with: "-"))" : tok.cssVar
+            colorEntries.append((name: tok.name, cssVar: cssVar, hex: resolved))
+        }
+
+        var matchedTokens: [String: String] = [:]
+        var violatedProperties: [String] = []
+        var suggestedTokenName: String? = nil
+        var suggestedCssVar: String? = nil
+
+        if isHex6(colorHex) {
+            if let exact = colorEntries.first(where: { $0.hex == colorHex }) {
+                matchedTokens["color"] = exact.name
+                suggestedTokenName = suggestedTokenName ?? exact.name
+                suggestedCssVar = suggestedCssVar ?? exact.cssVar
+            } else {
+                violatedProperties.append("color")
+                if let nearest = nearestToken(to: colorHex, in: colorEntries) {
+                    suggestedTokenName = nearest.name
+                    suggestedCssVar = nearest.cssVar
+                }
+            }
+        }
+
+        if isHex6(bgHex) {
+            if let exact = colorEntries.first(where: { $0.hex == bgHex }) {
+                matchedTokens["background-color"] = exact.name
+                if suggestedTokenName == nil {
+                    suggestedTokenName = exact.name
+                    suggestedCssVar = exact.cssVar
+                }
+            } else {
+                violatedProperties.append("background-color")
+                if suggestedTokenName == nil, let nearest = nearestToken(to: bgHex, in: colorEntries) {
+                    suggestedTokenName = nearest.name
+                    suggestedCssVar = nearest.cssVar
+                }
+            }
+        }
+
+        if isHex6(colorHex), isHex6(bgHex) {
+            let fg = PaletteRGB(hex: colorHex)
+            let bg = PaletteRGB(hex: bgHex)
+            let wcag = PaletteRGB.wcagContrastRatio(fg, bg)
+            let apca = abs(ColorScience.apcaContrast(text: fg, background: bg))
+            if wcag < designSystem.guardrails.minWcagContrast || apca < designSystem.guardrails.minApcaBodyLc {
+                violatedProperties.append("contrast")
+            }
+        }
+
+        if radiusPx > 0 {
+            if designSystem.prefersSquareGeometry {
+                violatedProperties.append("border-radius")
+            } else {
+                let radiusScale = extractRadiusPx(from: designSystem)
+                if !radiusScale.isEmpty && radiusPx < 999 && !radiusScale.contains(where: { abs($0 - radiusPx) < 0.5 }) {
+                    violatedProperties.append("border-radius")
+                }
+            }
+        }
+
+        return InspectedElementSnapshot(
+            selector: selector,
+            tag: tag,
+            text: text,
+            computedColorHex: colorHex,
+            computedBackgroundHex: bgHex,
+            computedRadiusPx: radiusPx,
+            computedPadding: padding,
+            matchedTokens: matchedTokens,
+            violatedProperties: violatedProperties,
+            suggestedTokenName: suggestedTokenName,
+            suggestedCssVar: suggestedCssVar
+        )
+    }
+
+    // MARK: - Helpers
+
+    private static func sanitizeCSSIdentifier(_ raw: String) -> String {
+        let filtered = raw.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return filtered.hasPrefix("--") ? filtered : "--\(filtered)"
+    }
+
+    private static func escapeJSStringLiteral(_ raw: String) -> String {
+        var out = ""
+        for ch in raw {
+            switch ch {
+            case "\\", "'", "\"", "\n", "\r", ";", "(", ")":
+                // Strip control/script-breaking delimiters for CSS values
+                continue
+            default:
+                out.append(ch)
+            }
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func normalizeHex(_ raw: String) -> String {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard lower.hasPrefix("#") else { return "" }
+        let body = String(lower.dropFirst())
+        if body.count == 3 {
+            return "#" + body.map { "\($0)\($0)" }.joined()
+        }
+        return body.count == 6 ? "#\(body)" : ""
+    }
+
+    private static func isHex6(_ hex: String) -> Bool {
+        hex.count == 7 && hex.hasPrefix("#") && hex.dropFirst().allSatisfy { $0.isHexDigit }
+    }
+
+    private static func nearestToken(to hex: String, in entries: [(name: String, cssVar: String, hex: String)]) -> (name: String, cssVar: String, hex: String)? {
+        let target = OklchColor(hex: hex)
+        return entries.min {
+            ColorScience.deltaE(a: target, b: OklchColor(hex: $0.hex)) < ColorScience.deltaE(a: target, b: OklchColor(hex: $1.hex))
+        }
+    }
+
+    private static func extractRadiusPx(from ds: DesignSystemModel) -> [Double] {
+        var out: [Double] = []
+        for tok in ds.tokens where tok.dtcgType == "radius" || tok.name.lowercased().contains("radius") {
+            let raw = ds.resolvedTokenValue(named: tok.name, lightMode: false, fallback: tok.value)
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if raw == "0" || raw == "0px" || raw == "none" { out.append(0) }
+            else if raw.hasSuffix("px"), let n = Double(raw.dropLast(2).trimmingCharacters(in: .whitespaces)) { out.append(n) }
+            else if raw.hasSuffix("rem"), let n = Double(raw.dropLast(3).trimmingCharacters(in: .whitespaces)) { out.append(n * 16.0) }
+        }
+        return out
+    }
+}
