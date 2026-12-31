@@ -356,6 +356,27 @@ public enum McpTrafficNarrator {
             )
         case .mcpEvents:
             return ("Read live MCP event stream.", nil)
+        case .assistantThreads:
+            let count = (parsed["thread_count"] as? Int) ?? 0
+            let scope = (parsed["scope"] as? String) ?? "active"
+            return ("Listed \(count) assistant thread\(count == 1 ? "" : "s") in \(scope).", nil)
+        case .assistantThreadCreate:
+            let title = (parsed["title"] as? String) ?? arguments["title"] ?? "New conversation"
+            return ("Started assistant thread \"\(title)\".", nil)
+        case .assistantThreadSelect:
+            let title = (parsed["title"] as? String) ?? "thread"
+            return ("Switched active assistant thread to \"\(title)\".", nil)
+        case .assistantThreadClear:
+            return ("Cleared messages in the active assistant thread.", nil)
+        case .assistantConfigSet:
+            let mode = (parsed["access_mode"] as? String) ?? arguments["access_mode"] ?? "updated"
+            return (
+                "Updated assistant access mode to \(mode).",
+                McpJumpTarget(label: "Open Settings", screen: .cliMcp)
+            )
+        case .layoutPanelSet:
+            let edge = (parsed["assistant_dock_edge"] as? String) ?? arguments["assistant_dock_edge"] ?? "layout"
+            return ("Updated workspace panel layout (\(edge)).", nil)
         default:
             return (
                 "Ran \(capabilityID.rawValue)\(sysSuffix).",

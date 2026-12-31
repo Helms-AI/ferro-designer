@@ -6,6 +6,7 @@ import FerroDesignerKit
 
 struct McpEventStreamDrawer: View {
     @Bindable var store: StudioStore
+    var width: Double = 340
     @State private var expandedClusterIDs: Set<String> = []
     @State private var copiedCommand: Bool = false
 
@@ -33,6 +34,16 @@ struct McpEventStreamDrawer: View {
                     .foregroundStyle(Color(rgb: p.textSecondary))
                     .buttonStyle(.plain)
                 }
+                Button {
+                    store.toggleMcpStreamPinned()
+                } label: {
+                    Image(systemName: store.workspaceLayout.mcpStreamPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(rgb: store.workspaceLayout.mcpStreamPinned ? p.accent : p.textSecondary))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(store.workspaceLayout.mcpStreamPinned ? "Unpin MCP Stream (collapses when switching tabs)" : "Pin MCP Stream open across tabs")
                 Button {
                     store.toggleMcpStreamDrawer()
                 } label: {
@@ -160,11 +171,8 @@ struct McpEventStreamDrawer: View {
                 }
             }
         }
-        .frame(width: 340)
+        .frame(width: width)
         .background(Color(rgb: p.bgSurface))
-        .overlay(alignment: .leading) {
-            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(width: 1)
-        }
     }
 }
 

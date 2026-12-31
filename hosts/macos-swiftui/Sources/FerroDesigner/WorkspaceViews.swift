@@ -1516,9 +1516,20 @@ struct AppDesignerView: View {
                         liveRepoStage(repo: repo, palette: p)
                             .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
                         if showInspector {
-                            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(width: 1)
+                            FerroSplitter(
+                                orientation: .horizontal,
+                                inverted: true,
+                                value: Binding(
+                                    get: { store.workspaceLayout.appDesignerInspectorWidth },
+                                    set: { store.workspaceLayout.appDesignerInspectorWidth = $0 }
+                                ),
+                                range: WorkspaceLayoutState.appInspectorWidthRange,
+                                defaultValue: 320,
+                                palette: p,
+                                onCommit: { store.persistSettings() }
+                            )
                             driftInspectorPane(repo: repo, palette: p)
-                                .frame(width: 320)
+                                .frame(width: store.workspaceLayout.appDesignerInspectorWidth)
                                 .frame(maxHeight: .infinity)
                         }
                     }

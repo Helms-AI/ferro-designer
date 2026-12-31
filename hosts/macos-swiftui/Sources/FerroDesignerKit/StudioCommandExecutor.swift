@@ -584,8 +584,52 @@ public enum StudioCommandExecutor {
 
         case .assistantAsk:
             let ds = resolveDS()
-            let prompt = arguments["prompt"] ?? ""
-            return encode(["schema_version": 1, "ok": true, "design_system_id": ds.id, "prompt": prompt, "summary": "Routed context prepared for \(ds.name) v\(ds.version) (\(ds.tokens.count) tokens, \(ds.components.count) components)."])
+            let prompt = (arguments["prompt"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            var archive = convStore.loadArchive(for: scope)
+            var active = ConversationPersistenceStore.ensureActiveThread(in: &archive, scope: scope)
+            let summary = "Routed context prepared for \(ds.name) v\(ds.version) (\(ds.tokens.count) tokens, \(ds.components.count) components)."
+            if !prompt.isEmpty {
+                let now = ConversationPersistenceStore.isoTimestamp()
+                if active.messages.isEmpty && active.title == "New conversation" {
+                    active.title = ConversationPersistenceStore.deriveThreadTitle(from: prompt)
+                }
+                active.messages.append(AssistantMessage(
+                    id: UUID().uuidString,
+                    isUser: true,
+                    author: "CLI/MCP",
+                    modelLabel: "External",
+                    text: prompt,
+                    proposal: nil,
+                    timestamp: now
+                ))
+                active.messages.append(AssistantMessage(
+                    id: UUID().uuidString,
+                    isUser: false,
+                    author: "Ferro Assistant",
+                    modelLabel: settings.assistantConfig.accessMode.label,
+                    text: summary,
+                    proposal: nil,
+                    timestamp: now
+                ))
+                active.updatedAt = now
+                if let idx = archive.threads.firstIndex(where: { $0.id == active.id }) {
+                    archive.threads[idx] = active
+                }
+                archive.activeThreadID = active.id
+                try? convStore.saveArchive(archive, for: scope)
+            }
+            return encode([
+                "schema_version": 1,
+                "ok": true,
+                "design_system_id": ds.id,
+                "scope": scope.storageKey,
+                "thread_id": active.id,
+                "prompt": prompt,
+                "summary": summary
+            ])
 
         case .designExtractReferenceDNA:
             guard let imgPath = arguments["image_path"], !imgPath.isEmpty else { return fail("missing required argument: image_path") }
@@ -704,7 +748,195 @@ public enum StudioCommandExecutor {
                 "cluster_count": clusters.count,
                 "events": eventObjs
             ])
+
+        case .assistantThreads:
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            let archive = convStore.loadArchive(for: scope)
+            let threadRows: [[String: Any]] = archive.threads.map { t in
+                [
+                    "id": t.id,
+                    "title": t.title,
+                    "message_count": t.messages.count,
+                    "updated_at": t.updatedAt
+                ]
+            }
+            return encode([
+                "schema_version": 1,
+                "ok": true,
+                "scope": scope.storageKey,
+                "is_global": scope.isGlobal,
+                "active_thread_id": archive.activeThreadID ?? "",
+                "thread_count": threadRows.count,
+                "threads": threadRows,
+                "project_scopes": convStore.listProjectScopeKeys()
+            ])
+
+        case .assistantThreadCreate:
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            var archive = convStore.loadArchive(for: scope)
+            let rawTitle = (arguments["title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = rawTitle.isEmpty ? "New conversation" : rawTitle
+            let now = ConversationPersistenceStore.isoTimestamp()
+            let thread = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: [])
+            archive.threads.insert(thread, at: 0)
+            archive.activeThreadID = thread.id
+            do {
+                try convStore.saveArchive(archive, for: scope)
+                return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": thread.id, "title": thread.title])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .assistantThreadSelect:
+            guard let threadID = arguments["thread_id"], !threadID.isEmpty else {
+                return fail("missing required argument: thread_id")
+            }
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            var archive = convStore.loadArchive(for: scope)
+            guard let found = archive.threads.first(where: { $0.id == threadID }) else {
+                return fail("thread not found: \(threadID)")
+            }
+            archive.activeThreadID = found.id
+            do {
+                try convStore.saveArchive(archive, for: scope)
+                return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": found.id, "title": found.title, "message_count": found.messages.count])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .assistantThreadClear:
+            let settings = persistence.loadSettings()
+            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
+            var archive = convStore.loadArchive(for: scope)
+            let targetID = arguments["thread_id"].flatMap { $0.isEmpty ? nil : $0 } ?? archive.activeThreadID
+            guard let targetID, let idx = archive.threads.firstIndex(where: { $0.id == targetID }) else {
+                return fail("thread not found")
+            }
+            archive.threads[idx].messages = []
+            archive.threads[idx].updatedAt = ConversationPersistenceStore.isoTimestamp()
+            do {
+                try convStore.saveArchive(archive, for: scope)
+                return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": targetID])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .assistantConfigSet:
+            var settings = persistence.loadSettings()
+            var cfg = settings.assistantConfig
+            if let modeRaw = arguments["access_mode"], !modeRaw.isEmpty {
+                guard let mode = AssistantAccessMode(rawValue: modeRaw.lowercased()) else {
+                    return fail("invalid access_mode: \(modeRaw) (expected unrestricted, workspace, or read_only)")
+                }
+                cfg.accessMode = mode
+            }
+            if let raw = arguments["auto_apply"], !raw.isEmpty {
+                cfg.autoApplyProposals = (raw == "true" || raw == "1")
+            }
+            if let raw = arguments["inherit_cwd"], !raw.isEmpty {
+                cfg.inheritActiveRepoCwd = (raw == "true" || raw == "1")
+            }
+            if let raw = arguments["timeout_seconds"], let val = Int(raw) {
+                cfg.timeoutSeconds = max(30, min(600, val))
+            }
+            if let raw = arguments["max_history_turns"], let val = Int(raw) {
+                cfg.maxHistoryTurns = max(0, min(40, val))
+            }
+            settings.assistantConfig = cfg
+            do {
+                try persistence.saveSettings(settings)
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "access_mode": cfg.accessMode.rawValue,
+                    "auto_apply": cfg.autoApplyProposals,
+                    "inherit_cwd": cfg.inheritActiveRepoCwd,
+                    "timeout_seconds": cfg.timeoutSeconds,
+                    "max_history_turns": cfg.maxHistoryTurns
+                ])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case .layoutPanelSet:
+            var settings = persistence.loadSettings()
+            var layout = (arguments["reset"] == "true" || arguments["reset"] == "1")
+                ? WorkspaceLayoutState()
+                : settings.workspaceLayout
+            if let edgeRaw = arguments["assistant_dock_edge"], !edgeRaw.isEmpty {
+                guard let edge = AssistantDockEdge(rawValue: edgeRaw.lowercased()) else {
+                    return fail("invalid assistant_dock_edge: \(edgeRaw) (expected bottom, left, or right)")
+                }
+                layout.assistantDockEdge = edge
+            }
+            if let raw = arguments["assistant_pinned"], !raw.isEmpty {
+                layout.assistantPinned = (raw == "true" || raw == "1")
+            }
+            if let raw = arguments["assistant_bottom_height"], let val = Double(raw) {
+                layout.assistantBottomHeight = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.bottomHeightRange)
+            }
+            if let raw = arguments["assistant_side_width"], let val = Double(raw) {
+                layout.assistantSideWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.sideWidthRange)
+            }
+            if let raw = arguments["mcp_stream_pinned"], !raw.isEmpty {
+                layout.mcpStreamPinned = (raw == "true" || raw == "1")
+            }
+            if let raw = arguments["mcp_stream_width"], let val = Double(raw) {
+                layout.mcpStreamDrawerWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.mcpWidthRange)
+            }
+            if let raw = arguments["ds_sidebar_width"], let val = Double(raw) {
+                layout.designSystemSidebarWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.dsSidebarWidthRange)
+            }
+            if let raw = arguments["app_inspector_width"], let val = Double(raw) {
+                layout.appDesignerInspectorWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.appInspectorWidthRange)
+            }
+            if let raw = arguments["asset_inspector_width"], let val = Double(raw) {
+                layout.assetForgeInspectorWidth = WorkspaceLayoutState.clamp(val, to: WorkspaceLayoutState.forgeInspectorWidthRange)
+            }
+            settings.workspaceLayout = layout
+            do {
+                try persistence.saveSettings(settings)
+                return encode([
+                    "schema_version": 1,
+                    "ok": true,
+                    "assistant_dock_edge": layout.assistantDockEdge.rawValue,
+                    "assistant_pinned": layout.assistantPinned,
+                    "assistant_bottom_height": layout.assistantBottomHeight,
+                    "assistant_side_width": layout.assistantSideWidth,
+                    "mcp_stream_pinned": layout.mcpStreamPinned,
+                    "mcp_stream_width": layout.mcpStreamDrawerWidth,
+                    "ds_sidebar_width": layout.designSystemSidebarWidth,
+                    "app_inspector_width": layout.appDesignerInspectorWidth,
+                    "asset_inspector_width": layout.assetForgeInspectorWidth
+                ])
+            } catch {
+                return fail(error.localizedDescription)
+            }
         }
+    }
+
+    private static func resolveConversationScope(arguments: [String: String], settings: AppSettings) -> ConversationScope {
+        let explicitScope = (arguments["scope"] ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if explicitScope == "global" {
+            return .global
+        }
+        if let explicitProj = arguments["project"], !explicitProj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .project(explicitProj.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if settings.assistantScopePreference == .global {
+            return .global
+        }
+        if let activeProj = settings.activeProjectID, !activeProj.isEmpty {
+            return .project(activeProj)
+        }
+        return .global
     }
 
     /// Generates complete Dark & Light CSS custom properties safe for direct web consumption.

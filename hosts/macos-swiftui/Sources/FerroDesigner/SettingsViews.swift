@@ -600,6 +600,119 @@ struct CliMcpAuditView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("ASSISTANT EXECUTION & AUTONOMY")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        Spacer()
+                        FerroSecondaryButton(title: "Reset Panel Sizes & Dock", palette: p) {
+                            store.resetWorkspaceLayout()
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Harness access mode")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                Text(store.assistantConfig.accessMode.summary)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color(rgb: p.textSecondary))
+                            }
+                            Spacer(minLength: 12)
+                            Picker("Access mode", selection: Binding(
+                                get: { store.assistantConfig.accessMode },
+                                set: { mode in
+                                    var cfg = store.assistantConfig
+                                    cfg.accessMode = mode
+                                    store.updateAssistantConfig(cfg)
+                                }
+                            )) {
+                                ForEach(AssistantAccessMode.allCases) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 280)
+                        }
+                        .padding(10)
+                        .background(Color(rgb: p.bgSurface))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+
+                        policyToggle("Inherit active project repo working directory", isOn: Binding(
+                            get: { store.assistantConfig.inheritActiveRepoCwd },
+                            set: { on in
+                                var cfg = store.assistantConfig
+                                cfg.inheritActiveRepoCwd = on
+                                store.updateAssistantConfig(cfg)
+                            }
+                        ), description: "Run harness tools rooted inside the selected cloned repository (falls back to active design system bundle).", palette: p)
+
+                        policyToggle("Auto-apply proposals in Auto-Parallel", isOn: Binding(
+                            get: { store.assistantConfig.autoApplyProposals },
+                            set: { on in
+                                var cfg = store.assistantConfig
+                                cfg.autoApplyProposals = on
+                                store.updateAssistantConfig(cfg)
+                            }
+                        ), description: "Immediately apply returned token/component proposals when running in Auto-Parallel mode.", palette: p)
+
+                        HStack(spacing: 12) {
+                            HStack {
+                                Text("Harness timeout")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                Spacer()
+                                StudioMenuPicker(
+                                    selection: Binding(
+                                        get: { store.assistantConfig.timeoutSeconds },
+                                        set: { val in
+                                            var cfg = store.assistantConfig
+                                            cfg.timeoutSeconds = val
+                                            store.updateAssistantConfig(cfg)
+                                        }
+                                    ),
+                                    options: [60, 120, 180, 300, 600],
+                                    label: { "\($0)s" },
+                                    palette: p
+                                )
+                                .frame(width: 110)
+                            }
+                            .padding(10)
+                            .background(Color(rgb: p.bgSurface))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+
+                            HStack {
+                                Text("Conversation history window")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                Spacer()
+                                StudioMenuPicker(
+                                    selection: Binding(
+                                        get: { store.assistantConfig.maxHistoryTurns },
+                                        set: { val in
+                                            var cfg = store.assistantConfig
+                                            cfg.maxHistoryTurns = val
+                                            store.updateAssistantConfig(cfg)
+                                        }
+                                    ),
+                                    options: [6, 12, 20, 40],
+                                    label: { "\($0) turns" },
+                                    palette: p
+                                )
+                                .frame(width: 120)
+                            }
+                            .padding(10)
+                            .background(Color(rgb: p.bgSurface))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
                     Text("PROCESS SAFETY POLICY")
                         .font(.system(size: 10.5, weight: .semibold))
                         .tracking(0.8)

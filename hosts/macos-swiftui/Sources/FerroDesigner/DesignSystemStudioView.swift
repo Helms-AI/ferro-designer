@@ -276,11 +276,21 @@ struct DesignSystemStudioView: View {
                     .padding(.bottom, 4)
                 }
                 .padding(10)
-                .frame(width: 228)
+                .frame(width: store.workspaceLayout.designSystemSidebarWidth)
                 .background(Color(rgb: p.bgSurface))
-                .overlay(alignment: .trailing) {
-                    Rectangle().fill(Color(rgb: p.borderSubtle)).frame(width: 1)
-                }
+
+                FerroSplitter(
+                    orientation: .horizontal,
+                    inverted: false,
+                    value: Binding(
+                        get: { store.workspaceLayout.designSystemSidebarWidth },
+                        set: { store.workspaceLayout.designSystemSidebarWidth = $0 }
+                    ),
+                    range: WorkspaceLayoutState.dsSidebarWidthRange,
+                    defaultValue: 228,
+                    palette: p,
+                    onCommit: { store.persistSettings() }
+                )
 
                 // Right rendered editorial stage (fully themed to active Dark/Light preview)
                 ScrollView {
