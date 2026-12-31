@@ -36,6 +36,14 @@ struct StudioShellView: View {
                     }
                     Divider()
                     Button("+ New Project") { store.showNewProjectSheet = true }
+                    Button("Guided New Project…") {
+                        Task {
+                            _ = await store.startWizard(
+                                flow: .newProjectOnboarding,
+                                goal: "Set up a new project and bind repositories"
+                            )
+                        }
+                    }
                     Button("Link GitHub Repo…") { store.showLinkRepoSheet = true }
                         .disabled(store.activeProject == nil)
                 } label: {
@@ -63,6 +71,14 @@ struct StudioShellView: View {
                         let name = "Design System \(store.designSystems.count + 1)"
                         store.createBlankDesignSystem(name: name)
                         store.navigate(to: .designSystem)
+                    }
+                    Button("Guided New System…") {
+                        Task {
+                            _ = await store.startWizard(
+                                flow: .newDesignSystem,
+                                goal: "Create a cohesive design system tailored to this product"
+                            )
+                        }
                     }
                     Button("Start from Ferro Core Template") {
                         let name = store.designSystems.contains(where: { $0.id == "ferro-core" })
@@ -208,6 +224,9 @@ struct StudioShellView: View {
         }
         .sheet(isPresented: $store.showClaudeImportSheet) {
             ClaudeDesignImportSheet(store: store)
+        }
+        .sheet(item: $store.activeWizardSession) { session in
+            AdaptiveWizardSheet(store: store, initialSession: session)
         }
     }
 }

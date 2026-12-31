@@ -1168,6 +1168,21 @@ private struct ExtractDesignSystemSheet: View {
                     }
                     .buttonStyle(.plain)
                     Spacer()
+                    FerroSecondaryButton(title: "Guide Adoption…", palette: p) {
+                        let draft = WizardAccumulatedDraft(
+                            designSystem: ext.designSystem,
+                            repoFullNames: [ext.repoFullName],
+                            migrationPatch: ext.migrationPatch
+                        )
+                        dismiss()
+                        Task {
+                            _ = await store.startWizard(
+                                flow: .extractRepoSystem,
+                                goal: "Adopt extracted design system from \(ext.repoFullName)",
+                                initialDraft: draft
+                            )
+                        }
+                    }
                     FerroPrimaryButton(title: "Create Design System", palette: p) {
                         store.adoptExtractedDesignSystem(ext, bindToActiveProject: bindToActiveProject)
                         dismiss()
@@ -1957,6 +1972,25 @@ struct AppDesignerView: View {
             HStack(spacing: 8) {
                 switch inspectorTab {
                 case .drift:
+                    FerroSecondaryButton(
+                        title: "Heal Drift…",
+                        palette: p,
+                        isDisabled: store.activeDesignSystem == nil
+                    ) {
+                        let count = report?.violationCount ?? 0
+                        let summary = "\(count) violation\(count == 1 ? "" : "s") in \(repo.fullName)"
+                        Task {
+                            _ = await store.startWizard(
+                                flow: .healAppDrift,
+                                goal: "Heal \(summary)",
+                                initialDraft: WizardAccumulatedDraft(
+                                    designSystem: store.activeDesignSystem,
+                                    repoFullNames: [repo.fullName],
+                                    summaryTrail: [summary]
+                                )
+                            )
+                        }
+                    }
                     FerroPrimaryButton(
                         title: "Patch Drift",
                         palette: p,

@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import FerroDesignerKit
 
+@MainActor
 private func craftCardHeader(title: String, subtitle: String, palette p: ThemePalette) -> some View {
     VStack(alignment: .leading, spacing: 2) {
         Text(title)

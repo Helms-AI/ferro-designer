@@ -324,8 +324,35 @@ struct DesignSystemStudioView: View {
                                 referenceTarget = ReferenceSheetTarget(scope: "system", title: ds.name)
                             }
                             .fixedSize()
+                            if activeSectionID == 0 {
+                                FerroSecondaryButton(title: "Evolve…", palette: p) {
+                                    Task {
+                                        _ = await store.startWizard(
+                                            flow: .evolveDesignSystem,
+                                            goal: "Evolve \(ds.name) tokens and hierarchy"
+                                        )
+                                    }
+                                }
+                                .fixedSize()
+                            } else if let domainTag = Self.craftDomainTag(for: activeSectionID) {
+                                FerroSecondaryButton(title: "Refine…", palette: p) {
+                                    Task {
+                                        _ = await store.startWizard(
+                                            flow: .refineCraftDomain,
+                                            goal: "Refine \(domainTag) for \(ds.name)",
+                                            domainTag: domainTag
+                                        )
+                                    }
+                                }
+                                .fixedSize()
+                            }
                             FerroSecondaryButton(title: "Explore…", palette: p) {
-                                showArtDirectionSheet = true
+                                Task {
+                                    _ = await store.startWizard(
+                                        flow: .creativeDirection,
+                                        goal: "Explore an evolved visual direction for \(ds.name)"
+                                    )
+                                }
                             }
                             .fixedSize()
                             FerroSecondaryButton(title: "Cut Release…", palette: p) {
@@ -1728,6 +1755,19 @@ struct DesignSystemStudioView: View {
         )
     }
 
+    private static func craftDomainTag(for sectionID: Int) -> String? {
+        switch sectionID {
+        case 1: return "colors"
+        case 2: return "typography"
+        case 6, 7: return "motion"
+        case 14: return "iconography"
+        case 15: return "dataviz"
+        case 16: return "microcopy"
+        case 17: return "patterns"
+        default: return nil
+        }
+    }
+
     private static func humanInheritanceLabel(_ mode: InheritanceMode) -> String {
         switch mode {
         case .standalone: return "Standalone"
@@ -2909,6 +2949,17 @@ private struct DesignReferencesSheet: View {
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(Color(rgb: p.success))
                         }
+                        FerroSecondaryButton(title: "Guide Adaptation…", palette: p) {
+                            let activeDS = store.activeDesignSystem
+                            dismiss()
+                            Task {
+                                _ = await store.startWizard(
+                                    flow: .adaptReferenceDNA,
+                                    goal: "Adapt reference DNA from \(report.sourceLabel)",
+                                    initialDraft: WizardAccumulatedDraft(designSystem: activeDS)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -3570,6 +3621,20 @@ private struct CutReleaseSheet: View {
                         .foregroundStyle(Color(rgb: p.textMuted))
                 }
                 Spacer()
+                FerroSecondaryButton(title: "Guided Rollout…", palette: p) {
+                    let targetVer = preview?.version ?? store.activeDesignSystem?.version
+                    dismiss()
+                    Task {
+                        _ = await store.startWizard(
+                            flow: .cutReleaseRollout,
+                            goal: "Plan and roll out release v\(targetVer ?? "next")",
+                            initialDraft: WizardAccumulatedDraft(
+                                designSystem: store.activeDesignSystem,
+                                releaseVersion: targetVer
+                            )
+                        )
+                    }
+                }
                 FerroPrimaryButton(
                     title: isCutting ? "Cutting Release…" : "Cut Release",
                     palette: p,

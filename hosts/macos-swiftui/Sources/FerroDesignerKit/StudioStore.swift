@@ -174,6 +174,12 @@ public final class StudioStore {
     public var latestExtractedRepoDS: ExtractedRepoDesignSystem? = nil
     public var latestReferenceDNA: ReferenceDNAReport? = nil
 
+    // Wave 4B: Self-Building Adaptive Iterative Wizard
+    public var wizardSessions: [WizardSession] = []
+    public var activeWizardSession: WizardSession? = nil
+    public var isAdvancingWizard: Bool = false
+    public var assetForgeRefinements: [WizardAssetRefinement] = []
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -351,6 +357,7 @@ public final class StudioStore {
 
         self.deadLetterQueue = persistence.loadDeadLetters()
         self.forgeHistory = persistence.loadForgeHistory()
+        self.wizardSessions = persistence.loadWizardSessions()
         self.currentForgeAsset = forgeHistory.first
 
         if let savedModel = settings.selectedModelID {
@@ -2936,6 +2943,152 @@ public final class StudioStore {
         } catch {
             return .failure(error)
         }
+    }
+
+    // MARK: - Wave 4B Adaptive Iterative Wizard
+
+    private func buildWizardContext(domainTag: String?) -> AssistantContext {
+        AssistantContext(
+            screen: screen,
+            executionMode: executionMode,
+            palette: activePalette,
+            project: activeProject,
+            designSystem: activeDesignSystem,
+            designSystemSectionTitle: domainTag ?? designSystemSectionTitle(for: designSystemSection),
+            designSystemLightMode: designSystemPreviewLightMode,
+            routes: routes
+        )
+    }
+
+    @discardableResult
+    public func startWizard(
+        flow: WizardFlowKind,
+        goal: String,
+        domainTag: String? = nil,
+        initialDraft: WizardAccumulatedDraft? = nil
+    ) async -> WizardSession {
+        isAdvancingWizard = true
+        defer { isAdvancingWizard = false }
+
+        let session = await AdaptiveWizardEngine.startSession(
+            flow: flow,
+            goal: goal,
+            domainTag: domainTag,
+            context: buildWizardContext(domainTag: domainTag),
+            initialDraft: initialDraft,
+            assistantEngine: assistantEngine,
+            routes: routes,
+            providerGroups: providerGroups,
+            selectedModelID: selectedModelID
+        )
+        activeWizardSession = session
+        upsertAndPersistWizardSession(session)
+        log("wizard", "Started \(flow.rawValue) session '\(session.id)'")
+        return session
+    }
+
+    public func advanceWizard(selection: WizardStepSelection) async {
+        guard let current = activeWizardSession else { return }
+        isAdvancingWizard = true
+        defer { isAdvancingWizard = false }
+
+        let next = await AdaptiveWizardEngine.advanceSession(
+            current,
+            selection: selection,
+            context: buildWizardContext(domainTag: current.domainTag),
+            assistantEngine: assistantEngine,
+            routes: routes,
+            providerGroups: providerGroups,
+            selectedModelID: selectedModelID
+        )
+        activeWizardSession = next
+        upsertAndPersistWizardSession(next)
+        log("wizard", "Advanced \(next.flow.rawValue) session to step \(next.currentStepIndex + 1)")
+    }
+
+    public func wizardGoBack() {
+        guard let current = activeWizardSession else { return }
+        let prev = AdaptiveWizardEngine.goBack(current)
+        activeWizardSession = prev
+        upsertAndPersistWizardSession(prev)
+    }
+
+    public func updateWizardControl(key: String, value: String) {
+        guard var current = activeWizardSession else { return }
+        AdaptiveWizardEngine.updateLiveDraft(&current, controlKey: key, value: value)
+        activeWizardSession = current
+        upsertAndPersistWizardSession(current)
+    }
+
+    public func applyActiveWizard() {
+        guard var session = activeWizardSession else { return }
+        recordSnapshot()
+
+        if let draftDS = session.accumulatedDraft.designSystem {
+            var updated = draftDS
+            if let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
+                updated.id = designSystems[idx].id
+                updated.name = designSystems[idx].name
+                designSystems[idx] = updated
+            } else {
+                designSystems.append(updated)
+                activeDesignSystemID = updated.id
+            }
+            _ = try? persistence.saveDesignSystem(updated)
+
+            if let emblem = session.accumulatedDraft.emblemSVG, !emblem.isEmpty {
+                let bundleURL = persistence.bundleDirectoryURL(for: updated.id)
+                let assetsDir = bundleURL.appendingPathComponent("assets", isDirectory: true)
+                try? FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let emblemURL = assetsDir.appendingPathComponent("wizard-emblem.svg")
+                if PathValidator.isContained(child: emblemURL, within: bundleURL) {
+                    try? Data(SVGSanitizer.sanitize(emblem).utf8).write(to: emblemURL, options: .atomic)
+                }
+            }
+        }
+
+        if let projName = session.accumulatedDraft.projectName, !projName.isEmpty,
+           session.flow == .newProjectOnboarding {
+            if !projects.contains(where: { $0.name.lowercased() == projName.lowercased() }) {
+                createProject(name: projName, designSystemId: activeDesignSystemID)
+            }
+        }
+
+        session.applied = true
+        session.updatedAt = ISO8601DateFormatter().string(from: Date())
+        activeWizardSession = session
+        upsertAndPersistWizardSession(session)
+        persistSettings()
+        scheduleMultiRepoRippleRecompute()
+        log("wizard", "Applied \(session.flow.rawValue) session '\(session.id)'")
+    }
+
+    public func dismissWizard() {
+        activeWizardSession = nil
+    }
+
+    public func refreshAssetForgeRefinements() async {
+        let chips = await AdaptiveWizardEngine.assetForgeNextStepSuggestions(
+            currentAsset: currentForgeAsset,
+            designSystem: activeDesignSystem,
+            assistantEngine: assistantEngine,
+            routes: routes,
+            providerGroups: providerGroups,
+            selectedModelID: selectedModelID
+        )
+        assetForgeRefinements = chips
+    }
+
+    private func upsertAndPersistWizardSession(_ session: WizardSession) {
+        if let idx = wizardSessions.firstIndex(where: { $0.id == session.id }) {
+            wizardSessions[idx] = session
+        } else {
+            wizardSessions.insert(session, at: 0)
+        }
+        if wizardSessions.count > 40 {
+            wizardSessions = Array(wizardSessions.prefix(40))
+        }
+        try? persistence.saveWizardSessions(wizardSessions)
     }
 
     public func deleteDesignSystem(id: String) {
