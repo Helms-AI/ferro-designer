@@ -727,24 +727,7 @@ private struct RepoDriftPatchSheet: View {
 
     private func filteredDiff(fullDiff: String, file: String?) -> String {
         guard let file else { return fullDiff }
-        let lines = fullDiff.components(separatedBy: "\n")
-        var sections: [String] = []
-        var capturing = false
-        var current: [String] = []
-        for line in lines {
-            if line.hasPrefix("--- a/") || line.hasPrefix("--- /dev/null") {
-                if capturing && !current.isEmpty {
-                    sections.append(current.joined(separator: "\n"))
-                }
-                current = [line]
-                capturing = line.contains(file)
-            } else if capturing {
-                current.append(line)
-            }
-        }
-        if capturing && !current.isEmpty {
-            sections.append(current.joined(separator: "\n"))
-        }
+        let sections = UnifiedDiff.split(fullDiff).filter { $0.path == file }.map(\.diff)
         return sections.isEmpty ? fullDiff : sections.joined(separator: "\n\n")
     }
 

@@ -333,6 +333,24 @@ final class RepairedToolsTests: XCTestCase {
         XCTAssertEqual(try git.run("show", "HEAD:app.css"), "a { color: var(--accent); }")
     }
 
+    func testPatchPRToolNeedsConfirmationAndOpensTheDriftPatch() async throws {
+        let git = try GitFixture()
+        defer { git.cleanUp() }
+        let h = try ToolHarness(githubService: LiveGitHubService(processRunner: git.runner, searchRoots: []))
+        defer { h.cleanUp() }
+        h.store.projects[0].repos = [LinkedRepo(fullName: "o/r", platformTarget: "web-react", syncPath: "tokens.css", localPath: git.checkout.path)]
+        h.store.policy = ProcessPolicy(readOnlyDefault: false, allowStorageSync: true)
+        var res = await h.call(.repoPatchOpenPR, ["repo": "o/r"])
+        XCTAssertEqual(res.body["confirmation_required"], true)
+        res = await h.call(.repoPatchOpenPR, ["repo": "o/r", "source": "critique"], confirmed: true)
+        XCTAssertTrue(res.isError, "there is no critique yet")
+        res = await h.call(.repoPatchOpenPR, ["repo": "o/r"], confirmed: true)
+        XCTAssertFalse(res.isError, res.body.jsonString)
+        XCTAssertEqual(res.body["pr_number"], 7)
+        let changed = try git.run("diff", "--name-only", "origin/main", "HEAD").split(separator: "\n").map(String.init)
+        XCTAssertEqual(res.body["files"]?.arrayValue?.compactMap(\.textValue).sorted(), changed.sorted())
+    }
+
     func testOpenPatchPRRefusesToOverwriteNewerUpstreamWork() async throws {
         let git = try GitFixture()
         defer { git.cleanUp() }

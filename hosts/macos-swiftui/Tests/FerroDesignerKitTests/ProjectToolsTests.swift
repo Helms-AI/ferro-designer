@@ -321,4 +321,17 @@ final class ProjectToolsTests: XCTestCase {
         let list = await offline.call(.githubReposList)
         XCTAssertTrue(list.isError)
     }
+
+    func testSelectingAProjectMidReplyWaitsForTheReply() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        h.store.projects.append(GitHubProject(id: "other", name: "Other", designSystemId: "ferro-core", repos: []))
+        h.store.isAssisting = true
+        let result = await h.call(.projectSelect, ["project": "other"])
+        XCTAssertEqual(result.body["applies_after_reply"], true)
+        XCTAssertNotEqual(h.store.activeProject?.id, "other")
+        h.store.isAssisting = false
+        for _ in 0..<200 where h.store.activeProject?.id != "other" { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(h.store.activeProject?.id, "other")
+    }
 }

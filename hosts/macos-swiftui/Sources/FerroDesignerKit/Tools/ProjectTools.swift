@@ -14,8 +14,11 @@ public enum ProjectTools: StudioToolModule {
              inputs: ["project": ToolInput.text("Project ID")], required: ["project"]) { ctx in
             _ = try ctx.arguments.requiredText("project")
             let project = try ctx.project()
-            ctx.store.selectProject(id: project.id)
-            return ["project_id": .string(project.id), "name": .string(project.name)]
+            let deferred = ctx.store.performWhenAssistantIsIdle { $0.selectProject(id: project.id) }
+            return [
+                "project_id": .string(project.id), "name": .string(project.name),
+                "applies_after_reply": .bool(deferred)
+            ]
         },
         tool(.projectBindDesignSystem, "project", "bind-system", "Bind a design system to a project", writes: true,
              inputs: ["project": ToolInput.project, "system": ToolInput.text("Design system ID")], required: ["system"]) { ctx in

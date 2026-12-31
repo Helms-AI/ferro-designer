@@ -200,7 +200,7 @@ final class AppDesignerToolsTests: XCTestCase {
         let staged = h.store.stagedRepoPatches
         XCTAssertEqual(Set(staged.map(\.relativePath)).count, staged.count, "a repeat replaces the earlier patch")
         let tokens = try XCTUnwrap(staged.first { $0.relativePath == "tokens.css" })
-        XCTAssertTrue(tokens.patchContent.hasPrefix("--- a/tokens.css"))
+        XCTAssertTrue(tokens.patchContent.contains("+++ b/tokens.css"))
         XCTAssertEqual(res.body["patches"]?.arrayValue?.count, staged.count)
     }
 

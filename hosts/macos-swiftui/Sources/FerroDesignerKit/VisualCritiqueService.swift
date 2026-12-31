@@ -462,7 +462,7 @@ public enum VisualCritiqueService {
                 if existing != expectedTokens {
                     fileReplacements[repo.syncPath] = expectedTokens
                     patchedFiles.append(repo.syncPath)
-                    diffSections.append(unifiedDiff(path: repo.syncPath, old: existing, new: expectedTokens))
+                    diffSections.append(UnifiedDiff.make(path: repo.syncPath, old: existing, new: expectedTokens))
                 }
             }
         }
@@ -512,7 +512,7 @@ public enum VisualCritiqueService {
                     if updated != original {
                         fileReplacements[relPath] = updated
                         if !patchedFiles.contains(relPath) { patchedFiles.append(relPath) }
-                        diffSections.append(unifiedDiff(path: relPath, old: original, new: updated))
+                        diffSections.append(UnifiedDiff.make(path: relPath, old: original, new: updated))
                     }
                 }
             }
@@ -684,29 +684,5 @@ public enum VisualCritiqueService {
             ))
         }
         return parsed
-    }
-
-    private static func unifiedDiff(path: String, old: String, new: String) -> String {
-        let oldLines = old.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let newLines = new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var out: [String] = ["--- a/\(path)", "+++ b/\(path)"]
-        let diff = newLines.difference(from: oldLines)
-        var changes: [String] = []
-        for change in diff {
-            switch change {
-            case .remove(_, let element, _):
-                changes.append("-\(element)")
-            case .insert(_, let element, _):
-                changes.append("+\(element)")
-            }
-        }
-        if !changes.isEmpty {
-            out.append("@@ -1,\(oldLines.count) +1,\(newLines.count) @@")
-            out.append(contentsOf: changes.prefix(120))
-            if changes.count > 120 {
-                out.append("... (\(changes.count - 120) more changed lines)")
-            }
-        }
-        return out.joined(separator: "\n")
     }
 }

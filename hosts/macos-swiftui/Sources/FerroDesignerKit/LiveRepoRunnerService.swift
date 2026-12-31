@@ -494,7 +494,7 @@ public enum RepoDriftPatchBuilder {
             if existing != expectedTokens {
                 fileReplacements[repo.syncPath] = expectedTokens
                 patchedFiles.append(repo.syncPath)
-                diffSections.append(unifiedDiff(path: repo.syncPath, old: existing, new: expectedTokens))
+                diffSections.append(UnifiedDiff.make(path: repo.syncPath, old: existing, new: expectedTokens))
             }
         }
 
@@ -524,7 +524,7 @@ public enum RepoDriftPatchBuilder {
                 if !patchedFiles.contains(filePath) {
                     patchedFiles.append(filePath)
                 }
-                diffSections.append(unifiedDiff(path: filePath, old: original, new: updated))
+                diffSections.append(UnifiedDiff.make(path: filePath, old: original, new: updated))
             }
         }
 
@@ -536,29 +536,5 @@ public enum RepoDriftPatchBuilder {
             diffPreview: diffSections.joined(separator: "\n\n"),
             fileReplacements: fileReplacements
         )
-    }
-
-    static func unifiedDiff(path: String, old: String, new: String, maxLines: Int = 120) -> String {
-        let oldLines = old.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let newLines = new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var out: [String] = ["--- a/\(path)", "+++ b/\(path)"]
-        let maxCount = max(oldLines.count, newLines.count)
-        var changedChunks: [String] = []
-        for i in 0..<maxCount {
-            let o = i < oldLines.count ? oldLines[i] : nil
-            let n = i < newLines.count ? newLines[i] : nil
-            if o != n {
-                if let o { changedChunks.append("-\(o)") }
-                if let n { changedChunks.append("+\(n)") }
-            }
-        }
-        if !changedChunks.isEmpty {
-            out.append("@@ -1,\(oldLines.count) +1,\(newLines.count) @@")
-            out.append(contentsOf: changedChunks.prefix(maxLines))
-            if changedChunks.count > maxLines {
-                out.append("... (\(changedChunks.count - maxLines) more changed lines)")
-            }
-        }
-        return out.joined(separator: "\n")
     }
 }

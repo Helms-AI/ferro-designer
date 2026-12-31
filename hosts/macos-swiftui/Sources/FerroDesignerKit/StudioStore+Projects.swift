@@ -40,7 +40,7 @@ extension StudioStore {
         for path in patch.patchedFiles {
             guard let updated = patch.fileReplacements[path] else { continue }
             let current = (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? ""
-            let content = RepoDriftPatchBuilder.unifiedDiff(path: path, old: current, new: updated, maxLines: .max)
+            let content = UnifiedDiff.make(path: path, old: current, new: updated)
             let origin = "heal:\(repo.fullName.lowercased()):\(path)"
             if staged.contains(where: {
                 $0.repoFullName.lowercased() == repo.fullName.lowercased() && $0.relativePath == path && $0.patchContent == content

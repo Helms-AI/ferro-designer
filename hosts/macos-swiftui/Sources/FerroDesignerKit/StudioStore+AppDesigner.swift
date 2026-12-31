@@ -191,7 +191,7 @@ public extension StudioStore {
             throw StudioToolError.failed("these findings have no automatic fix; edit the code by hand")
         }
         let proposalID = "visual-critique:\(repo.fullName)"
-        let staged = Self.fileDiffs(in: patch.diffPreview).map { path, diff in
+        let staged = UnifiedDiff.split(patch.diffPreview).map { path, diff in
             StagedRepoPatch(
                 proposalID: proposalID, repoFullName: repo.fullName, relativePath: path,
                 summary: "Fix visual critique findings in \(path)", patchContent: diff)
@@ -199,14 +199,6 @@ public extension StudioStore {
         stagedRepoPatches = stagedRepoPatches.filter { $0.proposalID != proposalID } + staged
         log("repo_patch", "Staged \(staged.count) critique patch(es) for \(repo.fullName)")
         return staged
-    }
-
-    /// Every changed line starts with "+" or "-", so a blank line only ever separates files.
-    private static func fileDiffs(in combined: String) -> [(path: String, diff: String)] {
-        let header = "--- a/"
-        return ("\n\n" + combined).components(separatedBy: "\n\n" + header).dropFirst().compactMap { section in
-            section.split(separator: "\n", maxSplits: 1).first.map { (String($0), header + section) }
-        }
     }
 
     /// Maps an element reported by the page to design tokens and shows it in the inspector.

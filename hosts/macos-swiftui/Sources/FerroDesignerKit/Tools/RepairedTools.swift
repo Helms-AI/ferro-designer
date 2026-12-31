@@ -6,7 +6,7 @@ public enum RepairedTools: StudioToolModule {
     public static let tools: [StudioTool] = [
         getDesignSystem, upsertComponent, cutRelease, generateAsset, askAssistant,
         startWizard, getWizard, stepWizard, setWizardControl, goBackInWizard, applyWizard,
-        listPatches, dismissPatch
+        listPatches, dismissPatch, openPatchPR
     ]
 
     // MARK: Design system
@@ -462,6 +462,31 @@ public enum RepairedTools: StudioToolModule {
         let repo = context.arguments.text("repo")?.lowercased()
         let patches = context.store.stagedRepoPatches.filter { repo == nil || $0.repoFullName.lowercased() == repo }
         return ["count": .int(patches.count), "patches": try ToolValue(encoding: patches)]
+    }
+
+    private enum PatchSource: String, CaseIterable { case drift, critique }
+
+    private static let openPatchPR = StudioTool(StudioCapabilityDescriptor(
+        id: .repoPatchOpenPR, cliVerb: "repo", cliSubverb: "open-patch-pr", category: "repos",
+        summary: "Commit the drift or critique fix for one repository to a branch and open a GitHub pull request", mutatesDisk: true,
+        inputProperties: [
+            "repo": ToolInput.text("Repository in the active project, as owner/name"),
+            "source": ToolInput.text("Patch to send: drift (default) or critique")
+        ],
+        requiredInputs: ["repo"], requiresConfirmation: true, policyGate: .storageSync
+    )) { context in
+        let store = context.store
+        let repo = try context.linkedRepo()
+        let source = try context.arguments.choice("source", PatchSource.self) ?? .drift
+        let patch = source == .drift ? store.previewDriftPatch(for: repo.fullName) : store.buildCritiqueFixPatch(for: repo.fullName)
+        guard let patch, !patch.fileReplacements.isEmpty else {
+            throw StudioToolError.failed("there is no \(source.rawValue) fix to send for \(repo.fullName)")
+        }
+        let pr = try await store.openPatchPR(patch).get()
+        return [
+            "repo": .string(repo.fullName), "pr_url": .string(pr.url), "pr_number": .int(pr.number),
+            "files": .strings(patch.fileReplacements.keys.sorted())
+        ]
     }
 
     private static let dismissPatch = StudioTool(StudioCapabilityDescriptor(

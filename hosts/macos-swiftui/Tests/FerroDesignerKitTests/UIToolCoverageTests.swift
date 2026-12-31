@@ -11,12 +11,15 @@ enum UIActionScanner {
     static func actions(in source: String) -> Set<String> {
         let code = source.split(separator: "\n", omittingEmptySubsequences: false)
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
-        var found = Set(captures("\(receiver)(\\w+)\\(", in: code).map { "\($0[0])()" })
-        found.formUnion(captures("\(receiver)(\(services))\\.(\\w+)\\(", in: code).map { "\($0[0]).\($0[1])()" })
-        found.formUnion(captures("\(receiver)(\\w+)(?:\\??\\.\\w+|\\[[^\\]\\n]*\\])*\\s*(?:=(?!=)|\\+=|-=|\\*=|/=)", in: code).map { "\($0[0]) =" })
-        found.formUnion(captures("\(receiver)(\\w+)(?:\\??\\.\\w+|\\[[^\\]\\n]*\\])*\\.(?:\(mutators))\\(", in: code).map { "\($0[0]) =" })
-        found.formUnion(captures("\\$store\\.(\\w+)", in: code).map { "\($0[0]) =" })
-        return found
+            // App Designer state is a nested object, so report each of its members separately.
+            .replacingOccurrences(of: #"Bindable\(store\.appDesigner\)\.(\w+)"#, with: "\\$store.appDesigner.$1", options: .regularExpression)
+            .replacingOccurrences(of: "store.appDesigner.", with: "store.appDesigner§")
+        var found = Set(captures("\(receiver)([\\w§]+)\\(", in: code).map { "\($0[0])()" })
+        found.formUnion(captures("\(receiver)(\(services))\\.([\\w§]+)\\(", in: code).map { "\($0[0]).\($0[1])()" })
+        found.formUnion(captures("\(receiver)([\\w§]+)(?:\\??\\.\\w+|\\[[^\\]\\n]*\\])*\\s*(?:=(?!=)|\\+=|-=|\\*=|/=)", in: code).map { "\($0[0]) =" })
+        found.formUnion(captures("\(receiver)([\\w§]+)(?:\\??\\.\\w+|\\[[^\\]\\n]*\\])*\\.(?:\(mutators))\\(", in: code).map { "\($0[0]) =" })
+        found.formUnion(captures("\\$store\\.([\\w§]+)", in: code).map { "\($0[0]) =" })
+        return Set(found.map { $0.replacingOccurrences(of: "§", with: ".") })
     }
 
     private static func captures(_ pattern: String, in text: String) -> [[String]] {
@@ -76,13 +79,16 @@ final class UIToolCoverageTests: XCTestCase {
         store.patches.removeAll()
         store.isOpen.toggle()
         store.count += 1
+        store.appDesigner.pins.toggle()
+        store.appDesigner.show(.critique)
+        Picker("V", selection: Bindable(store.appDesigner).viewport)
         store
             .chained(1)
         Toggle("On", isOn: $store.flag)
         if store.mode == .fast, store.size <= 3 { print(store.title.count) }
         """
         XCTAssertEqual(UIActionScanner.actions(in: sample), [
-            "launch()", "halt()", "urlOpener.open()", "layout =", "items =", "patches =", "isOpen =", "count =", "chained()", "flag ="
+            "launch()", "halt()", "urlOpener.open()", "layout =", "items =", "patches =", "isOpen =", "count =", "appDesigner.pins =", "appDesigner.show()", "appDesigner.viewport =", "chained()", "flag ="
         ])
     }
 
@@ -171,13 +177,21 @@ final class UIToolCoverageTests: XCTestCase {
         "switchGitHubAccount()": .tool(.githubAccountSwitch),
         "loadRepos()": .tool(.githubReposList),
         "createAndLinkGitHubRepo()": .tool(.githubRepoCreate),
-        "stagedRepoPatches =": .tool(.repoPatchDismiss),
         "lastSyncMessage =": .excluded(presentation),
         "githubService.detectLocalCheckout()": .excluded(readHelper),
         "githubService.detectRepoStack()": .excluded(readHelper),
         "urlOpener.open()": .excluded(opensBrowser),
 
+        "dismissStagedPatch()": .tool(.repoPatchDismiss),
+        "dismissAllStagedPatches()": .tool(.repoPatchDismiss),
+        "openPatchPR()": .tool(.repoPatchOpenPR),
+
         // Design system
+        "deleteToken()": .tool(.dsTokenDelete),
+        "deleteComponent()": .tool(.dsComponentDelete),
+        "upsertTypeStyle()": .tool(.dsTypeStyleUpsert),
+        "deleteTypeStyle()": .tool(.dsTypeStyleDelete),
+        "specimenRenderer =": .excluded(lifecycle),
         "selectDesignSystem()": .tool(.dsSelect),
         "createBlankDesignSystem()": .tool(.dsCreate),
         "createDesignSystemFromTemplate()": .tool(.dsCreate),
@@ -225,16 +239,24 @@ final class UIToolCoverageTests: XCTestCase {
         "persistence.bundleDirectoryURL()": .excluded(readHelper),
 
         // App Designer
+        "stopAppPreview()": .tool(.appPreviewStop),
+        "selectAppPreviewSource()": .tool(.appSourceSelect),
+        "runAppPreviewCritique()": .tool(.appCritiqueRun),
+        "setLiveInspectMode()": .tool(.appInspectorSet),
+        "recordInspectedElement()": .tool(.appInspectElement),
+        "applyAppPreviewCSSOverride()": .tool(.appCssOverride),
+        "appDesigner.viewport =": .tool(.appViewportSet),
+        "appDesigner.isInspectorOpen =": .tool(.appInspectorSet),
+        "appDesigner.inspectorTab =": .tool(.appInspectorSet),
+        "appDesigner.showInspector()": .tool(.appInspectorSet),
+        "appDesigner.showsCritiquePins =": .tool(.appInspectorSet),
+        "appDesigner.selectedAnnotationID =": .tool(.appInspectorSet),
+        "appDesigner.surface =": .excluded("Connects the web view to the store when it appears"),
         "startLiveRepoPreview()": .tool(.appPreviewStart),
-        "stopLiveRepoPreview()": .tool(.appPreviewStop),
-        "selectedPreviewRepoFullName =": .tool(.appSourceSelect),
-        "activeDetectedRunCommand =": .tool(.appSourceSelect),
         "activePreviewTarget =": .tool(.appPreviewOptionsSet),
         "designSystemPreviewLightMode =": .tool(.appPreviewOptionsSet),
-        "runVisualCritique()": .tool(.appCritiqueRun),
         "buildCritiqueFixPatch()": .tool(.appCritiqueFix),
         "isLiveInspectMode =": .tool(.appInspectElement),
-        "inspectedElement =": .tool(.appInspectElement),
 
         // Asset Forge
         "generateForgeAsset()": .tool(.forgeObject3d),
