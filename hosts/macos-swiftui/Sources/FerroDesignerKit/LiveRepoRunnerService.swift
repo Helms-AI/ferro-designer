@@ -3,11 +3,13 @@ import Darwin
 
 // MARK: - Live Repo Preview Detection, Process-Group Manager & Drift Patching
 
-public enum RepoRunKind: String, Codable, Equatable, Sendable {
+public enum RepoRunKind: String, Codable, Equatable, Sendable, CaseIterable {
     case webDevServer = "web_dev_server"
     case localHTML = "local_html"
     case swiftExecutable = "swift_executable"
     case ferroExecutable = "ferro_executable"
+    /// Any other app that opens its own window, such as an Xcode project or a custom command.
+    case nativeApp = "native_app"
     case sourceOnly = "source_only"
 }
 
@@ -18,6 +20,8 @@ public struct DetectedRunCommand: Equatable, Sendable {
     public let displayCommand: String
     public let workingDirectory: URL
     public let entryFileURL: URL?
+    /// Variables set on top of this app's own environment.
+    public let environment: [String: String]
 
     public init(
         kind: RepoRunKind,
@@ -25,7 +29,8 @@ public struct DetectedRunCommand: Equatable, Sendable {
         args: [String],
         displayCommand: String,
         workingDirectory: URL,
-        entryFileURL: URL? = nil
+        entryFileURL: URL? = nil,
+        environment: [String: String] = [:]
     ) {
         self.kind = kind
         self.executable = executable
@@ -33,11 +38,14 @@ public struct DetectedRunCommand: Equatable, Sendable {
         self.displayCommand = displayCommand
         self.workingDirectory = workingDirectory
         self.entryFileURL = entryFileURL
+        self.environment = environment
     }
 }
 
 public enum LiveRepoSessionState: Equatable, Sendable {
     case idle
+    case installing(command: String)
+    case building(command: String)
     case starting(command: String)
     case running(url: URL?, pid: Int32?, command: String)
     case failed(String)
@@ -76,85 +84,6 @@ public enum LiveRepoCommandDetector {
         options: [.caseInsensitive]
     )
 
-    public static func detect(repoURL: URL, platformTarget: String?) -> DetectedRunCommand {
-        let fm = FileManager.default
-        let resolved = repoURL.resolvingSymlinksInPath().standardizedFileURL
-
-        // 1. Node/Web package.json scripts: dev -> preview -> start
-        let pkgURL = resolved.appendingPathComponent("package.json")
-        if let data = try? Data(contentsOf: pkgURL),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let scripts = json["scripts"] as? [String: String] {
-            for script in ["dev", "preview", "start"] {
-                if let val = scripts[script], !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let npmBin = resolveExecutable("npm") ?? "/usr/bin/env"
-                    let args = npmBin == "/usr/bin/env" ? ["npm", "run", script] : ["run", script]
-                    return DetectedRunCommand(
-                        kind: .webDevServer,
-                        executable: npmBin,
-                        args: args,
-                        displayCommand: "npm run \(script)",
-                        workingDirectory: resolved,
-                        entryFileURL: nil
-                    )
-                }
-            }
-        }
-
-        // 2. Direct static HTML entry
-        for candidate in ["index.html", "public/index.html"] {
-            let htmlURL = resolved.appendingPathComponent(candidate)
-            if fm.fileExists(atPath: htmlURL.path) {
-                return DetectedRunCommand(
-                    kind: .localHTML,
-                    executable: "",
-                    args: [],
-                    displayCommand: "Preview \(candidate)",
-                    workingDirectory: resolved,
-                    entryFileURL: htmlURL
-                )
-            }
-        }
-
-        // 3. Swift executable package
-        let swiftPkgURL = resolved.appendingPathComponent("Package.swift")
-        if let content = try? String(contentsOf: swiftPkgURL, encoding: .utf8),
-           content.contains(".executableTarget") || content.contains(".executable(") {
-            let swiftBin = resolveExecutable("swift") ?? "/usr/bin/swift"
-            return DetectedRunCommand(
-                kind: .swiftExecutable,
-                executable: swiftBin,
-                args: ["run"],
-                displayCommand: "swift run",
-                workingDirectory: resolved,
-                entryFileURL: nil
-            )
-        }
-
-        // 4. Ferro workspace
-        let ferroURL = resolved.appendingPathComponent("workspace.ferro")
-        if fm.fileExists(atPath: ferroURL.path) {
-            let ferroBin = resolveExecutable("ferro") ?? "ferro"
-            return DetectedRunCommand(
-                kind: .ferroExecutable,
-                executable: ferroBin,
-                args: ["run"],
-                displayCommand: "ferro run",
-                workingDirectory: resolved,
-                entryFileURL: nil
-            )
-        }
-
-        return DetectedRunCommand(
-            kind: .sourceOnly,
-            executable: "",
-            args: [],
-            displayCommand: "Source only (no runnable target detected)",
-            workingDirectory: resolved,
-            entryFileURL: nil
-        )
-    }
-
     public static func extractLocalURL(from logLine: String) -> URL? {
         let range = NSRange(logLine.startIndex..<logLine.endIndex, in: logLine)
         guard let match = localURLRegex.firstMatch(in: logLine, range: range),
@@ -164,19 +93,6 @@ public enum LiveRepoCommandDetector {
         var raw = String(logLine[swiftRange])
         raw = raw.replacingOccurrences(of: "http://0.0.0.0:", with: "http://127.0.0.1:", options: [.caseInsensitive])
         return URL(string: raw)
-    }
-
-    private static func resolveExecutable(_ name: String) -> String? {
-        let fm = FileManager.default
-        let searchPaths = (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin")
-            .split(separator: ":").map(String.init)
-        for dir in searchPaths {
-            let full = "\(dir)/\(name)"
-            if fm.isExecutableFile(atPath: full) {
-                return full
-            }
-        }
-        return nil
     }
 }
 
@@ -332,9 +248,20 @@ public actor LiveRepoSessionManager {
             }
         }
 
+        let variables = ProcessInfo.processInfo.environment.merging(command.environment) { _, override in override }
+        var cEnvironment: [UnsafeMutablePointer<CChar>?] = variables.map { strdup("\($0.key)=\($0.value)") }
+        cEnvironment.append(nil)
+        defer {
+            for ptr in cEnvironment where ptr != nil {
+                free(ptr)
+            }
+        }
+
         var childPID: pid_t = 0
         let spawnStatus = cArgs.withUnsafeMutableBufferPointer { buf in
-            posix_spawn(&childPID, command.executable, &fileActions, &spawnAttrs, buf.baseAddress, environ)
+            cEnvironment.withUnsafeMutableBufferPointer { env in
+                posix_spawn(&childPID, command.executable, &fileActions, &spawnAttrs, buf.baseAddress, env.baseAddress)
+            }
         }
         close(writeFD)
         guard spawnStatus == 0, childPID > 0 else {
@@ -373,7 +300,34 @@ public actor LiveRepoSessionManager {
             }
         }
 
+        /// Opens once the output is read to its end, so the exit is reported after the last line.
+        final class OutputEnd: @unchecked Sendable {
+            private let condition = NSCondition()
+            private var reached = false
+            func signal() {
+                condition.lock()
+                reached = true
+                condition.broadcast()
+                condition.unlock()
+            }
+            func wait(seconds: TimeInterval) {
+                let deadline = Date().addingTimeInterval(seconds)
+                condition.lock()
+                while !reached, condition.wait(until: deadline) {}
+                condition.unlock()
+            }
+        }
+
         let acc = LineAccumulator()
+        let outputEnd = OutputEnd()
+        let report: @Sendable (String) -> Void = { raw in
+            let line = RunLog.clean(raw)
+            guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+            onLog(line)
+            if let url = LiveRepoCommandDetector.extractLocalURL(from: line) {
+                onURLDetected(url)
+            }
+        }
         let queue = DispatchQueue(label: "ferro.designer.live-repo.\(childPID)")
         let source = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: queue)
         source.setEventHandler {
@@ -382,22 +336,18 @@ public actor LiveRepoSessionManager {
             if n > 0 {
                 let data = Data(bytes: temp, count: n)
                 for line in acc.append(data) {
-                    onLog(line)
-                    if let url = LiveRepoCommandDetector.extractLocalURL(from: line) {
-                        onURLDetected(url)
-                    }
+                    report(line)
                 }
             } else {
                 if let tail = acc.flush() {
-                    onLog(tail)
-                    if let url = LiveRepoCommandDetector.extractLocalURL(from: tail) {
-                        onURLDetected(url)
-                    }
+                    report(tail)
                 }
+                outputEnd.signal()
                 source.cancel()
             }
         }
         source.setCancelHandler {
+            outputEnd.signal()
             close(readFD)
         }
         self.stdoutSource = source
@@ -421,11 +371,33 @@ public actor LiveRepoSessionManager {
             } else {
                 exitCode = -1
             }
+            // A child that outlives the command can hold the output open, so the wait is short.
+            outputEnd.wait(seconds: 0.5)
             await self?.clearIfMatching(pid: pidToWait)
             onExit(exitCode)
         }
 
         return pidToWait
+    }
+
+    /// Runs a command that ends by itself, such as an install or a build, and returns its exit
+    /// status. `stop()` ends it early; the status is then not zero.
+    public func runToExit(
+        command: DetectedRunCommand,
+        onLog: @escaping @Sendable (String) -> Void
+    ) async throws -> Int32 {
+        let (exits, exit) = AsyncStream<Int32>.makeStream()
+        try await start(
+            command: command,
+            onLog: onLog,
+            onURLDetected: { _ in },
+            onExit: { code in
+                exit.yield(code)
+                exit.finish()
+            }
+        )
+        for await code in exits { return code }
+        return -1
     }
 
     private func clearIfMatching(pid: Int32) {

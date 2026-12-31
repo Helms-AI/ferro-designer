@@ -1509,6 +1509,8 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
     public var openPrNumber: Int?
     public var lastSyncedSha: String?
     public var syncMode: String
+    /// How App Designer runs this repository, once the person has changed what detection chose.
+    public var runSetting: RepoRunSetting?
 
     public init(
         fullName: String,
@@ -1520,7 +1522,8 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
         openPrUrl: String? = nil,
         openPrNumber: Int? = nil,
         lastSyncedSha: String? = nil,
-        syncMode: String = "pr"
+        syncMode: String = "pr",
+        runSetting: RepoRunSetting? = nil
     ) {
         self.fullName = fullName
         self.platformTarget = platformTarget
@@ -1532,6 +1535,7 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
         self.openPrNumber = openPrNumber
         self.lastSyncedSha = lastSyncedSha
         self.syncMode = syncMode
+        self.runSetting = runSetting
     }
 }
 
@@ -1553,12 +1557,19 @@ public struct GitHubProject: Identifiable, Codable, Equatable, Sendable {
     public var name: String
     public var designSystemId: String
     public var repos: [LinkedRepo]
+    /// What App Designer shows for this project: a linked repository's full name, or
+    /// `sandboxPreviewSource`. Nil means the person has not chosen, so the first cloned
+    /// repository shows.
+    public var previewSource: String?
 
-    public init(id: String, name: String, designSystemId: String, repos: [LinkedRepo]) {
+    public static let sandboxPreviewSource = "sandbox"
+
+    public init(id: String, name: String, designSystemId: String, repos: [LinkedRepo], previewSource: String? = nil) {
         self.id = id
         self.name = name
         self.designSystemId = designSystemId
         self.repos = repos
+        self.previewSource = previewSource
     }
 }
 

@@ -125,6 +125,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appPreviewStart = "app_preview_start"
     case appPreviewStop = "app_preview_stop"
     case appPreviewStatus = "app_preview_status"
+    case appRunSettingSet = "app_run_setting_set"
     case appViewportSet = "app_viewport_set"
     case appPreviewOptionsSet = "app_preview_options_set"
     case appSnapshot = "app_snapshot"

@@ -47,7 +47,18 @@
 - **A failed sync leaves the checkout as it was:** If the commit or the push fails, the written files, the new branch and the branch switch are undone. A sync does not start when the working tree has uncommitted changes, or when the base branch holds another version of the token file.
 - **Deleting a project asks first.** The question says what is kept: the repositories, their local checkouts and the design system.
 
-## 4. 1:1 CLI == stdio MCP Surface
+## 4. App Designer Runs a Linked Repository
+
+App Designer opens on the project's first cloned repository and remembers the source you choose. **`Run`** starts the app and shows it in the tab.
+
+- **What runs is detected:** the repository root and two folder levels below it are searched for a web app (`package.json` scripts `dev`, `start`, `serve`, `preview`, run with npm, pnpm, yarn or bun by lockfile), a page file (`index.html`), a Swift package executable, an Xcode app or a Ferro workspace. The best match for the repository's platform target is used. Templates, examples, tests and build output are skipped.
+- **`Run Setting…` changes it:** the folder, the install, build and start commands and the page to open. A saved setting is kept with the linked repository; **`Use Detected`** drops it. The folder must be inside the repository, and a page must be on this Mac (`localhost` or `127.0.0.1`).
+- **The run shows each step:** `Installing`, `Building`, `Starting`, then `Running`. Install is skipped while `node_modules` is present. A step that fails stops the run, names the command and its exit status, and keeps the log. **`Show Log`** opens the log under the page.
+- **Commands run in a login shell** in the chosen folder, so they find the same tools as in Terminal. A dev server is told not to open a browser.
+- **Viewport widths are real:** `1440`, `820` and `390` set the width the page lays out at. A pane narrower than the width scales the page down and says so (`1440px at 61%`).
+- **Apps with their own window** (Swift, Xcode, Ferro) start and stop from the tab. Showing their window inside the tab is not built yet.
+
+## 5. 1:1 CLI == stdio MCP Surface
 
 | Tool | Side Effects | Description |
 | :--- | :--- | :--- |

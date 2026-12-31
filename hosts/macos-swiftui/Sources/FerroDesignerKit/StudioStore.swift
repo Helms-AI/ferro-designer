@@ -159,13 +159,21 @@ public final class StudioStore {
     // Adherence Scanner & Live Repo Preview
     public var adherenceReportsByRepo: [String: RepoAdherenceReport] = [:]
     public var isScanningAdherence: Bool = false
-    public var selectedPreviewRepoFullName: String? = nil
     public var liveRepoState: LiveRepoSessionState = .idle
     public var liveRepoLogs: [String] = []
     public var liveRepoURL: URL? = nil
-    public var activeDetectedRunCommand: DetectedRunCommand? = nil
-    private let liveRepoManager = LiveRepoSessionManager()
-    private var liveRepoTask: Task<Void, Never>?
+    /// The stage a failed run stopped in.
+    public var liveRepoFailedStage: RunStage? = nil
+    let liveRepoManager = LiveRepoSessionManager()
+    @ObservationIgnored var liveRepoTask: Task<Void, Never>?
+    /// Names the run in progress. Output and exits of an earlier run are ignored.
+    @ObservationIgnored var liveRepoRunID: UUID?
+    @ObservationIgnored var liveRepoPID: Int32?
+    @ObservationIgnored var runPlanCache: [String: CachedRunPlans] = [:]
+    /// Answers whether a local page responds. Tests replace it.
+    @ObservationIgnored var pageProbe: @Sendable (URL) async -> Bool = LocalPageProbe.answers
+    @ObservationIgnored var pageProbeInterval: UInt64 = 400_000_000
+    @ObservationIgnored var pageProbeAttempts = 300
 
     // Live Multi-Repo Ripple
     public var rippleSummary: MultiRepoRippleSummary = MultiRepoRippleSummary()
@@ -2309,106 +2317,6 @@ public final class StudioStore {
         let report = adherenceReportsByRepo[repo.fullName] ?? scanRepoAdherence(fullName: repo.fullName)
         guard let report else { return nil }
         return RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
-    }
-
-    public func startLiveRepoPreview(fullName: String) {
-        guard let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }),
-              let localPath = repo.localPath, !localPath.isEmpty else {
-            liveRepoState = .failed("Repository is not cloned locally.")
-            return
-        }
-        liveRepoTask?.cancel()
-        selectedPreviewRepoFullName = repo.fullName
-        liveRepoLogs.removeAll()
-        liveRepoURL = nil
-
-        let repoURL = URL(fileURLWithPath: localPath, isDirectory: true)
-        let detected = LiveRepoCommandDetector.detect(repoURL: repoURL, platformTarget: repo.platformTarget)
-        activeDetectedRunCommand = detected
-        liveRepoState = .starting(command: detected.displayCommand)
-        log("live_preview", "Starting \(repo.fullName): \(detected.displayCommand)")
-
-        let manager = liveRepoManager
-        liveRepoTask = Task { [weak self] in
-            do {
-                let pgid = try await manager.start(
-                    command: detected,
-                    onLog: { [weak self] line in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            self.liveRepoLogs.append(line)
-                            if self.liveRepoLogs.count > 400 {
-                                self.liveRepoLogs.removeFirst(self.liveRepoLogs.count - 400)
-                            }
-                        }
-                    },
-                    onURLDetected: { [weak self] url in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            self.liveRepoURL = url
-                            let pid: Int32? = self.pgidPlaceholder()
-                            self.liveRepoState = .running(url: url, pid: pid, command: detected.displayCommand)
-                        }
-                    },
-                    onExit: { [weak self] exitCode in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            if case .stopped = self.liveRepoState { return }
-                            if exitCode == 0 {
-                                self.liveRepoState = .stopped
-                            } else {
-                                self.liveRepoState = .failed("Exited with status \(exitCode)")
-                            }
-                        }
-                    }
-                )
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if detected.kind == .localHTML, let entry = detected.entryFileURL {
-                        self.liveRepoURL = entry
-                        self.liveRepoState = .running(url: entry, pid: nil, command: detected.displayCommand)
-                    } else if detected.kind == .sourceOnly {
-                        self.liveRepoState = .running(url: nil, pid: nil, command: detected.displayCommand)
-                    } else if case .starting = self.liveRepoState {
-                        self.liveRepoState = .running(url: self.liveRepoURL, pid: pgid > 0 ? pgid : nil, command: detected.displayCommand)
-                    }
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.liveRepoState = .failed(error.localizedDescription)
-                    self.log("live_preview_error", error.localizedDescription)
-                }
-            }
-        }
-    }
-
-    public func stopLiveRepoPreview() {
-        liveRepoTask?.cancel()
-        liveRepoTask = nil
-        liveRepoURL = nil
-        liveRepoState = .stopped
-        let manager = liveRepoManager
-        Task {
-            await manager.stop()
-        }
-        if let name = selectedPreviewRepoFullName {
-            log("live_preview", "Stopped preview for \(name)")
-        }
-    }
-
-    public func stopLiveRepoPreviewSync() {
-        liveRepoTask?.cancel()
-        liveRepoTask = nil
-        liveRepoURL = nil
-        liveRepoState = .stopped
-        liveRepoManager.stopSync()
-        LiveRepoSessionManager.terminateAllRegisteredSync()
-    }
-
-    private func pgidPlaceholder() -> Int32? {
-        if case .running(_, let pid, _) = liveRepoState { return pid }
-        return nil
     }
 
     public func scheduleMultiRepoRippleRecompute(delayMs: UInt64 = 250) {
