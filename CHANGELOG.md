@@ -2,16 +2,24 @@
 
 All notable changes to `ferro-designer` are documented in this file.
 
-## [Unreleased]
+## [0.3.0] — 2026-12-31
 
 ### Added
 - **101 assistant tools:** the assistant, CLI and MCP server can now do what the studio's buttons do in Projects, Design System, App Designer, Asset Forge, routing, connectors, storage and the wizard. The catalog has 147 tools.
 - **Assistant tool loop:** the in-app assistant runs tools, reads the results and continues. Changes wait for approval in the chat unless auto-apply is on.
 - **Live app connection:** CLI and MCP calls act on the open app, and fall back to saved data when it is closed.
 - **Apply staged patches:** Apply to Clone, or `repo_patch_apply`, writes a staged patch to the local clone. It refuses when the file has changed.
+- **MCP event stream:** a docked panel shows what CLI and MCP clients do, with a switch that pauses their writes.
+- **Saved assistant conversations:** threads are kept per project or globally, and past turns go to the model.
+- **Assistant access modes:** Unrestricted (default), Workspace and Read-Only.
+- **Movable panels:** dock the assistant at the bottom, left or right, pin it open, and resize panels with splitters.
+- **Connector registry:** 12 built-in services, custom services through Add Service, several accounts per service, and a Mobbin browser. Built on `ferro-web` v0.1.0.
 - **UI coverage test:** the suite fails when a UI action has no tool.
 
 ### Changed
+- The Ferro core builds from `package.ferro` and `package.lock` instead of `workspace.ferro`.
+- Updated to `ferro-theme` v0.3.1, `ferro-ui` v0.6.2 and `ferro-charts` v0.5.1.
+- Design System overview actions moved into one Actions menu.
 - `release_cut` and other outward-facing or destructive tools need `confirm=true` from CLI and MCP callers.
 - `assistant_config_set` no longer changes the access mode or auto-apply.
 
@@ -22,6 +30,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - Tools reject an unknown design system instead of using Ferro Core.
 - `storage_sync`, `connector_connect`, `assistant_ask` and the wizard tools do the work they report.
 - Asset Forge answers questions instead of generating an asset for every message.
+- Action menus keep their border and arrow, and status badges no longer wrap or shorten in narrow panels.
 - Data folders reached through a symlink no longer fail with "Path escapes allowed root directory".
 
 ## [0.2.0] — 2026-12-30
