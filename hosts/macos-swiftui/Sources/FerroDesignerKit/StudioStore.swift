@@ -184,6 +184,14 @@ public final class StudioStore {
     public var lastLiveSyncNotice: String? = nil
     private var lastSurfacerDriftCountByRepo: [String: Int] = [:]
 
+    // Live Conversational MCP Event Stream
+    public var mcpTrafficEvents: [McpTrafficEvent] = []
+    public var isMcpStreamDrawerOpen: Bool = false
+    public var unreadMcpEventCount: Int = 0
+    public var mcpTrafficClusters: [McpTrafficCluster] {
+        McpTrafficCluster.groupBursts(mcpTrafficEvents)
+    }
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -240,6 +248,7 @@ public final class StudioStore {
     public let coreBridge: FerroCoreBridge
     public let secretStore: any SecretStoring
     public let auditLogger: AuditLogger
+    public let mcpTrafficStore: McpTrafficStore
     public let persistence: any PersistenceStoring
     public let harnessDiscovery: any HarnessDiscovering
     public let assetGenerator: any AssetGenerating
@@ -259,6 +268,7 @@ public final class StudioStore {
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
         secretStore: any SecretStoring = KeychainSecretStore(),
         auditLogger: AuditLogger = AuditLogger(),
+        mcpTrafficStore: McpTrafficStore? = nil,
         persistence: any PersistenceStoring = DiskPersistenceStore(),
         harnessDiscovery: any HarnessDiscovering = LiveHarnessDiscoveryService(),
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(),
@@ -274,6 +284,8 @@ public final class StudioStore {
         self.coreBridge = coreBridge
         self.secretStore = secretStore
         self.auditLogger = auditLogger
+        let resolvedTrafficURL = auditLogger.fileURL.deletingLastPathComponent().appendingPathComponent("mcp-events.jsonl")
+        self.mcpTrafficStore = mcpTrafficStore ?? McpTrafficStore(fileURL: resolvedTrafficURL)
         self.persistence = persistence
         self.harnessDiscovery = harnessDiscovery
         self.assetGenerator = assetGenerator
@@ -286,6 +298,7 @@ public final class StudioStore {
         self.urlOpener = urlOpener
         self.processRunner = processRunner
         self.auditEvents = auditLogger.loadRecent(limit: 60)
+        self.mcpTrafficEvents = self.mcpTrafficStore.loadRecent(limit: 120)
     }
 
     // MARK: - Computed State (Safe Optionals)
@@ -2235,8 +2248,26 @@ public final class StudioStore {
         let diskPatches = persistence.loadStagedPatches()
         let diskWizards = persistence.loadWizardSessions()
         let diskAudit = auditLogger.loadRecent(limit: 60)
+        let diskTraffic = mcpTrafficStore.loadRecent(limit: 120)
 
         var didChange = false
+        var trafficSummary: String? = nil
+        if diskSettings.policy != policy {
+            policy = diskSettings.policy
+            didChange = true
+        }
+        if diskTraffic != mcpTrafficEvents {
+            let oldIDs = Set(mcpTrafficEvents.map(\.id))
+            let newCount = diskTraffic.filter { !oldIDs.contains($0.id) }.count
+            mcpTrafficEvents = diskTraffic
+            if !isMcpStreamDrawerOpen && newCount > 0 {
+                unreadMcpEventCount += newCount
+            }
+            if let latest = diskTraffic.last {
+                trafficSummary = latest.narration
+            }
+            didChange = true
+        }
         if diskSettings.paletteID != paletteID {
             paletteID = diskSettings.paletteID
             didChange = true
@@ -2274,9 +2305,41 @@ public final class StudioStore {
             auditEvents = diskAudit
         }
         if didChange {
-            lastLiveSyncNotice = reason
+            lastLiveSyncNotice = trafficSummary ?? reason
             scheduleMultiRepoRippleRecompute()
         }
+    }
+
+    public func toggleMcpStreamDrawer() {
+        isMcpStreamDrawerOpen.toggle()
+        if isMcpStreamDrawerOpen {
+            unreadMcpEventCount = 0
+            mcpTrafficEvents = mcpTrafficStore.loadRecent(limit: 120)
+        }
+    }
+
+    public func toggleMcpReadOnlyPause() {
+        policy.pauseExternalMcpWrites.toggle()
+        persistSettings()
+        log("policy", policy.pauseExternalMcpWrites ? "Paused external CLI/MCP writes" : "Resumed external CLI/MCP writes")
+    }
+
+    public func clearMcpTrafficEvents() {
+        mcpTrafficStore.clear()
+        mcpTrafficEvents = []
+        unreadMcpEventCount = 0
+    }
+
+    public func jumpToMcpTarget(_ target: McpJumpTarget) {
+        if let dsID = target.designSystemId,
+           designSystems.contains(where: { $0.id == dsID }) {
+            activeDesignSystemID = dsID
+            restoreLightModeForActiveDesignSystem()
+        }
+        if let section = target.designSystemSectionId {
+            designSystemSection = section
+        }
+        navigate(to: target.screen)
     }
 
     /// Builds drift/adherence fix patches for every linked cloned repository in the active project.

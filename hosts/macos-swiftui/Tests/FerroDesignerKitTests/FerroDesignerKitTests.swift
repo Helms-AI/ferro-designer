@@ -4435,6 +4435,128 @@ final class FerroDesignerKitTests: XCTestCase {
         )
         XCTAssertEqual(report.violationCount, 0, "Expected 0 drift violations for verbatim web-css export, got: \(report.violations)")
     }
+
+    func testMcpTrafficNarratorBurstGroupingAndReadOnlyPauseGuard() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-mcp-stream-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let bridge = FerroCoreBridge(binaryURL: nil)
+        let store = DiskPersistenceStore(rootURL: tmp)
+        _ = try store.saveDesignSystem(DesignSystemModel.ferroCoreDefault())
+
+        // Fire 3 consecutive token updates from Antigravity -> should group into 1 burst cluster
+        for (name, hex) in [("color.accent", "#dc2626"), ("color.canvas", "#0d1016"), ("color.surface", "#131822")] {
+            let res = StudioCommandExecutor.execute(
+                capabilityID: .dsUpdateToken,
+                arguments: ["data_dir": tmp.path, "system": "ferro-core", "name": name, "dark_value": hex],
+                bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false,
+                source: "mcp", clientName: "antigravity-agent"
+            )
+            XCTAssertFalse(res.isError)
+        }
+
+        let trafficStore = McpTrafficStore(fileURL: tmp.appendingPathComponent("mcp-events.jsonl"))
+        let loaded = trafficStore.loadRecent(limit: 20)
+        XCTAssertEqual(loaded.count, 3)
+        XCTAssertEqual(loaded.first?.clientName, "Antigravity")
+        let clusters = McpTrafficCluster.groupBursts(loaded, windowSeconds: 5.0)
+        XCTAssertEqual(clusters.count, 1)
+        XCTAssertTrue(clusters[0].isBurst)
+        XCTAssertEqual(clusters[0].summary, "Updated 3 tokens in ferro-core.")
+        XCTAssertNotNil(clusters[0].jumpTarget)
+
+        // Secret redaction check
+        trafficStore.append(McpTrafficEvent(
+            toolName: "ds_get", source: "mcp", clientName: "claude",
+            narration: "Token Bearer sk-test-secret-12345", mutatesDisk: false,
+            outcome: .ok, durationMs: 4,
+            rawArgsJSON: #"{"token":"sk-test-secret-12345"}"#, rawResultPreview: "{}"
+        ))
+        let latest = try XCTUnwrap(trafficStore.loadRecent(limit: 1).last)
+        XCTAssertFalse(latest.rawArgsJSON.contains("sk-test-secret-12345"))
+        XCTAssertFalse(latest.narration.contains("sk-test-secret-12345"))
+
+        // Read-only pause guard blocks mutating MCP calls and records .blockedReadOnly event
+        var settings = store.loadSettings()
+        settings.policy.pauseExternalMcpWrites = true
+        try store.saveSettings(settings)
+        let blocked = StudioCommandExecutor.execute(
+            capabilityID: .dsUpdateToken,
+            arguments: ["data_dir": tmp.path, "system": "ferro-core", "name": "color.accent", "dark_value": "#0000ff"],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false,
+            source: "mcp", clientName: "claude"
+        )
+        XCTAssertTrue(blocked.isError)
+        XCTAssertTrue(blocked.json.contains("\"policy_denied\":true"))
+        let afterBlock = try XCTUnwrap(trafficStore.loadRecent(limit: 1).last)
+        XCTAssertEqual(afterBlock.outcome, .blockedReadOnly)
+        XCTAssertEqual(afterBlock.clientName, "Claude Code")
+        XCTAssertTrue(afterBlock.narration.contains("Paused"))
+
+        // Reading mcp_events returns structured events without self-logging spam
+        let eventsRes = StudioCommandExecutor.execute(
+            capabilityID: .mcpEvents,
+            arguments: ["data_dir": tmp.path, "limit": "10"],
+            bridge: bridge, allowStorage: false, allowConnector: false, allowLocal3d: false,
+            source: "mcp", clientName: "antigravity"
+        )
+        XCTAssertFalse(eventsRes.isError)
+        XCTAssertEqual(trafficStore.loadRecent(limit: 20).count, 5)
+    }
+
+    @MainActor
+    func testMcpEventsStreamLiveReloadsIntoStudioStoreAndRespectsJumpTarget() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-mcp-live-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let persistence = DiskPersistenceStore(rootURL: tmp)
+        let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: auditLogger,
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Stream Target")
+        let targetID = try XCTUnwrap(store.activeDesignSystemID)
+        store.navigate(to: .projects)
+        XCTAssertFalse(store.isMcpStreamDrawerOpen)
+        XCTAssertEqual(store.unreadMcpEventCount, 0)
+
+        // Invoke external MCP command with default policy (readOnlyDefault = true, pauseExternalMcpWrites = false)
+        _ = StudioCommandExecutor.execute(
+            capabilityID: .dsUpdateToken,
+            arguments: ["data_dir": tmp.path, "system": targetID, "name": "color.accent", "dark_value": "#2563eb"],
+            bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false,
+            source: "mcp", clientName: "antigravity"
+        )
+        store.reloadPersistedStateFromDisk()
+        XCTAssertEqual(store.mcpTrafficEvents.count, 1)
+        XCTAssertEqual(store.unreadMcpEventCount, 1)
+        XCTAssertTrue(store.lastLiveSyncNotice?.contains("color.accent") == true)
+
+        let jump = try XCTUnwrap(store.mcpTrafficEvents.first?.jumpTarget)
+        store.jumpToMcpTarget(jump)
+        XCTAssertEqual(store.screen, .designSystem)
+        XCTAssertEqual(store.designSystemSection, 1)
+
+        store.toggleMcpStreamDrawer()
+        XCTAssertTrue(store.isMcpStreamDrawerOpen)
+        XCTAssertEqual(store.unreadMcpEventCount, 0)
+
+        store.toggleMcpReadOnlyPause()
+        XCTAssertTrue(store.policy.pauseExternalMcpWrites)
+        XCTAssertTrue(persistence.loadSettings().policy.pauseExternalMcpWrites)
+
+        store.clearMcpTrafficEvents()
+        XCTAssertTrue(store.mcpTrafficEvents.isEmpty)
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {

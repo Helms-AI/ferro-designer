@@ -45,6 +45,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case wizardStart = "wizard_start"
     case wizardStep = "wizard_step"
     case wizardApply = "wizard_apply"
+    case mcpEvents = "mcp_events"
 }
 
 public extension ProposalAction {
@@ -258,6 +259,10 @@ public enum StudioCapabilityCatalog {
         ]),
         StudioCapabilityDescriptor(id: .wizardApply, cliVerb: "wizard", cliSubverb: "apply", category: "wizard", summary: "Commit an adaptive wizard session's accumulated draft to disk", mutatesDisk: true, inputProperties: [
             "session_id": prop("Wizard session ID"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
+        StudioCapabilityDescriptor(id: .mcpEvents, cliVerb: "mcp-events", category: "audit", summary: "Read recent live conversational MCP and CLI traffic events", mutatesDisk: false, inputProperties: [
+            "limit": prop("Maximum recent events to return (default: 60)"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ])
     ]

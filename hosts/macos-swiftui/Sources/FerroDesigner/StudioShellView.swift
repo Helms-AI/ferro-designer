@@ -132,16 +132,17 @@ struct StudioShellView: View {
                 HStack(spacing: 8) {
                     if let syncNotice = store.lastLiveSyncNotice, !syncNotice.isEmpty {
                         Button {
-                            store.lastLiveSyncNotice = nil
+                            store.toggleMcpStreamDrawer()
                         } label: {
                             HStack(spacing: 5) {
                                 Circle()
-                                    .fill(Color(rgb: p.success))
+                                    .fill(Color(rgb: store.policy.pauseExternalMcpWrites ? p.warning : p.success))
                                     .frame(width: 6, height: 6)
                                 Text(syncNotice)
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(Color(rgb: p.textSecondary))
                                     .lineLimit(1)
+                                    .frame(maxWidth: 220, alignment: .leading)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -150,8 +151,28 @@ struct StudioShellView: View {
                             .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
                         }
                         .buttonStyle(.plain)
-                        .help("Dismiss live sync notice")
+                        .help("Open Live MCP Stream")
                     }
+
+                    Button {
+                        store.toggleMcpStreamDrawer()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "waveform.path.ecg")
+                                .font(.system(size: 11))
+                            Text(store.unreadMcpEventCount > 0 && !store.isMcpStreamDrawerOpen ? "MCP Stream (\(store.unreadMcpEventCount))" : "MCP Stream")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(Color(rgb: store.isMcpStreamDrawerOpen ? p.accent : p.textSecondary))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(rgb: p.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: store.isMcpStreamDrawerOpen ? p.accent : p.borderSubtle), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("Toggle Live MCP Stream drawer")
 
                     Menu {
                         if store.githubUser.isEmpty {
@@ -220,17 +241,27 @@ struct StudioShellView: View {
                 Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
             }
 
-            // Active workspace surface
-            Group {
-                switch store.screen {
-                case .projects: ProjectsView(store: store)
-                case .designSystem: DesignSystemView(store: store)
-                case .appDesigner: AppDesignerView(store: store)
-                case .assetForge: AssetForgeView(store: store)
-                case .router: CapabilityRouterView(store: store)
-                case .connectors: ConnectorsView(store: store)
-                case .storage: StorageManagerView(store: store)
-                case .cliMcp: CliMcpAuditView(store: store)
+            // Active workspace surface + optional docked Live MCP Stream rail
+            GeometryReader { geo in
+                let showMcpDrawer = store.isMcpStreamDrawerOpen && geo.size.width >= 920
+                HStack(spacing: 0) {
+                    Group {
+                        switch store.screen {
+                        case .projects: ProjectsView(store: store)
+                        case .designSystem: DesignSystemView(store: store)
+                        case .appDesigner: AppDesignerView(store: store)
+                        case .assetForge: AssetForgeView(store: store)
+                        case .router: CapabilityRouterView(store: store)
+                        case .connectors: ConnectorsView(store: store)
+                        case .storage: StorageManagerView(store: store)
+                        case .cliMcp: CliMcpAuditView(store: store)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if showMcpDrawer {
+                        McpEventStreamDrawer(store: store)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -259,9 +290,10 @@ private struct BottomAssistantDock: View {
     @State private var showStagedPatchesSheet: Bool = false
     @State private var previewPatch: StagedRepoPatch? = nil
     @State private var selectedStagedPatchID: String? = nil
+    @State private var drawerFilter: Int = 0 // 0 = All, 1 = Assistant, 2 = MCP
 
     private var hasDrawerContent: Bool {
-        !store.messages.isEmpty || !store.stagedRepoPatches.isEmpty
+        !store.messages.isEmpty || !store.stagedRepoPatches.isEmpty || !store.mcpTrafficClusters.isEmpty
     }
 
     private var modeSummaryText: String {
@@ -288,6 +320,20 @@ private struct BottomAssistantDock: View {
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(Color(rgb: p.textSecondary))
                                 .lineLimit(1)
+                        }
+                        HStack(spacing: 2) {
+                            ForEach([(0, "All"), (1, "Assistant"), (2, "MCP")], id: \.0) { tag, label in
+                                Button(label) {
+                                    drawerFilter = tag
+                                }
+                                .font(.system(size: 10, weight: drawerFilter == tag ? .semibold : .medium))
+                                .foregroundStyle(Color(rgb: drawerFilter == tag ? p.textPrimary : p.textMuted))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(drawerFilter == tag ? Color(rgb: p.bgElevated) : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                                .buttonStyle(.plain)
+                            }
                         }
                         Spacer()
                         if !store.stagedRepoPatches.isEmpty {
@@ -330,10 +376,11 @@ private struct BottomAssistantDock: View {
                         Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
                     }
 
-                    if !store.messages.isEmpty {
+                    if !store.messages.isEmpty || (drawerFilter != 1 && !store.mcpTrafficClusters.isEmpty) {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 10) {
+                                    if drawerFilter != 2 {
                                     ForEach(store.messages) { msg in
                                         HStack {
                                             if msg.isUser { Spacer(minLength: 80) }
@@ -373,6 +420,38 @@ private struct BottomAssistantDock: View {
                                             if !msg.isUser { Spacer(minLength: 80) }
                                         }
                                         .id(msg.id)
+                                    }
+                                    }
+                                    if drawerFilter != 1 && !store.mcpTrafficClusters.isEmpty {
+                                        ForEach(store.mcpTrafficClusters.suffix(8)) { cluster in
+                                            HStack {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text("\(cluster.clientName) · MCP · \(cluster.totalDurationMs)ms")
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundStyle(Color(rgb: p.textMuted))
+                                                    HStack(spacing: 8) {
+                                                        Text(cluster.summary)
+                                                            .font(.system(size: 12.5))
+                                                            .foregroundStyle(Color(rgb: p.textPrimary))
+                                                            .textSelection(.enabled)
+                                                        if let jump = cluster.jumpTarget {
+                                                            Button(jump.label) {
+                                                                store.jumpToMcpTarget(jump)
+                                                            }
+                                                            .font(.system(size: 11, weight: .semibold))
+                                                            .foregroundStyle(Color(rgb: p.accent))
+                                                            .buttonStyle(.plain)
+                                                        }
+                                                    }
+                                                    .padding(10)
+                                                    .background(Color(rgb: p.bgCanvas))
+                                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                                }
+                                                Spacer(minLength: 80)
+                                            }
+                                            .id("mcp-\(cluster.id)")
+                                        }
                                     }
                                 }
                                 .padding(14)

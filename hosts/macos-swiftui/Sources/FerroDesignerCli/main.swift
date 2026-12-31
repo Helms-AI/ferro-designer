@@ -76,7 +76,9 @@ enum FerroDesignerCLI {
                 bridge: bridge,
                 allowStorage: allowStorage,
                 allowConnector: allowConnector,
-                allowLocal3d: allowLocal3d
+                allowLocal3d: allowLocal3d,
+                source: "cli",
+                clientName: "CLI"
             )
             FileHandle.standardOutput.write(Data((res.json + (res.json.hasSuffix("\n") ? "" : "\n")).utf8))
             return res.isError ? 1 : 0
@@ -112,7 +114,9 @@ enum FerroDesignerCLI {
                     bridge: bridge,
                     allowStorage: allowStorage,
                     allowConnector: allowConnector,
-                    allowLocal3d: allowLocal3d
+                    allowLocal3d: allowLocal3d,
+                    source: "cli",
+                    clientName: "CLI"
                 )
                 FileHandle.standardOutput.write(Data((res.json + "\n").utf8))
                 return res.isError ? 1 : 0
@@ -244,7 +248,8 @@ enum FerroDesignerCLI {
         bridge: FerroCoreBridge,
         allowStorage: Bool,
         allowConnector: Bool,
-        allowLocal3d: Bool = false
+        allowLocal3d: Bool = false,
+        clientNameOverride: String? = nil
     ) -> String? {
         guard let data = line.data(using: .utf8),
               let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -290,7 +295,9 @@ enum FerroDesignerCLI {
                     bridge: bridge,
                     allowStorage: allowStorage,
                     allowConnector: allowConnector,
-                    allowLocal3d: allowLocal3d
+                    allowLocal3d: allowLocal3d,
+                    source: "mcp",
+                    clientName: clientNameOverride ?? "MCP Client"
                 )
                 response = [
                     "jsonrpc": "2.0",
@@ -323,11 +330,35 @@ enum FerroDesignerCLI {
         return String(decoding: outData, as: UTF8.self)
     }
 
+    private static func extractClientName(from line: String) -> String? {
+        guard let data = line.data(using: .utf8),
+              let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (req["method"] as? String) == "initialize",
+              let params = req["params"] as? [String: Any],
+              let clientInfo = params["clientInfo"] as? [String: Any],
+              let name = clientInfo["name"] as? String else {
+            return nil
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private static func runMcpStdioLoop(allowStorage: Bool, allowConnector: Bool, allowLocal3d: Bool) {
         let bridge = FerroCoreBridge()
+        var activeClientName = "MCP Client"
         while let line = readLine(strippingNewline: true) {
             if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
-            if let resp = handleMcpRequest(line, bridge: bridge, allowStorage: allowStorage, allowConnector: allowConnector, allowLocal3d: allowLocal3d) {
+            if let discoveredName = extractClientName(from: line) {
+                activeClientName = discoveredName
+            }
+            if let resp = handleMcpRequest(
+                line,
+                bridge: bridge,
+                allowStorage: allowStorage,
+                allowConnector: allowConnector,
+                allowLocal3d: allowLocal3d,
+                clientNameOverride: activeClientName
+            ) {
                 FileHandle.standardOutput.write(Data((resp + "\n").utf8))
             }
         }

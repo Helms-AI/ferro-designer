@@ -1987,17 +1987,37 @@ public struct ProcessPolicy: Codable, Equatable, Sendable {
     public var allowStorageSync: Bool = false
     public var allowConnectorNetwork: Bool = false
     public var allowLocal3dTools: Bool = false
+    public var pauseExternalMcpWrites: Bool = false
 
     public init(
         readOnlyDefault: Bool = true,
         allowStorageSync: Bool = false,
         allowConnectorNetwork: Bool = false,
-        allowLocal3dTools: Bool = false
+        allowLocal3dTools: Bool = false,
+        pauseExternalMcpWrites: Bool = false
     ) {
         self.readOnlyDefault = readOnlyDefault
         self.allowStorageSync = allowStorageSync
         self.allowConnectorNetwork = allowConnectorNetwork
         self.allowLocal3dTools = allowLocal3dTools
+        self.pauseExternalMcpWrites = pauseExternalMcpWrites
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case readOnlyDefault
+        case allowStorageSync
+        case allowConnectorNetwork
+        case allowLocal3dTools
+        case pauseExternalMcpWrites
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.readOnlyDefault = try c.decodeIfPresent(Bool.self, forKey: .readOnlyDefault) ?? true
+        self.allowStorageSync = try c.decodeIfPresent(Bool.self, forKey: .allowStorageSync) ?? false
+        self.allowConnectorNetwork = try c.decodeIfPresent(Bool.self, forKey: .allowConnectorNetwork) ?? false
+        self.allowLocal3dTools = try c.decodeIfPresent(Bool.self, forKey: .allowLocal3dTools) ?? false
+        self.pauseExternalMcpWrites = try c.decodeIfPresent(Bool.self, forKey: .pauseExternalMcpWrites) ?? false
     }
 }
 
