@@ -51,28 +51,13 @@ enum FerroDesignerCLI {
         let subverb: String? = (args.count > 1 && !args[1].hasPrefix("-")) ? args[1] : nil
         if let desc = StudioCapabilityCatalog.descriptor(cliVerb: cmd, subverb: subverb),
            subverb != nil || !["status", "tck", "router", "gate-audit", "projects", "ds-inspect"].contains(cmd) {
-            var execArgs: [String: String] = [:]
-            var i = (subverb == nil) ? 1 : 2
-            while i < args.count {
-                let token = args[i]
-                if token.hasPrefix("--") {
-                    let key = String(token.dropFirst(2)).replacingOccurrences(of: "-", with: "_")
-                    if i + 1 < args.count && !args[i + 1].hasPrefix("--") {
-                        execArgs[key] = args[i + 1]
-                        i += 2
-                        continue
-                    } else {
-                        execArgs[key] = "true"
-                    }
-                }
-                i += 1
-            }
-            if let repoPath = execArgs["repo"], desc.inputProperties["repo_path"] != nil, execArgs["repo_path"] == nil {
-                execArgs["repo_path"] = repoPath
+            var toolArguments = StudioToolArguments(commandLine: Array(args.dropFirst(subverb == nil ? 1 : 2)), descriptor: desc)
+            if let repoPath = toolArguments["repo"], desc.inputProperties["repo_path"] != nil, toolArguments["repo_path"] == nil {
+                toolArguments["repo_path"] = repoPath
             }
             let res = await StudioToolRouter.execute(
                 desc.id,
-                arguments: StudioToolArguments(strings: execArgs),
+                arguments: toolArguments,
                 origin: .cli,
                 clientName: "CLI",
                 allowances: StudioToolAllowances(storageSync: allowStorage, connectorNetwork: allowConnector, localAssetGeneration: allowLocal3d),

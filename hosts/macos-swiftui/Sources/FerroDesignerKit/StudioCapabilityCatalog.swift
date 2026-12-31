@@ -55,7 +55,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case assistantConfigSet = "assistant_config_set"
     case layoutPanelSet = "layout_panel_set"
 
-    // Multi-App Connector Registry & Mobbin Reference Browser (46/46 parity)
+    // Multi-App Connector Registry & Mobbin Reference Browser
     case connectorList = "connector_list"
     case connectorAddCustom = "connector_add_custom"
     case connectorDiscoverOAuth = "connector_discover_oauth"

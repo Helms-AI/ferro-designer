@@ -149,12 +149,9 @@ public enum RepairedTools: StudioToolModule {
         let store = context.store
         let prompt = try context.arguments.requiredText("prompt")
         await context.ensureHarnesses()
-        let known = Set(store.forgeHistory.map(\.id))
-        store.performForgeAssetGeneration(prompt: prompt, recordUndoSnapshot: true, modelID: context.arguments.text("model_id"))
-        await store.forgeTask?.value
-        guard let asset = store.forgeHistory.first(where: { !known.contains($0.id) && $0.prompt == prompt }) else {
-            throw StudioToolError.failed(store.forgeError ?? "generation was replaced by a newer request")
-        }
+        let asset = try await store.performForgeAssetGeneration(
+            prompt: prompt, recordUndoSnapshot: true, modelID: context.arguments.text("model_id")
+        ).value.get()
         guard case .object(let fields) = try ToolValue(encoding: asset) else {
             throw StudioToolError.failed("the generated asset could not be encoded")
         }

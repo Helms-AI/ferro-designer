@@ -65,7 +65,9 @@ public final class StudioToolDispatcher {
         }
 
         guard let tool = StudioToolRegistry.tool(for: id) else {
-            return await executeOnDisk(id, arguments: callArguments, origin: origin, clientName: clientName, granted: granted)
+            return await store.performUndoable {
+                await executeOnDisk(id, arguments: callArguments, origin: origin, clientName: clientName, granted: granted)
+            }
         }
 
         let context = StudioToolContext(store: store, arguments: callArguments, origin: origin, isLiveApp: isLiveApp, allowances: granted)

@@ -805,24 +805,6 @@ struct CliMcpAuditView: View {
     @Bindable var store: StudioStore
     @State private var selectedCategory: String = "all"
 
-    private let mcpTools: [(name: String, summary: String)] = [
-        ("repo_design_context", "Bound tokens, Dark/Light overrides, components, assets, and drift violations for a repo."),
-        ("audit_repo", "Scan a repository against active Design System adherence rules (schema_version: 1)."),
-        ("component_parity", "Cross-repo component implementation parity matrix for a project."),
-        ("ds_assets", "List bundled assets with absolute paths and categories."),
-        ("designer_status", "Runtime version, 7 contracts, execution modes, and targets."),
-        ("designer_tck", "Run all 7 zero-vtable contract TCK suites."),
-        ("ds_get", "Inspect a persisted design system bundle and SHA-256 lock."),
-        ("export_bundle", "Compile a design system to a target format."),
-        ("router_get", "List detected local AI harnesses alphabetically."),
-        ("gate_audit_wcag", "Audit official palettes against WCAG 2.1 AA/AAA."),
-        ("project_list", "List persisted GitHub Projects from projects.json."),
-        ("storage_sync", "Sync design system bundle to a configured storage provider."),
-        ("connector_connect", "Start PKCE OAuth flow for a connector."),
-        ("forge_object_3d", "Generate a live 2D/3D asset using an installed local harness."),
-        ("widget_catalog_export", "Export constrained token-bound adaptive widget catalog.")
-    ]
-
     var body: some View {
         let p = store.activePalette
         let categories = ["all"] + Array(Set(store.auditEvents.map(\.category))).sorted()

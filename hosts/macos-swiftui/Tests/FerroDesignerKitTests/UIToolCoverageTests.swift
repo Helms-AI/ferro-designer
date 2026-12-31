@@ -68,6 +68,15 @@ final class UIToolCoverageTests: XCTestCase {
         for case .excluded(let reason) in Self.coverage.values { XCTAssertGreaterThan(reason.count, 15) }
     }
 
+    func testDocsListExactlyTheRegisteredTools() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let text = try String(contentsOf: root.appendingPathComponent("docs/AI_AND_MCP.md"), encoding: .utf8)
+        let rows = text.split(separator: "\n").filter { $0.hasPrefix("| **") }.joined()
+        let listed = rows.matches(of: /`([a-z0-9_]+)`/).map { String($0.1) }
+        XCTAssertEqual(listed.sorted(), StudioCapabilityCatalog.allDescriptors.map(\.mcpToolName).sorted())
+    }
+
     func testScannerFindsCallsWritesAndBindings() {
         let sample = """
         // store.commentedOut()

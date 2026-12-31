@@ -40,6 +40,38 @@ public struct StudioToolArguments: Codable, Equatable, Sendable {
     public init(_ values: [String: ToolValue] = [:]) { self.values = values }
     public init(strings: [String: String]) { self.values = strings.mapValues(ToolValue.string) }
 
+    /// Reads `--name value`, `--name=value` and bare `--flag`. A value may start with `--`
+    /// when it isn't itself an option of this tool.
+    public init(commandLine tokens: [String], descriptor: StudioCapabilityDescriptor) {
+        func name(_ token: String) -> String {
+            String(token.dropFirst(2).prefix { $0 != "=" }).replacingOccurrences(of: "-", with: "_")
+        }
+        let shared: Set<String> = ["data_dir", "json", "confirm", "allow_storage_sync", "allow_connector_network", "allow_local_3d_tools"]
+        let options = shared.union(descriptor.inputProperties.keys)
+        var parsed: [String: ToolValue] = [:]
+        var index = 0
+        while index < tokens.count {
+            let token = tokens[index]
+            index += 1
+            guard token.hasPrefix("--") else { continue }
+            let key = name(token)
+            if let equals = token.firstIndex(of: "=") {
+                parsed[key] = .string(String(token[token.index(after: equals)...]))
+            } else if index < tokens.count, takesValue(key), !tokens[index].hasPrefix("--") || !options.contains(name(tokens[index])) {
+                parsed[key] = .string(tokens[index])
+                index += 1
+            } else {
+                parsed[key] = "true"
+            }
+        }
+        values = parsed
+
+        func takesValue(_ key: String) -> Bool {
+            guard index < tokens.count, tokens[index].hasPrefix("--") else { return true }
+            return descriptor.inputProperties[key].map { $0["type"] != "boolean" } ?? false
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         values = try decoder.singleValueContainer().decode([String: ToolValue].self)
     }

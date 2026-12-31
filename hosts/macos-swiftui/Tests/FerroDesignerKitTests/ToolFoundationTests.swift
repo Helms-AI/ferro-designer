@@ -160,4 +160,24 @@ final class ToolFoundationTests: XCTestCase {
         h.store.stagedRepoPatches.removeAll()
         XCTAssertEqual(h.store.persistence.loadStagedPatches(), [])
     }
+
+    func testUndoReversesOnlyTheLastToolCall() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        h.store.screen = .assetForge
+        await h.call(.studioNavigate, ["screen": "designSystem"])
+        await h.call(.studioSetPalette, ["palette": "obsidian"])
+        XCTAssertEqual(h.store.paletteID, .obsidian)
+        await h.call(.studioUndo)
+        XCTAssertEqual(h.store.paletteID, .ferro)
+        XCTAssertEqual(h.store.screen, .designSystem)
+    }
+
+    func testCommandLineValuesMayStartWithDashes() throws {
+        let css = try XCTUnwrap(StudioCapabilityCatalog.descriptor(for: .appCssOverride))
+        var parsed = StudioToolArguments(commandLine: ["--variable", "--color-accent", "--value", "#fff"], descriptor: css)
+        XCTAssertEqual(parsed.flattened, ["variable": "--color-accent", "value": "#fff"])
+        parsed = StudioToolArguments(commandLine: ["--variable=--a=b", "--value", "--data-dir", "/x", "--json"], descriptor: css)
+        XCTAssertEqual(parsed.flattened, ["variable": "--a=b", "value": "true", "data_dir": "/x", "json": "true"])
+    }
 }

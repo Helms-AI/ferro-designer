@@ -215,7 +215,7 @@ final class WebConnectorIntegrationTests: XCTestCase {
         XCTAssertEqual(refs[0].id, "mobbin-scr-1")
     }
 
-    func testStudioCapabilityCatalogCoversAll46CapabilitiesAndConnectorCommands() throws {
+    func testStudioCapabilityCatalogCoversEveryCapabilityAndConnectorCommands() throws {
         let tmp = try makeTempDir("fd-web-exec")
         defer { try? FileManager.default.removeItem(at: tmp) }
         let connDir = tmp.appendingPathComponent("connectors", isDirectory: true)
