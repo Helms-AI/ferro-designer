@@ -1,0 +1,43 @@
+// Ferro Designer — Shared Atomic UI v0.5.1 + Theme v0.3.0 + Charts v0.5.0 Integration Tests.
+namespace designer.tests;
+
+test "designer_assistant_dock_renders_shared_ui_v051_and_autonomy_tokens" {
+    let dark_html: str = render_designer_assistant_html("ferro", "Ferro Website", "unrestricted", DockPosition.Bottom, true)
+    let light_html: str = render_designer_assistant_html("paper", "", "read_only", DockPosition.Right, false)
+
+    assert dark_html.contains("ui-assistant-dock")
+    assert dark_html.contains("data-dock=\"bottom\"")
+    assert dark_html.contains("data-pinned=\"true\"")
+    assert dark_html.contains("Ferro Website")
+    assert dark_html.contains("Unrestricted")
+    assert dark_html.contains("data-theme=\"ferro\"")
+
+    assert light_html.contains("data-dock=\"right\"")
+    assert light_html.contains("data-pinned=\"false\"")
+    assert light_html.contains("Read-Only")
+    assert light_html.contains("data-theme=\"paper\"")
+    assert dark_html != light_html
+}
+
+test "designer_splitter_handle_reads_theme_v030_splitter_tokens" {
+    let dark: str = render_designer_splitter_html("fd_split_ds", SplitterOrientation.Vertical, 228u32, 180u32, 360u32, 228u32, "layout.ds_sidebar", "ferro")
+    let light: str = render_designer_splitter_html("fd_split_ds", SplitterOrientation.Vertical, 228u32, 180u32, 360u32, 228u32, "layout.ds_sidebar", "ferro-light")
+
+    assert dark.contains("role=\"separator\"")
+    assert dark.contains("--ui-splitter-hairline:")
+    assert dark.contains("--ui-splitter-active:")
+    assert dark.contains("data-persist-key=\"layout.ds_sidebar\"")
+    assert dark != light
+}
+
+test "designer_drift_sparkline_renders_via_shared_ferro_charts" {
+    let vals: Vec<i64> = Vec.new()
+    vals.push(12i64)
+    vals.push(8i64)
+    vals.push(3i64)
+    vals.push(0i64)
+    let svg: str = render_designer_drift_sparkline_html("fd_drift", "Adherence Drift", vals, "0 violations", "ferro")
+    assert svg.contains("fc-spark")
+    assert svg.contains("Adherence Drift")
+    assert svg.contains("0 violations")
+}
