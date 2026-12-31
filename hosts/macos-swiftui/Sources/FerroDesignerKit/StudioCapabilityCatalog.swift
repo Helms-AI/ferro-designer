@@ -488,14 +488,14 @@ public enum StudioCapabilityCatalog {
             "url": prop("HTTPS issuer or MCP resource URL"),
             "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
-        ]),
+        ], policyGate: .connectorNetwork),
         StudioCapabilityDescriptor(id: .mobbinSearch, cliVerb: "mobbin", cliSubverb: "search", category: "connectors", summary: "Search Mobbin reference screens via active MCP bridge or OAuth lease", mutatesDisk: false, inputProperties: [
             "query": prop("Search keywords (e.g. onboarding)"),
             "platform": prop("web, ios, or android (default: web)"),
             "limit": prop("Maximum screens to return (1..50)"),
             "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
-        ])
+        ], policyGate: .connectorNetwork)
     ]
 
     public static func descriptor(for id: StudioCapabilityID) -> StudioCapabilityDescriptor? {

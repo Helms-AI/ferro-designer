@@ -82,6 +82,7 @@ public enum StudioCommandExecutor {
     ) {
         auditLogger.append(category: source, detail: "exec \(capabilityID.rawValue)")
         guard capabilityID != .mcpEvents else { return }
+        let arguments = ToolLogRedactor.redact(arguments: arguments)
         let (narration, jumpTarget) = McpTrafficNarrator.narrate(
             capabilityID: capabilityID, arguments: arguments, resultJSON: result.json, outcome: outcome
         )
@@ -99,7 +100,7 @@ public enum StudioCommandExecutor {
             outcome: outcome,
             durationMs: max(0, Int((Date().timeIntervalSince(startedAt) * 1000.0).rounded())),
             rawArgsJSON: rawArguments,
-            rawResultPreview: result.json,
+            rawResultPreview: ToolLogRedactor.redact(text: result.json),
             jumpTarget: jumpTarget
         ))
     }
@@ -947,7 +948,8 @@ public enum StudioCommandExecutor {
                     "is_connected": rec.isConnected,
                     "source_layer": rec.sourceLayer,
                     "blocked_by_policy": rec.blockedByPolicy,
-                    "account_count": rec.accounts.count
+                    "account_count": rec.accounts.count,
+                    "accounts": rec.accounts.map { ["account": $0.accountHandleID, "label": $0.label, "is_default": $0.isDefault, "status": $0.status] as [String: Any] }
                 ]
                 if let label = rec.defaultAccountLabel { row["default_account"] = label }
                 if let portal = rec.portalURL { row["portal_url"] = portal }

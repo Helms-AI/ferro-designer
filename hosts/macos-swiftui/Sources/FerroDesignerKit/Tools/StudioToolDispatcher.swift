@@ -68,7 +68,7 @@ public final class StudioToolDispatcher {
             return await executeOnDisk(id, arguments: callArguments, origin: origin, clientName: clientName, granted: granted)
         }
 
-        let context = StudioToolContext(store: store, arguments: callArguments, origin: origin, isLiveApp: isLiveApp)
+        let context = StudioToolContext(store: store, arguments: callArguments, origin: origin, isLiveApp: isLiveApp, allowances: granted)
         let result: StudioCommandResult
         do {
             let output = descriptor.mutatesDisk

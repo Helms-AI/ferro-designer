@@ -284,6 +284,8 @@ public final class StudioStore {
     private var forgeTask: Task<Void, Never>?
     private var assistantTask: Task<Void, Never>?
     private var connectorAuthTask: Task<Void, Never>?
+    /// Result of the most recent sign-in; nil while one is open.
+    public private(set) var lastConnectorAuthResult: Result<ConnectorAuthOutcome, ConnectorError>? = nil
 
     public init(
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
@@ -667,13 +669,15 @@ public final class StudioStore {
         }
     }
 
-    public func connectConnector(id: String) {
+    /// `policy` widens the saved policy for this sign-in only.
+    public func connectConnector(id: String, policy override: ProcessPolicy? = nil) {
         connectorAuthTask?.cancel()
+        lastConnectorAuthResult = nil
         authenticatingConnectorID = id
         lastConnectorStatus = "Opening browser to sign in to \(id)…"
         let svc = connectorService
         let cfg = connectorConfigs[id]
-        let pol = policy
+        let pol = override ?? policy
         let secrets = secretStore
         let opener = urlOpener
 
@@ -689,6 +693,7 @@ public final class StudioStore {
             await MainActor.run {
                 guard let self else { return }
                 self.authenticatingConnectorID = nil
+                self.lastConnectorAuthResult = res
                 switch res {
                 case .success(let outcome):
                     self.lastConnectorStatus = outcome.summary
@@ -762,6 +767,7 @@ public final class StudioStore {
             let removed = try webConnectorRegistry.removeCustomService(id: id)
             if removed {
                 connectorConfigs.removeValue(forKey: id)
+                secretStore.delete(account: "connector.\(id)")
                 persistSettings()
                 refreshConnectorsAndStorage()
                 lastConnectorStatus = "Removed custom service \(id)."
@@ -885,32 +891,7 @@ public final class StudioStore {
             lastStorageStatus = "No active design system to sync."
             return
         }
-        let res = await storageSyncService.sync(
-            system: ds,
-            providerId: id,
-            config: storageConfigs[id],
-            persistence: persistence,
-            policy: policy
-        )
-        switch res {
-        case .success(let msg):
-            lastStorageStatus = msg
-            log("storage", msg)
-        case .failure(let err):
-            let msg = err.errorDescription ?? "Sync failed."
-            lastStorageStatus = msg
-            let record = DeadLetterRecord(
-                id: UUID().uuidString,
-                providerId: id,
-                designSystemId: ds.id,
-                reason: msg,
-                attemptCount: 1,
-                lastError: msg
-            )
-            deadLetterQueue.append(record)
-            try? persistence.saveDeadLetters(deadLetterQueue)
-            log("storage_dlq", "Queued retry for \(id): \(msg)")
-        }
+        await syncStorage(system: ds, providerID: id, policy: policy)
     }
 
     public func syncAllStorageProviders() async {
@@ -3188,13 +3169,13 @@ public final class StudioStore {
         deadLetterQueue.count
     }
 
-    public func retryDeadLettersAsync() async -> Int {
+    public func retryDeadLettersAsync(policy override: ProcessPolicy? = nil) async -> Int {
         let outcome = await storageSyncService.retryDeadLetters(
             items: deadLetterQueue,
             systems: designSystems,
             configs: storageConfigs,
             persistence: persistence,
-            policy: policy
+            policy: override ?? policy
         )
         deadLetterQueue = outcome.remaining
         try? persistence.saveDeadLetters(deadLetterQueue)

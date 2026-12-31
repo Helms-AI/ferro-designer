@@ -510,8 +510,7 @@ struct AssistantDockView: View {
                         Menu {
                             ForEach(store.selectedModelEffortOptions, id: \.self) { eff in
                                 Button(eff.capitalized) {
-                                    store.aiEffort = eff
-                                    store.persistSettings()
+                                    store.setModelEffort(eff)
                                 }
                             }
                         } label: {
@@ -581,8 +580,7 @@ struct AssistantDockView: View {
         Menu {
             ForEach(ExecutionMode.allCases) { md in
                 Button {
-                    store.executionMode = md
-                    store.persistSettings()
+                    store.setExecutionMode(md)
                 } label: {
                     if md == store.executionMode {
                         Label(md.label, systemImage: "checkmark")
