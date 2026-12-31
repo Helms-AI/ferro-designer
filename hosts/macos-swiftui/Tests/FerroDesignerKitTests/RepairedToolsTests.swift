@@ -237,6 +237,7 @@ final class RepairedToolsTests: XCTestCase {
     func testReleaseCutSyncsStorageAndNeedsConfirmation() async throws {
         let h = try ToolHarness()
         defer { h.cleanUp() }
+        h.store.assistantConfig.accessMode = .workspace
         let before = try XCTUnwrap(h.store.activeDesignSystem?.version)
         let asked = await h.call(.releaseCut, ["bump": "minor"])
         XCTAssertEqual(asked.body["confirmation_required"], true)
@@ -340,6 +341,7 @@ final class RepairedToolsTests: XCTestCase {
         defer { h.cleanUp() }
         h.store.projects[0].repos = [LinkedRepo(fullName: "o/r", platformTarget: "web-react", syncPath: "tokens.css", localPath: git.checkout.path)]
         h.store.policy = ProcessPolicy(readOnlyDefault: false, allowStorageSync: true)
+        h.store.assistantConfig.accessMode = .workspace
         var res = await h.call(.repoPatchOpenPR, ["repo": "o/r"])
         XCTAssertEqual(res.body["confirmation_required"], true)
         res = await h.call(.repoPatchOpenPR, ["repo": "o/r", "source": "critique"], confirmed: true)
@@ -367,6 +369,7 @@ final class RepairedToolsTests: XCTestCase {
 
         let edit = stage("app.css", UnifiedDiff.make(path: "app.css", old: original, new: "a { color: blue; }\n"))
         let create = stage("src/new.css", UnifiedDiff.make(path: "src/new.css", old: "", new: "b {}\n"))
+        h.store.assistantConfig.accessMode = .workspace
         var res = await h.call(.repoPatchApply, ["patch_id": .string(edit)])
         XCTAssertEqual(res.body["confirmation_required"], true)
         XCTAssertEqual(file("app.css"), original)

@@ -1709,6 +1709,7 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(forge.recordedModelIDs, ["gpt-6-astra", "qwen3:8b"])
 
         // Auto-Parallel fans out concurrently across multiple capabilities with deterministic order
+        store.assistantConfig.accessMode = .workspace
         store.navigate(to: .designSystem)
         store.executionMode = .autoParallel
         store.aiInput = "Update color token and design a 3D chrome torus"

@@ -142,6 +142,8 @@ public final class StudioStore {
     /// Tool calls waiting for the person to approve or decline.
     public internal(set) var pendingToolApproval: PendingToolApproval? = nil
     @ObservationIgnored var toolApprovalContinuation: CheckedContinuation<Bool, Never>? = nil
+    @ObservationIgnored private var activeTextStreamer: SmoothTextStreamer? = nil
+    @ObservationIgnored private var activeStreamingMessageID: String? = nil
     @ObservationIgnored private var bridgeServer: StudioBridgeServer? = nil
     /// Saved on every change, so a reload from disk can't drop them.
     public var stagedRepoPatches: [StagedRepoPatch] = [] {
@@ -1602,6 +1604,34 @@ public final class StudioStore {
             let currentPalette = activePalette
             let currentScreen = screen
             let mode = executionMode
+            let placeholderID = UUID().uuidString
+            let placeholderStart = Date()
+            activeTextStreamer?.cancel()
+            let streamer = SmoothTextStreamer { [weak self] chunk in
+                guard let self, let idx = self.messages.firstIndex(where: { $0.id == placeholderID }) else { return }
+                self.messages[idx].text.append(chunk)
+                self.messages[idx].streamState = "streaming"
+                self.messages[idx].isStreaming = true
+            }
+            activeTextStreamer = streamer
+            activeStreamingMessageID = placeholderID
+            messages.append(AssistantMessage(
+                id: placeholderID,
+                isUser: false,
+                author: primaryTarget.modelLabel,
+                modelLabel: "\(primaryTarget.modelLabel) · \(mode.label)",
+                text: "",
+                timestamp: ConversationPersistenceStore.isoTimestamp(),
+                isStreaming: true,
+                streamState: "thinking"
+            ))
+
+            let handleStreamEvent: @Sendable (FerroAssistantStreamEvent) -> Void = { [weak self] ev in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.applyLiveStreamEvent(ev, messageID: placeholderID, startedAt: placeholderStart)
+                }
+            }
 
             assistantTask = Task { [weak self] in
                 if mode == .autoParallel && targets.count > 1 {
@@ -1629,10 +1659,16 @@ public final class StudioStore {
                                 timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                             )
                             group.addTask { [weak self] in
-                                // Only the lead route gets tools, so parallel routes can't repeat a change.
+                                // Only the lead route gets tools and live streaming, so parallel routes can't repeat a change or interleave tokens.
                                 guard let self else { return (index, target, .failure(.cancelled)) }
                                 let res = index == 0
-                                    ? await self.respondUsingTools(engine: engine, prompt: prompt, target: target, context: ctx)
+                                    ? await self.respondUsingTools(
+                                        engine: engine,
+                                        prompt: prompt,
+                                        target: target,
+                                        context: ctx,
+                                        onStreamEvent: handleStreamEvent
+                                    )
                                     : await engine.respond(prompt: prompt, modelID: target.modelID, modelLabel: target.modelLabel, context: ctx)
                                 return (index, target, res)
                             }
@@ -1646,48 +1682,74 @@ public final class StudioStore {
                     if Task.isCancelled { return }
                     await MainActor.run {
                         guard let self else { return }
+                        self.activeTextStreamer?.flush()
+                        self.activeTextStreamer = nil
+                        self.activeStreamingMessageID = nil
                         self.isAssisting = false
                         var proposalIDsToAutoApply: [String] = []
-                        for (_, target, result) in orderedResults {
+                        for (idx, item) in orderedResults.enumerated() {
+                            let (_, target, result) = item
                             let tag = target.specialty.title
                             let fallbackSuffix = target.usedFallback ? " (fallback)" : ""
                             let replyNow = ConversationPersistenceStore.isoTimestamp()
+                            let shouldAutoApplyBase = (self.assistantConfig.accessMode == .unrestricted || self.assistantConfig.autoApplyProposals)
+                                && mode == .autoParallel
+                                && self.assistantConfig.accessMode != .readOnly
                             switch result {
                             case .success(let reply):
                                 var prop = reply.proposal
                                 if prop != nil && (prop?.capabilityTag == nil || prop?.capabilityTag?.isEmpty == true) {
                                     prop?.capabilityTag = tag
                                 }
-                                let shouldAutoApply = self.assistantConfig.autoApplyProposals
-                                    && mode == .autoParallel
-                                    && self.assistantConfig.accessMode != .readOnly
-                                    && prop != nil
+                                let shouldAutoApply = shouldAutoApplyBase && prop != nil
                                 let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)\(shouldAutoApply ? " · Auto-applied" : "")"
                                 if shouldAutoApply, let pid = prop?.id {
                                     proposalIDsToAutoApply.append(pid)
                                 }
-                                self.messages.append(AssistantMessage(
-                                    id: UUID().uuidString,
-                                    isUser: false,
-                                    author: target.modelLabel,
-                                    modelLabel: attributedLabel,
-                                    text: reply.text,
-                                    proposal: prop,
-                                    timestamp: replyNow,
-                                    toolTraces: reply.toolTraces,
-                                    latencyMs: reply.latencyMs
-                                ))
+                                if idx == 0, let pIdx = self.messages.firstIndex(where: { $0.id == placeholderID }) {
+                                    self.messages[pIdx].author = target.modelLabel
+                                    self.messages[pIdx].modelLabel = attributedLabel
+                                    self.messages[pIdx].text = reply.text
+                                    self.messages[pIdx].proposal = prop
+                                    self.messages[pIdx].toolTraces = reply.toolTraces
+                                    self.messages[pIdx].latencyMs = reply.latencyMs
+                                    self.messages[pIdx].isStreaming = false
+                                    self.messages[pIdx].streamState = "complete"
+                                } else {
+                                    self.messages.append(AssistantMessage(
+                                        id: UUID().uuidString,
+                                        isUser: false,
+                                        author: target.modelLabel,
+                                        modelLabel: attributedLabel,
+                                        text: reply.text,
+                                        proposal: prop,
+                                        timestamp: replyNow,
+                                        toolTraces: reply.toolTraces,
+                                        latencyMs: reply.latencyMs
+                                    ))
+                                }
                             case .failure(let err):
                                 let msg = err.errorDescription ?? "Assistant request failed."
-                                self.messages.append(AssistantMessage(
-                                    id: UUID().uuidString,
-                                    isUser: false,
-                                    author: target.modelLabel,
-                                    modelLabel: "Error · \(tag)",
-                                    text: msg,
-                                    proposal: nil,
-                                    timestamp: replyNow
-                                ))
+                                if idx == 0, let pIdx = self.messages.firstIndex(where: { $0.id == placeholderID }) {
+                                    self.messages[pIdx].author = target.modelLabel
+                                    self.messages[pIdx].modelLabel = "Error · \(tag)"
+                                    self.messages[pIdx].text = msg
+                                    self.messages[pIdx].errorMessage = msg
+                                    self.messages[pIdx].isStreaming = false
+                                    self.messages[pIdx].streamState = "error"
+                                } else {
+                                    self.messages.append(AssistantMessage(
+                                        id: UUID().uuidString,
+                                        isUser: false,
+                                        author: target.modelLabel,
+                                        modelLabel: "Error · \(tag)",
+                                        text: msg,
+                                        proposal: nil,
+                                        timestamp: replyNow,
+                                        streamState: "error",
+                                        errorMessage: msg
+                                    ))
+                                }
                                 self.log("assistant_error", "[\(tag)] \(msg)")
                             }
                         }
@@ -1716,9 +1778,18 @@ public final class StudioStore {
                         timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                     )
                     guard let self else { return }
-                    let result = await self.respondUsingTools(engine: engine, prompt: prompt, target: primaryTarget, context: ctx)
+                    let result = await self.respondUsingTools(
+                        engine: engine,
+                        prompt: prompt,
+                        target: primaryTarget,
+                        context: ctx,
+                        onStreamEvent: handleStreamEvent
+                    )
                     if Task.isCancelled { return }
                     await MainActor.run {
+                        self.activeTextStreamer?.flush()
+                        self.activeTextStreamer = nil
+                        self.activeStreamingMessageID = nil
                         self.isAssisting = false
                         let tag = primaryTarget.specialty.title
                         let fallbackSuffix = primaryTarget.usedFallback ? " (fallback)" : ""
@@ -1729,36 +1800,58 @@ public final class StudioStore {
                             if prop != nil && (prop?.capabilityTag == nil || prop?.capabilityTag?.isEmpty == true) {
                                 prop?.capabilityTag = mode == .director ? "Director · \(tag)" : tag
                             }
-                            let shouldAutoApply = self.assistantConfig.autoApplyProposals
+                            let shouldAutoApply = (self.assistantConfig.accessMode == .unrestricted || self.assistantConfig.autoApplyProposals)
                                 && mode == .autoParallel
                                 && self.assistantConfig.accessMode != .readOnly
                                 && prop != nil
                             let attributedLabel = "\(reply.modelLabel) · \(tag)\(fallbackSuffix)\(shouldAutoApply ? " · Auto-applied" : "")"
-                            self.messages.append(AssistantMessage(
-                                id: UUID().uuidString,
-                                isUser: false,
-                                author: primaryTarget.modelLabel,
-                                modelLabel: attributedLabel,
-                                text: reply.text,
-                                proposal: prop,
-                                timestamp: replyNow,
-                                toolTraces: reply.toolTraces,
-                                latencyMs: reply.latencyMs
-                            ))
+                            if let pIdx = self.messages.firstIndex(where: { $0.id == placeholderID }) {
+                                self.messages[pIdx].author = primaryTarget.modelLabel
+                                self.messages[pIdx].modelLabel = attributedLabel
+                                self.messages[pIdx].text = reply.text
+                                self.messages[pIdx].proposal = prop
+                                self.messages[pIdx].toolTraces = reply.toolTraces
+                                self.messages[pIdx].latencyMs = reply.latencyMs
+                                self.messages[pIdx].isStreaming = false
+                                self.messages[pIdx].streamState = "complete"
+                            } else {
+                                self.messages.append(AssistantMessage(
+                                    id: UUID().uuidString,
+                                    isUser: false,
+                                    author: primaryTarget.modelLabel,
+                                    modelLabel: attributedLabel,
+                                    text: reply.text,
+                                    proposal: prop,
+                                    timestamp: replyNow,
+                                    toolTraces: reply.toolTraces,
+                                    latencyMs: reply.latencyMs
+                                ))
+                            }
                             if shouldAutoApply, let pid = prop?.id {
                                 self.applyProposal(pid)
                             }
                         case .failure(let err):
                             let msg = err.errorDescription ?? "Assistant request failed."
-                            self.messages.append(AssistantMessage(
-                                id: UUID().uuidString,
-                                isUser: false,
-                                author: primaryTarget.modelLabel,
-                                modelLabel: "Error · \(tag)",
-                                text: msg,
-                                proposal: nil,
-                                timestamp: replyNow
-                            ))
+                            if let pIdx = self.messages.firstIndex(where: { $0.id == placeholderID }) {
+                                self.messages[pIdx].author = primaryTarget.modelLabel
+                                self.messages[pIdx].modelLabel = "Error · \(tag)"
+                                self.messages[pIdx].text = msg
+                                self.messages[pIdx].errorMessage = msg
+                                self.messages[pIdx].isStreaming = false
+                                self.messages[pIdx].streamState = "error"
+                            } else {
+                                self.messages.append(AssistantMessage(
+                                    id: UUID().uuidString,
+                                    isUser: false,
+                                    author: primaryTarget.modelLabel,
+                                    modelLabel: "Error · \(tag)",
+                                    text: msg,
+                                    proposal: nil,
+                                    timestamp: replyNow,
+                                    streamState: "error",
+                                    errorMessage: msg
+                                ))
+                            }
                             self.log("assistant_error", msg)
                         }
                         self.persistActiveConversationScope()
@@ -1768,9 +1861,63 @@ public final class StudioStore {
         }
     }
 
+    private func applyLiveStreamEvent(_ ev: FerroAssistantStreamEvent, messageID: String, startedAt: Date) {
+        guard let idx = messages.firstIndex(where: { $0.id == messageID }),
+              messages[idx].isStreaming else { return }
+        switch ev.kind {
+        case .thinkingDelta:
+            var existing = messages[idx].thinkingText ?? ""
+            existing.append(ev.delta)
+            messages[idx].thinkingText = existing
+            messages[idx].thinkingMs = max(0, Int(Date().timeIntervalSince(startedAt) * 1000.0))
+            if messages[idx].text.isEmpty {
+                messages[idx].streamState = "thinking"
+            }
+        case .textDelta:
+            if activeStreamingMessageID == messageID, let streamer = activeTextStreamer {
+                streamer.enqueue(ev.delta)
+            } else {
+                messages[idx].text.append(ev.delta)
+                messages[idx].streamState = "streaming"
+            }
+        case .toolStart:
+            let traceID = ev.toolId.isEmpty ? UUID().uuidString : ev.toolId
+            messages[idx].toolTraces.append(AssistantToolTrace(
+                id: traceID,
+                toolName: ev.toolName,
+                status: "running",
+                durationMs: 0,
+                inputJSON: ev.toolInputJSON,
+                outputJSON: ""
+            ))
+        case .toolResult:
+            if let tIdx = messages[idx].toolTraces.firstIndex(where: { $0.id == ev.toolId }) {
+                messages[idx].toolTraces[tIdx] = AssistantToolTrace(
+                    id: ev.toolId,
+                    toolName: ev.toolName,
+                    status: ev.toolStatus,
+                    durationMs: Int(ev.durationMs),
+                    inputJSON: messages[idx].toolTraces[tIdx].inputJSON,
+                    outputJSON: ev.toolOutputJSON
+                )
+            }
+        default:
+            break
+        }
+    }
+
     public func cancelAssistant() {
         cancelForge()
         resolveToolApproval(approved: false)
+        activeTextStreamer?.flush()
+        activeTextStreamer = nil
+        if let activeID = activeStreamingMessageID,
+           let idx = messages.firstIndex(where: { $0.id == activeID }) {
+            messages[idx].isStreaming = false
+            messages[idx].streamState = "cancelled"
+            persistActiveConversationScope()
+        }
+        activeStreamingMessageID = nil
         assistantTask?.cancel()
         assistantTask = nil
         isAssisting = false

@@ -184,6 +184,7 @@ final class StudioToolsTests: XCTestCase {
     func testThreadDeleteNeedsConfirmationAndRemovesFromDisk() async throws {
         let h = try ServiceHarness()
         defer { h.cleanUp() }
+        h.store.assistantConfig.accessMode = .workspace
         let doomed = h.store.createAssistantThread(title: "Doomed")
         let keep = h.store.createAssistantThread(title: "Keep")
         var res = await h.call(.assistantThreadDelete, ["thread_id": .string(doomed.id)])
@@ -330,6 +331,7 @@ final class StudioToolsTests: XCTestCase {
         XCTAssertFalse(res.isError)
         XCTAssertEqual(h.registry.loadAccounts().map(\.label), ["work"])
         XCTAssertTrue(h.secrets.save(account: "connector.figma", secret: "tok-value"))
+        h.store.assistantConfig.accessMode = .workspace
         res = await h.call(.connectorDisconnect, ["connector": "figma"])
         XCTAssertEqual(res.body["confirmation_required"], true)
         res = await h.call(.connectorDisconnect, ["connector": "figma"], confirmed: true)

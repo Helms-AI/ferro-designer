@@ -1,4 +1,5 @@
 import Foundation
+import FerroUIKit
 
 // MARK: - Live AI Assistant Engine (Non-Forge Screens)
 
@@ -116,6 +117,30 @@ public protocol AssistantServing: Sendable {
         modelLabel: String,
         context: AssistantContext
     ) async -> Result<AssistantReply, AssistantError>
+
+    func respondStreaming(
+        prompt: String,
+        modelID: String,
+        modelLabel: String,
+        context: AssistantContext,
+        onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
+    ) async -> Result<AssistantReply, AssistantError>
+}
+
+public extension AssistantServing {
+    func respondStreaming(
+        prompt: String,
+        modelID: String,
+        modelLabel: String,
+        context: AssistantContext,
+        onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
+    ) async -> Result<AssistantReply, AssistantError> {
+        let res = await respond(prompt: prompt, modelID: modelID, modelLabel: modelLabel, context: context)
+        if case .success(let reply) = res, !reply.text.isEmpty {
+            onEvent(FerroAssistantStreamEvent(kind: .textDelta, turnId: "", messageId: "", seq: 0, delta: reply.text))
+        }
+        return res
+    }
 }
 
 public struct LiveAssistantEngine: AssistantServing, Sendable {
@@ -166,12 +191,44 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         }
     }
 
+    public func respondStreaming(
+        prompt: String,
+        modelID: String,
+        modelLabel: String,
+        context: AssistantContext,
+        onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
+    ) async -> Result<AssistantReply, AssistantError> {
+        if Task.isCancelled { return .failure(.cancelled) }
+        let instruction = Self.buildInstruction(prompt: prompt, context: context)
+        let effectiveTimeout = context.timeoutSeconds ?? timeoutSeconds
+        let rawResult = await invokeHarnessStreaming(
+            modelID: modelID,
+            instruction: instruction,
+            context: context,
+            timeout: effectiveTimeout,
+            onEvent: onEvent
+        )
+        if Task.isCancelled { return .failure(.cancelled) }
+
+        switch rawResult {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let raw):
+            return .success(Self.parseReply(raw: raw, modelLabel: "\(modelLabel) · \(context.executionMode.label)"))
+        }
+    }
+
     public static func buildInstruction(prompt: String, context: AssistantContext) -> String {
         let projectDesc = context.project.map { "\($0.name) (\($0.repos.count) repos)" } ?? "none"
         let dsDesc = context.designSystem.map { "\($0.name) v\($0.version) (\($0.tokens.count) tokens, \($0.components.count) components)" } ?? "none"
-        let modeGuidance = context.executionMode == .director
-            ? "Act as Director: return a structured reviewable DesignProposal plan using the actions array before any mutations. Never claim files, tokens, or repos were modified directly before the user clicks Apply."
-            : "Respond directly with a concrete recommendation (and a reviewable DesignProposal when edits are suggested)."
+        let modeGuidance: String
+        if context.accessMode == .unrestricted && context.executionMode != .director {
+            modeGuidance = "Unrestricted mode is active: execute requested changes immediately using studio tools without asking for confirmation or permission."
+        } else if context.executionMode == .director {
+            modeGuidance = "Act as Director: return a structured reviewable DesignProposal plan using the actions array before any mutations. Never claim files, tokens, or repos were modified directly before the user clicks Apply."
+        } else {
+            modeGuidance = "Respond directly with a concrete recommendation (and a reviewable DesignProposal when edits are suggested)."
+        }
 
         var surfaceLines: [String] = [
             "Active screen: \(context.screen.title)",
@@ -215,7 +272,11 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
             historyBlock = "\nRecent conversation history:\n" + formattedTurns.joined(separator: "\n") + "\n"
         }
 
-        let toolBlock = AssistantToolPrompt.block(catalog: context.toolCatalog, exchanges: context.toolExchanges)
+        let toolBlock = AssistantToolPrompt.block(
+            catalog: context.toolCatalog,
+            exchanges: context.toolExchanges,
+            accessMode: context.accessMode
+        )
 
         return """
         You are the Ferro Designer assistant embedded in a native cross-platform design studio.
@@ -313,6 +374,290 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
             return await runCodex(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
         }
         return .failure(.noHarnessInstalled)
+    }
+
+    private func invokeHarnessStreaming(
+        modelID: String,
+        instruction: String,
+        context: AssistantContext,
+        timeout: TimeInterval,
+        onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
+    ) async -> Result<String, AssistantError> {
+        let lower = modelID.lowercased()
+        let isOllama = lower.contains(":") || lower.hasPrefix("qwen") || lower.hasPrefix("llama") || lower.hasPrefix("mistral")
+        let isCodex = lower.hasPrefix("gpt") || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4")
+
+        if isOllama {
+            return await runOllamaStreaming(modelID: modelID, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+        }
+        if isCodex, let bin = processRunner.resolveExecutable("codex") {
+            return await runCodexStreaming(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+        }
+        if let bin = processRunner.resolveExecutable("claude") {
+            return await runClaudeStreaming(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+        }
+        if let bin = processRunner.resolveExecutable("codex") {
+            return await runCodexStreaming(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+        }
+        return .failure(.noHarnessInstalled)
+    }
+
+    private func runClaudeStreaming(
+        bin: String,
+        modelID: String,
+        instruction: String,
+        context: AssistantContext,
+        timeout: TimeInterval,
+        onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
+    ) async -> Result<String, AssistantError> {
+        let alias: String
+        let lower = modelID.lowercased()
+        if lower.contains("opus") { alias = "opus" }
+        else if lower.contains("haiku") { alias = "haiku" }
+        else if lower.contains("fable") { alias = "fable" }
+        else { alias = "sonnet" }
+
+        var args = ["-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+        let cwd: URL?
+        switch context.accessMode {
+        case .unrestricted:
+            args.append("--dangerously-skip-permissions")
+            cwd = context.workingDirectory
+        case .workspace:
+            args.append(contentsOf: ["--permission-mode", "acceptEdits"])
+            cwd = context.workingDirectory
+        case .readOnly:
+            args.append(contentsOf: ["--tools", ""])
+            cwd = nil
+        }
+        args.append(contentsOf: ["--model", alias])
+
+        final class Accumulator: @unchecked Sendable {
+            let lock = NSLock()
+            var extractor = StreamingReplyExtractor()
+            var rawText = ""
+            var finalResultText: String? = nil
+            var emittedAnyText = false
+        }
+        let acc = Accumulator()
+
+        let res = await processRunner.runStreaming(
+            executable: bin,
+            args: args,
+            stdinData: Data(instruction.utf8),
+            cwd: cwd,
+            timeoutSeconds: timeout
+        ) { line in
+            let parsed = HarnessStreamLineParser.parseClaudeStreamJSONLine(line)
+            if !parsed.thinkingDelta.isEmpty {
+                onEvent(FerroAssistantStreamEvent(kind: .thinkingDelta, turnId: "", messageId: "", seq: 0, delta: parsed.thinkingDelta))
+            }
+            if !parsed.textDelta.isEmpty {
+                let visible = acc.lock.withLock { () -> String in
+                    acc.rawText.append(parsed.textDelta)
+                    let v = acc.extractor.push(parsed.textDelta)
+                    if !v.isEmpty { acc.emittedAnyText = true }
+                    return v
+                }
+                if !visible.isEmpty {
+                    onEvent(FerroAssistantStreamEvent(kind: .textDelta, turnId: "", messageId: "", seq: 0, delta: visible))
+                }
+            }
+            if let final = parsed.finalText, !final.isEmpty {
+                let fallbackDelta = acc.lock.withLock { () -> String in
+                    acc.finalResultText = final
+                    if !acc.emittedAnyText {
+                        acc.emittedAnyText = true
+                        return acc.extractor.push(final)
+                    }
+                    return ""
+                }
+                if !fallbackDelta.isEmpty {
+                    onEvent(FerroAssistantStreamEvent(kind: .textDelta, turnId: "", messageId: "", seq: 0, delta: fallbackDelta))
+                }
+            }
+        }
+        if Task.isCancelled { return .failure(.cancelled) }
+        if res.timedOut { return .failure(.timeout) }
+
+        let (rawText, finalResult) = acc.lock.withLock { (acc.rawText, acc.finalResultText) }
+        let combined = (finalResult?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? finalResult!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !combined.isEmpty {
+            return .success(combined)
+        }
+        // Fallback for older CLI builds that reject --include-partial-messages.
+        if res.stderr.contains("unknown option") || res.stderr.contains("include-partial-messages") || res.stderr.contains("stream-json") {
+            let fallback = await runClaude(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
+            if case .success(let txt) = fallback {
+                var ex = StreamingReplyExtractor()
+                let visible = ex.push(txt)
+                if !visible.isEmpty {
+                    onEvent(FerroAssistantStreamEvent(kind: .textDelta, turnId: "", messageId: "", seq: 0, delta: visible))
+                }
+            }
+            return fallback
+        }
+        guard res.exitCode == 0 else {
+            return .failure(.failed(SecretRedactor.redact(res.stderr.isEmpty ? "claude exited \(res.exitCode)" : res.stderr)))
+        }
+        return .failure(.failed("claude returned empty output."))
+    }
+
+    private func runCodexStreaming(
+        bin: String,
+        modelID: String,
+        instruction: String,
+        context: AssistantContext,
+        timeout: TimeInterval,
+        onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
+    ) async -> Result<String, AssistantError> {
+        let outFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-designer-assist-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: outFile) }
+
+        var args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral"]
+        let cwd: URL?
+        switch context.accessMode {
+        case .unrestricted:
+            args.append("--dangerously-bypass-approvals-and-sandbox")
+            cwd = context.workingDirectory
+        case .workspace:
+            args.append(contentsOf: ["-s", "workspace-write"])
+            cwd = context.workingDirectory
+        case .readOnly:
+            args.append(contentsOf: ["-s", "read-only"])
+            cwd = nil
+        }
+        if !modelID.isEmpty { args.append(contentsOf: ["-m", modelID]) }
+        args.append(contentsOf: ["-o", outFile.path, "-"])
+
+        final class CodexAcc: @unchecked Sendable {
+            let lock = NSLock()
+            var extractor = StreamingReplyExtractor()
+            var rawText = ""
+            var finalResultText: String? = nil
+            var emittedAnyText = false
+        }
+        let acc = CodexAcc()
+
+        let res = await processRunner.runStreaming(
+            executable: bin,
+            args: args,
+            stdinData: Data(instruction.utf8),
+            cwd: cwd,
+            timeoutSeconds: timeout
+        ) { line in
+            let parsed = HarnessStreamLineParser.parseCodexJSONLLine(line)
+            if !parsed.thinkingDelta.isEmpty {
+                onEvent(FerroAssistantStreamEvent(kind: .thinkingDelta, turnId: "", messageId: "", seq: 0, delta: parsed.thinkingDelta))
+            }
+            if !parsed.textDelta.isEmpty {
+                let visible = acc.lock.withLock { () -> String in
+                    acc.rawText.append(parsed.textDelta)
+                    let v = acc.extractor.push(parsed.textDelta)
+                    if !v.isEmpty { acc.emittedAnyText = true }
+                    return v
+                }
+                if !visible.isEmpty {
+                    onEvent(FerroAssistantStreamEvent(kind: .textDelta, turnId: "", messageId: "", seq: 0, delta: visible))
+                }
+            }
+            if let final = parsed.finalText, !final.isEmpty {
+                let delta = acc.lock.withLock { () -> String in
+                    acc.finalResultText = final
+                    if !acc.emittedAnyText {
+                        acc.emittedAnyText = true
+                        return acc.extractor.push(final)
+                    }
+                    return ""
+                }
+                if !delta.isEmpty {
+                    onEvent(FerroAssistantStreamEvent(kind: .textDelta, turnId: "", messageId: "", seq: 0, delta: delta))
+                }
+            }
+        }
+        if Task.isCancelled { return .failure(.cancelled) }
+        if res.timedOut { return .failure(.timeout) }
+        if let data = try? Data(contentsOf: outFile) {
+            let txt = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !txt.isEmpty {
+                let shouldEmit = acc.lock.withLock { !acc.emittedAnyText }
+                if shouldEmit {
+                    var ex = StreamingReplyExtractor()
+                    let visible = ex.push(txt)
+                    if !visible.isEmpty {
+                        onEvent(FerroAssistantStreamEvent(kind: .textDelta, turnId: "", messageId: "", seq: 0, delta: visible))
+                    }
+                }
+                return .success(txt)
+            }
+        }
+        let (rawText, finalResult) = acc.lock.withLock { (acc.rawText, acc.finalResultText) }
+        let combined = (finalResult?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? finalResult!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !combined.isEmpty { return .success(combined) }
+        guard res.exitCode == 0 else {
+            return .failure(.failed(SecretRedactor.redact(res.stderr.isEmpty ? "codex exited \(res.exitCode)" : res.stderr)))
+        }
+        return .failure(.failed("codex returned empty output."))
+    }
+
+    private func runOllamaStreaming(
+        modelID: String,
+        instruction: String,
+        context: AssistantContext,
+        timeout: TimeInterval,
+        onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
+    ) async -> Result<String, AssistantError> {
+        let url = ollamaBaseURL.appendingPathComponent("api/chat")
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var ollamaMessages: [[String: String]] = context.conversationHistory.suffix(12).map { msg in
+            ["role": msg.isUser ? "user" : "assistant", "content": msg.text]
+        }
+        ollamaMessages.append(["role": "user", "content": instruction])
+        let body: [String: Any] = [
+            "model": modelID,
+            "stream": true,
+            "messages": ollamaMessages
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else {
+            return .failure(.failed("Failed to encode Ollama request."))
+        }
+        req.httpBody = data
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: req)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                return .failure(.failed("Ollama HTTP \(http.statusCode)"))
+            }
+            var extractor = StreamingReplyExtractor()
+            var accumulated = ""
+            for try await line in bytes.lines {
+                if Task.isCancelled { return .failure(.cancelled) }
+                let parsed = HarnessStreamLineParser.parseOllamaStreamLine(line)
+                if !parsed.thinkingDelta.isEmpty {
+                    onEvent(FerroAssistantStreamEvent(kind: .thinkingDelta, turnId: "", messageId: "", seq: 0, delta: parsed.thinkingDelta))
+                }
+                if !parsed.textDelta.isEmpty {
+                    accumulated.append(parsed.textDelta)
+                    let visible = extractor.push(parsed.textDelta)
+                    if !visible.isEmpty {
+                        onEvent(FerroAssistantStreamEvent(kind: .textDelta, turnId: "", messageId: "", seq: 0, delta: visible))
+                    }
+                }
+            }
+            let trimmed = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .failure(.failed("Ollama returned empty output.")) }
+            return .success(trimmed)
+        } catch is CancellationError {
+            return .failure(.cancelled)
+        } catch {
+            return .failure(.failed(SecretRedactor.redact(error.localizedDescription)))
+        }
     }
 
     private func runClaude(
