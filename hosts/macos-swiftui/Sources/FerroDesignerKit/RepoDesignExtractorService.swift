@@ -405,7 +405,7 @@ public enum RepoDesignExtractorService {
         if !syncPath.isEmpty && existingSync != expectedCSS {
             fileReplacements[syncPath] = expectedCSS
             patchedFiles.append(syncPath)
-            diffSections.append(unifiedDiff(path: syncPath, old: existingSync, new: expectedCSS))
+            diffSections.append(UnifiedDiff.make(path: syncPath, old: existingSync, new: expectedCSS))
         }
 
         // 2. Replace non-canonical duplicate hex literals with their cluster representative
@@ -425,7 +425,7 @@ public enum RepoDesignExtractorService {
                 if updated != entry.content {
                     fileReplacements[entry.relPath] = updated
                     patchedFiles.append(entry.relPath)
-                    diffSections.append(unifiedDiff(path: entry.relPath, old: entry.content, new: updated))
+                    diffSections.append(UnifiedDiff.make(path: entry.relPath, old: entry.content, new: updated))
                 }
             }
         }
@@ -448,24 +448,5 @@ public enum RepoDesignExtractorService {
             return "#" + body.map { "\($0)\($0)" }.joined()
         }
         return body.count == 6 ? "#\(body)" : ""
-    }
-
-    private static func unifiedDiff(path: String, old: String, new: String) -> String {
-        let oldLines = old.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let newLines = new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var out: [String] = ["--- a/\(path)", "+++ b/\(path)"]
-        let diff = newLines.difference(from: oldLines)
-        var changes: [String] = []
-        for change in diff {
-            switch change {
-            case .remove(_, let el, _): changes.append("-\(el)")
-            case .insert(_, let el, _): changes.append("+\(el)")
-            }
-        }
-        if !changes.isEmpty {
-            out.append("@@ -1,\(oldLines.count) +1,\(newLines.count) @@")
-            out.append(contentsOf: changes.prefix(120))
-        }
-        return out.joined(separator: "\n")
     }
 }

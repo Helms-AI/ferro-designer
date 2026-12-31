@@ -8,7 +8,7 @@ enum FerroDesignerCLI {
         StudioCapabilityCatalog.mcpToolDefinitions()
     }
 
-    static func run() -> Int32 {
+    static func run() async -> Int32 {
         let args = Array(CommandLine.arguments.dropFirst())
         let cmd = args.first ?? "help"
         let jsonMode = args.contains("--json")
@@ -37,7 +37,7 @@ enum FerroDesignerCLI {
         }
 
         if cmd == "mcp" {
-            runMcpStdioLoop(allowStorage: allowStorage, allowConnector: allowConnector, allowLocal3d: allowLocal3d)
+            await runMcpStdioLoop(allowStorage: allowStorage, allowConnector: allowConnector, allowLocal3d: allowLocal3d)
             return 0
         }
 
@@ -50,35 +50,18 @@ enum FerroDesignerCLI {
         // Check unified StudioCapabilityCatalog verbs & subverbs (100% parity)
         let subverb: String? = (args.count > 1 && !args[1].hasPrefix("-")) ? args[1] : nil
         if let desc = StudioCapabilityCatalog.descriptor(cliVerb: cmd, subverb: subverb),
-           !["status", "tck", "router", "gate-audit", "projects", "ds-inspect", "storage-sync", "connector-connect"].contains(cmd) {
-            var execArgs: [String: String] = [:]
-            var i = (subverb == nil) ? 1 : 2
-            while i < args.count {
-                let token = args[i]
-                if token.hasPrefix("--") {
-                    let key = String(token.dropFirst(2)).replacingOccurrences(of: "-", with: "_")
-                    if i + 1 < args.count && !args[i + 1].hasPrefix("--") {
-                        execArgs[key] = args[i + 1]
-                        i += 2
-                        continue
-                    } else {
-                        execArgs[key] = "true"
-                    }
-                }
-                i += 1
+           subverb != nil || !["status", "tck", "router", "gate-audit", "projects", "ds-inspect"].contains(cmd) {
+            var toolArguments = StudioToolArguments(commandLine: Array(args.dropFirst(subverb == nil ? 1 : 2)), descriptor: desc)
+            if let repoPath = toolArguments["repo"], desc.inputProperties["repo_path"] != nil, toolArguments["repo_path"] == nil {
+                toolArguments["repo_path"] = repoPath
             }
-            if let repoPath = execArgs["repo"], desc.inputProperties["repo_path"] != nil, execArgs["repo_path"] == nil {
-                execArgs["repo_path"] = repoPath
-            }
-            let res = StudioCommandExecutor.execute(
-                capabilityID: desc.id,
-                arguments: execArgs,
-                bridge: bridge,
-                allowStorage: allowStorage,
-                allowConnector: allowConnector,
-                allowLocal3d: allowLocal3d,
-                source: "cli",
-                clientName: "CLI"
+            let res = await StudioToolRouter.execute(
+                desc.id,
+                arguments: toolArguments,
+                origin: .cli,
+                clientName: "CLI",
+                allowances: StudioToolAllowances(storageSync: allowStorage, connectorNetwork: allowConnector, localAssetGeneration: allowLocal3d),
+                bridge: bridge
             )
             FileHandle.standardOutput.write(Data((res.json + (res.json.hasSuffix("\n") ? "" : "\n")).utf8))
             return res.isError ? 1 : 0
@@ -125,16 +108,6 @@ enum FerroDesignerCLI {
             if let dataDir { coreArgs.append(contentsOf: ["--data-dir", dataDir]) }
             if let systemID { coreArgs.append(contentsOf: ["--system", systemID]) }
             if let templateName { coreArgs.append(contentsOf: ["--template", templateName]) }
-            return emitCore(bridge, args: coreArgs)
-        case "storage-sync":
-            var coreArgs = ["storage-sync"]
-            if jsonMode { coreArgs.append("--json") }
-            if allowStorage { coreArgs.append("--allow-storage-sync") }
-            return emitCore(bridge, args: coreArgs)
-        case "connector-connect":
-            var coreArgs = ["connector-connect"]
-            if jsonMode { coreArgs.append("--json") }
-            if allowConnector { coreArgs.append("--allow-connector-network") }
             return emitCore(bridge, args: coreArgs)
         case "help", "--help", "-h":
             return emitCore(bridge, args: jsonMode ? ["help", "--json"] : ["help", "--llms"])
@@ -250,7 +223,7 @@ enum FerroDesignerCLI {
         allowConnector: Bool,
         allowLocal3d: Bool = false,
         clientNameOverride: String? = nil
-    ) -> String? {
+    ) async -> String? {
         guard let data = line.data(using: .utf8),
               let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let method = req["method"] as? String else {
@@ -280,24 +253,16 @@ enum FerroDesignerCLI {
         case "tools/call":
             let params = req["params"] as? [String: Any] ?? [:]
             let name = params["name"] as? String ?? ""
-            let rawArgs = params["arguments"] as? [String: Any] ?? [:]
-            var stringArgs: [String: String] = [:]
-            for (k, v) in rawArgs {
-                if let s = v as? String { stringArgs[k] = s }
-                else if let b = v as? Bool { stringArgs[k] = b ? "true" : "false" }
-                else if let n = v as? NSNumber { stringArgs[k] = n.stringValue }
-                else if let arr = v as? [String] { stringArgs[k] = arr.joined(separator: ",") }
-            }
+            let toolArguments = ToolValue(json: line)?["params"]?["arguments"]
+                .flatMap { try? $0.decode(StudioToolArguments.self) } ?? StudioToolArguments()
             if let desc = StudioCapabilityCatalog.descriptor(mcpToolName: name) {
-                let res = StudioCommandExecutor.execute(
-                    capabilityID: desc.id,
-                    arguments: stringArgs,
-                    bridge: bridge,
-                    allowStorage: allowStorage,
-                    allowConnector: allowConnector,
-                    allowLocal3d: allowLocal3d,
-                    source: "mcp",
-                    clientName: clientNameOverride ?? "MCP Client"
+                let res = await StudioToolRouter.execute(
+                    desc.id,
+                    arguments: toolArguments,
+                    origin: .mcp,
+                    clientName: clientNameOverride ?? "MCP Client",
+                    allowances: StudioToolAllowances(storageSync: allowStorage, connectorNetwork: allowConnector, localAssetGeneration: allowLocal3d),
+                    bridge: bridge
                 )
                 response = [
                     "jsonrpc": "2.0",
@@ -343,7 +308,7 @@ enum FerroDesignerCLI {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private static func runMcpStdioLoop(allowStorage: Bool, allowConnector: Bool, allowLocal3d: Bool) {
+    private static func runMcpStdioLoop(allowStorage: Bool, allowConnector: Bool, allowLocal3d: Bool) async {
         let bridge = FerroCoreBridge()
         var activeClientName = "MCP Client"
         while let line = readLine(strippingNewline: true) {
@@ -351,7 +316,7 @@ enum FerroDesignerCLI {
             if let discoveredName = extractClientName(from: line) {
                 activeClientName = discoveredName
             }
-            if let resp = handleMcpRequest(
+            if let resp = await handleMcpRequest(
                 line,
                 bridge: bridge,
                 allowStorage: allowStorage,
@@ -365,4 +330,4 @@ enum FerroDesignerCLI {
     }
 }
 
-exit(FerroDesignerCLI.run())
+exit(await FerroDesignerCLI.run())

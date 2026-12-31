@@ -246,7 +246,8 @@ public struct LiveStorageSyncService: StorageSyncing, Sendable {
         var remaining: [DeadLetterRecord] = []
 
         for var item in items {
-            let sys = item.designSystemId.flatMap { id in systems.first(where: { $0.id == id }) } ?? systems.first
+            // A named system that is gone must stay queued; never upload another one in its place.
+            let sys = item.designSystemId.map { id in systems.first(where: { $0.id == id }) } ?? systems.first
             guard let targetSystem = sys else {
                 item.attemptCount += 1
                 item.lastError = "No design system available to retry."

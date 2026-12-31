@@ -58,10 +58,34 @@ public enum PathValidator {
     }
 
     public static func isContained(child: URL, within root: URL) -> Bool {
-        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
-        let childPath = child.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let rootPath = canonicalPath(root), let childPath = canonicalPath(child) else { return false }
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         return childPath.hasPrefix(prefix)
+    }
+
+    /// Real path of the deepest existing ancestor plus the components that don't exist yet.
+    /// `resolvingSymlinksInPath` drops `/private` only for paths that exist, so a new file would
+    /// not match its own root. Returns nil for a dangling symlink, whose target is unknown.
+    private static func canonicalPath(_ url: URL) -> String? {
+        var existing = url.path
+        var missing: [String] = []
+        var info = stat()
+        while existing != "/", lstat(existing, &info) != 0 {
+            missing.append((existing as NSString).lastPathComponent)
+            existing = (existing as NSString).deletingLastPathComponent
+            guard !existing.isEmpty else { return nil }
+        }
+        guard let resolved = realpath(existing, nil) else { return nil }
+        defer { free(resolved) }
+        var path = String(cString: resolved)
+        for component in missing.reversed() {
+            switch component {
+            case ".": continue
+            case "..": path = (path as NSString).deletingLastPathComponent
+            default: path = (path as NSString).appendingPathComponent(component)
+            }
+        }
+        return path
     }
 
     public static func ensureContained(child: URL, within root: URL) throws -> URL {

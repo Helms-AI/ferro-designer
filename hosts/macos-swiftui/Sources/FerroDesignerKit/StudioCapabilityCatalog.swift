@@ -55,11 +55,122 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case assistantConfigSet = "assistant_config_set"
     case layoutPanelSet = "layout_panel_set"
 
-    // Multi-App Connector Registry & Mobbin Reference Browser (46/46 parity)
+    // Multi-App Connector Registry & Mobbin Reference Browser
     case connectorList = "connector_list"
     case connectorAddCustom = "connector_add_custom"
     case connectorDiscoverOAuth = "connector_discover_oauth"
     case mobbinSearch = "mobbin_search"
+
+    // Projects
+    case projectSelect = "project_select"
+    case projectBindDesignSystem = "project_bind_design_system"
+    case projectDelete = "project_delete"
+    case projectAudit = "project_audit"
+    case projectHealDrift = "project_heal_drift"
+    case projectSyncDesign = "project_sync_design"
+    case repoStatus = "repo_status"
+    case repoDiffPreview = "repo_diff_preview"
+    case repoClone = "repo_clone"
+    case repoUpdate = "repo_update"
+    case repoRedetectStack = "repo_redetect_stack"
+    case repoUnlink = "repo_unlink"
+    case repoRecommendationsList = "repo_recommendations_list"
+    case repoRecommendationDismiss = "repo_recommendation_dismiss"
+    case dsAdoptFromRepo = "ds_adopt_from_repo"
+    case githubAuthStatus = "github_auth_status"
+    case githubAccountSwitch = "github_account_switch"
+    case githubReposList = "github_repos_list"
+    case githubRepoCreate = "github_repo_create"
+
+    // Design System
+    case dsList = "ds_list"
+    case dsFilesList = "ds_files_list"
+    case dsPrinciplesUpdate = "ds_principles_update"
+    case dsImportSources = "ds_import_sources"
+    case dsImport = "ds_import"
+    case dsTokenDelete = "ds_token_delete"
+    case dsTonalRampApply = "ds_tonal_ramp_apply"
+    case dsThemeTwinsDerive = "ds_theme_twins_derive"
+    case dsContrastAudit = "ds_contrast_audit"
+    case dsContrastAutofix = "ds_contrast_autofix"
+    case dsTypeStyleUpsert = "ds_type_style_upsert"
+    case dsTypeStyleDelete = "ds_type_style_delete"
+    case dsDensitySet = "ds_density_set"
+    case dsLayoutGridSet = "ds_layout_grid_set"
+    case dsZLayersSet = "ds_z_layers_set"
+    case dsInteractionStatesSet = "ds_interaction_states_set"
+    case dsGuardrailsSet = "ds_guardrails_set"
+    case dsMotionSet = "ds_motion_set"
+    case dsMicrocopyRulesSet = "ds_microcopy_rules_set"
+    case dsIconographySet = "ds_iconography_set"
+    case dsDatavizSet = "ds_dataviz_set"
+    case dsDatavizRegenerate = "ds_dataviz_regenerate"
+    case dsComponentDelete = "ds_component_delete"
+    case componentScaffold = "component_scaffold"
+    case patternList = "pattern_list"
+    case patternWrite = "pattern_write"
+    case dsAssetAdd = "ds_asset_add"
+    case dsReferenceAttach = "ds_reference_attach"
+    case dsReferenceRemove = "ds_reference_remove"
+    case dsDirectionsExplore = "ds_directions_explore"
+    case dsDirectionsApply = "ds_directions_apply"
+    case dsUpstreamCheck = "ds_upstream_check"
+    case dsUpstreamApply = "ds_upstream_apply"
+    case releasePreview = "release_preview"
+    case releaseHistory = "release_history"
+    case dsVisualRegression = "ds_visual_regression"
+
+    // App Designer
+    case appSourceSelect = "app_source_select"
+    case appPreviewStart = "app_preview_start"
+    case appPreviewStop = "app_preview_stop"
+    case appPreviewStatus = "app_preview_status"
+    case appViewportSet = "app_viewport_set"
+    case appPreviewOptionsSet = "app_preview_options_set"
+    case appSnapshot = "app_snapshot"
+    case appDomProbe = "app_dom_probe"
+    case appCritiqueRun = "app_critique_run"
+    case appCritiqueFix = "app_critique_fix"
+    case appInspectElement = "app_inspect_element"
+    case appCssOverride = "app_css_override"
+    case appInspectorSet = "app_inspector_set"
+
+    // Asset Forge
+    case forgeAssetList = "forge_asset_list"
+    case forgeAssetGet = "forge_asset_get"
+    case forgeAssetSelect = "forge_asset_select"
+    case forgeAssetRefine = "forge_asset_refine"
+    case forgeRefinementsList = "forge_refinements_list"
+    case forgeStatus = "forge_status"
+    case forgeCancel = "forge_cancel"
+    case forgeAssetAttach = "forge_asset_attach"
+    case forgeAssetExportRepo = "forge_asset_export_repo"
+    case forgeAssetExport = "forge_asset_export"
+
+    // Rest of the studio
+    case studioStateGet = "studio_state_get"
+    case studioNavigate = "studio_navigate"
+    case studioUndo = "studio_undo"
+    case studioRedo = "studio_redo"
+    case modelSelect = "model_select"
+    case routerSetOverride = "router_set_override"
+    case routerSetMode = "router_set_mode"
+    case assistantThreadDelete = "assistant_thread_delete"
+    case assistantScopeSet = "assistant_scope_set"
+    case wizardGet = "wizard_get"
+    case wizardBack = "wizard_back"
+    case wizardControlSet = "wizard_control_set"
+    case repoPatchList = "repo_patch_list"
+    case repoPatchDismiss = "repo_patch_dismiss"
+    case repoPatchApply = "repo_patch_apply"
+    case repoPatchOpenPR = "repo_patch_open_pr"
+    case connectorConfigure = "connector_configure"
+    case connectorDisconnect = "connector_disconnect"
+    case connectorRemoveCustom = "connector_remove_custom"
+    case connectorAccountSetDefault = "connector_account_set_default"
+    case storageListProviders = "storage_list_providers"
+    case storageConfigure = "storage_configure"
+    case storageDlqRetry = "storage_dlq_retry"
 }
 
 public extension ProposalAction {
@@ -86,6 +197,12 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
     public let summary: String
     public let mutatesDisk: Bool
     public let inputProperties: [String: [String: String]]
+    public let requiredInputs: [String]
+    /// Destructive or outward-facing: a person must agree before it runs.
+    public let requiresConfirmation: Bool
+    /// Works on state that exists only inside the open app.
+    public let requiresRunningApp: Bool
+    public let policyGate: StudioToolPolicyGate
 
     public init(
         id: StudioCapabilityID,
@@ -95,7 +212,11 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
         category: String,
         summary: String,
         mutatesDisk: Bool,
-        inputProperties: [String: [String: String]] = [:]
+        inputProperties: [String: [String: String]] = [:],
+        requiredInputs: [String] = [],
+        requiresConfirmation: Bool = false,
+        requiresRunningApp: Bool = false,
+        policyGate: StudioToolPolicyGate = .none
     ) {
         self.id = id
         self.cliVerb = cliVerb
@@ -105,11 +226,38 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
         self.summary = summary
         self.mutatesDisk = mutatesDisk
         self.inputProperties = inputProperties
+        self.requiredInputs = requiredInputs
+        self.requiresConfirmation = requiresConfirmation
+        self.requiresRunningApp = requiresRunningApp
+        self.policyGate = policyGate
     }
 }
 
+/// JSON Schema fragments for tool inputs.
+public enum ToolInput {
+    public static func text(_ description: String) -> [String: String] { ["type": "string", "description": description] }
+    public static func number(_ description: String) -> [String: String] { ["type": "number", "description": description] }
+    public static func integer(_ description: String) -> [String: String] { ["type": "integer", "description": description] }
+    public static func flag(_ description: String) -> [String: String] { ["type": "boolean", "description": description] }
+    public static func object(_ description: String) -> [String: String] { ["type": "object", "description": description] }
+    /// `items` is the JSON Schema type of each element: "string" or "object".
+    public static func list(_ description: String, items: String = "string") -> [String: String] {
+        ["type": "array", "items": items, "description": description]
+    }
+    public static let system = text("Design system ID (default: the active system)")
+    public static let project = text("Project ID (default: the active project)")
+    public static let repo = text("Linked repository as owner/name")
+}
+
 public enum StudioCapabilityCatalog {
-    public static let allDescriptors: [StudioCapabilityDescriptor] = [
+    /// Every tool. A store-backed tool replaces the disk-only entry with the same ID.
+    public static let allDescriptors: [StudioCapabilityDescriptor] = {
+        let storeBacked = StudioToolRegistry.tools.map(\.descriptor)
+        let replaced = Set(storeBacked.map(\.id))
+        return diskDescriptors.filter { !replaced.contains($0.id) } + storeBacked
+    }()
+
+    private static let diskDescriptors: [StudioCapabilityDescriptor] = [
         // Existing 15 MCP tools
         StudioCapabilityDescriptor(id: .designerStatus, cliVerb: "status", category: "core", summary: "Emit runtime version, 7 contracts, execution modes, and targets", mutatesDisk: false),
         StudioCapabilityDescriptor(id: .designerTck, cliVerb: "tck", category: "core", summary: "Run all 7 zero-vtable contract TCK suites", mutatesDisk: false),
@@ -342,14 +490,14 @@ public enum StudioCapabilityCatalog {
             "url": prop("HTTPS issuer or MCP resource URL"),
             "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
-        ]),
+        ], policyGate: .connectorNetwork),
         StudioCapabilityDescriptor(id: .mobbinSearch, cliVerb: "mobbin", cliSubverb: "search", category: "connectors", summary: "Search Mobbin reference screens via active MCP bridge or OAuth lease", mutatesDisk: false, inputProperties: [
             "query": prop("Search keywords (e.g. onboarding)"),
             "platform": prop("web, ios, or android (default: web)"),
             "limit": prop("Maximum screens to return (1..50)"),
             "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
-        ])
+        ], policyGate: .connectorNetwork)
     ]
 
     public static func descriptor(for id: StudioCapabilityID) -> StudioCapabilityDescriptor? {
@@ -366,12 +514,32 @@ public enum StudioCapabilityCatalog {
 
     public static func mcpToolDefinitions() -> [[String: Any]] {
         allDescriptors.map { d in
-            [
+            var properties: [String: [String: Any]] = d.inputProperties.mapValues { schema in
+                var out: [String: Any] = schema
+                if let items = schema["items"] { out["items"] = ["type": items] }
+                return out
+            }
+            if properties["data_dir"] == nil {
+                properties["data_dir"] = prop("Optional Ferro Designer data directory")
+            }
+            if d.requiresConfirmation {
+                properties["confirm"] = ToolInput.flag("Set true only after the person has agreed")
+            }
+            return [
                 "name": d.mcpToolName,
                 "description": d.summary,
-                "inputSchema": ["type": "object", "properties": d.inputProperties]
+                "inputSchema": ["type": "object", "properties": properties, "required": d.requiredInputs]
             ]
         }
+    }
+
+    /// Compact catalog for the in-app assistant prompt. `*` marks a required input.
+    public static func assistantToolCatalog(where isIncluded: (StudioCapabilityDescriptor) -> Bool = { _ in true }) -> String {
+        allDescriptors.filter { $0.category != "assistant" && isIncluded($0) }.map { d in
+            let inputs = d.inputProperties.keys.filter { !["data_dir", "connectors_dir"].contains($0) }.sorted()
+                .map { d.requiredInputs.contains($0) ? "\($0)*" : $0 }.joined(separator: ", ")
+            return "- \(d.mcpToolName)(\(inputs)): \(d.summary)"
+        }.joined(separator: "\n")
     }
 
     public static func parityMatrixJSON() -> String {

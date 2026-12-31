@@ -138,12 +138,7 @@ struct ProjectsView: View {
                                 .padding(.trailing, 8)
 
                                 Button("Heal All Drift") {
-                                    let patches = store.healAllProjectDrift()
-                                    if patches.isEmpty {
-                                        store.lastSyncMessage = "No drift patches needed across linked repositories."
-                                    } else {
-                                        store.lastSyncMessage = "Generated \(patches.count) drift patch\(patches.count == 1 ? "" : "es") across linked repositories."
-                                    }
+                                    store.lastSyncMessage = StudioStore.healSummary(for: store.healAllProjectDrift())
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 11.5, weight: .medium))
@@ -727,27 +722,12 @@ private struct RepoDriftPatchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedFile: String? = nil
     @State private var copied: Bool = false
+    @State private var isOpeningPR: Bool = false
+    @State private var prError: String? = nil
 
     private func filteredDiff(fullDiff: String, file: String?) -> String {
         guard let file else { return fullDiff }
-        let lines = fullDiff.components(separatedBy: "\n")
-        var sections: [String] = []
-        var capturing = false
-        var current: [String] = []
-        for line in lines {
-            if line.hasPrefix("--- a/") || line.hasPrefix("--- /dev/null") {
-                if capturing && !current.isEmpty {
-                    sections.append(current.joined(separator: "\n"))
-                }
-                current = [line]
-                capturing = line.contains(file)
-            } else if capturing {
-                current.append(line)
-            }
-        }
-        if capturing && !current.isEmpty {
-            sections.append(current.joined(separator: "\n"))
-        }
+        let sections = UnifiedDiff.split(fullDiff).filter { $0.path == file }.map(\.diff)
         return sections.isEmpty ? fullDiff : sections.joined(separator: "\n\n")
     }
 
@@ -811,6 +791,11 @@ private struct RepoDriftPatchSheet: View {
                     Text("Read-only policy active — enable Storage Sync to open a PR.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color(rgb: p.textMuted))
+                } else if let prError {
+                    Text(prError)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.danger))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 FerroSecondaryButton(title: copied ? "Copied" : "Copy Diff", palette: p, isDisabled: activeDiffText.isEmpty) {
@@ -819,13 +804,20 @@ private struct RepoDriftPatchSheet: View {
                     copied = true
                 }
                 FerroPrimaryButton(
-                    title: "Open Sync PR",
+                    title: isOpeningPR ? "Opening…" : "Open Sync PR",
                     palette: p,
-                    isDisabled: !canSyncPR || (patch?.diffPreview.isEmpty ?? true)
+                    isDisabled: !canSyncPR || isOpeningPR || (patch?.fileReplacements.isEmpty ?? true)
                 ) {
+                    guard let patch else { return }
+                    isOpeningPR = true
+                    prError = nil
                     Task {
-                        await store.syncRepo(repo.fullName)
-                        dismiss()
+                        let result = await store.openPatchPR(patch)
+                        isOpeningPR = false
+                        switch result {
+                        case .success: dismiss()
+                        case .failure(let error): prError = error.errorDescription
+                        }
                     }
                 }
             }
@@ -1263,52 +1255,40 @@ struct DesignSystemView: View {
 
 // MARK: - App Designer (Live Interactive Token & Control Preview, Zero Static HTML)
 
-private enum AppInspectorTab: String, CaseIterable, Identifiable {
-    case drift
-    case critique
-    case inspect
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .drift: return "Drift"
-        case .critique: return "Critique"
-        case .inspect: return "Inspect"
-        }
-    }
-}
-
 private struct CritiquePatchTarget: Identifiable {
     let id = UUID()
     let repo: LinkedRepo
     let patch: RepoDriftPatch
 }
 
+/// Gives the store access to the web view on screen.
 @MainActor
-final class LocalPreviewWebController {
+final class LocalPreviewWebController: AppPreviewSurface {
     weak var webView: WKWebView?
-    private var inspectScriptInjected = false
+    private var hasFinishedLoading = false
 
-    func resetForNewPage() {
-        inspectScriptInjected = false
-    }
+    var isPageLoaded: Bool { webView != nil && hasFinishedLoading }
+    var renderedSize: CGSize? { webView?.bounds.size }
 
-    func probeDOMMetrics() async -> [DOMElementMetric] {
-        guard let webView else { return [] }
-        do {
-            let result = try await webView.evaluateJavaScript(LiveInspectBridge.DOMProbeScript)
-            guard let json = result as? String, let data = json.data(using: .utf8) else {
-                return []
+    func pageWillLoad() { hasFinishedLoading = false }
+    func pageDidLoad() { hasFinishedLoading = true }
+
+    func evaluate(_ script: String) async throws -> String {
+        guard let webView else { throw StudioToolError.failed("the preview page is closed") }
+        return try await withCheckedThrowingContinuation { continuation in
+            webView.evaluateJavaScript(script) { value, error in
+                if let error {
+                    continuation.resume(throwing: StudioToolError.failed("page script failed: \(error.localizedDescription)"))
+                } else {
+                    continuation.resume(returning: value as? String ?? "")
+                }
             }
-            return (try? JSONDecoder().decode([DOMElementMetric].self, from: data)) ?? []
-        } catch {
-            return []
         }
     }
 
-    func captureSnapshotPNG() async -> Data? {
-        guard let webView, webView.bounds.width > 10, webView.bounds.height > 10 else { return nil }
-        let config = WKSnapshotConfiguration()
-        guard let image = try? await webView.takeSnapshot(configuration: config),
+    func capturePNG() async -> Data? {
+        guard let webView, webView.bounds.width > 10, webView.bounds.height > 10,
+              let image = try? await webView.takeSnapshot(configuration: WKSnapshotConfiguration()),
               let tiff = image.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff) else {
             return nil
@@ -1316,33 +1296,20 @@ final class LocalPreviewWebController {
         return bitmap.representation(using: .png, properties: [:])
     }
 
+    /// The install script does nothing when the page already has it.
     func setInspectMode(enabled: Bool) {
         guard let webView else { return }
-        if enabled && !inspectScriptInjected {
-            inspectScriptInjected = true
-            webView.evaluateJavaScript(LiveInspectBridge.ClickInspectScript) { _, _ in }
-        }
+        if enabled { webView.evaluateJavaScript(LiveInspectBridge.ClickInspectScript) { _, _ in } }
         webView.evaluateJavaScript(LiveInspectBridge.clickInspectToggleScript(enabled: enabled)) { _, _ in }
-    }
-
-    func applyCSSOverride(varName: String, value: String) {
-        guard let webView else { return }
-        let script = LiveInspectBridge.cssOverrideScript(varName: varName, value: value)
-        webView.evaluateJavaScript(script) { _, _ in }
     }
 }
 
 struct AppDesignerView: View {
     @Bindable var store: StudioStore
     @State private var lastAction = "Interact with any control to verify live dispatch."
-    @State private var selectedSource: String = "__sandbox__"
-    @State private var inspectorOpen: Bool = true
-    @State private var inspectorTab: AppInspectorTab = .drift
     @State private var driftPatchRepo: LinkedRepo? = nil
     @State private var critiquePatchTarget: CritiquePatchTarget? = nil
-    @State private var previewViewport: CritiqueViewport = .desktop1440
-    @State private var showCritiquePins: Bool = true
-    @State private var selectedAnnotationID: String? = nil
+    @State private var critiqueError: String? = nil
     @State private var webController = LocalPreviewWebController()
     @State private var showReferencesSheet: Bool = false
     @State private var editVarName: String = "--color-accent"
@@ -1350,22 +1317,10 @@ struct AppDesignerView: View {
     @State private var editTokenValue: String = ""
     @State private var inspectCommitMessage: String = ""
 
-    private let targets = [
-        "macOS · SwiftUI", "Windows · WinUI 3", "Linux · GTK4",
-        "Web · React", "iOS / Android", "Ferro UI", "Chat Inline 360px"
-    ]
-
-    private var clonedRepos: [LinkedRepo] {
-        (store.activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
-    }
-
-    private var selectedRepo: LinkedRepo? {
-        guard selectedSource != "__sandbox__" else { return nil }
-        return clonedRepos.first(where: { $0.fullName == selectedSource })
-    }
+    private var selectedRepo: LinkedRepo? { store.appPreviewRepo }
 
     private var sourceOptions: [String] {
-        ["__sandbox__"] + clonedRepos.map(\.fullName)
+        ["__sandbox__"] + store.appPreviewRepos.map(\.fullName)
     }
 
     private var isRepoRunning: Bool {
@@ -1395,23 +1350,21 @@ struct AppDesignerView: View {
             // Single clean toolbar (Anti-AI Slop: <= 2 horizontal bars)
             HStack(spacing: 8) {
                 StudioMenuPicker(
-                    selection: $selectedSource,
+                    selection: Binding(
+                        get: { selectedRepo?.fullName ?? "__sandbox__" },
+                        set: { try? store.selectAppPreviewSource($0 == "__sandbox__" ? nil : $0) }
+                    ),
                     options: sourceOptions,
                     label: { id in id == "__sandbox__" ? "Design System Sandbox" : id },
                     palette: p
                 )
                 .frame(width: 210)
-                .onChange(of: selectedSource) { _, newValue in
-                    handleSourceChange(newValue)
-                }
 
                 if let repo = selectedRepo {
                     let statusInfo = liveStateBadge(store.liveRepoState, palette: p)
                     if isRepoRunning {
                         FerroSecondaryButton(title: "Stop", palette: p) {
-                            store.isLiveInspectMode = false
-                            webController.setInspectMode(enabled: false)
-                            store.stopLiveRepoPreview()
+                            store.stopAppPreview()
                         }
                     } else {
                         FerroSecondaryButton(title: "Run", palette: p) {
@@ -1430,7 +1383,7 @@ struct AppDesignerView: View {
                         palette: p,
                         isDisabled: store.liveRepoURL == nil || store.activeDesignSystem == nil || store.isRunningVisualCritique
                     ) {
-                        Task { await runCritiqueForActiveRepo(repo: repo) }
+                        Task { await runCritique() }
                     }
                     FerroSecondaryButton(
                         title: "Inspect",
@@ -1441,7 +1394,7 @@ struct AppDesignerView: View {
                         toggleInspectMode()
                     }
                     Spacer(minLength: 6)
-                    Picker("Viewport", selection: $previewViewport) {
+                    Picker("Viewport", selection: Bindable(store.appDesigner).viewport) {
                         ForEach(CritiqueViewport.allCases) { vp in
                             Text(String(vp.widthPx)).tag(vp)
                         }
@@ -1452,12 +1405,12 @@ struct AppDesignerView: View {
                     .help("Switch live preview viewport width (1440 / 820 / 390px)")
                     StatusTag(statusInfo.label, tone: statusInfo.tone, cornerRadius: p.radiusSm)
                     FerroSecondaryButton(
-                        title: inspectorOpen ? "Hide Inspector" : "Inspector",
+                        title: store.appDesigner.isInspectorOpen ? "Hide Inspector" : "Inspector",
                         palette: p,
-                        isActive: inspectorOpen
+                        isActive: store.appDesigner.isInspectorOpen
                     ) {
                         withAnimation(.easeOut(duration: 0.16)) {
-                            inspectorOpen.toggle()
+                            store.appDesigner.isInspectorOpen.toggle()
                         }
                     }
                 } else {
@@ -1469,7 +1422,7 @@ struct AppDesignerView: View {
                                 store.persistSettings()
                             }
                         ),
-                        options: targets,
+                        options: AppPreviewTarget.all,
                         label: { $0 },
                         palette: p
                     )
@@ -1515,7 +1468,7 @@ struct AppDesignerView: View {
 
             if let repo = selectedRepo {
                 GeometryReader { geo in
-                    let showInspector = inspectorOpen && geo.size.width >= 820
+                    let showInspector = store.appDesigner.isInspectorOpen && geo.size.width >= 820
                     HStack(spacing: 0) {
                         liveRepoStage(repo: repo, palette: p)
                             .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
@@ -1562,12 +1515,9 @@ struct AppDesignerView: View {
                 .background(Color(rgb: p.bgCanvas))
             }
         }
-        .onAppear {
-            if let existing = store.selectedPreviewRepoFullName,
-               clonedRepos.contains(where: { $0.fullName == existing }) {
-                selectedSource = existing
-            }
-        }
+        .onAppear { store.appDesigner.surface = webController }
+        .onChange(of: store.selectedPreviewRepoFullName) { critiqueError = nil }
+        .onChange(of: store.latestVisualCritique) { critiqueError = nil }
         .sheet(item: $driftPatchRepo) { repo in
             RepoDriftPatchSheet(store: store, repo: repo)
         }
@@ -1587,26 +1537,19 @@ struct AppDesignerView: View {
         .onChange(of: store.liveRepoURL) { _, newURL in
             if newURL == nil {
                 store.isLiveInspectMode = false
-                webController.resetForNewPage()
+                webController.pageWillLoad()
             }
         }
         .onChange(of: store.inspectedElement) { _, newSnap in
             guard let newSnap else { return }
             syncInspectEditorFields(from: newSnap)
-            inspectorTab = .inspect
-            inspectorOpen = true
         }
     }
 
     private func toggleInspectMode() {
         let next = !store.isLiveInspectMode
-        store.isLiveInspectMode = next
-        webController.setInspectMode(enabled: next)
-        if next {
-            inspectorTab = .inspect
-            inspectorOpen = true
-            inspectCommitMessage = ""
-        }
+        store.setLiveInspectMode(next)
+        if next { inspectCommitMessage = "" }
     }
 
     private func syncInspectEditorFields(from snap: InspectedElementSnapshot) {
@@ -1630,55 +1573,13 @@ struct AppDesignerView: View {
         inspectCommitMessage = ""
     }
 
-    private func runCritiqueForActiveRepo(repo: LinkedRepo) async {
-        // Temporarily turn off inspect mode so clicks/probes read clean page state
-        if store.isLiveInspectMode {
-            store.isLiveInspectMode = false
-            webController.setInspectMode(enabled: false)
-        }
-        let metrics = await webController.probeDOMMetrics()
-        var snapshotPaths: [String] = []
-        if let png = await webController.captureSnapshotPNG() {
-            let tmp = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ferro-critique-\(UUID().uuidString.prefix(8)).png")
-            if (try? png.write(to: tmp)) != nil {
-                snapshotPaths.append(tmp.path)
-            }
-        }
-        let report = await store.runVisualCritique(
-            repoFullName: repo.fullName,
-            domMetrics: metrics,
-            lightMode: store.designSystemPreviewLightMode,
-            snapshotPaths: snapshotPaths,
-            viewport: previewViewport
-        )
-        if let first = report?.annotations.first {
-            selectedAnnotationID = first.id
-        }
-        showCritiquePins = true
-        inspectorTab = .critique
-        inspectorOpen = true
-    }
-
-    private func handleSourceChange(_ newValue: String) {
-        store.isLiveInspectMode = false
-        webController.setInspectMode(enabled: false)
-        store.inspectedElement = nil
-        if newValue == "__sandbox__" {
-            store.stopLiveRepoPreview()
-            store.selectedPreviewRepoFullName = nil
-            store.activeDetectedRunCommand = nil
-            return
-        }
-        store.stopLiveRepoPreview()
-        store.selectedPreviewRepoFullName = newValue
-        if let repo = clonedRepos.first(where: { $0.fullName == newValue }),
-           let localPath = repo.localPath {
-            let repoURL = URL(fileURLWithPath: localPath, isDirectory: true)
-            store.activeDetectedRunCommand = LiveRepoCommandDetector.detect(repoURL: repoURL, platformTarget: repo.platformTarget)
-            if store.activeDesignSystem != nil {
-                _ = store.scanRepoAdherence(fullName: repo.fullName)
-            }
+    private func runCritique() async {
+        do {
+            _ = try await store.runAppPreviewCritique()
+            critiqueError = nil
+        } catch {
+            critiqueError = "Critique failed: \(error.localizedDescription)"
+            store.appDesigner.showInspector(.critique)
         }
     }
 
@@ -1701,7 +1602,7 @@ struct AppDesignerView: View {
             ?? repo.localPath.map { LiveRepoCommandDetector.detect(repoURL: URL(fileURLWithPath: $0, isDirectory: true), platformTarget: repo.platformTarget) }
         let activeCritique = store.latestVisualCritique?.repoFullName == repo.fullName ? store.latestVisualCritique : nil
         let viewportAnnotations = (activeCritique?.annotations ?? [])
-        let constrainedWidth: CGFloat? = previewViewport == .desktop1440 ? nil : CGFloat(previewViewport.widthPx)
+        let constrainedWidth: CGFloat? = store.appDesigner.viewport == .desktop1440 ? nil : CGFloat(store.appDesigner.viewport.widthPx)
 
         VStack(alignment: .leading, spacing: 0) {
             if let url = store.liveRepoURL {
@@ -1714,25 +1615,17 @@ struct AppDesignerView: View {
                                 url: url,
                                 controller: webController,
                                 isInspectMode: store.isLiveInspectMode,
-                                onInspectMessage: { rawJSON in
-                                    guard let ds = store.activeDesignSystem,
-                                          let snap = LiveInspectBridge.resolveSnapshot(
-                                              from: rawJSON,
-                                              designSystem: ds,
-                                              lightMode: store.designSystemPreviewLightMode
-                                          ) else { return }
-                                    store.inspectedElement = snap
-                                }
+                                onInspectMessage: { _ = try? store.recordInspectedElement($0) }
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                             // Clustered numbered defect pins overlay (yields completely during Inspect mode)
-                            if showCritiquePins && !store.isLiveInspectMode && !viewportAnnotations.isEmpty {
+                            if store.appDesigner.showsCritiquePins && !store.isLiveInspectMode && !viewportAnnotations.isEmpty {
                                 GeometryReader { webGeo in
                                     let clusters = clusterCritiquePins(viewportAnnotations, in: webGeo.size)
                                     ForEach(clusters) { cluster in
-                                        let isSelected = cluster.annotations.contains(where: { $0.id == selectedAnnotationID })
-                                        let displayAnn = cluster.annotations.first(where: { $0.id == selectedAnnotationID }) ?? cluster.annotations[0]
+                                        let isSelected = cluster.annotations.contains(where: { $0.id == store.appDesigner.selectedAnnotationID })
+                                        let displayAnn = cluster.annotations.first(where: { $0.id == store.appDesigner.selectedAnnotationID }) ?? cluster.annotations[0]
                                         let extraCount = cluster.annotations.count - 1
                                         let pinBg: Color = {
                                             if cluster.hasError { return Color(rgb: p.danger) }
@@ -1746,14 +1639,13 @@ struct AppDesignerView: View {
                                                 : Color(rgb: PaletteRGB(hex: "#0b0d12"))
                                         }()
                                         Button {
-                                            if let currentIdx = cluster.annotations.firstIndex(where: { $0.id == selectedAnnotationID }), cluster.annotations.count > 1 {
+                                            if let currentIdx = cluster.annotations.firstIndex(where: { $0.id == store.appDesigner.selectedAnnotationID }), cluster.annotations.count > 1 {
                                                 let next = cluster.annotations[(currentIdx + 1) % cluster.annotations.count]
-                                                selectedAnnotationID = next.id
+                                                store.appDesigner.selectedAnnotationID = next.id
                                             } else {
-                                                selectedAnnotationID = displayAnn.id
+                                                store.appDesigner.selectedAnnotationID = displayAnn.id
                                             }
-                                            inspectorTab = .critique
-                                            inspectorOpen = true
+                                            store.appDesigner.showInspector(.critique)
                                         } label: {
                                             Group {
                                                 if extraCount > 0 {
@@ -1809,7 +1701,7 @@ struct AppDesignerView: View {
                             .truncationMode(.middle)
                     }
                     Spacer()
-                    Text("\(previewViewport.label) · \(url.absoluteString)")
+                    Text("\(store.appDesigner.viewport.label) · \(url.absoluteString)")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                         .lineLimit(1)
@@ -1888,7 +1780,7 @@ struct AppDesignerView: View {
         let critique = store.latestVisualCritique?.repoFullName == repo.fullName ? store.latestVisualCritique : nil
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Picker("Inspector", selection: $inspectorTab) {
+                Picker("Inspector", selection: Bindable(store.appDesigner).inspectorTab) {
                     ForEach(AppInspectorTab.allCases) { tab in
                         Text(tab.label).tag(tab)
                     }
@@ -1896,7 +1788,7 @@ struct AppDesignerView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
 
-                switch inspectorTab {
+                switch store.appDesigner.inspectorTab {
                 case .drift:
                     if let report {
                         let deltaPart: String = {
@@ -1914,7 +1806,12 @@ struct AppDesignerView: View {
                     }
                 case .critique:
                     HStack(spacing: 8) {
-                        if let critique {
+                        if let critiqueError {
+                            Text(critiqueError)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(rgb: p.danger))
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if let critique {
                             Text("\(critique.annotations.count) issue\(critique.annotations.count == 1 ? "" : "s") · \(critique.aiModelLabel)")
                                 .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundStyle(Color(rgb: p.textSecondary))
@@ -1929,11 +1826,11 @@ struct AppDesignerView: View {
                         Spacer(minLength: 4)
                         if critique != nil {
                             Button {
-                                showCritiquePins.toggle()
+                                store.appDesigner.showsCritiquePins.toggle()
                             } label: {
-                                Text(showCritiquePins ? "Pins On" : "Pins Off")
+                                Text(store.appDesigner.showsCritiquePins ? "Pins On" : "Pins Off")
                                     .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(Color(rgb: showCritiquePins ? p.textPrimary : p.textMuted))
+                                    .foregroundStyle(Color(rgb: store.appDesigner.showsCritiquePins ? p.textPrimary : p.textMuted))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1953,7 +1850,7 @@ struct AppDesignerView: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    switch inspectorTab {
+                    switch store.appDesigner.inspectorTab {
                     case .drift:
                         if let report {
                             if report.violations.isEmpty {
@@ -1975,15 +1872,15 @@ struct AppDesignerView: View {
                     case .critique:
                         if let critique {
                             if critique.annotations.isEmpty {
-                                Text("No visual defects detected at \(previewViewport.label).")
+                                Text("No visual defects detected at \(store.appDesigner.viewport.label).")
                                     .font(.system(size: 12))
                                     .foregroundStyle(Color(rgb: p.success))
                                     .padding(.vertical, 8)
                             } else {
                                 ForEach(critique.annotations) { ann in
-                                    critiqueAnnotationRow(ann, isSelected: selectedAnnotationID == ann.id, palette: p)
+                                    critiqueAnnotationRow(ann, isSelected: store.appDesigner.selectedAnnotationID == ann.id, palette: p)
                                         .onTapGesture {
-                                            selectedAnnotationID = ann.id
+                                            store.appDesigner.selectedAnnotationID = ann.id
                                         }
                                 }
                             }
@@ -2003,7 +1900,7 @@ struct AppDesignerView: View {
             .background(Color(rgb: p.bgCanvas))
 
             HStack(spacing: 8) {
-                switch inspectorTab {
+                switch store.appDesigner.inspectorTab {
                 case .drift:
                     FerroSecondaryButton(
                         title: "Heal Drift…",
@@ -2209,10 +2106,11 @@ struct AppDesignerView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .onChange(of: editTokenValue) { _, newVal in
+                                    guard store.liveRepoURL != nil else { return }
                                     let v = editVarName.trimmingCharacters(in: .whitespacesAndNewlines)
                                     let val = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
                                     if v.hasPrefix("--"), !val.isEmpty {
-                                        webController.applyCSSOverride(varName: v, value: val)
+                                        Task { try? await store.applyAppPreviewCSSOverride(variable: v, value: val) }
                                     }
                                 }
                         }
@@ -2429,8 +2327,12 @@ struct LocalPreviewWebView: NSViewRepresentable {
             }
         }
 
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            controller?.pageWillLoad()
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            controller?.resetForNewPage()
+            controller?.pageDidLoad()
             if lastInspectMode {
                 controller?.setInspectMode(enabled: true)
             }
@@ -2445,19 +2347,11 @@ struct LocalPreviewWebView: NSViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            if Self.isAllowedLocalURL(target) {
+            if LocalPreviewURLPolicy.allows(target) {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
             }
-        }
-
-        static func isAllowedLocalURL(_ url: URL) -> Bool {
-            if url.isFileURL { return true }
-            let scheme = (url.scheme ?? "").lowercased()
-            guard scheme == "http" || scheme == "https" else { return false }
-            let host = (url.host ?? "").lowercased()
-            return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
         }
     }
 
@@ -2466,7 +2360,7 @@ struct LocalPreviewWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
-        cfg.defaultWebpagePreferences.allowsContentJavaScript = Coordinator.isAllowedLocalURL(url)
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = LocalPreviewURLPolicy.allows(url)
         let contentController = WKUserContentController()
         let handler = WeakScriptHandler(target: context.coordinator)
         contentController.add(handler, name: "ferroInspect")
@@ -2487,8 +2381,8 @@ struct LocalPreviewWebView: NSViewRepresentable {
         controller?.webView = web
         if context.coordinator.lastURL != url {
             context.coordinator.lastURL = url
-            controller?.resetForNewPage()
-            guard Coordinator.isAllowedLocalURL(url) else { return }
+            controller?.pageWillLoad()
+            guard LocalPreviewURLPolicy.allows(url) else { return }
             if url.isFileURL {
                 web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
             } else {

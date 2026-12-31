@@ -160,9 +160,9 @@ public enum UpstreamDriftService {
         upstream: DesignSystemModel,
         sourceLabel: String
     ) -> UpstreamDriftReport {
-        let baseTokens = Dictionary(uniqueKeysWithValues: (base?.tokens ?? []).map { ($0.name, $0.value) })
-        let localTokens = Dictionary(uniqueKeysWithValues: local.tokens.map { ($0.name, $0.value) })
-        let upstreamTokens = Dictionary(uniqueKeysWithValues: upstream.tokens.map { ($0.name, $0.value) })
+        let baseTokens = Dictionary((base?.tokens ?? []).map { ($0.name, $0.value) }, uniquingKeysWith: { _, last in last })
+        let localTokens = Dictionary(local.tokens.map { ($0.name, $0.value) }, uniquingKeysWith: { _, last in last })
+        let upstreamTokens = Dictionary(upstream.tokens.map { ($0.name, $0.value) }, uniquingKeysWith: { _, last in last })
 
         let allTokenNames = Set(localTokens.keys).union(upstreamTokens.keys).sorted()
         var tokenDiffs: [TokenDriftItem] = []
@@ -183,8 +183,8 @@ public enum UpstreamDriftService {
             }
         }
 
-        let localComps = Dictionary(uniqueKeysWithValues: local.components.map { ($0.name.lowercased(), $0) })
-        let baseComps = Dictionary(uniqueKeysWithValues: (base?.components ?? []).map { ($0.name.lowercased(), $0) })
+        let localComps = Dictionary(local.components.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { _, last in last })
+        let baseComps = Dictionary((base?.components ?? []).map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { _, last in last })
         var componentDiffs: [ComponentDriftItem] = []
         for uComp in upstream.components.sorted(by: { $0.name < $1.name }) {
             let key = uComp.name.lowercased()
@@ -221,7 +221,7 @@ public enum UpstreamDriftService {
         to local: inout DesignSystemModel,
         upstream: DesignSystemModel? = nil
     ) {
-        let upstreamTokenMap = Dictionary(uniqueKeysWithValues: (upstream?.tokens ?? []).map { ($0.name, $0) })
+        let upstreamTokenMap = Dictionary((upstream?.tokens ?? []).map { ($0.name, $0) }, uniquingKeysWith: { _, last in last })
         for diff in report.tokenDiffs where diff.resolution == .takeUpstream {
             guard let newVal = diff.upstreamValue else { continue }
             if let idx = local.tokens.firstIndex(where: { $0.name == diff.tokenName }) {

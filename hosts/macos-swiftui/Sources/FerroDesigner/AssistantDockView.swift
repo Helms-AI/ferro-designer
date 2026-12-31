@@ -296,7 +296,7 @@ struct AssistantDockView: View {
             .buttonStyle(.plain)
             .help("Inspect staged repository patches")
             Button {
-                store.stagedRepoPatches.removeAll()
+                store.dismissAllStagedPatches()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .semibold))
@@ -374,7 +374,7 @@ struct AssistantDockView: View {
                                 ForEach(store.mcpTrafficClusters.suffix(8)) { cluster in
                                     HStack {
                                         VStack(alignment: .leading, spacing: 4) {
-                                            Text("\(cluster.clientName) · MCP · \(cluster.totalDurationMs)ms")
+                                            Text("\(cluster.clientName)\(cluster.clientName == McpTrafficNarrator.assistantClientName ? "" : " · MCP") · \(cluster.totalDurationMs)ms")
                                                 .font(.system(size: 10.5))
                                                 .foregroundStyle(Color(rgb: p.textMuted))
                                             HStack(spacing: 8) {
@@ -404,6 +404,12 @@ struct AssistantDockView: View {
                         }
                         .padding(12)
                     }
+                    .onChange(of: store.pendingToolApproval?.id) { _, id in
+                        // The card takes room from the list, so bring the request back into view.
+                        if id != nil, let lastID = store.messages.last?.id {
+                            DispatchQueue.main.async { proxy.scrollTo(lastID, anchor: .bottom) }
+                        }
+                    }
                     .onChange(of: store.messages.count) { _, _ in
                         if let lastID = store.messages.last?.id {
                             withAnimation(.easeOut(duration: 0.15)) {
@@ -413,6 +419,13 @@ struct AssistantDockView: View {
                     }
                 }
                 .background(Color(rgb: p.bgSurface))
+
+                if let approval = store.pendingToolApproval {
+                    ToolApprovalCard(store: store, approval: approval, palette: p)
+                        .padding(12)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(Color(rgb: p.bgSurface))
+                }
             }
         }
     }
@@ -507,8 +520,7 @@ struct AssistantDockView: View {
                         Menu {
                             ForEach(store.selectedModelEffortOptions, id: \.self) { eff in
                                 Button(eff.capitalized) {
-                                    store.aiEffort = eff
-                                    store.persistSettings()
+                                    store.setModelEffort(eff)
                                 }
                             }
                         } label: {
@@ -578,8 +590,7 @@ struct AssistantDockView: View {
         Menu {
             ForEach(ExecutionMode.allCases) { md in
                 Button {
-                    store.executionMode = md
-                    store.persistSettings()
+                    store.setExecutionMode(md)
                 } label: {
                     if md == store.executionMode {
                         Label(md.label, systemImage: "checkmark")

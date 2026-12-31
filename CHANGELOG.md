@@ -2,6 +2,28 @@
 
 All notable changes to `ferro-designer` are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **101 assistant tools:** the assistant, CLI and MCP server can now do what the studio's buttons do in Projects, Design System, App Designer, Asset Forge, routing, connectors, storage and the wizard. The catalog has 147 tools.
+- **Assistant tool loop:** the in-app assistant runs tools, reads the results and continues. Changes wait for approval in the chat unless auto-apply is on.
+- **Live app connection:** CLI and MCP calls act on the open app, and fall back to saved data when it is closed.
+- **Apply staged patches:** Apply to Clone, or `repo_patch_apply`, writes a staged patch to the local clone. It refuses when the file has changed.
+- **UI coverage test:** the suite fails when a UI action has no tool.
+
+### Changed
+- `release_cut` and other outward-facing or destructive tools need `confirm=true` from CLI and MCP callers.
+- `assistant_config_set` no longer changes the access mode or auto-apply.
+
+### Fixed
+- Open Sync PR in Patch Drift and Auto-Fix sends the patch shown, not the standard token export.
+- Heal All Drift stages its patches, and staged patches survive a reload.
+- Staged diffs are complete and work with `git apply`.
+- Tools reject an unknown design system instead of using Ferro Core.
+- `storage_sync`, `connector_connect`, `assistant_ask` and the wizard tools do the work they report.
+- Asset Forge answers questions instead of generating an asset for every message.
+- Data folders reached through a symlink no longer fail with "Path escapes allowed root directory".
+
 ## [0.2.0] — 2026-12-30
 
 ### Changed

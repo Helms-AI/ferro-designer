@@ -66,15 +66,20 @@ struct FerroDesignerApp: App {
                     let capturedStore = store
                     appDelegate.onWillTerminate = { [weak capturedStore] in
                         capturedStore?.stopWorkspaceWatcher()
+                        capturedStore?.stopToolBridge()
                         capturedStore?.stopLiveRepoPreviewSync()
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.stopWorkspaceWatcher()
+                    store.stopToolBridge()
                     store.stopLiveRepoPreviewSync()
                 }
                 .task {
-                    await store.bootstrap()
+                    store.specimenRenderer = { [weak store] ds, lightMode in
+                        store.flatMap { ReleaseSpecimenRenderer.png(for: ds, palette: $0.activePalette, lightMode: lightMode) }
+                    }
+                    await store.bootstrap(servingTools: true)
                 }
         }
         .windowStyle(.hiddenTitleBar)
