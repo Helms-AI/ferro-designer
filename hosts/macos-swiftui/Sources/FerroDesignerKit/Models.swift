@@ -424,6 +424,8 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
     public var previewRelativePath: String?
     public var cardHeight: Int?
     public var cardWidth: Int?
+    /// The component's HTML and CSS. Nil while it is a contract only.
+    public var definition: ComponentDefinition?
 
     public init(
         name: String,
@@ -436,7 +438,8 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
         ferroUIControlId: String = "",
         previewRelativePath: String? = nil,
         cardHeight: Int? = nil,
-        cardWidth: Int? = nil
+        cardWidth: Int? = nil,
+        definition: ComponentDefinition? = nil
     ) {
         self.name = name
         self.tierLabel = tierLabel
@@ -449,6 +452,7 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
         self.previewRelativePath = previewRelativePath
         self.cardHeight = cardHeight
         self.cardWidth = cardWidth
+        self.definition = definition
     }
 
     public init(from decoder: Decoder) throws {
@@ -464,6 +468,7 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
         self.previewRelativePath = try? c.decodeIfPresent(String.self, forKey: .previewRelativePath)
         self.cardHeight = try? c.decodeIfPresent(Int.self, forKey: .cardHeight)
         self.cardWidth = try? c.decodeIfPresent(Int.self, forKey: .cardWidth)
+        self.definition = try? c.decodeIfPresent(ComponentDefinition.self, forKey: .definition)
     }
 }
 

@@ -331,7 +331,7 @@ public enum StudioCapabilityCatalog {
         StudioCapabilityDescriptor(id: .dsUpsertComponent, cliVerb: "ds", cliSubverb: "upsert-component", category: "design_system", summary: "Create or update a component contract inside a design system bundle", mutatesDisk: true, inputProperties: [
             "system": prop("Design system slug ID"),
             "name": prop("Component name"),
-            "tier": prop("Component tier (atom, molecule, organism)"),
+            "tier": prop("Component tier (atom, molecule, organism, template, page)"),
             "role": prop("Accessibility role contract"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
