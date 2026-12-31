@@ -76,6 +76,9 @@ struct FerroDesignerApp: App {
                     store.stopLiveRepoPreviewSync()
                 }
                 .task {
+                    store.specimenRenderer = { [weak store] ds, lightMode in
+                        store.flatMap { ReleaseSpecimenRenderer.png(for: ds, palette: $0.activePalette, lightMode: lightMode) }
+                    }
                     await store.bootstrap()
                     store.startToolBridge()
                 }

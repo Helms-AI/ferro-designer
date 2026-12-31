@@ -58,6 +58,10 @@ struct ToolHarness {
             assistantEngine: assistantEngine,
             githubService: githubService,
             webConnectorRegistry: WebConnectorRegistryBridge(configDirectory: root.appendingPathComponent("connectors", isDirectory: true)),
+            claudeDiscovery: LiveClaudeDesignDiscoveryService(
+                claudeRootURL: root.appendingPathComponent("claude", isDirectory: true),
+                processRunner: OfflineProcessRunner()
+            ),
             processRunner: OfflineProcessRunner()
         )
         store.loadPersistedState()
