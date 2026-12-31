@@ -86,10 +86,22 @@ extension StudioStore {
 
     /// The change a sync would make to the repository's token file.
     func pendingSyncDiff(for repo: LinkedRepo, designSystem: DesignSystemModel) -> RepoDiffResult {
-        let content = repo.syncPath.isEmpty
-            ? designSystem.exportTarget(repo.platformTarget)
-            : designSystem.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
-        return githubService.inspectRepoDiff(repo: repo, exportedContent: content)
+        githubService.inspectRepoDiff(repo: repo, exportedContent: designSystem.tokenFileSync(for: repo).content)
+    }
+
+    /// The token values a sync would change in one repository, by name.
+    public func tokenFileSync(for fullName: String, projectID: String? = nil) -> TokenFileSync? {
+        guard let system = designSystem(forProject: projectID),
+              let repo = project(projectID)?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+            return nil
+        }
+        return system.tokenFileSync(for: repo)
+    }
+
+    /// The repositories of a project that a sync would change, each with its change.
+    public func pendingSyncDiffs(projectID: String? = nil) -> [RepoDiffResult] {
+        guard let system = designSystem(forProject: projectID), let project = project(projectID) else { return [] }
+        return project.repos.map { pendingSyncDiff(for: $0, designSystem: system) }.filter(\.hasChanges)
     }
 
     /// Stages one complete patch per file. An earlier heal patch for the same file is replaced;
@@ -140,6 +152,20 @@ extension StudioStore {
         case .failure(let error):
             githubUser = ""
             return error
+        }
+    }
+}
+
+public extension GitHubProject {
+    /// What deleting the project removes and what it keeps, for the question asked before it.
+    var deletionNotice: String {
+        switch repos.count {
+        case 0:
+            return "The project is removed from Ferro Designer. Its design system is kept."
+        case 1:
+            return "The project and its link to 1 repository are removed from Ferro Designer. The repository, its local checkout and the design system are kept."
+        default:
+            return "The project and its links to \(repos.count) repositories are removed from Ferro Designer. The repositories, their local checkouts and the design system are kept."
         }
     }
 }

@@ -177,10 +177,9 @@ public enum DesignAdherenceScanner {
             let syncURL = resolvedRoot.appendingPathComponent(normalizedSyncPath)
             if PathValidator.isContained(child: syncURL, within: resolvedRoot) {
                 if let actual = try? String(contentsOf: syncURL, encoding: .utf8) {
-                    let syncExt = syncURL.pathExtension.lowercased()
-                    let matchesWebCSS = (syncExt == "css" || syncExt == "scss")
-                        && actual == StudioCommandExecutor.generateWebCSS(for: designSystem)
-                    if actual != expected && !matchesWebCSS {
+                    // Drift is a token whose value differs, whatever layout the file keeps.
+                    let sync = TokenFileMerge.merge(designSystem, into: actual, path: normalizedSyncPath, canonical: expected)
+                    if sync.hasChanges {
                         violations.append(AdherenceViolation(
                             filePath: normalizedSyncPath,
                             line: 1,
