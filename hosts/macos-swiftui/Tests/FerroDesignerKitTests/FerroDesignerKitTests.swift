@@ -1,4 +1,6 @@
 import XCTest
+import CoreGraphics
+import ImageIO
 @testable import FerroDesignerKit
 
 private struct MockAssetGenerator: AssetGenerating {
@@ -3058,6 +3060,342 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(reloaded?.layoutGrid.columns, 16)
         XCTAssertEqual(reloaded?.interactionStates.disabledOpacity, 0.45)
         XCTAssertEqual(reloaded?.surfaceElevation[0].blurPx, 12)
+    }
+
+    // MARK: - Wave 2: Vision Critic, Live Click-to-Inspect & Visual Regression
+
+    func testVisualCritiqueDeterministicAnalyzerAiMergeFallbackAndFixPatch() async throws {
+        var ds = DesignSystemModel.ferroCoreDefault()
+        // Enforce square geometry for radius test
+        if let idx = ds.tokens.firstIndex(where: { $0.name == "card.radius" }) {
+            ds.tokens[idx].value = "0px"
+        }
+
+        let metrics: [DOMElementMetric] = [
+            // 1. Clipped text
+            DOMElementMetric(selector: ".header-title", tag: "h1", text: "Very Long Truncated Heading", xPct: 10, yPct: 5, widthPx: 200, heightPx: 32, colorHex: "#f1f5f9", bgHex: "#0b0d12", fontSizePx: 24, borderRadiusPx: 0, isClipped: true, role: "heading"),
+            // 2. Low contrast + off-system color
+            DOMElementMetric(selector: ".muted-note", tag: "p", text: "Subtle note", xPct: 12, yPct: 20, widthPx: 300, heightPx: 24, colorHex: "#1e293b", bgHex: "#0b0d12", fontSizePx: 14, borderRadiusPx: 0, isClipped: false, role: ""),
+            // 3. Tiny hit target + non-zero radius on square geometry + primary CTA #1
+            DOMElementMetric(selector: "#cta-primary", tag: "button", text: "Save", xPct: 50, yPct: 40, widthPx: 18, heightPx: 18, colorHex: "#ffffff", bgHex: "#dc2626", fontSizePx: 12, borderRadiusPx: 6, isClipped: false, role: "primary button"),
+            // 4. Duplicate primary CTA #2
+            DOMElementMetric(selector: "#cta-publish", tag: "button", text: "Publish", xPct: 70, yPct: 40, widthPx: 96, heightPx: 34, colorHex: "#ffffff", bgHex: "#dc2626", fontSizePx: 13, borderRadiusPx: 0, isClipped: false, role: "primary button")
+        ]
+
+        let det = VisualCritiqueService.analyzeDeterministically(
+            metrics: metrics,
+            viewport: .desktop1440,
+            lightMode: false,
+            designSystem: ds
+        )
+        XCTAssertTrue(det.contains(where: { $0.category == "clipping" && $0.cssSelector == ".header-title" }))
+        XCTAssertTrue(det.contains(where: { $0.category == "contrast" && $0.cssSelector == ".muted-note" }))
+        XCTAssertTrue(det.contains(where: { $0.category == "off_system_color" && $0.cssSelector == ".muted-note" }))
+        XCTAssertTrue(det.contains(where: { $0.category == "hit_target" && $0.cssSelector == "#cta-primary" }))
+        XCTAssertTrue(det.contains(where: { $0.category == "radius" && $0.cssSelector == "#cta-primary" }))
+        XCTAssertTrue(det.contains(where: { $0.category == "primary_cta" && $0.cssSelector == "#cta-publish" }))
+
+        // AI merge with deduplication
+        struct MockCritiqueAssistant: AssistantServing {
+            let replyText: String
+            func respond(prompt: String, modelID: String, modelLabel: String, context: AssistantContext) async -> Result<AssistantReply, AssistantError> {
+                .success(AssistantReply(text: replyText, modelLabel: modelLabel))
+            }
+        }
+        let aiJSON = """
+        [
+          {"cssSelector": ".header-title", "category": "clipping", "severity": "error", "title": "Duplicate clipping", "detail": "Should dedupe", "xPct": 10, "yPct": 5, "suggestedFix": "wrap"},
+          {"cssSelector": ".hero", "category": "hierarchy", "severity": "info", "title": "Tight vertical rhythm", "detail": "Add section spacing above hero.", "xPct": 50, "yPct": 60, "suggestedToken": "space.5", "suggestedFix": "margin-top: 24px"}
+        ]
+        """
+        let providerGroups = [
+            DetectedProviderGroup(
+                provider: "claude",
+                harnessName: "Claude",
+                authSummary: "ok",
+                models: [DetectedModel(id: "claude-sonnet", label: "Claude Sonnet", harnessId: "claude")]
+            )
+        ]
+        let merged = await VisualCritiqueService.runCritique(
+            repoFullName: "org/web",
+            metrics: metrics,
+            viewport: .desktop1440,
+            lightMode: false,
+            designSystem: ds,
+            snapshotPaths: ["/tmp/snap.png"],
+            assistantEngine: MockCritiqueAssistant(replyText: aiJSON),
+            routes: [],
+            providerGroups: providerGroups,
+            selectedModelID: "claude-sonnet"
+        )
+        XCTAssertEqual(merged.deterministicCount, det.count)
+        XCTAssertEqual(merged.annotations.count, det.count + 1)
+        XCTAssertTrue(merged.aiModelLabel.contains("Claude Sonnet"))
+        XCTAssertEqual(merged.annotations.map(\.index), Array(1...merged.annotations.count))
+
+        // Graceful fallback when AI fails
+        let fallback = await VisualCritiqueService.runCritique(
+            repoFullName: "org/web",
+            metrics: metrics,
+            viewport: .split820,
+            lightMode: false,
+            designSystem: ds,
+            snapshotPaths: [],
+            assistantEngine: MockFailingAssistant(),
+            routes: [],
+            providerGroups: providerGroups,
+            selectedModelID: "claude-sonnet"
+        )
+        XCTAssertEqual(fallback.annotations.count, det.count)
+        XCTAssertTrue(fallback.aiModelLabel.lowercased().contains("deterministic"))
+
+        // Fix patch generation on temp repo
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-critique-patch-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data(".muted-note { color: #1e293b; background-color: #0b0d12; }\n".utf8)
+            .write(to: tmp.appendingPathComponent("src/styles.css"))
+        let repo = LinkedRepo(fullName: "org/web", platformTarget: "web-react", syncPath: "src/tokens.css", localPath: tmp.path)
+        let patch = VisualCritiqueService.buildCritiqueFixPatch(report: merged, repo: repo, designSystem: ds)
+        XCTAssertTrue(patch.patchedFiles.contains("src/tokens.css"))
+        XCTAssertTrue(patch.patchedFiles.contains("src/styles.css"))
+        XCTAssertFalse(patch.diffPreview.isEmpty)
+        XCTAssertFalse(patch.fileReplacements["src/styles.css"]?.contains("#1e293b") ?? true)
+    }
+
+    func testLiveInspectBridgeResolveSnapshotAndCssOverrideEscaping() {
+        let ds = DesignSystemModel.ferroCoreDefault()
+        XCTAssertTrue(LiveInspectBridge.DOMProbeScript.contains("scrollWidth"))
+        XCTAssertTrue(LiveInspectBridge.ClickInspectScript.contains("ferroInspect"))
+
+        let safeJS = LiveInspectBridge.cssOverrideScript(varName: "--color-accent", value: "#ff0055'); alert(1);//\n")
+        XCTAssertTrue(safeJS.contains("document.documentElement.style.setProperty"))
+        XCTAssertFalse(safeJS.contains("\n"))
+        XCTAssertFalse(safeJS.contains("'); alert(1);//"))
+
+        let payload = """
+        {
+          "selector": "#buy-btn",
+          "tag": "button",
+          "text": "Buy",
+          "computedColorHex": "#f1f5f9",
+          "computedBackgroundHex": "#123456",
+          "computedRadiusPx": 13,
+          "computedPadding": "8px 16px"
+        }
+        """
+        let snap = LiveInspectBridge.resolveSnapshot(from: payload, designSystem: ds, lightMode: false)
+        XCTAssertNotNil(snap)
+        XCTAssertEqual(snap?.matchedTokens["color"], "color.text.primary")
+        XCTAssertTrue(snap?.violatedProperties.contains("background-color") == true)
+        XCTAssertTrue(snap?.violatedProperties.contains("border-radius") == true)
+        XCTAssertNotNil(snap?.suggestedTokenName)
+        XCTAssertNotNil(snap?.suggestedCssVar)
+    }
+
+    func testVisualRegressionPixelDiffAndReleaseSnapshotPersistence() throws {
+        func makePNG(width: Int, height: Int, fillHex: String, rect: (x: Int, y: Int, w: Int, h: Int, hex: String)? = nil) throws -> Data {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            let bg = PaletteRGB(hex: fillHex)
+            for i in 0..<(width * height) {
+                bytes[i * 4] = bg.r
+                bytes[i * 4 + 1] = bg.g
+                bytes[i * 4 + 2] = bg.b
+                bytes[i * 4 + 3] = 255
+            }
+            if let rect {
+                let fg = PaletteRGB(hex: rect.hex)
+                for y in rect.y..<min(height, rect.y + rect.h) {
+                    for x in rect.x..<min(width, rect.x + rect.w) {
+                        let idx = (y * width + x) * 4
+                        bytes[idx] = fg.r
+                        bytes[idx + 1] = fg.g
+                        bytes[idx + 2] = fg.b
+                        bytes[idx + 3] = 255
+                    }
+                }
+            }
+            guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+                  let cg = CGImage(
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bitsPerPixel: 32,
+                    bytesPerRow: width * 4,
+                    space: colorSpace,
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                    provider: provider,
+                    decode: nil,
+                    shouldInterpolate: false,
+                    intent: .defaultIntent
+                  ) else {
+                throw NSError(domain: "TestPNG", code: 1)
+            }
+            let out = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else {
+                throw NSError(domain: "TestPNG", code: 2)
+            }
+            CGImageDestinationAddImage(dest, cg, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+            return out as Data
+        }
+
+        let base = try makePNG(width: 20, height: 20, fillHex: "#0b0d12")
+        let same = try makePNG(width: 20, height: 20, fillHex: "#0b0d12")
+        let altered = try makePNG(width: 20, height: 20, fillHex: "#0b0d12", rect: (x: 4, y: 6, w: 5, h: 4, hex: "#dc2626"))
+        let resized = try makePNG(width: 24, height: 20, fillHex: "#0b0d12")
+
+        let zeroDiff = VisualRegressionService.computePixelDiff(baselinePNG: base, candidatePNG: same, thresholdPercent: 2.0)
+        XCTAssertEqual(zeroDiff.diffPercent, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(zeroDiff.changedPixels, 0)
+        XCTAssertNil(zeroDiff.changedBounds)
+        XCTAssertTrue(zeroDiff.passedThreshold)
+
+        let regionDiff = VisualRegressionService.computePixelDiff(baselinePNG: base, candidatePNG: altered, thresholdPercent: 2.0)
+        XCTAssertEqual(regionDiff.totalPixels, 400)
+        XCTAssertEqual(regionDiff.changedPixels, 20)
+        XCTAssertEqual(regionDiff.diffPercent, 5.0, accuracy: 0.01)
+        XCTAssertFalse(regionDiff.passedThreshold)
+        XCTAssertEqual(regionDiff.changedBounds, VisualDiffBounds(minX: 4, minY: 6, maxX: 8, maxY: 9))
+
+        let dimDiff = VisualRegressionService.computePixelDiff(baselinePNG: base, candidatePNG: resized, thresholdPercent: 2.0)
+        XCTAssertGreaterThan(dimDiff.diffPercent, 0.0)
+        XCTAssertFalse(dimDiff.passedThreshold)
+
+        // Snapshot save/load round-trip & path containment
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-visreg-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let saved1 = try VisualRegressionService.saveReleaseSnapshot(pngData: base, version: "1.0.0", name: "specimen", bundleURL: tmp)
+        let saved2 = try VisualRegressionService.saveReleaseSnapshot(pngData: altered, version: "1.1.0", name: "specimen", bundleURL: tmp)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saved1.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saved2.path))
+        XCTAssertEqual(VisualRegressionService.listSnapshotVersions(bundleURL: tmp), ["1.1.0", "1.0.0"])
+        let latest = VisualRegressionService.loadLatestBaselineSnapshot(name: "specimen", bundleURL: tmp)
+        XCTAssertEqual(latest?.version, "1.1.0")
+        XCTAssertEqual(latest?.data, altered)
+
+        // Traversal attempt rejected
+        XCTAssertThrowsError(try VisualRegressionService.saveReleaseSnapshot(pngData: base, version: "../../etc", name: "bad", bundleURL: tmp))
+    }
+
+    @MainActor
+    func testStudioStoreWave2CritiqueInspectCommitUndoAndRegression() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave2-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let repoDir = tmp.appendingPathComponent("web", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try Data(":root { --color-accent: #dc2626; }\n".utf8).write(to: repoDir.appendingPathComponent("index.html"))
+
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Wave Two")
+        store.createProject(name: "W2", designSystemId: store.activeDesignSystemID)
+        store.projects[0].repos = [LinkedRepo(fullName: "org/web", platformTarget: "web-react", syncPath: "tokens.css", localPath: repoDir.path)]
+
+        // Live token override commit + undo/redo
+        let beforeAccent = store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: "")
+        store.commitLiveTokenOverride(tokenName: "color.accent", value: "#2563eb", lightMode: false)
+        XCTAssertEqual(store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), "#2563eb")
+        store.undo()
+        XCTAssertEqual(store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), beforeAccent)
+        store.redo()
+        XCTAssertEqual(store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), "#2563eb")
+
+        // Visual critique + fix patch
+        let metrics = [
+            DOMElementMetric(selector: ".badge", tag: "span", text: "Truncated label", xPct: 15, yPct: 10, widthPx: 40, heightPx: 16, colorHex: "#2563eb", bgHex: "#0b0d12", fontSizePx: 12, borderRadiusPx: 4, isClipped: true, role: "")
+        ]
+        let report = await store.runVisualCritique(repoFullName: "org/web", domMetrics: metrics, lightMode: false, snapshotPaths: [])
+        XCTAssertNotNil(report)
+        XCTAssertEqual(store.latestVisualCritique?.annotations.count, report?.annotations.count)
+        let fixPatch = store.buildCritiqueFixPatch(for: "org/web")
+        XCTAssertNotNil(fixPatch)
+
+        // Visual regression baseline save & evaluation
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        var bytes = [UInt8](repeating: 255, count: 10 * 10 * 4)
+        for i in 0..<100 { bytes[i * 4] = 11; bytes[i * 4 + 1] = 13; bytes[i * 4 + 2] = 18; bytes[i * 4 + 3] = 255 }
+        let provider = CGDataProvider(data: Data(bytes) as CFData)!
+        let cg = CGImage(width: 10, height: 10, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 40, space: colorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        let out = NSMutableData()
+        let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, cg, nil)
+        CGImageDestinationFinalize(dest)
+        let png = out as Data
+
+        let savedURL = store.saveReleaseVisualBaseline(pngData: png, version: "1.0.0")
+        XCTAssertNotNil(savedURL)
+        let diff = store.evaluateVisualRegression(candidatePNG: png)
+        XCTAssertEqual(diff?.diffPercent ?? -1, 0.0, accuracy: 0.001)
+        XCTAssertEqual(store.latestVisualRegressionBaselineVersion, "1.0.0")
+    }
+
+    func testVisualCritiquePatchEmitsValidDeduplicatedCSSAndNoAliasBraces() throws {
+        var ds = DesignSystemModel.ferroCoreDefault()
+        // Add a deliberate duplicate token key to ensure exporter deduplicates cleanly
+        ds.tokens.append(DesignToken(tier: .semantic, name: "color.accent", dtcgType: "color", value: "#ef4444"))
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-critique-css-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("styles"), withIntermediateDirectories: true)
+        try Data(":root {\n  --color-canvas: #0b0d12;\n}\n".utf8)
+            .write(to: tmp.appendingPathComponent("styles/tokens.css"))
+
+        let repo = LinkedRepo(fullName: "org/web", platformTarget: "web-react", syncPath: "styles/tokens.css", localPath: tmp.path)
+        let report = VisualCritiqueReport(repoFullName: "org/web", annotations: [], deterministicCount: 0, aiModelLabel: "Deterministic only")
+        let patch = VisualCritiqueService.buildCritiqueFixPatch(report: report, repo: repo, designSystem: ds)
+        let css = try XCTUnwrap(patch.fileReplacements["styles/tokens.css"])
+
+        // Must have exactly one :root { and one closing }
+        XCTAssertEqual(css.components(separatedBy: ":root {").count - 1, 1)
+        XCTAssertEqual(css.components(separatedBy: "}").count - 1, 1)
+
+        // No raw DTCG {alias} braces inside any CSS declaration value
+        for line in css.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("--") {
+                XCTAssertFalse(trimmed.contains("{"), "Raw DTCG alias leaked into CSS: \(trimmed)")
+                XCTAssertFalse(trimmed.contains("}"), "Raw DTCG alias brace leaked into CSS: \(trimmed)")
+            }
+        }
+        XCTAssertTrue(css.contains("--button-primary-bg: var(--color-accent);"))
+
+        // No duplicate CSS custom property declarations
+        var seenProps = Set<String>()
+        for line in css.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("--"), let colon = trimmed.firstIndex(of: ":") else { continue }
+            let prop = String(trimmed[..<colon])
+            XCTAssertTrue(seenProps.insert(prop).inserted, "Duplicate CSS property emitted: \(prop)")
+        }
+    }
+
+    func testVisualCritiqueSkipsNearIdenticalColorsAndConsolidatesRepeatedOffSystemHex() {
+        let ds = DesignSystemModel.ferroCoreDefault()
+        // #f8fafc is visually indistinguishable from #f1f5f9 (deltaE < 0.025)
+        // #12ab34 is genuinely off-system and repeated across 3 elements
+        let metrics: [DOMElementMetric] = [
+            DOMElementMetric(selector: "h1", tag: "h1", text: "Title", xPct: 10, yPct: 5, widthPx: 200, heightPx: 30, colorHex: "#f8fafc", bgHex: "#0b0d12"),
+            DOMElementMetric(selector: "p.one", tag: "p", text: "First", xPct: 10, yPct: 20, widthPx: 200, heightPx: 24, colorHex: "#f8fafc", bgHex: "#0b0d12"),
+            DOMElementMetric(selector: ".chip-a", tag: "span", text: "A", xPct: 10, yPct: 40, widthPx: 60, heightPx: 24, colorHex: "#12ab34", bgHex: "#0b0d12"),
+            DOMElementMetric(selector: ".chip-b", tag: "span", text: "B", xPct: 25, yPct: 40, widthPx: 60, heightPx: 24, colorHex: "#12ab34", bgHex: "#0b0d12"),
+            DOMElementMetric(selector: ".chip-c", tag: "span", text: "C", xPct: 40, yPct: 40, widthPx: 60, heightPx: 24, colorHex: "#12ab34", bgHex: "#0b0d12")
+        ]
+        let det = VisualCritiqueService.analyzeDeterministically(metrics: metrics, viewport: .desktop1440, lightMode: false, designSystem: ds)
+        let offSystem = det.filter { $0.category == "off_system_color" }
+
+        XCTAssertFalse(offSystem.contains(where: { $0.title.contains("#f8fafc") }), "Near-identical #f8fafc should not flood critique warnings")
+        XCTAssertEqual(offSystem.filter { $0.title.contains("#12ab34") }.count, 1, "Repeated off-system hex should be consolidated into 1 high-signal finding")
     }
 }
 

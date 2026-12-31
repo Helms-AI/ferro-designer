@@ -160,6 +160,14 @@ public final class StudioStore {
     public var isWatchingWorkspace: Bool = false
     private let workspaceWatcher = WorkspaceFileWatcher()
 
+    // Wave 2: Vision Critic, Live Click-to-Inspect & Visual Regression
+    public var latestVisualCritique: VisualCritiqueReport? = nil
+    public var isRunningVisualCritique: Bool = false
+    public var inspectedElement: InspectedElementSnapshot? = nil
+    public var isLiveInspectMode: Bool = false
+    public var latestVisualRegression: VisualDiffMetric? = nil
+    public var latestVisualRegressionBaselineVersion: String? = nil
+
     // Router, Connectors, Storage & Audit
     public var routeOverrides: [String: String] = [:]
     public var storageConfigs: [String: StorageProviderConfig] = [:]
@@ -2640,6 +2648,112 @@ public final class StudioStore {
         _ = try? persistence.saveDesignSystem(designSystems[idx])
         scheduleMultiRepoRippleRecompute()
         log("craft", "Updated surface elevation stack (\(steps.count) steps)")
+    }
+
+    // MARK: - Wave 2 Vision Critique, Live Inspect & Visual Regression
+
+    @discardableResult
+    public func runVisualCritique(
+        repoFullName: String,
+        domMetrics: [DOMElementMetric],
+        lightMode: Bool,
+        snapshotPaths: [String] = [],
+        viewport: CritiqueViewport = .desktop1440
+    ) async -> VisualCritiqueReport? {
+        guard let ds = activeDesignSystem else { return nil }
+        isRunningVisualCritique = true
+        defer { isRunningVisualCritique = false }
+
+        let report = await VisualCritiqueService.runCritique(
+            repoFullName: repoFullName,
+            metrics: domMetrics,
+            viewport: viewport,
+            lightMode: lightMode,
+            designSystem: ds,
+            snapshotPaths: snapshotPaths,
+            assistantEngine: assistantEngine,
+            routes: routes,
+            providerGroups: providerGroups,
+            selectedModelID: selectedModelID
+        )
+        latestVisualCritique = report
+        log("visual_critique", "Critiqued \(repoFullName) (\(viewport.label)): \(report.annotations.count) findings via \(report.aiModelLabel)")
+        return report
+    }
+
+    public func buildCritiqueFixPatch(for fullName: String) -> RepoDriftPatch? {
+        guard let report = latestVisualCritique,
+              let ds = activeDesignSystem,
+              let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }) else {
+            return nil
+        }
+        return VisualCritiqueService.buildCritiqueFixPatch(report: report, repo: repo, designSystem: ds)
+    }
+
+    public func commitLiveTokenOverride(tokenName: String, value: String, lightMode: Bool) {
+        guard let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) else { return }
+        let trimmedName = tokenName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedVal = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, !trimmedVal.isEmpty else { return }
+        recordSnapshot()
+        if lightMode {
+            designSystems[idx].lightTokenOverrides[trimmedName] = trimmedVal
+        } else {
+            if let existing = designSystems[idx].tokens.firstIndex(where: { $0.name == trimmedName }) {
+                designSystems[idx].tokens[existing].value = trimmedVal
+            } else {
+                designSystems[idx].tokens.append(DesignToken(
+                    tier: .semantic,
+                    name: trimmedName,
+                    dtcgType: trimmedVal.hasPrefix("#") ? "color" : "dimension",
+                    value: trimmedVal,
+                    usage: "Committed from live inspect",
+                    cssVar: "--\(trimmedName.replacingOccurrences(of: ".", with: "-"))",
+                    group: "semantic"
+                ))
+            }
+            if designSystems[idx].darkTokenOverrides[trimmedName] != nil {
+                designSystems[idx].darkTokenOverrides[trimmedName] = trimmedVal
+            }
+        }
+        _ = try? persistence.saveDesignSystem(designSystems[idx])
+        scheduleMultiRepoRippleRecompute()
+        log("live_inspect", "Committed \(trimmedName) = \(trimmedVal) (\(lightMode ? "light" : "dark") mode)")
+    }
+
+    @discardableResult
+    public func evaluateVisualRegression(candidatePNG: Data, snapshotName: String = "specimen") -> VisualDiffMetric? {
+        guard let ds = activeDesignSystem else { return nil }
+        let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
+        guard let baseline = VisualRegressionService.loadLatestBaselineSnapshot(name: snapshotName, bundleURL: bundleURL) else {
+            latestVisualRegression = nil
+            latestVisualRegressionBaselineVersion = nil
+            return nil
+        }
+        let metric = VisualRegressionService.computePixelDiff(baselinePNG: baseline.data, candidatePNG: candidatePNG)
+        latestVisualRegression = metric
+        latestVisualRegressionBaselineVersion = baseline.version
+        return metric
+    }
+
+    @discardableResult
+    public func saveReleaseVisualBaseline(pngData: Data, version: String, snapshotName: String = "specimen") -> URL? {
+        guard let ds = activeDesignSystem else { return nil }
+        let bundleURL = persistence.bundleDirectoryURL(for: ds.id)
+        do {
+            let url = try VisualRegressionService.saveReleaseSnapshot(
+                pngData: pngData,
+                version: version,
+                name: snapshotName,
+                bundleURL: bundleURL
+            )
+            latestVisualRegressionBaselineVersion = version
+            log("visual_regression", "Saved baseline snapshot \(snapshotName).png for v\(version)")
+            return url
+        } catch {
+            log("visual_regression", "Failed saving baseline snapshot: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     public func deleteDesignSystem(id: String) {

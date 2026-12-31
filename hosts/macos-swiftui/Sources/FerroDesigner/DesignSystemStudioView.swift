@@ -2842,6 +2842,66 @@ private struct DesignReferencesSheet: View {
     }
 }
 
+private struct ReleaseSpecimenView: View {
+    let ds: DesignSystemModel
+    let tokens: ResolvedDesignTokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                    .fill(tokens.accent)
+                    .frame(width: 20, height: 20)
+                Text(ds.name)
+                    .font(tokens.displayFont(size: 16, weight: .bold))
+                    .foregroundStyle(tokens.textPrimary)
+                Spacer()
+                Text(ds.densityProfile.label)
+                    .font(tokens.monoFont(size: 10))
+                    .foregroundStyle(tokens.textMuted)
+            }
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                    .fill(tokens.accent)
+                    .frame(width: 96, height: 28)
+                    .overlay {
+                        Text("Primary")
+                            .font(tokens.bodyFont(size: 11, weight: .semibold))
+                            .foregroundStyle(tokens.onAccent)
+                    }
+                RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                    .fill(tokens.surface)
+                    .frame(width: 96, height: 28)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: max(2, tokens.radiusControl))
+                            .stroke(tokens.border, lineWidth: 1)
+                    )
+                    .overlay {
+                        Text("Secondary")
+                            .font(tokens.bodyFont(size: 11, weight: .medium))
+                            .foregroundStyle(tokens.textPrimary)
+                    }
+                Spacer()
+            }
+            HStack(spacing: 6) {
+                ForEach(ds.tokens.filter { $0.dtcgType == "color" }.prefix(6)) { tok in
+                    let hex = ds.resolvedColorHex(named: tok.name, lightMode: tokens.lightMode, fallback: tok.value)
+                    RoundedRectangle(cornerRadius: max(1, tokens.radiusControl / 2))
+                        .fill(hex.hasPrefix("#") ? Color(rgb: PaletteRGB(hex: hex)) : tokens.elevated)
+                        .frame(height: 18)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: max(1, tokens.radiusControl / 2))
+                                .stroke(tokens.borderSubtle, lineWidth: 0.75)
+                        )
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 420, height: 112, alignment: .topLeading)
+        .background(tokens.canvas)
+    }
+}
+
 private struct CutReleaseSheet: View {
     @Bindable var store: StudioStore
     @Environment(\.dismiss) private var dismiss
@@ -2850,9 +2910,32 @@ private struct CutReleaseSheet: View {
     @State private var isCutting: Bool = false
     @State private var lastRelease: DesignSystemRelease? = nil
     @State private var errorMessage: String? = nil
+    @State private var renderedSpecimenPNG: Data? = nil
+    @State private var savedBaselinePath: String? = nil
 
     private var canSyncPR: Bool {
         !store.policy.readOnlyDefault && store.policy.allowStorageSync
+    }
+
+    @MainActor
+    private func refreshVisualRegression() {
+        guard let ds = store.activeDesignSystem else {
+            renderedSpecimenPNG = nil
+            return
+        }
+        let tokens = ResolvedDesignTokens(
+            system: ds,
+            fallback: store.activePalette,
+            lightMode: store.designSystemPreviewLightMode
+        )
+        let specimen = ReleaseSpecimenView(ds: ds, tokens: tokens)
+        let renderer = ImageRenderer(content: specimen)
+        renderer.scale = 1.0
+        guard let cgImage = renderer.cgImage else { return }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        renderedSpecimenPNG = png
+        _ = store.evaluateVisualRegression(candidatePNG: png, snapshotName: "specimen")
     }
 
     var body: some View {
@@ -2940,6 +3023,50 @@ private struct CutReleaseSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
             }
 
+            // Visual Regression Check
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("VISUAL REGRESSION")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                    Spacer()
+                    if let metric = store.latestVisualRegression,
+                       let baseVer = store.latestVisualRegressionBaselineVersion {
+                        let label = metric.passedThreshold
+                            ? String(format: "%.1f%% visual diff", metric.diffPercent)
+                            : String(format: "%.1f%% regression vs v%@", metric.diffPercent, baseVer)
+                        StatusTag(
+                            label,
+                            tone: metric.passedThreshold ? Color(rgb: p.success) : Color(rgb: p.warning),
+                            cornerRadius: p.radiusSm
+                        )
+                    } else {
+                        StatusTag("No baseline yet", tone: Color(rgb: p.textMuted), isStatus: false, cornerRadius: p.radiusSm)
+                    }
+                }
+                if let ds = store.activeDesignSystem {
+                    let tokens = ResolvedDesignTokens(system: ds, fallback: p, lightMode: store.designSystemPreviewLightMode)
+                    ReleaseSpecimenView(ds: ds, tokens: tokens)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                }
+                if let metric = store.latestVisualRegression, let baseVer = store.latestVisualRegressionBaselineVersion {
+                    Text("\(metric.changedPixels) of \(metric.totalPixels) pixels changed vs baseline v\(baseVer) (threshold \(String(format: "%.1f%%", metric.thresholdPercent))).")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                } else {
+                    Text("Cutting this release saves the first specimen baseline under receipts/snapshots/.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(rgb: p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("STORAGE TARGETS (\(activeProviders.count) CONNECTED)")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -2960,9 +3087,16 @@ private struct CutReleaseSheet: View {
 
             if let release = lastRelease {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Released v\(release.version) · \(release.storageResults.count) storage result(s)")
+                    Text("Released v\(release.version) · \(release.storageResults.count) storage result\(release.storageResults.count == 1 ? "" : "s")")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color(rgb: p.success))
+                    if let savedBaselinePath {
+                        Text("Baseline saved: \(savedBaselinePath)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                     ForEach(release.storageResults) { out in
                         HStack(spacing: 6) {
                             Image(systemName: out.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -3005,11 +3139,17 @@ private struct CutReleaseSheet: View {
                     Task {
                         isCutting = true
                         errorMessage = nil
+                        refreshVisualRegression()
                         let res = await store.cutRelease(bump: bump, syncRepos: syncLinkedRepos && canSyncPR)
                         isCutting = false
                         switch res {
                         case .success(let rel):
                             lastRelease = rel
+                            if let png = renderedSpecimenPNG,
+                               let url = store.saveReleaseVisualBaseline(pngData: png, version: rel.version, snapshotName: "specimen") {
+                                savedBaselinePath = "receipts/snapshots/\(rel.version)/\(url.lastPathComponent)"
+                                _ = store.evaluateVisualRegression(candidatePNG: png, snapshotName: "specimen")
+                            }
                         case .failure(let err):
                             errorMessage = err.localizedDescription
                         }
@@ -3020,6 +3160,8 @@ private struct CutReleaseSheet: View {
         .padding(20)
         .frame(width: 620)
         .background(Color(rgb: p.bgSurface))
+        .onAppear { refreshVisualRegression() }
+        .onChange(of: bump) { _, _ in refreshVisualRegression() }
     }
 }
 
