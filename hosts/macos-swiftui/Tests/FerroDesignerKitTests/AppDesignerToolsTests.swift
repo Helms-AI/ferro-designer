@@ -3,23 +3,6 @@ import JavaScriptCore
 @testable import FerroDesignerKit
 
 @MainActor
-private final class FakePreviewSurface: AppPreviewSurface {
-    var isPageLoaded = true
-    var renderedSize: CGSize? = CGSize(width: 1200, height: 800)
-    var png: Data? = Data([0x89, 0x50, 0x4E, 0x47])
-    var replies: [String: String] = [:]
-    private(set) var scripts: [String] = []
-
-    /// The first reply whose key appears in the script wins.
-    func evaluate(_ script: String) async throws -> String {
-        scripts.append(script)
-        return replies.first { script.contains($0.key) }?.value ?? "ok"
-    }
-
-    func capturePNG() async -> Data? { png }
-}
-
-@MainActor
 final class AppDesignerToolsTests: XCTestCase {
     private var h: ToolHarness!
     private var repoURL: URL!
@@ -97,10 +80,10 @@ final class AppDesignerToolsTests: XCTestCase {
         return String(decoding: try JSONEncoder().encode([metric]), as: UTF8.self)
     }
 
-    func testAllFourteenToolsAreRegisteredAndNeedTheApp() async {
+    func testAllFifteenToolsAreRegisteredAndNeedTheApp() async {
         let ids: Set<StudioCapabilityID> = [
             .appSourceSelect, .appPreviewStart, .appPreviewStop, .appPreviewStatus, .appRunSettingSet, .appViewportSet, .appPreviewOptionsSet,
-            .appSnapshot, .appDomProbe, .appCritiqueRun, .appCritiqueFix, .appInspectElement, .appCssOverride, .appInspectorSet
+            .appSnapshot, .appDomProbe, .appCritiqueRun, .appCritiqueFix, .appInspectElement, .appCssOverride, .appInspectorSet, .appDesignPreviewSet
         ]
         XCTAssertEqual(Set(AppDesignerTools.tools.map(\.descriptor.id)), ids)
         XCTAssertTrue(AppDesignerTools.tools.allSatisfy(\.descriptor.requiresRunningApp))

@@ -34,6 +34,12 @@ public final class AppDesignerState {
     /// Why the last critique the person started did not run.
     public var critiqueError: String?
     public var overrideDraft = TokenOverrideDraft()
+    /// The side of the comparison on the page: the site as it runs, or with the project's design system.
+    public var previewSide: DesignPreviewSide = .after
+    /// What the page reported the last time a side was shown.
+    public var previewReport: DesignPreviewReport?
+    /// Why the chosen side could not be shown.
+    public var previewError: String?
     @ObservationIgnored public weak var surface: (any AppPreviewSurface)?
     /// Seconds a tool waits for the page to appear and load.
     @ObservationIgnored var surfaceTimeout: TimeInterval = 10

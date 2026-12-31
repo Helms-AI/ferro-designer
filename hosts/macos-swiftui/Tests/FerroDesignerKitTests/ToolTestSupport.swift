@@ -207,3 +207,21 @@ struct GitFixture {
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+/// A page that records the scripts it is given and answers with scripted replies.
+@MainActor
+final class FakePreviewSurface: AppPreviewSurface {
+    var isPageLoaded = true
+    var renderedSize: CGSize? = CGSize(width: 1200, height: 800)
+    var png: Data? = Data([0x89, 0x50, 0x4E, 0x47])
+    var replies: [String: String] = [:]
+    private(set) var scripts: [String] = []
+
+    /// The first reply whose key appears in the script wins.
+    func evaluate(_ script: String) async throws -> String {
+        scripts.append(script)
+        return replies.first { script.contains($0.key) }?.value ?? "ok"
+    }
+
+    func capturePNG() async -> Data? { png }
+}
