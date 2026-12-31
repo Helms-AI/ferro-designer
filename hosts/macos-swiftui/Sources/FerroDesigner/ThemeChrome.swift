@@ -196,27 +196,29 @@ struct StudioActionMenu<MenuContent: View>: View {
     @ViewBuilder let menuContent: () -> MenuContent
 
     var body: some View {
-        Menu {
-            menuContent()
-        } label: {
+        HStack(spacing: 5) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color(rgb: palette.textSecondary))
                 .lineLimit(1)
-                .padding(.leading, 10)
-                .padding(.trailing, 24)
-                .padding(.vertical, 6)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .background(Color(rgb: palette.bgElevated))
-        .overlay(alignment: .trailing) {
             Image(systemName: "chevron.down")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(Color(rgb: palette.textMuted))
-                .padding(.trailing, 9)
-                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(rgb: palette.bgElevated))
+        .overlay {
+            Menu {
+                menuContent()
+            } label: {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .accessibilityLabel(title)
         }
         .overlay(
             RoundedRectangle(cornerRadius: palette.radiusSm + 2)
@@ -224,5 +226,6 @@ struct StudioActionMenu<MenuContent: View>: View {
                 .allowsHitTesting(false)
         )
         .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
+        .fixedSize()
     }
 }
