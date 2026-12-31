@@ -6,11 +6,11 @@ Package {
     caps: [.Env, .Fs, .Process, .Stdio]
     deps: [
         Dep { name: "theme", source: .Git { url: "github:Helms-AI/ferro-theme", tag: "v0.3.1" } }
-        Dep { name: "ui.pages", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/pages" } }
-        Dep { name: "ui.sys_controls", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/sys_controls" } }
-        Dep { name: "ui.renderers", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/renderers" } }
-        Dep { name: "ui.real_time", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/real-time" } }
-        Dep { name: "ui.docs", caps: [.Fs, .Process], source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.6.2", path: "src/ui/docs" } }
+        Dep { name: "ui.pages", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.7.0", path: "src/ui/pages" } }
+        Dep { name: "ui.sys_controls", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.7.0", path: "src/ui/sys_controls" } }
+        Dep { name: "ui.renderers", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.7.0", path: "src/ui/renderers" } }
+        Dep { name: "ui.real_time", source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.7.0", path: "src/ui/real-time" } }
+        Dep { name: "ui.docs", caps: [.Fs, .Process], source: .Git { url: "github:Helms-AI/ferro-ui", tag: "v0.7.0", path: "src/ui/docs" } }
         Dep { name: "charts", source: .Git { url: "github:Helms-AI/ferro-charts", tag: "v0.5.1", path: "src/charts" } }
     ]
     grants: [

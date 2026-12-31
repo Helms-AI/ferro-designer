@@ -114,17 +114,23 @@ public extension StudioStore {
             context.toolCatalog = StudioCapabilityCatalog.assistantToolCatalog(where: access.allows)
         }
 
+        let turnStart = Date()
+        var recordedTraces: [AssistantToolTrace] = []
+
         for _ in 0..<Self.maxToolRounds {
             let result = await engine.respond(prompt: prompt, modelID: target.modelID, modelLabel: target.modelLabel, context: context)
             if Task.isCancelled { return .failure(.cancelled) }
             guard case .success(let reply) = result, !reply.toolCalls.isEmpty else {
                 guard case .success(let reply) = result, !context.toolExchanges.isEmpty else { return result }
                 let count = context.toolExchanges.count
+                let totalMs = max(0, Int(Date().timeIntervalSince(turnStart) * 1000.0))
                 return .success(AssistantReply(
                     text: reply.text,
                     modelLabel: "\(reply.modelLabel) · \(count) tool call\(count == 1 ? "" : "s")",
                     proposal: reply.proposal,
-                    capabilityTag: reply.capabilityTag
+                    capabilityTag: reply.capabilityTag,
+                    toolTraces: recordedTraces,
+                    latencyMs: reply.latencyMs ?? totalMs
                 ))
             }
 
@@ -135,22 +141,37 @@ public extension StudioStore {
             if Task.isCancelled { return .failure(.cancelled) }
 
             for call in reply.toolCalls {
+                let callStart = Date()
                 let outcome: StudioCommandResult
+                let status: String
                 if let descriptor = StudioCapabilityCatalog.descriptor(mcpToolName: call.name) {
                     if !access.allows(descriptor) {
                         outcome = StudioToolDispatcher.failure("\(call.name) is not available here; answer in text, or name the change in a proposal")
+                        status = "denied"
                     } else if gated.contains(call), !approved {
                         outcome = StudioToolDispatcher.failure("the person declined this change; do not retry it")
+                        status = "denied"
                     } else {
                         outcome = await dispatcher.execute(
                             descriptor.id, arguments: call.arguments, origin: origin,
                             clientName: McpTrafficNarrator.assistantClientName, confirmed: approved && access == .full
                         )
+                        status = outcome.isError ? "failed" : "succeeded"
                     }
                 } else {
                     outcome = StudioToolDispatcher.failure("unknown tool: \(call.name)")
+                    status = "failed"
                 }
                 if Task.isCancelled { return .failure(.cancelled) }
+                let durationMs = max(0, Int(Date().timeIntervalSince(callStart) * 1000.0))
+                let inputJSON = ToolValue.object(call.arguments.values).jsonString
+                recordedTraces.append(AssistantToolTrace(
+                    toolName: call.name,
+                    status: status,
+                    durationMs: durationMs,
+                    inputJSON: inputJSON,
+                    outputJSON: outcome.json
+                ))
                 context.toolExchanges.append(AssistantToolExchange(call: call, isError: outcome.isError, result: outcome.json))
             }
         }

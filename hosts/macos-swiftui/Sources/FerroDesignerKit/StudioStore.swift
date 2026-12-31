@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import FerroUIKit
 import FerroWebConnectorsKit
 
 @MainActor
@@ -1672,7 +1673,9 @@ public final class StudioStore {
                                     modelLabel: attributedLabel,
                                     text: reply.text,
                                     proposal: prop,
-                                    timestamp: replyNow
+                                    timestamp: replyNow,
+                                    toolTraces: reply.toolTraces,
+                                    latencyMs: reply.latencyMs
                                 ))
                             case .failure(let err):
                                 let msg = err.errorDescription ?? "Assistant request failed."
@@ -1738,7 +1741,9 @@ public final class StudioStore {
                                 modelLabel: attributedLabel,
                                 text: reply.text,
                                 proposal: prop,
-                                timestamp: replyNow
+                                timestamp: replyNow,
+                                toolTraces: reply.toolTraces,
+                                latencyMs: reply.latencyMs
                             ))
                             if shouldAutoApply, let pid = prop?.id {
                                 self.applyProposal(pid)
@@ -1775,6 +1780,113 @@ public final class StudioStore {
         messages.removeAll()
         forgeError = nil
         persistActiveConversationScope()
+    }
+
+    public func setAssistantMessageFeedback(messageID: String, feedback: String?) {
+        guard let idx = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        messages[idx].feedback = feedback
+        persistActiveConversationScope()
+    }
+
+    public func exportActiveAssistantThreadMarkdown() -> String {
+        let title = activeAssistantThread?.title ?? "Conversation Transcript"
+        let mapped = messages.map { msg -> FerroChatMessage in
+            let role: FerroChatRole = msg.isUser ? .user : .assistant
+            let traces = msg.toolTraces.map { trace in
+                FerroChatToolTrace(
+                    id: trace.id,
+                    toolName: trace.toolName,
+                    status: FerroToolStatus.parse(trace.status),
+                    durationMs: UInt32(max(0, trace.durationMs)),
+                    inputJSON: trace.inputJSON,
+                    outputJSON: trace.outputJSON
+                )
+            }
+            let cites = msg.citations.map { cite in
+                FerroCitationItem(
+                    id: cite.id,
+                    index: UInt32(max(0, cite.index)),
+                    label: cite.label,
+                    sourcePath: cite.sourcePath,
+                    excerpt: cite.excerpt,
+                    url: cite.url ?? ""
+                )
+            }
+            return FerroChatMessage(
+                id: msg.id,
+                role: role,
+                author: msg.author.isEmpty ? msg.modelLabel : msg.author,
+                timestamp: msg.timestamp ?? "",
+                bodyMarkdown: msg.text,
+                modelLabel: msg.modelLabel,
+                thinkingMarkdown: msg.thinkingText ?? "",
+                toolCalls: traces,
+                citations: cites,
+                latencyMs: UInt32(max(0, msg.latencyMs ?? 0))
+            )
+        }
+        return FerroChatThreadReducer.exportMarkdown(title: title, messages: mapped)
+    }
+
+    public func regenerateAssistantMessage(messageID: String) {
+        guard let idx = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        // Find the most recent user message at or before this assistant reply.
+        guard let userMsg = messages[...idx].last(where: { $0.isUser }) else { return }
+        aiInput = userMsg.text
+        submitAssistantPrompt()
+    }
+
+    /// Executes Designer assistant slash commands directly or turns them into a scoped prompt.
+    public func handleAssistantSlashCommand(_ rawCommand: String) {
+        let cmd = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        aiDrawerOpen = true
+        switch cmd {
+        case "/clear":
+            clearAssistantThread()
+            aiInput = ""
+        case "/components":
+            navigate(to: .designSystem)
+            designSystemSection = DesignSystemSection.components.rawValue
+            aiInput = ""
+        case "/audit":
+            aiInput = "Audit the active design system contrast, guardrails, and any linked repository drift."
+            submitAssistantPrompt()
+        case "/palette":
+            let names = ThemePaletteID.allCases.map { "`\($0.rawValue)`" }.joined(separator: ", ")
+            messages.append(AssistantMessage(
+                id: UUID().uuidString,
+                isUser: false,
+                author: "Ferro Designer",
+                modelLabel: "System",
+                text: "Available palettes: \(names)\n\nAsk me to switch to any palette, or use the Design System dropdown.",
+                timestamp: ConversationPersistenceStore.isoTimestamp()
+            ))
+            aiInput = ""
+            persistActiveConversationScope()
+        case "/help":
+            let count = StudioCapabilityCatalog.allDescriptors.count
+            messages.append(AssistantMessage(
+                id: UUID().uuidString,
+                isUser: false,
+                author: "Ferro Designer",
+                modelLabel: "System",
+                text: """
+                ### Assistant commands
+                - `/audit` — Audit active design system contrast and linked repo drift
+                - `/components` — Jump to the active Design System components section
+                - `/palette` — List available studio palettes
+                - `/clear` — Clear the active conversation thread
+                - `/help` — Show available slash commands
+
+                **Tool parity:** \(count) studio capabilities are available directly in chat and via MCP.
+                """,
+                timestamp: ConversationPersistenceStore.isoTimestamp()
+            ))
+            aiInput = ""
+            persistActiveConversationScope()
+        default:
+            break
+        }
     }
 
     // MARK: - Persisted Per-Project & Global Conversation Threads

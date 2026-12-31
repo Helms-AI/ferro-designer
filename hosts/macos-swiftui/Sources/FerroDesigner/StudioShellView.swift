@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import FerroDesignerKit
+import FerroUIAssistant
 
 struct StudioShellView: View {
     @Bindable var store: StudioStore
@@ -261,20 +262,6 @@ struct StudioShellView: View {
                                 panelHeight: clamped.assistantBottomHeight,
                                 panelWidth: clamped.assistantSideWidth
                             )
-                            if store.aiDrawerOpen {
-                                FerroSplitter(
-                                    orientation: .horizontal,
-                                    inverted: false,
-                                    value: Binding(
-                                        get: { store.workspaceLayout.assistantSideWidth },
-                                        set: { store.workspaceLayout.assistantSideWidth = $0 }
-                                    ),
-                                    range: WorkspaceLayoutState.sideWidthRange,
-                                    defaultValue: 360,
-                                    palette: p,
-                                    onCommit: { store.persistSettings() }
-                                )
-                            }
                         }
 
                         Group {
@@ -293,7 +280,7 @@ struct StudioShellView: View {
 
                         if showMcpDrawer {
                             FerroSplitter(
-                                orientation: .horizontal,
+                                orientation: .vertical,
                                 inverted: true,
                                 value: Binding(
                                     get: { store.workspaceLayout.mcpStreamDrawerWidth },
@@ -301,27 +288,14 @@ struct StudioShellView: View {
                                 ),
                                 range: WorkspaceLayoutState.mcpWidthRange,
                                 defaultValue: 340,
-                                palette: p,
-                                onCommit: { store.persistSettings() }
+                                tokens: p.ferroThemeTokens,
+                                accessibilityLabel: "Resize MCP Stream drawer width",
+                                onCommit: { _ in store.persistSettings() }
                             )
                             McpEventStreamDrawer(store: store, width: clamped.mcpStreamDrawerWidth)
                         }
 
                         if dockEdge == .right {
-                            if store.aiDrawerOpen {
-                                FerroSplitter(
-                                    orientation: .horizontal,
-                                    inverted: true,
-                                    value: Binding(
-                                        get: { store.workspaceLayout.assistantSideWidth },
-                                        set: { store.workspaceLayout.assistantSideWidth = $0 }
-                                    ),
-                                    range: WorkspaceLayoutState.sideWidthRange,
-                                    defaultValue: 360,
-                                    palette: p,
-                                    onCommit: { store.persistSettings() }
-                                )
-                            }
                             AssistantDockView(
                                 store: store,
                                 dockEdge: .right,
@@ -333,20 +307,6 @@ struct StudioShellView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     if showBottomAssistant {
-                        if store.aiDrawerOpen && (!store.messages.isEmpty || !store.stagedRepoPatches.isEmpty || !store.mcpTrafficClusters.isEmpty) {
-                            FerroSplitter(
-                                orientation: .vertical,
-                                inverted: true,
-                                value: Binding(
-                                    get: { store.workspaceLayout.assistantBottomHeight },
-                                    set: { store.workspaceLayout.assistantBottomHeight = $0 }
-                                ),
-                                range: WorkspaceLayoutState.bottomHeightRange,
-                                defaultValue: 260,
-                                palette: p,
-                                onCommit: { store.persistSettings() }
-                            )
-                        }
                         AssistantDockView(
                             store: store,
                             dockEdge: .bottom,

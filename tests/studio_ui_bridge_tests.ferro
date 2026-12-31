@@ -41,3 +41,25 @@ test "designer_drift_sparkline_renders_via_shared_ferro_charts" {
     assert svg.contains("Adherence Drift")
     assert svg.contains("0 violations")
 }
+
+test "designer_assistant_dock_renders_slash_commands_and_starter_prompts" {
+    let html: str = render_designer_assistant_html("ferro", "Studio", "workspace", DockPosition.Bottom, true)
+    assert html.contains("/audit")
+    assert html.contains("/export")
+    assert html.contains("Audit active design system contrast")
+    assert html.contains("Ready")
+}
+
+test "designer_assistant_stream_renders_markdown_and_tool_traces" {
+    let html: str = render_designer_assistant_stream_sample_html("ferro")
+    assert html.contains("ds_get")
+    assert html.contains("<strong>accent</strong>")
+    assert html.contains("Export .md")
+}
+
+test "designer_assistant_exports_markdown_transcript" {
+    let md: str = export_designer_assistant_sample_markdown()
+    assert md.contains("# Studio Transcript")
+    assert md.contains("Tool `ds_list` (15 ms)")
+    assert md.contains("Found active systems.")
+}

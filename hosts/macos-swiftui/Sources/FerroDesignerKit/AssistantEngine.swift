@@ -67,15 +67,21 @@ public struct AssistantReply: Equatable, Sendable {
     public let proposal: DesignProposal?
     public let capabilityTag: String?
     public let toolCalls: [AssistantToolCall]
+    public let toolTraces: [AssistantToolTrace]
+    public let latencyMs: Int?
 
     public init(
         text: String,
         modelLabel: String,
         proposal: DesignProposal? = nil,
         capabilityTag: String? = nil,
-        toolCalls: [AssistantToolCall] = []
+        toolCalls: [AssistantToolCall] = [],
+        toolTraces: [AssistantToolTrace] = [],
+        latencyMs: Int? = nil
     ) {
         self.toolCalls = toolCalls
+        self.toolTraces = toolTraces
+        self.latencyMs = latencyMs
         self.text = text
         self.modelLabel = modelLabel
         self.proposal = proposal

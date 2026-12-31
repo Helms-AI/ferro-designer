@@ -3,6 +3,7 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 import FerroDesignerKit
+import FerroUIAssistant
 
 // MARK: - Cubic-Bezier Curve Parser Helper
 
@@ -280,7 +281,7 @@ struct DesignSystemStudioView: View {
                 .background(Color(rgb: p.bgSurface))
 
                 FerroSplitter(
-                    orientation: .horizontal,
+                    orientation: .vertical,
                     inverted: false,
                     value: Binding(
                         get: { store.workspaceLayout.designSystemSidebarWidth },
@@ -288,8 +289,9 @@ struct DesignSystemStudioView: View {
                     ),
                     range: WorkspaceLayoutState.dsSidebarWidthRange,
                     defaultValue: 228,
-                    palette: p,
-                    onCommit: { store.persistSettings() }
+                    tokens: p.ferroThemeTokens,
+                    accessibilityLabel: "Resize Design System sidebar width",
+                    onCommit: { _ in store.persistSettings() }
                 )
 
                 // Right rendered editorial stage (fully themed to active Dark/Light preview)
