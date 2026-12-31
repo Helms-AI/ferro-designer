@@ -29,15 +29,36 @@ public final class AppDesignerState {
     public var inspectorTab: AppInspectorTab = .drift
     public var showsCritiquePins = true
     public var selectedAnnotationID: String?
+    /// The panel in front while the inspector shares the Assistant's dock.
+    public var dockPanel: DockPanel = .assistant
+    /// Why the last critique the person started did not run.
+    public var critiqueError: String?
+    public var overrideDraft = TokenOverrideDraft()
     @ObservationIgnored public weak var surface: (any AppPreviewSurface)?
     /// Seconds a tool waits for the page to appear and load.
     @ObservationIgnored var surfaceTimeout: TimeInterval = 10
 
     public init() {}
 
+    /// Selects a tab and opens the inspector's own pane. In a shared dock the Assistant stays
+    /// in front, so a result that arrives while the person reads a reply does not hide it.
     public func showInspector(_ tab: AppInspectorTab) {
         inspectorTab = tab
         isInspectorOpen = true
+    }
+
+    /// Shows the inspector because the person, or a tool, asked to see it: in front in a
+    /// shared dock, and open in its own pane.
+    public func bringInspectorForward(_ tab: AppInspectorTab? = nil) {
+        if let tab { inspectorTab = tab }
+        isInspectorOpen = true
+        dockPanel = .inspector
+    }
+
+    /// Hides the inspector's own pane and gives a shared dock back to the Assistant.
+    public func hideInspector() {
+        isInspectorOpen = false
+        dockPanel = .assistant
     }
 }
 
@@ -102,6 +123,7 @@ public extension StudioStore {
             selected = linked
         }
         inspectedElement = nil
+        appDesigner.critiqueError = nil
         stopAppPreview()
         selectedPreviewRepoFullName = selected?.fullName
         appDesigner.selectedAnnotationID = nil
@@ -169,6 +191,7 @@ public extension StudioStore {
     /// Checks the page on screen and shows the findings in the inspector.
     func runAppPreviewCritique() async throws -> VisualCritiqueReport {
         guard !isRunningVisualCritique else { throw StudioToolError.failed("a critique is already running") }
+        appDesigner.critiqueError = nil
         guard projectDesignSystem != nil else { throw StudioToolError.failed("select a design system first") }
         if isLiveInspectMode {
             // Hide the hover highlight now, so the probe doesn't report it as page content.
@@ -224,6 +247,7 @@ public extension StudioStore {
             throw StudioToolError.failed("the page returned an unreadable element")
         }
         inspectedElement = snapshot
+        appDesigner.overrideDraft.fill(from: snapshot)
         appDesigner.showInspector(.inspect)
         return snapshot
     }

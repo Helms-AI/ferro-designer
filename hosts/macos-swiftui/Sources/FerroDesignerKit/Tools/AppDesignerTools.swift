@@ -169,9 +169,9 @@ public enum AppDesignerTools: StudioToolModule {
             try await ctx.store.applyAppPreviewCSSOverride(variable: variable, value: value)
             return ["variable": .string(variable), "value": .string(value)]
         },
-        tool(.appInspectorSet, "inspector", "Control the App Designer inspector: tab, visibility, critique pins, selected finding, click-to-inspect", inputs: [
+        tool(.appInspectorSet, "inspector", "Control the App Designer inspector: tab, visibility, critique pins, selected finding, click-to-inspect. It is a tab in the Assistant's dock while that dock is open at the side", inputs: [
             "tab": ToolInput.text("drift, critique or inspect"),
-            "open": ToolInput.flag("Show or hide the inspector"),
+            "open": ToolInput.flag("Show the inspector, in front of the Assistant when they share a dock, or hide it"),
             "pins": ToolInput.flag("Show or hide critique pins on the page"),
             "finding": ToolInput.text("Critique finding number or ID to select"),
             "inspect_mode": ToolInput.flag("Let the person click an element to inspect it")
@@ -197,11 +197,13 @@ public enum AppDesignerTools: StudioToolModule {
             if let inspectMode { store.setLiveInspectMode(inspectMode) }
             if let annotationID {
                 store.appDesigner.selectedAnnotationID = annotationID
-                store.appDesigner.showInspector(.critique)
+                store.appDesigner.bringInspectorForward(.critique)
             }
-            if let tab { store.appDesigner.showInspector(tab) }
+            if let tab { store.appDesigner.bringInspectorForward(tab) }
             if let pins { store.appDesigner.showsCritiquePins = pins }
-            if let open { store.appDesigner.isInspectorOpen = open }
+            if let open {
+                if open { store.appDesigner.bringInspectorForward() } else { store.appDesigner.hideInspector() }
+            }
             return status(store)
         }
     ]
@@ -268,7 +270,8 @@ public enum AppDesignerTools: StudioToolModule {
             "target": .string(store.activePreviewTarget),
             "light_mode": .bool(store.designSystemPreviewLightMode),
             "inspector": [
-                "open": .bool(view.isInspectorOpen),
+                "open": .bool(store.isInspectorShown),
+                "docked_with_assistant": .bool(store.inspectorSharesAssistantDock),
                 "tab": .string(view.inspectorTab.rawValue),
                 "pins": .bool(view.showsCritiquePins),
                 "finding": .text(view.selectedAnnotationID),
