@@ -755,10 +755,25 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             return .failure(.commandFailed("Failed to write \(repo.syncPath): \(error.localizedDescription)"))
         }
 
-        let add = await processRunner.run(executable: git, args: ["add", "--", repo.syncPath], cwd: repoURL, timeoutSeconds: 15)
+        var filesToAdd: [String] = [repo.syncPath]
+        let lockSha = designSystem.computeLockSha256()
+        let llmsURL = repoURL.appendingPathComponent("llms.txt")
+        let agentMDURL = repoURL.appendingPathComponent("DESIGN_AGENT.md")
+        if PathValidator.isContained(child: llmsURL, within: repoURL),
+           PathValidator.isContained(child: agentMDURL, within: repoURL) {
+            let llmsTxt = DesignAgentContractGenerator.generateLLMsTxt(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
+            let agentMd = DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
+            if (try? Data(llmsTxt.utf8).write(to: llmsURL, options: .atomic)) != nil {
+                filesToAdd.append("llms.txt")
+            }
+            if (try? Data(agentMd.utf8).write(to: agentMDURL, options: .atomic)) != nil {
+                filesToAdd.append("DESIGN_AGENT.md")
+            }
+        }
+
+        let add = await processRunner.run(executable: git, args: ["add", "--"] + filesToAdd, cwd: repoURL, timeoutSeconds: 15)
         guard add.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(add.stderr))) }
 
-        let lockSha = designSystem.computeLockSha256()
         let commitMsg = "feat(design): sync \(designSystem.name) v\(designSystem.version)"
         let commit = await processRunner.run(executable: git, args: ["commit", "-m", commitMsg], cwd: repoURL, timeoutSeconds: 15)
         guard commit.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(commit.stderr))) }
@@ -859,6 +874,12 @@ public extension DesignSystemModel {
         switch target {
         case "dtcg-json":
             return dtcgJSON()
+        case "dtcg-2025":
+            return exportDTCG2025JSON()
+        case "llms-txt":
+            return DesignAgentContractGenerator.generateLLMsTxt(designSystem: self)
+        case "design-agent-md":
+            return DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: self)
         case "tailwind-v4":
             var lines = ["@import \"tailwindcss\";", "@theme {"]
             lines.append(contentsOf: cssCustomPropertyDeclarations())

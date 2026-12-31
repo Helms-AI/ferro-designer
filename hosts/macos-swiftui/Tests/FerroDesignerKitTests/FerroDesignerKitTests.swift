@@ -3595,6 +3595,213 @@ final class FerroDesignerKitTests: XCTestCase {
         store.undoProposal(msg.proposal!.id)
         XCTAssertEqual(store.activeDesignSystem?.resolvedColorHex(named: "color.accent", lightMode: false, fallback: ""), beforeAccent)
     }
+
+    // MARK: - Wave 4A: Domain Craft Categories, DTCG 2025.10 & llms.txt
+
+    func testIconographyAuditFlagsStrokeOffPaletteAndUnsafeMarkupAndLegacyDecode() throws {
+        let spec = IconographySpec.defaults
+        let goodSVG = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+          <path d="M4 12h16" stroke="#f1f5f9" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+        </svg>
+        """
+        let cleanReport = IconographyConformanceService.auditSVG(goodSVG, spec: spec, allowedPaletteHexes: ["#f1f5f9", "#dc2626"])
+        XCTAssertTrue(cleanReport.isPassing)
+        XCTAssertTrue(cleanReport.issues.isEmpty)
+        XCTAssertEqual(cleanReport.detectedStrokeWidth, 1.5)
+
+        let badSVG = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" onclick="alert(1)">
+          <script>alert(1)</script>
+          <path d="M2 9h14" stroke="#12ab34" stroke-width="3.0" fill="none"/>
+        </svg>
+        """
+        let badReport = IconographyConformanceService.auditSVG(badSVG, spec: spec, allowedPaletteHexes: ["#f1f5f9", "#dc2626"])
+        XCTAssertFalse(badReport.isPassing)
+        XCTAssertTrue(badReport.issues.contains(where: { $0.rule == "stroke_width" }))
+        XCTAssertTrue(badReport.issues.contains(where: { $0.rule == "off_palette_color" }))
+        XCTAssertTrue(badReport.issues.contains(where: { $0.rule == "unsafe_markup" }))
+        XCTAssertTrue(badReport.issues.contains(where: { $0.rule == "grid_size" }))
+
+        // Prompt conditioning includes active IconographySpec
+        let ds = DesignSystemModel.ferroCoreDefault()
+        let prompt = LiveHarnessAssetGenerator.buildInstruction(
+            prompt: "gear icon",
+            palette: .resolve(.ferro),
+            currentAsset: nil,
+            designSystem: ds,
+            lightMode: false
+        )
+        XCTAssertTrue(prompt.contains("1.5px"))
+        XCTAssertTrue(prompt.contains("stroke"))
+    }
+
+    func testMotionSpringSamplerConvergesAndReducedMotionDefaults() {
+        let samples = MotionStudioService.sampleSpring(stiffness: 280, damping: 24, mass: 1.0, steps: 40)
+        XCTAssertEqual(samples.count, 40)
+        XCTAssertEqual(samples.first?.value ?? -1, 0.0, accuracy: 0.01)
+        XCTAssertEqual(samples.last?.value ?? -1, 1.0, accuracy: 0.05)
+
+        // Underdamped spring overshoots 1.0 briefly
+        let bouncy = MotionStudioService.sampleSpring(stiffness: 400, damping: 12, mass: 1.0, steps: 40)
+        XCTAssertGreaterThan(bouncy.map(\.value).max() ?? 0, 1.05)
+
+        XCTAssertEqual(MotionStudioSpec.defaults.reducedMotion.strategy, "opacity-fade")
+    }
+
+    func testDataVizPaletteGenerationAndColorblindnessSimulation() {
+        let viz = DataVizService.generatePalettes(brandHex: "#dc2626", isDark: true)
+        XCTAssertEqual(viz.categoricalHexes.count, 8)
+        XCTAssertEqual(viz.sequentialHexes.count, 5)
+        XCTAssertEqual(viz.divergingHexes.count, 5)
+
+        // Normal simulation is identity
+        XCTAssertEqual(ColorScience.simulateColorblindness("#dc2626", mode: .normal), "#dc2626")
+
+        // Red & green collapse closer under deuteranopia than normal vision
+        let normalDist = ColorScience.deltaE(a: OklchColor(hex: "#dc2626"), b: OklchColor(hex: "#16a34a"))
+        let deutRed = ColorScience.simulateColorblindness("#dc2626", mode: .deuteranopia)
+        let deutGreen = ColorScience.simulateColorblindness("#16a34a", mode: .deuteranopia)
+        let deutDist = ColorScience.deltaE(a: OklchColor(hex: deutRed), b: OklchColor(hex: deutGreen))
+        XCTAssertLessThan(deutDist, normalDist)
+
+        let minDE = DataVizService.minPairwiseDeltaE(hexes: viz.categoricalHexes, mode: .normal)
+        XCTAssertGreaterThan(minDE, 0.05)
+    }
+
+    func testMicrocopyLinterAndScannerMicrocopyViolation() throws {
+        let rules = MicrocopyRuleSpec.defaults
+        let findings = MicrocopyLinter.lint(text: "Click here! Status: user__workspace_9f8a7b6c5d", rules: rules)
+        XCTAssertTrue(findings.contains(where: { $0.rule == "vague_cta" }))
+        XCTAssertTrue(findings.contains(where: { $0.rule == "exclamation_mark" }))
+        XCTAssertTrue(findings.contains(where: { $0.rule == "machine_id" }))
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4a-microcopy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+        let swift = """
+        import SwiftUI
+        struct Foo: View {
+            var body: some View {
+                VStack {
+                    Button("Click here") {}
+                    Text("Saved changes!")
+                    Text("Ref 0123456789abcdef0123456789abcdef01234567")
+                }
+            }
+        }
+        """
+        try Data(swift.utf8).write(to: tmp.appendingPathComponent("Sources/Foo.swift"))
+        let report = DesignAdherenceScanner.scan(repoRoot: tmp, repoFullName: "org/foo", syncPath: "", designSystem: .ferroCoreDefault())
+        let microcopyHits = report.violations.filter { $0.category == .microcopyViolation }
+        XCTAssertGreaterThanOrEqual(microcopyHits.count, 3)
+    }
+
+    func testPagePatternScaffoldStackAwareAndPathContained() throws {
+        XCTAssertEqual(PagePatternSpec.builtIns.count, 6)
+        let ds = DesignSystemModel.ferroCoreDefault()
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4a-patterns-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let pattern = PagePatternSpec.builtIns.first { $0.id == "master-detail-workbench" }!
+        let swiftStack = DetectedRepoStack(platformTarget: "macos-swiftui", displayName: "SwiftUI", syncPath: "Sources/DesignTokens.swift", reason: "Package.swift")
+        let preview = try PagePatternService.scaffold(pattern: pattern, designSystem: ds, repoRoot: tmp, detectedStack: swiftStack).get()
+        XCTAssertTrue(preview.relativePath.hasSuffix(".swift"))
+        XCTAssertTrue(preview.content.contains("import SwiftUI"))
+        XCTAssertTrue(PathValidator.isContained(child: preview.targetURL, within: tmp))
+
+        let tsxStack = DetectedRepoStack(platformTarget: "web-react", displayName: "Web", syncPath: "src/theme/tokens.css", reason: "package.json")
+        let tsxPreview = try PagePatternService.scaffold(pattern: pattern, designSystem: ds, repoRoot: tmp, detectedStack: tsxStack).get()
+        XCTAssertTrue(tsxPreview.relativePath.hasSuffix(".tsx"))
+        XCTAssertTrue(tsxPreview.content.contains("var(--"))
+    }
+
+    @MainActor
+    func testDTCG2025CompositeTokensAndLLMsTxtAgentContractsAndStoreUndo() async throws {
+        let ds = DesignSystemModel.ferroCoreDefault()
+        let dtcg2025 = ds.exportDTCG2025JSON()
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(dtcg2025.utf8)) as? [String: Any])
+        XCTAssertNotNil(parsed["$schema"])
+        let composites = try XCTUnwrap(parsed["composite"] as? [String: Any])
+        XCTAssertNotNil(composites["shadow"])
+        XCTAssertNotNil(composites["border"])
+        XCTAssertNotNil(composites["typography"])
+        XCTAssertNotNil(composites["transition"])
+
+        let llms = DesignAgentContractGenerator.generateLLMsTxt(designSystem: ds, releaseVersion: "1.2.0", lockSha256: "abc123")
+        XCTAssertTrue(llms.contains("Ferro Core"))
+        XCTAssertTrue(llms.contains("1.2.0"))
+        XCTAssertTrue(llms.contains("tokens.dtcg-2025.json"))
+
+        let md = DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: ds, releaseVersion: "1.2.0", lockSha256: "abc123")
+        XCTAssertTrue(md.contains("Guardrails"))
+        XCTAssertTrue(md.contains("Microcopy"))
+
+        // Legacy DesignSystemModel JSON decodes Wave 4A fields with defaults
+        let legacyJSON = """
+        {"id":"old","name":"Old","version":"1.0.0","defaultTheme":"ferro","principles":[],"tokens":[],"typeScale":[],"components":[]}
+        """
+        let decoded = try JSONDecoder().decode(DesignSystemModel.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.iconography, IconographySpec.defaults)
+        XCTAssertEqual(decoded.motionStudio, MotionStudioSpec.defaults)
+        XCTAssertEqual(decoded.microcopyRules, MicrocopyRuleSpec.defaults)
+
+        // StudioStore Wave 4A mutations + undo + release bundle contracts
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4a-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
+        let store = StudioStore(
+            coreBridge: FerroCoreBridge(binaryURL: nil),
+            secretStore: InMemorySecretStore(),
+            auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
+            persistence: persistence,
+            harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            processRunner: EmptyProcessRunner()
+        )
+        await store.bootstrap()
+        store.createDesignSystemFromTemplate(name: "Wave Four")
+
+        var icon = IconographySpec.defaults
+        icon.strokeWidthPx = 2.0
+        store.updateIconography(icon)
+        XCTAssertEqual(store.activeDesignSystem?.iconography.strokeWidthPx, 2.0)
+        store.undo()
+        XCTAssertEqual(store.activeDesignSystem?.iconography.strokeWidthPx, 1.5)
+
+        var motion = MotionStudioSpec.defaults
+        motion.reducedMotion.strategy = "instant"
+        store.updateMotionSpec(motion)
+        XCTAssertEqual(store.activeDesignSystem?.motionStudio.reducedMotion.strategy, "instant")
+
+        store.regenerateDataVizPalettes()
+        XCTAssertEqual(store.activeDesignSystem?.dataViz.categoricalHexes.count, 8)
+
+        var mc = MicrocopyRuleSpec.defaults
+        mc.forbidExclamationMarks = false
+        store.updateMicrocopyRules(mc)
+        XCTAssertEqual(store.activeDesignSystem?.microcopyRules.forbidExclamationMarks, false)
+        XCTAssertTrue(store.lintMicrocopy("Saved!").isEmpty)
+
+        // Release bundles llms.txt, DESIGN_AGENT.md, and tokens.dtcg-2025.json
+        let rel = try await store.cutRelease(bump: .patch, syncRepos: false).get()
+        let bundleURL = persistence.bundleDirectoryURL(for: store.activeDesignSystemID)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("llms.txt").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("DESIGN_AGENT.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("tokens.dtcg-2025.json").path))
+        XCTAssertEqual(rel.version, "1.0.1")
+
+        // Pattern scaffold preview & write
+        let repoDir = tmp.appendingPathComponent("web-repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: repoDir.appendingPathComponent("package.json"))
+        store.createProject(name: "P", designSystemId: store.activeDesignSystemID)
+        store.projects[0].repos = [LinkedRepo(fullName: "org/web", platformTarget: "web-react", syncPath: "src/tokens.css", localPath: repoDir.path)]
+        let patPreview = try store.previewPagePatternScaffold(patternId: "settings-form", repoFullName: "org/web").get()
+        let writtenURL = try store.writePagePatternScaffold(patPreview, overwrite: true).get()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: writtenURL.path))
+    }
 }
 
 private struct MockFailingAssistant: AssistantServing, Sendable {

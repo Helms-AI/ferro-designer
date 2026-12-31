@@ -861,6 +861,7 @@ private struct AdherenceViolationRow: View {
         case .contrastFailure: return "Contrast failure"
         case .tokenFileDrift: return "Token file drift"
         case .guardrailViolation: return "Guardrail violation"
+        case .microcopyViolation: return "Microcopy violation"
         }
     }
 

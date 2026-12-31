@@ -669,4 +669,44 @@ public enum ColorScience {
 
         return updatedTokens.count
     }
+
+    /// Simulates color vision deficiency using Viénot/Brettel linear sRGB 3×3 transformation matrices.
+    public static func simulateColorblindness(_ hex: String, mode: ColorblindnessMode) -> String {
+        if mode == .normal {
+            return PaletteRGB(hex: hex).hexString
+        }
+        let rgb = PaletteRGB(hex: hex)
+        func toLinear(_ byte: UInt8) -> Double {
+            let s = Double(byte) / 255.0
+            return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
+        }
+        func toSRGB(_ linear: Double) -> UInt8 {
+            let c = min(max(linear, 0.0), 1.0)
+            let s = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055
+            return UInt8((min(max(s, 0.0), 1.0) * 255.0).rounded())
+        }
+        let r = toLinear(rgb.r)
+        let g = toLinear(rgb.g)
+        let b = toLinear(rgb.b)
+
+        let nr: Double, ng: Double, nb: Double
+        switch mode {
+        case .normal:
+            nr = r; ng = g; nb = b
+        case .protanopia:
+            nr = 0.152286 * r + 1.052583 * g - 0.204868 * b
+            ng = 0.114503 * r + 0.786281 * g + 0.099216 * b
+            nb = -0.003882 * r - 0.048116 * g + 1.051998 * b
+        case .deuteranopia:
+            nr = 0.367322 * r + 0.860646 * g - 0.227968 * b
+            ng = 0.280085 * r + 0.672501 * g + 0.047413 * b
+            nb = -0.011820 * r + 0.042940 * g + 0.968881 * b
+        case .tritanopia:
+            nr = 1.255528 * r - 0.076749 * g - 0.178779 * b
+            ng = -0.078411 * r + 0.930809 * g + 0.147602 * b
+            nb = 0.004733 * r + 0.691367 * g + 0.303900 * b
+        }
+
+        return PaletteRGB(r: toSRGB(nr), g: toSRGB(ng), b: toSRGB(nb)).hexString
+    }
 }

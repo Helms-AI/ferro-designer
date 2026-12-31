@@ -15,6 +15,7 @@ public enum AdherenceCategory: String, Codable, Equatable, Sendable, CaseIterabl
     case contrastFailure = "contrast_failure"
     case tokenFileDrift = "token_file_drift"
     case guardrailViolation = "guardrail_violation"
+    case microcopyViolation = "microcopy_violation"
 }
 
 public struct AdherenceViolation: Identifiable, Codable, Equatable, Sendable {
@@ -250,7 +251,8 @@ public enum DesignAdherenceScanner {
                     spacingScale: spacingScale,
                     radiusScale: radiusScale,
                     prefersSquareGeometry: designSystem.prefersSquareGeometry,
-                    guardrails: designSystem.guardrails
+                    guardrails: designSystem.guardrails,
+                    microcopyRules: designSystem.microcopyRules
                 )
                 violations.append(contentsOf: fileViolations)
             }
@@ -287,6 +289,8 @@ public enum DesignAdherenceScanner {
     private static let webPrimaryCtaRegex = try! NSRegularExpression(pattern: #"\bvariant\s*=\s*["']primary["']"#)
     private static let swiftFrameSizeRegex = try! NSRegularExpression(pattern: #"\.frame\([^)]*\b(?:width|height)\s*:\s*([0-9]+(?:\.[0-9]+)?)\b"#)
     private static let technicalUpperRegex = try! NSRegularExpression(pattern: #"\b([A-Za-z_][A-Za-z0-9_.]*(?:path|id|slug|ref|sha|flag|code|contract|url|branch|commit|token|key|version|cmd|cli|file|dir)[A-Za-z0-9_]*)\.(?:uppercased|toUpperCase)\(\)"#, options: [.caseInsensitive])
+    private static let uiStringLiteralRegex = try! NSRegularExpression(pattern: #"(?:Button|Text|Label|title\s*:)\s*\(\s*"([^"\n]{2,120})""#)
+    private static let webStringLiteralRegex = try! NSRegularExpression(pattern: #"(?:button|a|h1|h2|h3|label|span)[^>]*>([^<\n]{2,120})<"#)
 
     private static func scanFile(
         content: String,
@@ -297,7 +301,8 @@ public enum DesignAdherenceScanner {
         spacingScale: [ScaleTokenEntry],
         radiusScale: [ScaleTokenEntry],
         prefersSquareGeometry: Bool,
-        guardrails: DesignGuardrailsPolicy
+        guardrails: DesignGuardrailsPolicy,
+        microcopyRules: MicrocopyRuleSpec
     ) -> [AdherenceViolation] {
         var out: [AdherenceViolation] = []
         let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -662,6 +667,31 @@ public enum DesignAdherenceScanner {
                         suggestedValue: ident,
                         message: "Avoid uppercasing technical identifier '\(ident)'; preserve original casing."
                     ))
+                }
+            }
+
+            // Microcopy: lint visible UI labels in Swift, Ferro, TSX, and HTML
+            if ["swift", "ferro", "tsx", "html"].contains(ext) {
+                let copyRegex = (ext == "swift" || ext == "ferro") ? uiStringLiteralRegex : webStringLiteralRegex
+                for match in copyRegex.matches(in: rawLine, range: nsRange) {
+                    guard let r = Range(match.range(at: 1), in: rawLine) else { continue }
+                    let text = String(rawLine[r])
+                    let findings = MicrocopyLinter.lint(text: text, rules: microcopyRules)
+                    let col = rawLine.distance(from: rawLine.startIndex, to: r.lowerBound) + 1
+                    for f in findings {
+                        out.append(AdherenceViolation(
+                            filePath: relPath,
+                            line: lineNum,
+                            column: col,
+                            category: .microcopyViolation,
+                            severity: f.severity,
+                            snippet: snippet,
+                            foundValue: f.found,
+                            suggestedToken: f.rule,
+                            suggestedValue: nil,
+                            message: f.message
+                        ))
+                    }
                 }
             }
         }
