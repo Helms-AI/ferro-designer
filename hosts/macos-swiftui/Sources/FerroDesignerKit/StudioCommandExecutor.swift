@@ -19,16 +19,93 @@ public enum StudioCommandExecutor {
         bridge: FerroCoreBridge,
         allowStorage: Bool,
         allowConnector: Bool,
-        allowLocal3d: Bool
+        allowLocal3d: Bool,
+        source: String = "mcp",
+        clientName: String = "MCP Client"
     ) -> StudioCommandResult {
+        let startTime = Date()
         let dataDir = arguments["data_dir"]
         let rootURL = dataDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
         let persistence = DiskPersistenceStore(rootURL: rootURL)
         let auditLogger = AuditLogger(fileURL: rootURL?.appendingPathComponent("audit.jsonl"))
-        defer {
-            auditLogger.append(category: "mcp", detail: "exec \(capabilityID.rawValue)")
+        let trafficStore = McpTrafficStore(fileURL: rootURL?.appendingPathComponent("mcp-events.jsonl"))
+        let normalizedClient = McpTrafficNarrator.normalizeClientName(clientName)
+
+        let rawArgsJSON: String = {
+            var filtered = arguments
+            filtered.removeValue(forKey: "data_dir")
+            guard let data = try? JSONSerialization.data(withJSONObject: filtered, options: [.sortedKeys, .withoutEscapingSlashes]) else {
+                return "{}"
+            }
+            return String(decoding: data, as: UTF8.self)
+        }()
+
+        func finalize(_ result: StudioCommandResult, outcomeOverride: McpTrafficOutcome? = nil) -> StudioCommandResult {
+            auditLogger.append(category: source, detail: "exec \(capabilityID.rawValue)")
+            if capabilityID != .mcpEvents {
+                let elapsedMs = max(0, Int((Date().timeIntervalSince(startTime) * 1000.0).rounded()))
+                let outcome = outcomeOverride ?? (result.isError ? .error : .ok)
+                let (narration, jumpTarget) = McpTrafficNarrator.narrate(
+                    capabilityID: capabilityID,
+                    arguments: arguments,
+                    resultJSON: result.json,
+                    outcome: outcome
+                )
+                let desc = StudioCapabilityCatalog.descriptor(for: capabilityID)
+                let targetRepo = (arguments["repo"]?.isEmpty == false ? arguments["repo"] : nil)
+                    ?? (arguments["repo_path"].map { URL(fileURLWithPath: $0).lastPathComponent })
+                trafficStore.append(McpTrafficEvent(
+                    toolName: capabilityID.rawValue,
+                    source: source,
+                    clientName: normalizedClient,
+                    narration: narration,
+                    targetSystemId: arguments["system"],
+                    targetRepo: targetRepo,
+                    mutatesDisk: desc?.mutatesDisk ?? false,
+                    outcome: outcome,
+                    durationMs: elapsedMs,
+                    rawArgsJSON: rawArgsJSON,
+                    rawResultPreview: result.json,
+                    jumpTarget: jumpTarget
+                ))
+            }
+            return result
         }
 
+        if let desc = StudioCapabilityCatalog.descriptor(for: capabilityID),
+           desc.mutatesDisk,
+           persistence.loadSettings().policy.pauseExternalMcpWrites {
+            let blocked = StudioCommandResult(
+                isError: true,
+                json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"read-only mode is enabled in Ferro Designer (external writes paused)"}"#
+            )
+            return finalize(blocked, outcomeOverride: .blockedReadOnly)
+        }
+
+        let result = runCapability(
+            capabilityID: capabilityID,
+            arguments: arguments,
+            bridge: bridge,
+            persistence: persistence,
+            allowStorage: allowStorage,
+            allowConnector: allowConnector,
+            allowLocal3d: allowLocal3d,
+            trafficStore: trafficStore
+        )
+        return finalize(result)
+    }
+
+    private static func runCapability(
+        capabilityID: StudioCapabilityID,
+        arguments: [String: String],
+        bridge: FerroCoreBridge,
+        persistence: DiskPersistenceStore,
+        allowStorage: Bool,
+        allowConnector: Bool,
+        allowLocal3d: Bool,
+        trafficStore: McpTrafficStore
+    ) -> StudioCommandResult {
+        let dataDir = arguments["data_dir"]
         let systemID = arguments["system"]
         let target = arguments["target"] ?? "ferro-ui"
         let templateName = arguments["template"]
@@ -609,6 +686,24 @@ public enum StudioCommandExecutor {
             sessions[sIdx] = session
             try? persistence.saveWizardSessions(sessions)
             return encode(["schema_version": 1, "ok": true, "session_id": session.id, "applied": true])
+
+        case .mcpEvents:
+            let limit = max(1, min(300, Int(arguments["limit"] ?? "60") ?? 60))
+            let events = trafficStore.loadRecent(limit: limit)
+            let clusters = McpTrafficCluster.groupBursts(events)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let eventObjs: [[String: Any]] = events.compactMap { ev in
+                guard let d = try? encoder.encode(ev) else { return nil }
+                return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+            }
+            return encode([
+                "schema_version": 1,
+                "ok": true,
+                "event_count": events.count,
+                "cluster_count": clusters.count,
+                "events": eventObjs
+            ])
         }
     }
 
