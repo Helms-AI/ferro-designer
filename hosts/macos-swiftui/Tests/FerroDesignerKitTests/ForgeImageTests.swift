@@ -99,6 +99,21 @@ final class ForgeImageTests: XCTestCase {
         XCTAssertEqual(runner.calls.count, count, "nothing is made for a character that isn't there")
     }
 
+    func testACharacterBringsTheChosenLogoOfItsProduct() async throws {
+        let runner = FakeImageHarness(agentHome: agentHome, picture: try png())
+        let h = try harness(runner)
+        defer { h.cleanUp() }
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path fill=\"#dc2626\" d=\"M8 8h48v48H8z\"/></svg>"
+        _ = await h.call(.brandMarkSave, ["id": "disk-mark", "title": "FerroDisk", "product": "FerroDisk", "status": "chosen", "svg": .string(svg)])
+        _ = await h.call(.brandCharacterSave, ["name": "Disk", "look": "A steel ring", "job": "Sorts blocks", "product": "FerroDisk"])
+        let scene = await h.call(.forgeImageGenerate, ["prompt": "It waves", "model": "astra", "characters": .strings(["disk"])])
+        XCTAssertFalse(scene.isError, scene.body.jsonString)
+        let call = try XCTUnwrap(runner.calls.last)
+        XCTAssertEqual(call.inputs, ["reference-1.png"], "the logo goes along, although the character has no picture yet")
+        XCTAssertTrue((call.stdin + call.args.joined()).contains("Reference picture 1 is the exact logo of FerroDisk"))
+        XCTAssertEqual(h.store.forgeHistory.first?.image?.references, ["disk-mark"])
+    }
+
     func testAstraPictureIsSavedWithItsSourceAndReturnedAsAPicture() async throws {
         let runner = FakeImageHarness(agentHome: agentHome, picture: try png())
         let h = try harness(runner)

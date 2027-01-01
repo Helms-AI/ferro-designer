@@ -10,7 +10,7 @@ public enum DesignAxis: String, CaseIterable, Codable, Sendable {
         case .layout:
             return ["full-stage", "split-pinned", "horizontal-track", "editorial-columns", "index-first", "modular-grid", "single-artifact", "long-document", "workbench", "map"]
         case .medium:
-            return ["live-3d", "photograph", "pixel-tool", "type-only", "cutaway-drawing", "generated-video", "shader-surface", "real-interface", "particles", "code-as-image"]
+            return ["live-3d", "photograph", "pixel-tool", "type-only", "cutaway-drawing", "generated-video", "shader-surface", "real-interface", "particles", "code-as-image", "characters"]
         case .motion:
             return ["scroll-camera", "crossfade-states", "travelling-object", "dissolve", "depth-layers", "self-drawing-lines", "page-transition", "physics", "assemble", "still"]
         case .type:

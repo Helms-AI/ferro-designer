@@ -5,7 +5,7 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
-- Brand characters. Save a figure's look and pictures once with `brand_character_save`, and name it in `forge_image_generate` to keep it the same in every scene.
+- Brand characters. Save a figure's look and pictures once with `brand_character_save`, and name it in `forge_image_generate` to keep it the same in every scene. The chosen logo of its product goes along.
 - A new site writes its scroll and pointer values to the page only if a style reads them, and only when they change. Before, scrolling a page with many theme values could fall to 17 frames a second.
 - Three design lessons: keep the page root quiet, carry a photograph's material to the edges, and audit every theme.
 - A new site's documentation names every faulty page, link and missing file in one message. Before, it stopped at the first one.

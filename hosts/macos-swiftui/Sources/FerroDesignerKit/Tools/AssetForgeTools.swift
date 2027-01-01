@@ -237,13 +237,15 @@ public enum AssetForgeTools: StudioToolModule {
             "model": ToolInput.text("astra (crisp edges, marks, cut-outs) or nano-banana (materials, light, photography; default)"),
             "shape": ToolInput.text("square, landscape, portrait, wide or tall (default landscape)"),
             "references": ToolInput.text("Pictures to work from: asset IDs or absolute file paths, as a list"),
-            "characters": ToolInput.list("Brand characters in the scene, by ID from brand_get. Their look and pictures are added"),
+            "characters": ToolInput.list("Brand characters in the scene, by ID from brand_get. Their look, pictures and product logo are added"),
             "use_brand": ToolInput.flag("Add the active design system's colours to the description (default true)")
         ], required: ["prompt"], gate: .localAssetGeneration
     )) { context in
         let arguments = context.arguments
         let store = context.store
         var files: [URL] = []
+        var temporary: [URL] = []
+        defer { temporary.forEach { try? FileManager.default.removeItem(at: $0) } }
         var sources: [String] = []
         var prompt = try arguments.requiredText("prompt")
         var references = arguments.textList("references") ?? []
@@ -254,7 +256,15 @@ public enum AssetForgeTools: StudioToolModule {
                 return found
             }
             let looks = cast.map { "\($0.name): \($0.look)" }.joined(separator: "\n")
-            prompt = "Keep these characters exactly as in the reference pictures.\n\(brand.characterStyle)\n\(looks)\n\nScene: \(prompt)"
+            var logos: [String] = []
+            for product in cast.compactMap(\.product) {
+                guard let logo = try store.logoReference(of: product, in: brand) else { continue }
+                files.append(logo.file)
+                temporary.append(logo.file)
+                sources.append(logo.markID)
+                logos.append("Reference picture \(files.count) is the exact logo of \(product). Keep its silhouette.")
+            }
+            prompt = (["Keep these characters exactly as in the reference pictures.", brand.characterStyle, looks] + logos + ["", "Scene: \(prompt)"]).joined(separator: "\n")
             for picture in cast.flatMap(\.pictures) where !references.contains(picture) { references.append(picture) }
         }
         for reference in references {

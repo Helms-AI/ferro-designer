@@ -96,6 +96,24 @@ extension StudioStore {
         return files
     }
 
+    /// The chosen logo of a product on the brand's dark ground, as a temporary file for an image model. Nil when none is chosen.
+    func logoReference(of product: String, in brand: BrandKit) throws -> (markID: String, file: URL)? {
+        guard let mark = brand.mark(.symbol, on: .dark, product: product) ?? brand.mark(.symbol, on: .light, product: product),
+              let logo = picture(of: mark, height: 768),
+              let image = Self.draw(CGSize(width: 1024, height: 1024), { _ in
+                  guard let canvas = NSGraphicsContext.current?.cgContext else { return }
+                  let dark = mark.ground != .light
+                  canvas.setFillColor(CGColor(gray: dark ? 0.06 : 0.96, alpha: 1))
+                  canvas.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+                  let scale = min(768 / Double(logo.width), 768 / Double(logo.height))
+                  let size = CGSize(width: Double(logo.width) * scale, height: Double(logo.height) * scale)
+                  canvas.draw(logo, in: CGRect(x: (1024 - size.width) / 2, y: (1024 - size.height) / 2, width: size.width, height: size.height))
+              }) else { return nil }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("logo-\(UUID().uuidString).png")
+        try PictureFile.write(image, to: file, format: .png)
+        return (mark.id, file)
+    }
+
     /// Creates `path` when it is inside a folder that exports may use.
     private func writableFolder(_ path: String) throws -> URL {
         let expanded = (path as NSString).expandingTildeInPath
