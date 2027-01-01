@@ -1,10 +1,24 @@
 # Known limits
 
-What to check before you use version 0.4.0.
+What to check before you use version 0.5.0.
 
 ## Streaming in Asset Forge
 
 Live 3D drafts require a version of Claude Code that can stream responses. With Codex or Ollama, [Asset Forge](asset-forge) displays the model when the answer finishes.
+
+USDZ and GLB export the shapes in a 3D scene. They omit textures and animation. Only GLB preserves glow above 1, and the reader must support `KHR_materials_emissive_strength`.
+
+## Review and consent
+
+Reviews stay local by default. With your approval, `share_images` includes the first website screenshot in the tool response. Check it for private details first. Native window captures stay local.
+
+A delegated draft can require an in-app decision. Approval expires after 15 minutes. Cancelling a job discards late replies, but a provider may still charge for work it received.
+
+## Portable themes
+
+The `@ferro/theme-schema@1` format is provisional. Check that the receiving app supports it. Designer can read installed themes. Catalog browsing, downloads and installation belong to the distributor.
+
+Registry access is off by default. With a registry configured, review the destination, license and request in Designer before submitting. Submission sends the theme for review. The registry decides whether to publish it.
 
 ## A new system fails its own contrast check
 

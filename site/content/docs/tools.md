@@ -1,6 +1,6 @@
 # Every tool
 
-Browse all 183 tools by area. Use the MCP name below or look up its command with `ferro-designer capabilities --json`.
+Browse all 200 tools by area. Use the MCP name below or look up its command with `ferro-designer capabilities --json`.
 
 The last column indicates whether the tool can write to disk.
 
