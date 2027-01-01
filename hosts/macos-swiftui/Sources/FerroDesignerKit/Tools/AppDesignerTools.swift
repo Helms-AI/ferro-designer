@@ -309,6 +309,49 @@ public enum AppDesignerTools: StudioToolModule {
                 "note": .text(result.placement?.shown.note(on: .after)),
                 "design_preview": designPreview(store)
             ]
+        },
+        tool(.appSiteComponents, "site-components", "List the site's own components by tier of atomic design, and where the page on show has each. Reads the repository and the page, and changes nothing") { ctx in
+            let store = ctx.store
+            let repository = store.appPreviewRepo?.fullName ?? ""
+            guard let site = try await store.siteComponentsOnPage() else {
+                return [
+                    "repo": .string(repository), "atomic_design": false, "tiers": .array([]),
+                    "note": .string(
+                        "\(repository) has no two folders named atoms, molecules or organisms, so it does not use atomic design. "
+                            + "Pick an element with Inspect to make a component from it.")
+                ]
+            }
+            store.appDesigner.siteComponents = site
+            let made = Set((store.projectDesignSystem?.components ?? []).map { $0.name.lowercased() })
+            let tiers = ComponentTier.allCases.map { tier -> ToolValue in
+                [
+                    "tier": .string(tier.rawValue), "folder": .string(site.layout.folder(for: tier)),
+                    "components": .array(site.components(in: tier).map { entry -> ToolValue in
+                        var row: [String: ToolValue] = [
+                            "name": .string(entry.component.name), "path": .string(entry.component.path),
+                            // How many times this page shows it. 0 when it does not.
+                            "on_page": .int(entry.sighting?.count ?? 0),
+                            "in_design_system": .bool(made.contains(entry.component.name.lowercased()))
+                        ]
+                        if let sighting = entry.sighting {
+                            row["anchor"] = .string(sighting.anchor)
+                            row["elements"] = .int(sighting.elements)
+                            row["found_by"] = .string(sighting.evidence.rawValue)
+                            row["replaced"] = .bool(sighting.isReplaced)
+                        }
+                        return .object(row)
+                    })
+                ]
+            }
+            var note = "To make one a component of the design system, call app_component_from_element with its name, its tier and its anchor. "
+                + "One with more than 1 in elements draws several elements side by side, so no one anchor is all of it."
+            if site.framework == nil {
+                note += " This page does not say which component drew an element, so each was found by an id, a class or data-component."
+            }
+            return [
+                "repo": .string(repository), "page": .text(site.page), "framework": .text(site.framework), "atomic_design": true,
+                "tiers": .array(tiers), "note": .string(note)
+            ]
         }
     ]
 

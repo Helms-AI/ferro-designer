@@ -5,22 +5,6 @@ import XCTest
 /// component, After shows it in the element's place, and the repository stays as it is.
 @MainActor
 final class ElementComponentStoreTests: XCTestCase {
-    /// A page that answers the first question it knows, in the order given. The capture script
-    /// names the preview's stylesheet too, so the order decides which answer it gets.
-    private final class ScriptedPage: AppPreviewSurface {
-        var isPageLoaded = true
-        var renderedSize: CGSize? = CGSize(width: 1200, height: 800)
-        var replies: [(marker: String, answer: String)] = []
-        private(set) var scripts: [String] = []
-
-        func evaluate(_ script: String) async throws -> String {
-            scripts.append(script)
-            return replies.first { script.contains($0.marker) }?.answer ?? "ok"
-        }
-
-        func capturePNG() async -> Data? { nil }
-    }
-
     private var h: ToolHarness!
     private var shownPage: ScriptedPage?
     private let repoName = "example-org/sample"

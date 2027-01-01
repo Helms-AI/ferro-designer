@@ -24,12 +24,20 @@ struct ComponentInspectorList: View {
     @State private var isMaking = false
     /// What the last Make did, and what the component leaves out.
     @State private var made: [String] = []
+    /// The site's component being made, so that a second press does not make it twice.
+    @State private var makingSiteComponent: String? = nil
+
+    /// Changes when the site shows another page or another app runs. The site's components are
+    /// read again then.
+    private var pageOnShow: String {
+        "\(store.liveRepoURL?.absoluteString ?? "") \(store.appDesigner.previewReport?.page ?? "")"
+    }
 
     var body: some View {
         let model = store.componentInspector
         let p = palette
         VStack(alignment: .leading, spacing: 16) {
-            if model.placeable.isEmpty && model.placed.isEmpty && model.elsewhere.isEmpty && model.target == nil {
+            if model.placeable.isEmpty && model.placed.isEmpty && model.elsewhere.isEmpty && model.target == nil && model.siteTiers.isEmpty {
                 Text("Pick an element of the running page to make a component from it, or ask the Assistant to add one. After shows it. The repository does not change.")
                     .font(.system(size: 12))
                     .foregroundStyle(Color(rgb: p.textMuted))
@@ -42,6 +50,9 @@ struct ComponentInspectorList: View {
             }
             if model.draft != nil {
                 makeSection(palette: p)
+            }
+            if !model.siteTiers.isEmpty || model.siteNote != nil {
+                siteSection(model, palette: p)
             }
             if !model.placeable.isEmpty {
                 placeSection(model, palette: p)
@@ -67,6 +78,55 @@ struct ComponentInspectorList: View {
             keepsElement = false
             made = []
             problem = nil
+        }
+        .task(id: pageOnShow) {
+            await store.refreshSiteComponents()
+        }
+    }
+
+    // MARK: - The site's components
+
+    /// The site's own components that this page shows, by tier of atomic design. `Make` saves
+    /// one as a component of the design system, under the site's name and in its tier.
+    private func siteSection(_ model: ComponentInspectorModel, palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionLabel("THE SITE'S COMPONENTS", palette: p)
+            ForEach(model.siteTiers) { tier in
+                Text(tier.title)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                ForEach(tier.rows) { item in
+                    row(palette: p) {
+                        Text(item.name)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(item.name)
+                        Text(item.detail)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .fixedSize(horizontal: false, vertical: true)
+                    } action: {
+                        if item.canMake {
+                            FerroSecondaryButton(
+                                title: makingSiteComponent == item.name ? "Making…" : "Make", palette: p,
+                                isDisabled: makingSiteComponent != nil || isMaking
+                            ) {
+                                makeFromSite(item.name)
+                            }
+                            // Every row has this button, so its label names the component.
+                            .accessibilityLabel("Make \(item.name)")
+                        }
+                    }
+                }
+            }
+            if let note = model.siteNote {
+                Text(note)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -290,6 +350,26 @@ struct ComponentInspectorList: View {
                 problem = error.localizedDescription
             }
             isMaking = false
+        }
+    }
+
+    private func makeFromSite(_ name: String) {
+        guard makingSiteComponent == nil else { return }
+        makingSiteComponent = name
+        problem = nil
+        made = []
+        Task {
+            do {
+                let result = try await store.makeComponent(fromSiteComponent: name)
+                let saved = result.component.name
+                // A component the page shows several times stays where it is. It can be placed.
+                made = [result.placement == nil
+                    ? "\(saved) is saved. The page shows it more than once, so the page stays as it is."
+                    : "\(saved) is saved. After shows it in the element's place."] + result.notes
+            } catch {
+                problem = error.localizedDescription
+            }
+            makingSiteComponent = nil
         }
     }
 

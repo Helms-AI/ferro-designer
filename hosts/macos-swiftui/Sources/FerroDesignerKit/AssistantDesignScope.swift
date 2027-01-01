@@ -37,6 +37,8 @@ public struct AssistantDesignScope: Equatable, Sendable {
             "Text that differs from one use to the next is a property: {{name}} in the markup, listed in properties with an example.",
             "To turn a part of the page into a component, call app_component_from_element with a name and the element's selector. "
                 + "It keeps the site's markup and styles and takes each colour from a token. Tell the person what its notes say.",
+            "app_site_components lists the site's own components by tier and says where this page shows each. "
+                + "To make one a component of the design system, call app_component_from_element with its name, its tier and its anchor.",
             "A placed component shows on the After side only. The repository does not change.",
             "It belongs to the page on show when it is placed. Pass every_page=true to show it on every page of the site.",
             "The repository gets the components through a pull request: project_sync_components writes them as code in its own stack, "
