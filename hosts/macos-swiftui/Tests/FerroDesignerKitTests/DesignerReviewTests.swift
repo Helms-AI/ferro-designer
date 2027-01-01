@@ -227,6 +227,69 @@ extension DesignerReviewTests {
 }
 
 extension DesignerReviewTests {
+    func testCaptureIdentifiesOnlyUnavailableImagesInViewAndKeepsSourcesPrivate() async throws {
+        _ = NSApplication.shared
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        let server = try CachingPictureServer(html: """
+            <!doctype html><html lang="en"><head><title>Pictures</title></head>
+            <body><img id="art" src="data:image/png,invalid-content" width="120" height="90" alt="Example">
+            <img hidden src="data:image/png,off" alt="">
+            <div style="height:1600px"></div><img src="data:image/png,below" width="64" height="64" alt="Logo">
+            </body></html>
+            """)
+        defer { server.stop() }
+        h.store.liveRepoURL = try await server.start()
+        let report = try await review(h, [:])
+        let findings = try XCTUnwrap(report["cases"]?.arrayValue?.first?["findings"]?.arrayValue, report.jsonString)
+        let missing = findings.filter { $0["rule"] == "image_unavailable" }
+        XCTAssertEqual(missing.count, 1)
+        XCTAssertEqual(missing.first?["target"], "#art")
+        XCTAssertFalse(missing.contains { $0.jsonString.contains("invalid-content") })
+    }
+
+    func testKeyboardEvidenceDistinguishesAnOffscreenDestinationFromFailedFocus() async throws {
+        _ = NSApplication.shared
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        let server = try CachingPictureServer(html: """
+            <!doctype html><html lang="en"><head><title>Still here</title></head>
+            <body><button id="open">Open</button><main style="margin-top:1400px" id="target">Destination</main></body></html>
+            """)
+        defer { server.stop() }
+        h.store.liveRepoURL = try await server.start()
+        let report = try await review(h, [
+            "input":"webkit_keyboard",
+            "steps":[["action":"press", "selector":"#open", "key":"Enter", "expect_focus":"#target"]]
+        ])
+        let step = try XCTUnwrap(report["cases"]?.arrayValue?.first?["steps"]?.arrayValue?.first, report.jsonString)
+        XCTAssertEqual(step["passed"], false)
+        XCTAssertTrue(step["actual"]?.textValue?.contains("did not settle in view") == true)
+    }
+
+    func testKeyboardEvidenceWaitsForTheDestinationAfterADelayedScroll() async throws {
+        _ = NSApplication.shared
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        let server = try CachingPictureServer(html: """
+            <!doctype html><html lang="en"><head><title>Navigation</title>
+            <style>body,h2 {margin:0} header {position:sticky;top:0;height:59px;background:white}
+            main {height:1550px} section {height:1200px;padding-top:48px}</style></head>
+            <body><header>Menu</header><main>
+            <button id="open" onclick="setTimeout(() => document.querySelector('section').scrollIntoView(), 2200)">Open</button>
+            </main><section><h2 id="target">Destination</h2></section></body></html>
+            """)
+        defer { server.stop() }
+        h.store.liveRepoURL = try await server.start()
+        let report = try await review(h, [
+            "input":"webkit_keyboard",
+            "steps":[["action":"press", "selector":"#open", "key":"Enter", "expect_focus":"#target"]]
+        ])
+        let findings = try XCTUnwrap(report["cases"]?.arrayValue?.first?["findings"]?.arrayValue, report.jsonString)
+        XCTAssertTrue(findings.contains { $0["rule"] == "focus" })
+        XCTAssertEqual(findings.first { $0["rule"] == "sticky_overlap" }?["overlap_px"], 11)
+    }
+
     func testStickyHeaderObscuresElevenPixelsAndTheSameSwitchSelectsBothThemes() async throws {
         _ = NSApplication.shared
         let h = try ToolHarness()

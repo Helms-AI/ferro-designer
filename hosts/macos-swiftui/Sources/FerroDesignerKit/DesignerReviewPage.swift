@@ -13,6 +13,7 @@ struct DesignerReviewPage {
         let route: String
         let keyboardOrder: [String]
         let overlaps: [ReviewFinding]
+        let unavailableImages: [ReviewFinding]
         let scale: Double
         let reduced: Bool
         let width: Int
@@ -80,13 +81,14 @@ struct DesignerReviewPage {
             findings.append(ReviewFinding(rule: "diagnostics", target: "page", expected: "No runtime errors",
                                           actual: "\(kind) error", retest: "Repeat the action and run app_diagnostics."))
         }
-        let layout = try await read(Layout.self, script: Self.layout, stage: stage)
+        let layout = try await read(Layout.self, script: Self.layout(waitForImages: true), stage: stage)
         guard layout.width == width, layout.height == plan.height, layout.reduced == stage.reducesMotion else {
             throw StudioToolError.failed("The viewport or motion setting changed. Refresh the page and try again.")
         }
         findings.append(contentsOf: layout.overlaps)
+        findings.append(contentsOf: layout.unavailableImages)
         let image = try await stage.capture(width: width)
-        let fresh = try await read(Layout.self, script: Self.layout, stage: stage)
+        let fresh = try await read(Layout.self, script: Self.layout(waitForImages: false), stage: stage)
         guard fresh.route == layout.route, fresh.width == width, fresh.height == plan.height else {
             throw StudioToolError.failed("The page moved during capture. Review a stable state.")
         }
@@ -175,23 +177,48 @@ struct DesignerReviewPage {
         try await read(Outcome.self, script: """
         const selector = \(PageStageScripts.quoted(expected)), focus = \(focus);
         const expected = (focus ? 'Focus on ' : 'Visible ') + selector;
-        const until = performance.now() + 800;
+        // A page can move focus before the destination scrolls into place. Wait for
+        // the destination without replaying the input or moving the page ourselves.
+        const start = performance.now(), until = start + (focus ? 5000 : 800);
+        let previous, stationarySince, settled = false;
         do {
           await new Promise(done => setTimeout(done, 35));
           const matches = document.querySelectorAll(selector);
           if (matches.length > 1) throw new Error('Expected one result, found ' + matches.length + '. Refresh the observation.');
           const e = matches[0], r = e?.getBoundingClientRect();
-          if (r?.width && r.height && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0 &&
-              e.checkVisibility({visibilityProperty:true, opacityProperty:true}) && (!focus || document.activeElement === e))
-            return JSON.stringify({expected, actual:expected, passed:true});
+          const visible = r?.width && r.height && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0 &&
+              e.checkVisibility({visibilityProperty:true, opacityProperty:true});
+          const now = performance.now();
+          if (!visible || !previous || ['x','y','width','height'].some(k=>Math.abs(previous[k]-r[k])>0.25)) {
+            previous = visible ? r : undefined;
+            stationarySince = now;
+          }
+          settled = visible && now - stationarySince >= 100;
+          if ((visible && !focus) || (settled && document.activeElement === e))
+            return JSON.stringify({expected,actual:expected,passed:true});
+          if (settled && now - start >= 800) break;
         } while (performance.now() < until);
         const a = document.activeElement;
-        return JSON.stringify({expected,actual: focus ? 'Focus on ' + (a?.id ? '#' + a.id : a?.localName || 'nothing') : 'Expected state absent',passed:false});
+        const current = 'Focus on ' + (a?.id ? '#' + a.id : a?.localName || 'nothing');
+        const actual = !focus ? 'Expected state absent' : settled ? current : 'Destination did not settle in view. ' + current;
+        return JSON.stringify({expected,actual,passed:false});
         """, stage: stage)
     }
 
-    private static let layout = """
+    private static func layout(waitForImages: Bool) -> String {
+    """
     const visible = e => e.getClientRects().length && e.checkVisibility({opacityProperty:true,visibilityProperty:true});
+    const inFrame = img => {
+      const r = img.getBoundingClientRect();
+      return visible(img) && r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    };
+    const images = [...document.images].filter(inFrame);
+    if (\(waitForImages) && images.length) {
+      await Promise.race([
+        Promise.allSettled(images.map(img => img.decode())),
+        new Promise(done => setTimeout(done, 2000))
+      ]);
+    }
     const identify = e => {
       const path = [];
       for (let node = e; node; node = node.parentElement) {
@@ -205,6 +232,11 @@ struct DesignerReviewPage {
       }
       return path.join(' > ');
     };
+    const unavailableImages = images.filter(img => inFrame(img) && (!img.complete || !img.naturalWidth)).slice(0,20).map(img => ({
+      rule:'image_unavailable', target:identify(img), expected:'Visible image ready before capture',
+      actual:img.complete ? 'The image could not be displayed.' : 'The image was still loading at capture time.',
+      retest:'Check the image source and repeat this capture at ' + innerWidth + ' px.'
+    }));
     const keyboardOrder = [...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')]
         .filter(e => e.tabIndex >= 0 && !e.disabled && !e.closest('[inert]') && visible(e))
         .sort((a,b) => (a.tabIndex || 32768) - (b.tabIndex || 32768)).slice(0,80).map(identify);
@@ -235,6 +267,7 @@ struct DesignerReviewPage {
         retest:'Check both boxes at ' + innerWidth + ' px and inspect the screenshot.'});
     }
     return JSON.stringify({route:location.pathname, width:innerWidth,height:innerHeight, scale:devicePixelRatio,
-       reduced:matchMedia('(prefers-reduced-motion: reduce)').matches, keyboardOrder, overlaps});
+       reduced:matchMedia('(prefers-reduced-motion: reduce)').matches, keyboardOrder, overlaps, unavailableImages});
     """
+    }
 }
