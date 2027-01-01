@@ -54,7 +54,7 @@ final class UnrestrictedApprovalTests: XCTestCase {
             .projectSyncDesign, .projectSyncComponents, .repoPatchOpenPR, .repoPatchApply, .githubRepoCreate,
             .githubAccountSwitch, .releaseCut, .projectDelete, .repoUnlink, .dsTokenDelete, .dsTypeStyleDelete,
             .dsComponentDelete, .assistantThreadDelete, .assistantThreadClear, .connectorDisconnect, .connectorRemoveCustom,
-            .storageSync, .storageDlqRetry, .brandMarkDelete, .knowledgeDelete, .trialDelete
+            .storageSync, .storageDlqRetry, .brandMarkDelete, .brandCharacterDelete, .knowledgeDelete, .trialDelete
         ]
         for id in asks {
             XCTAssertTrue(dispatcher.needsApproval(id), "\(id.rawValue) must ask in Unrestricted mode")
@@ -75,7 +75,7 @@ final class UnrestrictedApprovalTests: XCTestCase {
             .projectSyncDesign, .projectSyncComponents, .repoPatchOpenPR, .repoPatchApply, .githubRepoCreate,
             .githubAccountSwitch, .releaseCut, .projectDelete, .repoUnlink, .dsTokenDelete, .dsTypeStyleDelete,
             .dsComponentDelete, .assistantThreadDelete, .assistantThreadClear, .connectorDisconnect, .connectorRemoveCustom,
-            .brandMarkDelete, .knowledgeDelete, .trialDelete
+            .brandMarkDelete, .brandCharacterDelete, .knowledgeDelete, .trialDelete
         ])
     }
 

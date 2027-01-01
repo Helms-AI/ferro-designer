@@ -5,6 +5,7 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Brand characters. Save a figure's look and pictures once with `brand_character_save`, and name it in `forge_image_generate` to keep it the same in every scene.
 - A new site writes its scroll and pointer values to the page only if a style reads them, and only when they change. Before, scrolling a page with many theme values could fall to 17 frames a second.
 - Three design lessons: keep the page root quiet, carry a photograph's material to the edges, and audit every theme.
 - A new site's documentation names every faulty page, link and missing file in one message. Before, it stopped at the first one.
@@ -53,6 +54,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - **Move to an item:** `studio_navigate` opens the Brand and Knowledge screens, and one asset, mark or lesson.
 
 ### Fixed
+- The accessibility check no longer asks for a pause button on a picture that comes to rest within five seconds.
 - `app_capture`, `app_diagnostics` and `app_accessibility` keep the size of the open page when no size is given, and the two reports say which size they measured. Before, they went back to 1440 by 900 without a word.
 - `app_accessibility` measures every one of several alike links over a picture, and reports the worst. Before, it measured only the first.
 - The App Designer toolbar keeps its words whole in the smallest window. The repository's name is shortened in the middle instead.

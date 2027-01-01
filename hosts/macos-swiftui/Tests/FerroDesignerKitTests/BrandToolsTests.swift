@@ -61,6 +61,34 @@ final class BrandToolsTests: XCTestCase {
         XCTAssertTrue(unknown.isError)
     }
 
+    func testACharacterKeepsWhatIsLeftOutAndIsOnTheBoard() async throws {
+        let first = await h.call(.brandCharacterSave, ["name": "Disk", "look": "A ring for a head", "job": "Sorts blocks"])
+        XCTAssertFalse(first.isError, first.body.jsonString)
+        _ = await h.call(.brandCharacterSave, ["id": "disk", "job": "Finds <old> files"])
+        let brand = h.store.brand(for: "ferro-core")
+        XCTAssertEqual(brand.characters, [BrandCharacter(id: "disk", name: "Disk", look: "A ring for a head", job: "Finds <old> files")])
+        XCTAssertEqual(h.store.persistence.loadBrands()["ferro-core"], brand)
+        let board = h.store.brandBoardHTML(for: try XCTUnwrap(h.store.activeDesignSystem), focus: nil)
+        XCTAssertTrue(board.contains("<h2>Characters") && board.contains("Finds &lt;old&gt; files"))
+
+        let noLook = await h.call(.brandCharacterSave, ["name": "Nobody"])
+        XCTAssertTrue(noLook.isError)
+        let noPicture = await h.call(.brandCharacterSave, ["id": "disk", "pictures": .strings(["nope"])])
+        XCTAssertTrue(noPicture.isError)
+        let refused = await h.call(.brandCharacterDelete, ["id": "disk"], origin: .mcp)
+        XCTAssertTrue(refused.isError)
+        let done = await h.call(.brandCharacterDelete, ["id": "disk"], origin: .mcp, confirmed: true)
+        XCTAssertFalse(done.isError, done.body.jsonString)
+        XCTAssertEqual(h.store.brand(for: "ferro-core").characters, [])
+    }
+
+    func testABrandSavedBeforeCharactersStillLoads() throws {
+        let old = Data(#"{"systemID":"ferro","name":"Ferro","line":"","idea":"","voice":["Plain"],"rules":[],"clearSpace":0.25,"minimumSize":16,"marks":[]}"#.utf8)
+        let brand = try JSONDecoder().decode(BrandKit.self, from: old)
+        XCTAssertEqual(brand.voice, ["Plain"])
+        XCTAssertEqual(brand.characters, [])
+    }
+
     func testAMarkNeedsADrawingAndDeletingNeedsApproval() async throws {
         let empty = await h.call(.brandMarkSave, ["title": "Nothing"])
         XCTAssertTrue(empty.isError)

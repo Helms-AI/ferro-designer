@@ -32,7 +32,7 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 | **Connectors** | `connector_list`, `connector_add_custom`, `connector_discover_oauth`, `mobbin_search`, `connector_connect`, `connector_configure`, `connector_disconnect`, `connector_remove_custom`, `connector_account_set_default` |
 | **Releases** | `release_cut`, `release_preview`, `release_history` |
 | **Asset Forge** | `forge_object_3d`, `forge_asset_list`, `forge_asset_get`, `forge_asset_select`, `forge_asset_refine`, `forge_refinements_list`, `forge_status`, `forge_cancel`, `forge_asset_attach`, `forge_asset_export_repo`, `forge_asset_export`, `forge_asset_compare`, `forge_image_generate`, `forge_image_models` |
-| **Brand** | `brand_get`, `brand_update`, `brand_mark_save`, `brand_mark_delete`, `brand_board`, `brand_export` |
+| **Brand** | `brand_get`, `brand_update`, `brand_mark_save`, `brand_mark_delete`, `brand_character_save`, `brand_character_delete`, `brand_board`, `brand_export` |
 | **Design knowledge** | `knowledge_search`, `knowledge_save`, `knowledge_delete`, `trial_suggest`, `trial_save`, `trial_list`, `trial_delete` |
 | **Wizard** | `wizard_start`, `wizard_get`, `wizard_step`, `wizard_control_set`, `wizard_back`, `wizard_apply` |
 | **App Designer** | `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
@@ -79,7 +79,7 @@ Two ways start this run with one step: `/design-page` in the composer, and the s
 - **Some steps always wait for the person**, in every access mode of the assistant, `Unrestricted` too:
   - opening a pull request, creating a repository, switching the GitHub account and cutting a release;
   - deleting a project, a token, a type style, a component or a conversation, unlinking a repository, and signing out of or removing a connector;
-  - deleting a brand mark, a design lesson or a recorded trial;
+  - deleting a brand mark, a brand character, a design lesson or a recorded trial;
   - deleting every message of a conversation (`assistant_thread_clear`);
   - removing everything of a kind in one call: every staged patch (`repo_patch_dismiss` with `all`) or every placed component (`app_component_remove` with `all`);
   - applying a staged patch to a local clone;

@@ -184,11 +184,19 @@ extension PageStageScripts {
       const look = e => new Promise(done => { requestAnimationFrame(() => done(read(e))); setTimeout(() => done(read(e)), 120); });
       for (const e of document.querySelectorAll('canvas')) {
         if (!e.width || !e.height || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-        const first = await look(e);
-        for (let i = 0; i < 4; i++) {
-          await new Promise(done => setTimeout(done, 170));
-          if (await look(e) !== first) { add(eye, 'moving picture', e, 'moves by itself', 'a pause button, if it lasts over 5 seconds'); break; }
+        // A picture that moves is watched until it has looked the same four times in a row, or has moved for five seconds.
+        const start = performance.now(), wait = () => new Promise(done => setTimeout(done, 90));
+        let last = await look(e), pictures = new Set([last]), moved = start, same = 0;
+        for (let turn = 0; same < 4 && moved - start < 5000; turn++) {
+          // A hidden page gets one timer tick a second. Uneven steps keep a picture that flips on each tick from looking still.
+          await wait();
+          if (turn % 2) await wait();
+          const now = await look(e);
+          // A 3D canvas at rest can read back an earlier frame, or an empty one, so there only a new picture is movement.
+          // It has drawn by then, so asking for a 2D context makes none.
+          if (now === last || (pictures.has(now) && !e.getContext('2d'))) same++; else { pictures.add(last = now); moved = performance.now(); same = 0; }
         }
+        if (moved - start >= 5000) add(eye, 'moving picture', e, 'still moves by itself after 5 seconds', 'a pause button');
       }
     }
     const heads = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')].filter(e => e.checkVisibility());

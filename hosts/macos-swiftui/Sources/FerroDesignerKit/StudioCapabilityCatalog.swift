@@ -169,6 +169,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case brandUpdate = "brand_update"
     case brandMarkSave = "brand_mark_save"
     case brandMarkDelete = "brand_mark_delete"
+    case brandCharacterSave = "brand_character_save"
+    case brandCharacterDelete = "brand_character_delete"
     case brandBoard = "brand_board"
     case brandExport = "brand_export"
     case knowledgeSearch = "knowledge_search"

@@ -650,6 +650,39 @@ final class PageStageTests: XCTestCase {
         XCTAssertFalse(rules(still, "check_by_eye").contains("moving picture"), still.jsonString)
     }
 
+    /// A WebGPU canvas that rests can read back an earlier frame, or an empty one, while the screen shows the last.
+    func testAWebGPUPictureAtRestIsNotMovement() async throws {
+        let report = try await audit("""
+        <!doctype html><html lang="en"><head><title>GPU</title></head><body style="margin:0;background:#fff;color:#111"><main><h1>Hello</h1>
+        <canvas aria-hidden="true" width="100" height="100"></canvas></main><script type="module">
+        const adapter = await navigator.gpu?.requestAdapter(), device = await adapter?.requestDevice();
+        if (device) {
+          const context = document.querySelector('canvas').getContext('webgpu');
+          context.configure({ device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
+          for (const clearValue of [[1, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 1]]) {
+            await new Promise(requestAnimationFrame);
+            const encoder = device.createCommandEncoder();
+            encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), clearValue, loadOp: 'clear', storeOp: 'store' }] }).end();
+            device.queue.submit([encoder.finish()]);
+          }
+        }</script></body></html>
+        """)
+        XCTAssertNotNil(report["aa"], report.jsonString)
+        XCTAssertFalse(rules(report, "check_by_eye").contains("moving picture"), report.jsonString)
+    }
+
+    /// WCAG 2.2.2 is about movement that lasts over five seconds.
+    func testAPictureThatComesToRestNeedsNoPauseButton() async throws {
+        let report = try await audit("""
+        <!doctype html><html lang="en"><head><title>Rest</title></head><body style="margin:0;background:#fff;color:#111"><main><h1>Hello</h1>
+        <canvas aria-hidden="true" width="100" height="100"></canvas></main>
+        <script>const pen = document.querySelector('canvas').getContext('2d'); let n = 0;
+        const timer = setInterval(() => { pen.fillStyle = n++ % 2 ? '#000' : '#f00'; pen.fillRect(0, 0, 100, 100); if (performance.now() > 2000) clearInterval(timer) }, 130)</script></body></html>
+        """)
+        XCTAssertNotNil(report["aa"], report.jsonString)
+        XCTAssertFalse(rules(report, "check_by_eye").contains("moving picture"), report.jsonString)
+    }
+
     /// Words that have slid under a fixed bar are not read there, so the bar is not their background.
     func testWordsUnderAFixedBarAreMeasuredInTheOpen() async throws {
         _ = NSApplication.shared

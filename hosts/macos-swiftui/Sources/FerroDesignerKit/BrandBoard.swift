@@ -53,6 +53,14 @@ public enum BrandBoard {
                 return "<figure><div class=\"twin\">\(panel("light", image(light, height: 72)))\(panel("dark", image(dark, height: 72)))</div><figcaption>\(escape(name))</figcaption></figure>"
             }
             if !family.isEmpty { sections.append("<section><h2>Family</h2><div class=\"grid\">\(family.joined())</div></section>") }
+            let cast = brand.characters.map { character in
+                let data = character.pictures.lazy.compactMap(picture).first
+                let drawing = data.map { "<img alt=\"\(escape(character.name))\" src=\"data:image/png;base64,\($0.base64EncodedString())\">" } ?? "<span class=\"none\">No picture</span>"
+                return "<figure>\(panel("dark", drawing))<figcaption><b>\(escape(character.name))</b><br>\(escape(character.job))</figcaption></figure>"
+            }
+            if !cast.isEmpty {
+                sections.append("<section><h2>Characters</h2><div class=\"grid cast\">\(cast.joined())</div><p>\(escape(brand.characterStyle))</p></section>")
+            }
             let candidates = shown.filter { $0.status == .candidate }
             if !candidates.isEmpty {
                 let cards = candidates.map { mark in
@@ -101,6 +109,7 @@ public enum BrandBoard {
         .row{display:flex;gap:32px;align-items:end;flex-wrap:wrap} figure{display:grid;justify-items:center;gap:10px}
         figcaption{font-size:12px;opacity:.72} .space{outline:1px dashed var(--muted)}
         .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px} .grid figure{justify-items:stretch}
+        .cast{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))} .cast .panel{padding:0} .cast img{width:100%;height:220px;object-fit:cover} .cast figcaption{font-size:13px;opacity:1}
         .twin{display:grid;grid-template-columns:1fr 1fr} .twin .panel{min-height:132px;padding:24px;border-radius:0}
         ul{padding-left:18px;color:var(--muted)} .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;padding:0;list-style:none}
         .swatches li{display:grid;grid-template-columns:1fr 1fr} .swatches i{height:56px} .swatches b{grid-column:1/3;font:12px/2 ui-monospace,monospace;color:var(--muted)}

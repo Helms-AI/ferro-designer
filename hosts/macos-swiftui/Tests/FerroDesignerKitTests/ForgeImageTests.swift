@@ -73,6 +73,32 @@ final class ForgeImageTests: XCTestCase {
         try ToolHarness(imageGenerator: HarnessImageGenerator(processRunner: runner, agentPicturesURL: agentHome, settleSeconds: 0.2))
     }
 
+    func testACharacterBringsItsLookAndPicturesToEveryScene() async throws {
+        let runner = FakeImageHarness(agentHome: agentHome, picture: try png())
+        let h = try harness(runner)
+        defer { h.cleanUp() }
+        _ = await h.call(.forgeImageGenerate, ["prompt": "a sheet of the whole crew", "model": "astra"])
+        let sheet = try XCTUnwrap(h.store.forgeHistory.first?.id)
+        _ = await h.call(.brandUpdate, ["character_style": "Small steel figures with two upright lights for eyes"])
+        let saved = await h.call(.brandCharacterSave, ["name": "Disk", "look": "A steel ring with one red wedge for a head", "job": "Sorts blocks",
+                                                       "product": "FerroDisk", "pictures": .strings([sheet])])
+        XCTAssertFalse(saved.isError, saved.body.jsonString)
+
+        let scene = await h.call(.forgeImageGenerate, ["prompt": "It lifts one block", "model": "astra", "characters": .strings(["disk"])])
+        XCTAssertFalse(scene.isError, scene.body.jsonString)
+        let call = try XCTUnwrap(runner.calls.last)
+        for words in ["Small steel figures with two upright lights for eyes", "Disk: A steel ring with one red wedge for a head", "It lifts one block"] {
+            XCTAssertTrue(call.stdin.contains(words) || call.args.joined().contains(words), words)
+        }
+        XCTAssertFalse(call.inputs.isEmpty, "the character's picture goes along")
+        XCTAssertEqual(h.store.forgeHistory.first?.image?.references, [sheet])
+
+        let count = runner.calls.count
+        let unknown = await h.call(.forgeImageGenerate, ["prompt": "x", "characters": .strings(["nobody"])])
+        XCTAssertTrue(unknown.isError)
+        XCTAssertEqual(runner.calls.count, count, "nothing is made for a character that isn't there")
+    }
+
     func testAstraPictureIsSavedWithItsSourceAndReturnedAsAPicture() async throws {
         let runner = FakeImageHarness(agentHome: agentHome, picture: try png())
         let h = try harness(runner)

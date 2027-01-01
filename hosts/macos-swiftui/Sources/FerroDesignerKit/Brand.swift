@@ -34,6 +34,19 @@ public struct BrandMark: Codable, Equatable, Identifiable, Sendable {
     public var product: String?
 }
 
+/// A figure that stands for a product in pictures. Its look and its pictures go along with every scene, so that it stays the same.
+public struct BrandCharacter: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    /// What never changes: shape, material, face and clothes.
+    public var look: String
+    /// What it does in a scene.
+    public var job = ""
+    public var product: String?
+    /// Asset Forge pictures that show it.
+    public var pictures: [String] = []
+}
+
 /// What ties a design system's products together: the idea, the voice, the marks and how to use them.
 /// Colours and type stay in the design system.
 public struct BrandKit: Codable, Equatable, Sendable {
@@ -48,6 +61,9 @@ public struct BrandKit: Codable, Equatable, Sendable {
     /// Smallest height of the symbol in pixels.
     public var minimumSize = 16
     public var marks: [BrandMark] = []
+    /// What all characters share: proportions, material, light, and what never appears.
+    public var characterStyle = ""
+    public var characters: [BrandCharacter] = []
 
     /// The mark to use on `ground`: the chosen one drawn for it, else the chosen one for any background.
     public func mark(_ role: BrandMarkRole, on ground: BrandGround, product: String? = nil) -> BrandMark? {
@@ -56,6 +72,24 @@ public struct BrandKit: Codable, Equatable, Sendable {
     }
 
     public var products: [String] { Set(marks.compactMap(\.product)).sorted() }
+}
+
+extension BrandKit {
+    /// Brands saved before characters existed have no fields for them.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        systemID = try values.decode(String.self, forKey: .systemID)
+        name = try values.decode(String.self, forKey: .name)
+        line = try values.decode(String.self, forKey: .line)
+        idea = try values.decode(String.self, forKey: .idea)
+        voice = try values.decode([String].self, forKey: .voice)
+        rules = try values.decode([String].self, forKey: .rules)
+        clearSpace = try values.decode(Double.self, forKey: .clearSpace)
+        minimumSize = try values.decode(Int.self, forKey: .minimumSize)
+        marks = try values.decode([BrandMark].self, forKey: .marks)
+        characterStyle = try values.decodeIfPresent(String.self, forKey: .characterStyle) ?? ""
+        characters = try values.decodeIfPresent([BrandCharacter].self, forKey: .characters) ?? []
+    }
 }
 
 private struct BrandEnvelope: Codable {

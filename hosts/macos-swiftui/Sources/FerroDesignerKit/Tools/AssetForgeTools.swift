@@ -237,6 +237,7 @@ public enum AssetForgeTools: StudioToolModule {
             "model": ToolInput.text("astra (crisp edges, marks, cut-outs) or nano-banana (materials, light, photography; default)"),
             "shape": ToolInput.text("square, landscape, portrait, wide or tall (default landscape)"),
             "references": ToolInput.text("Pictures to work from: asset IDs or absolute file paths, as a list"),
+            "characters": ToolInput.list("Brand characters in the scene, by ID from brand_get. Their look and pictures are added"),
             "use_brand": ToolInput.flag("Add the active design system's colours to the description (default true)")
         ], required: ["prompt"], gate: .localAssetGeneration
     )) { context in
@@ -244,7 +245,19 @@ public enum AssetForgeTools: StudioToolModule {
         let store = context.store
         var files: [URL] = []
         var sources: [String] = []
-        for reference in arguments.textList("references") ?? [] {
+        var prompt = try arguments.requiredText("prompt")
+        var references = arguments.textList("references") ?? []
+        if let names = arguments.textList("characters"), !names.isEmpty {
+            let brand = store.brand(for: try context.designSystem().id)
+            let cast = try names.map { name in
+                guard let found = brand.characters.first(where: { $0.id == name.lowercased() }) else { throw StudioToolError.notFound(kind: "character", id: name) }
+                return found
+            }
+            let looks = cast.map { "\($0.name): \($0.look)" }.joined(separator: "\n")
+            prompt = "Keep these characters exactly as in the reference pictures.\n\(brand.characterStyle)\n\(looks)\n\nScene: \(prompt)"
+            for picture in cast.flatMap(\.pictures) where !references.contains(picture) { references.append(picture) }
+        }
+        for reference in references {
             if let asset = store.forgeHistory.first(where: { $0.id == reference.lowercased() }), let file = store.forgeImageURL(asset) {
                 files.append(file)
                 sources.append(asset.id)
@@ -257,7 +270,7 @@ public enum AssetForgeTools: StudioToolModule {
         }
         let made = try await store.generateForgeImage(
             ForgeImageRequest(
-                prompt: try arguments.requiredText("prompt"), model: try arguments.choice("model", ForgeImageModel.self) ?? .nanoBanana,
+                prompt: prompt, model: try arguments.choice("model", ForgeImageModel.self) ?? .nanoBanana,
                 shape: try arguments.choice("shape", ForgeImageShape.self) ?? .landscape, references: files),
             title: arguments.text("title"), sources: sources, useBrand: try arguments.bool("use_brand") ?? true)
         return imageOutput(made, store: store)
