@@ -38,7 +38,8 @@ extension StudioStore {
         }
         let brand = sources.brand
         let feedback = snapshot.events.last(where: { $0.kind == .feedback })?.message ?? ""
-        let content = [brief.summary, feedback, request.brief, request.audience, request.headline, brand.idea]
+        let remembered = brandDirectionNotes(projectID: request.project, systemID: sources.system.id)
+        let content = [brief.summary, remembered, feedback, request.brief, request.audience, request.headline, brand.idea]
             + brand.voice + brand.rules + request.exclusions + lessons.map(\.lesson) + trials.flatMap(\.notes)
         let options = await ArtDirectionExplorerService.explore(
             brief: content.joined(separator: "\n"), baseSystem: sources.system)

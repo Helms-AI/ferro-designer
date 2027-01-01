@@ -116,6 +116,12 @@ public enum DesignerConversationTools: StudioToolModule {
         )
         question.designerBrief = snapshot.brief
         question.designerFeedback = snapshot.events.last { $0.kind == .feedback }?.message
+        if let projectID = scope.projectID, let system {
+            let remembered = store.brandDirectionNotes(projectID: projectID, systemID: system.id)
+            if !remembered.isEmpty {
+                question.designerFeedback = ([remembered] + [question.designerFeedback].compactMap { $0 }).joined(separator: "\n")
+            }
+        }
         let prompt = legacy ? request.message : """
         \(request.message)
         Explain the recommendation, rationale, alternatives, supporting evidence and limitations.

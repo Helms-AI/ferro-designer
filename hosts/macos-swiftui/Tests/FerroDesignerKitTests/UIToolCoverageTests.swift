@@ -160,6 +160,7 @@ final class UIToolCoverageTests: XCTestCase {
         "directionHTML()": .tool(.designerBoard),
         "directionBoard()": .tool(.designerBoard),
         "chooseDirection()": .excluded("Only a person in Designer can keep or reject a design choice."),
+        "setDirectionMemory()": .excluded("Only a person in Designer can promote or revoke a brand decision."),
         "forgetDirection()": .excluded("Forgetting the history of a regional choice is a native user decision."),
         "updateAssistantConfig()": .tool(.assistantConfigSet),
         "applyProposal()": .excluded("Accepts the assistant's own suggestion; each change has its own tool"),

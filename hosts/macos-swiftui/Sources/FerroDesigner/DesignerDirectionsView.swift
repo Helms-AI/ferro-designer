@@ -20,6 +20,7 @@ struct DesignerDirectionsView: View {
     @State private var preview = ""
     @State private var width = 820
     @State private var confirmForget = false
+    @State private var savingMemory = false
 
     private var palette: ThemePalette { store.activePalette }
     private var secondary: Color { Color(rgb: palette.textSecondary) }
@@ -297,7 +298,7 @@ struct DesignerDirectionsView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 86)
-                FerroSecondaryButton(title: "Forget \(region.rawValue) decisions", palette: palette) { confirmForget = true }
+                memoryControls(board)
             }
         }
         .padding(16)
@@ -313,6 +314,45 @@ struct DesignerDirectionsView: View {
                     projectID: brief.projectID, threadID: brief.threadID, briefRevision: brief.revision,
                     brief: brief.summary, headline: headline, body: description, action: action)
                 open(saved)
+            } catch { failure = error.localizedDescription }
+        }
+    }
+
+    @ViewBuilder private func memoryControls(_ board: DesignerDirectionBoard) -> some View {
+        let name = region.rawValue
+        let saved = board.hasDirectionMemory(region)
+        if store.directionMemoryAvailable {
+            if !board.remembers(region) && board.selection(for: region) != nil {
+                Text("Remember for this project and brand on this Mac.").font(.callout).foregroundStyle(secondary)
+                FerroSecondaryButton(title: saved ? "Replace saved \(name)" : "Remember \(name)", palette: palette) {
+                    saveMemory(board, region, remember: true)
+                }
+                .disabled(savingMemory)
+            }
+            if saved {
+                FerroSecondaryButton(title: "Remove \(name) from Memories", palette: palette) {
+                    saveMemory(board, region, remember: false)
+                }
+                .disabled(savingMemory)
+            }
+        } else if saved {
+            Text("Reconnect Ferro Memories to remove this choice.").font(.callout).foregroundStyle(secondary)
+        }
+        if !saved {
+            FerroSecondaryButton(title: "Forget \(name) decisions", palette: palette) { confirmForget = true }
+                .disabled(savingMemory)
+        }
+        if savingMemory { Text("Updating Memories…").font(.callout) }
+    }
+
+    private func saveMemory(_ item: DesignerDirectionBoard, _ key: DesignerDirectionRegion, remember: Bool) {
+        guard !savingMemory else { return }
+        savingMemory = true
+        Task { @MainActor in
+            defer { savingMemory = false }
+            do {
+                let updated = try await store.setDirectionMemory(boardID: item.id, region: key, remember: remember)
+                if board?.id == item.id { board = updated }
             } catch { failure = error.localizedDescription }
         }
     }

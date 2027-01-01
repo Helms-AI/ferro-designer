@@ -3,6 +3,37 @@ import XCTest
 
 @MainActor
 final class DesignerDirectionTests: XCTestCase {
+    func testRememberedDirectionUsesPrivateBrandScopeAndCanBeReplacedAndRemoved() async throws {
+        guard ProcessInfo.processInfo.environment["FERRO_MEMORIES_BIN"] != nil else {
+            throw XCTSkip("Set FERRO_MEMORIES_BIN to test the released local provider.")
+        }
+        let h = try ToolHarness(processRunner: LiveProcessRunner())
+        defer { h.cleanUp() }
+        let result = try await invoke(h, "explore", inputs)
+        let id = try XCTUnwrap(result["board_id"]?.textValue)
+        let board = try XCTUnwrap(h.store.directionBoards.first)
+        let option = try XCTUnwrap(board.directions.first)
+        let second = try XCTUnwrap(board.directions.last)
+        try h.store.chooseDirection(boardID: id, directionID: option.id, region: .hero, reason: "Keep the wide measure")
+        XCTAssertTrue(h.store.brandDirectionNotes(projectID: "demo", systemID: board.systemID).isEmpty)
+        let promoted = try await h.store.setDirectionMemory(boardID: id, region: .hero, remember: true)
+        XCTAssertTrue(promoted.remembers(.hero))
+        XCTAssertTrue(h.store.brandDirectionNotes(projectID: "demo", systemID: board.systemID).contains("Keep the wide measure"))
+        XCTAssertTrue(h.store.brandDirectionNotes(projectID: "another", systemID: board.systemID).isEmpty)
+        XCTAssertTrue(h.store.brandDirectionNotes(projectID: "demo", systemID: "another").isEmpty)
+        let changed = try h.store.chooseDirection(boardID: id, directionID: second.id, region: .hero, reason: "Use a compact introduction")
+        XCTAssertFalse(changed.remembers(.hero))
+        XCTAssertTrue(h.store.brandDirectionNotes(projectID: "demo", systemID: board.systemID).isEmpty)
+        _ = try await h.store.setDirectionMemory(boardID: id, region: .hero, remember: true)
+        let current = h.store.brandDirectionNotes(projectID: "demo", systemID: board.systemID)
+        XCTAssertTrue(current.contains("Use a compact introduction"))
+        XCTAssertFalse(current.contains("wide measure"))
+        XCTAssertThrowsError(try h.store.forgetDirection(boardID: id, region: .hero))
+        let forgotten = try await h.store.setDirectionMemory(boardID: id, region: .hero, remember: false)
+        XCTAssertFalse(forgotten.remembers(.hero))
+        XCTAssertNoThrow(try h.store.forgetDirection(boardID: id, region: .hero))
+    }
+
     private var inputs: [String: ToolValue] {
         ["project": "demo", "thread_id": "launch", "brief_revision": 1, "request_id": "compare",
          "brief": "Compare ways to introduce a developer tool", "audience": "Mobile developers",

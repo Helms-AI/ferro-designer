@@ -68,6 +68,16 @@ public struct DesignerDirectionBoard: Identifiable, Codable, Equatable, Sendable
     public let trials: [DesignTrial]
     public internal(set) var warnings: [String]
     public internal(set) var decisions: [DesignerDirectionDecision] = []
+    var promoted: [String: String]?
+
+    public func remembers(_ region: DesignerDirectionRegion) -> Bool {
+        guard let saved = promoted?[region.rawValue] else { return false }
+        return saved == activeChoice(for: region)?.id
+    }
+
+    public func hasDirectionMemory(_ region: DesignerDirectionRegion) -> Bool {
+        promoted?[region.rawValue] != nil
+    }
     public internal(set) var revision = 1
     let request: DirectionRequest
     let marks: [DirectionMark]
@@ -130,6 +140,9 @@ extension StudioStore {
     @discardableResult
     public func forgetDirection(boardID: String, region: DesignerDirectionRegion) throws -> DesignerDirectionBoard {
         try editDirectionBoard(id: boardID, requireCurrent: false) { board in
+            guard !board.hasDirectionMemory(region) else {
+                throw StudioToolError.failed("Remove this region from Memories first.")
+            }
             guard board.decisions.contains(where: { $0.region == region }) else {
                 throw StudioToolError.failed("This region has no saved decisions.")
             }
@@ -137,7 +150,7 @@ extension StudioStore {
         }
     }
 
-    private func editDirectionBoard(
+    func editDirectionBoard(
         id: String, requireCurrent: Bool, edit: (inout DesignerDirectionBoard) throws -> Void
     ) throws -> DesignerDirectionBoard {
         guard let observed = directionBoards.first(where: { $0.id == id }) else {

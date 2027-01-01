@@ -35,6 +35,7 @@ extension StudioStore {
             model: run.modelID, harness: run.harness.rawValue, directorReview: executionMode == .director)
         let prompt = """
         \(brief.instructions)
+        \(brandDirectionNotes(projectID: request.project, systemID: system.id))
         \(request.specialist?.focus ?? "")
         Write a single design draft in plain text. Do not invoke tools, apply changes or issue actions.
         Task
