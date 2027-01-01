@@ -5,6 +5,8 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `forge_asset_export` takes `unlit`, the same scene with its lights off, and writes only the light as a mask. A page can then give the lamps of one picture any colour.
+- A design lesson: let one picture take any colour.
 - `app_accessibility` measures each line over a picture by itself, and names the words that are hardest to read. Before, it named the first of several alike, and many good labels could hide a bad one.
 - `app_accessibility` notices a canvas that flips between two pictures. It looked too seldom and could call it still.
 - A click, a drag and a hover wait until the page has noticed them, so a busy Mac no longer gives a picture from before the action.

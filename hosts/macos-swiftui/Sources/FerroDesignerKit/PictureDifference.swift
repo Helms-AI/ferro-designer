@@ -15,6 +15,8 @@ public enum PictureDifference {
     private static let comparedWidth = 800
     /// A channel must change by this much of 255. Models repaint every pixel a little.
     private static let smallestChange = 30
+    /// Brightness that a repaint alone can add, of 255. A light mask leaves it out.
+    private static let repaintNoise = 5.0
     /// A pixel belongs to an area when it changes at least this share of the strongest change. Glow around an area is weaker.
     private static let shareOfStrongest = 0.45
     /// Smaller areas are specks: this share of all pixels.
@@ -22,10 +24,8 @@ public enum PictureDifference {
 
     /// The areas that differ, from left to right.
     public static func areas(_ first: CGImage, _ second: CGImage) throws -> [PictureArea] {
+        try requireSameShape(first, second)
         let shape = Double(first.width) / Double(first.height)
-        guard abs(shape - Double(second.width) / Double(second.height)) < 0.01 else {
-            throw ForgeImageError.differentShapes("\(first.width) x \(first.height)", "\(second.width) x \(second.height)")
-        }
         let width = min(comparedWidth, first.width)
         let height = max(1, Int((Double(width) / shape).rounded()))
         let change = zip(try pixels(first, width, height), try pixels(second, width, height)).map { abs(Int($0) - Int($1)) }
@@ -33,6 +33,43 @@ public enum PictureDifference {
         let limit = max(smallestChange, Int(Double(strengths.max() ?? 0) * shareOfStrongest))
         return connected(strengths.map { $0 >= limit }, width, height)
             .sorted { ($0.left, $0.top) < ($1.left, $1.top) }
+    }
+
+    /// Only the light that `lit` has and `unlit` lacks: white, and as solid as the light is strong. A page uses it as a mask over any colour.
+    public static func light(of lit: CGImage, without unlit: CGImage) throws -> CGImage {
+        try requireSameShape(lit, unlit)
+        let width = lit.width, height = lit.height
+        var mask = try pixels(lit, width, height)
+        let dark = try pixels(unlit, width, height)
+        func brightness(_ bytes: [UInt8], _ at: Int) -> Int { (Int(bytes[at]) * 54 + Int(bytes[at + 1]) * 183 + Int(bytes[at + 2]) * 19) / 256 }
+        var strongest = 0
+        for at in stride(from: 0, to: mask.count, by: 4) {
+            let strength = max(0, brightness(mask, at) - brightness(dark, at))
+            mask[at + 3] = UInt8(strength)
+            strongest = max(strongest, strength)
+        }
+        guard strongest >= smallestChange else { throw ForgeImageError.noLight }
+        // A lamp is a little uneven, so most of its brightness already counts as solid.
+        let solid = Double(strongest) * 0.86
+        for at in stride(from: 0, to: mask.count, by: 4) {
+            let share = (Double(mask[at + 3]) - repaintNoise) / (solid - repaintNoise)
+            let alpha = UInt8((min(1, max(0, share)) * 255).rounded())
+            // White times its alpha, as the picture's format stores it.
+            for channel in 0..<4 { mask[at + channel] = alpha }
+        }
+        let image = mask.withUnsafeMutableBytes { memory -> CGImage? in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            return CGContext(data: memory.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+        guard let image else { throw ForgeImageError.cannotEncode("transparent") }
+        return image
+    }
+
+    private static func requireSameShape(_ first: CGImage, _ second: CGImage) throws {
+        guard abs(Double(first.width) / Double(first.height) - Double(second.width) / Double(second.height)) < 0.01 else {
+            throw ForgeImageError.differentShapes("\(first.width) x \(first.height)", "\(second.width) x \(second.height)")
+        }
     }
 
     /// Groups the marked pixels that touch each other.

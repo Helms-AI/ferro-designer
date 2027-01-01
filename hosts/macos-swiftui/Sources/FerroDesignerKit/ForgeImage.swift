@@ -73,6 +73,7 @@ public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
     case timeout
     case cannotEncode(String)
     case noGreenBackground
+    case noLight
     case badCrop(String, width: Int, height: Int)
     case differentShapes(String, String)
 
@@ -88,6 +89,8 @@ public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
             return "crop '\(crop)' does not fit; give left,top,width,height in pixels inside this \(width) x \(height) picture"
         case .differentShapes(let first, let second):
             return "one picture is \(first) and the other is \(second); compare two versions of one scene, made with forge_asset_refine"
+        case .noLight:
+            return "the picture is nowhere brighter than the unlit one; give the lit scene as asset and the same scene with its lights off as unlit"
         case .noGreenBackground:
             return "cut_out needs a picture on a flat green background; ask the model for 'one perfectly flat pure green (#00ff00) background with no shadow'"
         }

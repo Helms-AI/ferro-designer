@@ -34,7 +34,7 @@ Use the `ferro-designer` MCP server, or the matching CLI verbs, to do anything t
 9. Save what you learned with `knowledge_save`.
 
 ## Make pictures and marks
-- `forge_image_models` lists the picture models on this computer. `forge_image_generate` makes a picture, and `forge_asset_refine` changes one while it keeps the camera and light. Open each result before you use it. To put versions of one scene in layers, export each with the same `crop`. `forge_asset_compare` says where two versions differ, in percent, so you can put a button, a label or a mask on that part.
+- `forge_image_models` lists the picture models on this computer. `forge_image_generate` makes a picture, and `forge_asset_refine` changes one while it keeps the camera and light. Open each result before you use it. To put versions of one scene in layers, export each with the same `crop`. To give the lamps of a scene any colour on a page, export the lit version with `unlit` set to the version with its lights off, and use the result as a CSS mask. `forge_asset_compare` says where two versions differ, in percent, so you can put a button, a label or a mask on that part.
 - `brand_character_save` keeps a character: its look and its pictures. Name it in `characters` of `forge_image_generate`, and it stays the same in every scene. The chosen logo of its `product` goes along as the first reference picture, so you can build the character from it.
 - `brand_mark_save` keeps an SVG mark, `brand_board` shows marks at each size on light and dark, and `brand_export` writes icon files.
 - `studio_navigate` moves the window: `screen` for the area, `item` for one asset, mark or lesson. Move there, then look with Ferro Desktop.

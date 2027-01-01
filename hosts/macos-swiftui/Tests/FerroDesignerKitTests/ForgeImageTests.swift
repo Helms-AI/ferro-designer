@@ -261,6 +261,59 @@ final class ForgeImageTests: XCTestCase {
         }
     }
 
+    /// A page can give the light of a scene any colour when it has the light alone, as a mask.
+    func testExportKeepsOnlyTheLightOfAScene() async throws {
+        let pictures = PictureQueue()
+        let h = try ToolHarness(imageGenerator: pictures)
+        defer { h.cleanUp() }
+        /// A dark wall with a lamp, and a weaker glow beside it.
+        func scene(lamp: CGFloat, glow: CGFloat, width: Int = 400) throws -> CGImage {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            for (grey, area) in [(0.2, CGRect(x: 0, y: 0, width: width, height: 200)), (lamp, CGRect(x: 0, y: 0, width: 100, height: 200)),
+                                 (glow, CGRect(x: 100, y: 0, width: 100, height: 200))] {
+                context.setFillColor(CGColor(srgbRed: grey, green: grey, blue: grey, alpha: 1))
+                context.fill(area)
+            }
+            return try XCTUnwrap(context.makeImage())
+        }
+        func asset(_ title: String, _ picture: CGImage) async throws -> String {
+            await pictures.add(picture)
+            _ = await h.call(.forgeImageGenerate, ["prompt": .string(title), "title": .string(title)])
+            return try XCTUnwrap(h.store.forgeHistory.first).id
+        }
+        let off = try await asset("off", try scene(lamp: 0.2, glow: 0.2))
+        let on = try await asset("on", try scene(lamp: 1, glow: 0.5))
+
+        let out = await h.call(.forgeAssetExport, ["asset": .string(on), "unlit": .string(off), "crop": "50,0,300,200"])
+        XCTAssertFalse(out.isError, out.body.jsonString)
+        let image = try PictureFile.read(URL(fileURLWithPath: try XCTUnwrap(out.body["paths"]?.arrayValue?.first?.textValue)))
+        XCTAssertEqual([image.width, image.height], [300, 200], "both pictures are cropped alike")
+        func pixel(x: Int) throws -> [UInt8] {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let one = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            one.draw(image, in: CGRect(x: -x, y: -100, width: 300, height: 200))
+            return pixel
+        }
+        XCTAssertEqual(try pixel(x: 20), [255, 255, 255, 255], "the lamp is solid")
+        let glow = try pixel(x: 100)
+        XCTAssertTrue((60...160).contains(glow[3]), "a weak glow is partly clear: \(glow)")
+        XCTAssertEqual(try pixel(x: 250)[3], 0, "the unchanged wall is clear")
+
+        let dark = await h.call(.forgeAssetExport, ["asset": .string(off), "unlit": .string(on), "overwrite": true])
+        XCTAssertTrue(dark.isError, "the two pictures are the wrong way round")
+        let flat = await h.call(.forgeAssetExport, ["asset": .string(on), "unlit": .string(off), "format": "jpg"])
+        XCTAssertTrue(flat.isError, "a JPEG has no transparency")
+        let both = await h.call(.forgeAssetExport, ["asset": .string(on), "unlit": .string(off), "cut_out": true, "overwrite": true])
+        XCTAssertTrue(both.isError, "a picture has either a cut-out or a light mask")
+        let missing = await h.call(.forgeAssetExport, ["asset": .string(on), "unlit": "nothing", "overwrite": true])
+        XCTAssertTrue(missing.isError)
+        let square = try await asset("square", try scene(lamp: 0.2, glow: 0.2, width: 200))
+        let refused = await h.call(.forgeAssetExport, ["asset": .string(on), "unlit": .string(square), "overwrite": true])
+        XCTAssertTrue(refused.body.jsonString.contains("200 x 200"), refused.body.jsonString)
+    }
+
     /// Two lamps glow in the second picture. A page needs their places to put buttons on them.
     func testCompareSaysWhereTwoPicturesDiffer() async throws {
         let pictures = PictureQueue()
