@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SceneKit
 
@@ -41,11 +42,19 @@ public enum ForgeMeshFile {
         }
         let file = SCNScene()
         file.rootNode.addChildNode(asset)
-        // SceneKit answers false for a file it could not write, and it can leave a broken file behind.
-        guard FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path),
-              file.write(to: url, options: nil, delegate: nil, progressHandler: nil),
-              FileManager.default.fileExists(atPath: url.path) else {
-            try? FileManager.default.removeItem(at: url)
+        try saveUSDZ(to: url) { output in
+            file.write(to: output, options: nil, delegate: nil, progressHandler: nil)
+        }
+    }
+
+    /// SceneKit can leave a partial file. Stage it beside the destination so one rename publishes the export.
+    static func saveUSDZ(to url: URL, write: (URL) -> Bool) throws {
+        let folder = url.deletingLastPathComponent()
+        let staged = folder.appendingPathComponent(".forge-\(UUID().uuidString).usdz")
+        guard FileManager.default.fileExists(atPath: folder.path),
+              write(staged),
+              Darwin.rename(staged.path, url.path) == 0 else {
+            try? FileManager.default.removeItem(at: staged)
             throw ForgeMeshError.notWritten(url.lastPathComponent)
         }
     }

@@ -262,6 +262,52 @@ final class ForgeMeshExportTests: XCTestCase {
         }
     }
 
+    func testFailedUSDZReplacementPreservesPreviousBytesAndRemovesPartialFile() throws {
+        let url = try temporaryFile("lamp.usdz")
+        let bytes = Data("Previous export".utf8)
+        try bytes.write(to: url)
+
+        XCTAssertThrowsError(try ForgeMeshFile.saveUSDZ(to: url) { output in
+            XCTAssertTrue(FileManager.default.createFile(atPath: output.path, contents: Data("Partial export".utf8)))
+            return false
+        }) { error in
+            XCTAssertEqual(error as? ForgeMeshError, .notWritten("lamp.usdz"))
+        }
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path), ["lamp.usdz"])
+    }
+
+    func testFailedUSDZExportPreservesAnExistingFolderAndItsContents() throws {
+        let url = try temporaryFile("lamp.usdz")
+        let manager = FileManager.default
+        try manager.createDirectory(at: url, withIntermediateDirectories: false)
+        let original = url.appendingPathComponent("original")
+        let bytes = Data("Keep this file".utf8)
+        try bytes.write(to: original)
+
+        XCTAssertThrowsError(try ForgeMeshFile.writeUSDZ(of: lampScene, named: "Desk Lamp", to: url)) { error in
+            XCTAssertEqual(error as? ForgeMeshError, .notWritten("lamp.usdz"))
+        }
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: url.deletingLastPathComponent().path), ["lamp.usdz"])
+    }
+
+    func testUSDZReplacementLeavesThePreviousContentsIntactAtOtherLinks() throws {
+        let url = try temporaryFile("lamp.usdz")
+        let folder = url.deletingLastPathComponent()
+        let previous = folder.appendingPathComponent("old.usdz")
+        let manager = FileManager.default
+        let bytes = Data("Previous export".utf8)
+        try bytes.write(to: url)
+        try manager.linkItem(at: url, to: previous)
+
+        try ForgeMeshFile.writeUSDZ(of: lampScene, named: "Desk Lamp", to: url)
+
+        XCTAssertEqual(try meshCount(inFileAt: url), 2)
+        XCTAssertEqual(try Data(contentsOf: previous), bytes)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: folder.path).sorted(), ["lamp.usdz", "old.usdz"])
+    }
+
     // MARK: forge_asset_export
 
     func testTheToolWritesAGLBFileOfTheAssetOnShow() async throws {
