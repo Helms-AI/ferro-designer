@@ -33,8 +33,8 @@ private final class FakeStorageSync: StorageSyncing, @unchecked Sendable {
     init(root: URL) { live = LiveStorageSyncService(iCloudRootURL: root.appendingPathComponent("no-icloud")) }
     var calls: [Call] { lock.withLock { recorded } }
 
-    func probeProviders(configs: [String: StorageProviderConfig], secretStore: any SecretStoring, persistence: any PersistenceStoring) -> [StorageProviderRecord] {
-        live.probeProviders(configs: configs, secretStore: secretStore, persistence: persistence)
+    func probeProviders(configs: [String: StorageProviderConfig], persistence: any PersistenceStoring) -> [StorageProviderRecord] {
+        live.probeProviders(configs: configs, persistence: persistence)
     }
 
     func sync(system: DesignSystemModel, providerId: String, config: StorageProviderConfig?, persistence: any PersistenceStoring, policy: ProcessPolicy) async -> Result<String, StorageSyncError> {
@@ -800,12 +800,12 @@ final class StudioToolsTests: XCTestCase {
         defer { h.cleanUp() }
         var res = await h.call(.storageConfigure, ["provider": "nextcloud-webdav", "endpoint_url": "https://cloud.example.com/dav"])
         XCTAssertFalse(res.isError)
-        res = await h.call(.storageConfigure, ["provider": "git", "folder": .string(h.root.path)])
+        res = await h.call(.storageConfigure, ["provider": "folder", "folder": .string(h.root.path)])
         XCTAssertFalse(res.isError)
-        XCTAssertEqual(h.store.persistence.loadSettings().storageConfigs["git"]?.localFolderPath, h.root.path)
+        XCTAssertEqual(h.store.persistence.loadSettings().storageConfigs["folder"]?.localFolderPath, h.root.path)
         for arguments: [String: ToolValue] in [
             ["provider": "local-vault", "folder": .string(h.root.path)], ["provider": "ghost", "folder": .string(h.root.path)],
-            ["provider": "git"], ["provider": "git", "endpoint_url": "https://example.com"], ["provider": "git", "folder": "relative/path"],
+            ["provider": "folder"], ["provider": "folder", "endpoint_url": "https://example.com"], ["provider": "folder", "folder": "relative/path"],
             ["provider": "s3-compatible", "endpoint_url": "https://k:v@example.com"], ["provider": "s3-compatible", "endpoint_url": "ftp://example.com"]
         ] {
             res = await h.call(.storageConfigure, arguments)
@@ -818,5 +818,49 @@ final class StudioToolsTests: XCTestCase {
         XCTAssertFalse(result.isError)
         XCTAssertTrue(result.json.contains("cloud.example.com"))
         XCTAssertFalse(result.json.contains("hunter"), result.json)
+    }
+
+    func testStorageToolsOfferOnlyListedProvidersAndTheSettingsTheyRead() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanUp() }
+        func listed() async -> [ToolValue] {
+            await h.call(.storageListProviders).body["providers"]?.arrayValue ?? []
+        }
+        func ids() async -> [String] { await listed().compactMap { $0["id"]?.textValue } }
+
+        var now = await ids()
+        XCTAssertEqual(now, ["local-vault", "folder", "icloud", "nextcloud-webdav", "s3-compatible"])
+        let first = await listed().first
+        XCTAssertNil(first?["repository"], "no provider reads a repository")
+
+        // The app has no code for Dropbox, so a caller cannot set it up.
+        var res = await h.call(.storageConfigure, ["provider": "dropbox", "folder": .string(h.root.path)])
+        XCTAssertTrue(res.isError)
+        XCTAssertNil(h.store.persistence.loadSettings().storageConfigs["dropbox"])
+        res = await h.call(.storageSync, ["provider": "dropbox"], origin: .mcp, allowances: StudioToolAllowances(storageSync: true))
+        XCTAssertTrue(res.isError)
+
+        // iCloud Drive and an endpoint provider take no folder, and nothing takes a repository.
+        for arguments: [String: ToolValue] in [
+            ["provider": "icloud", "folder": .string(h.root.path)],
+            ["provider": "s3-compatible", "folder": .string(h.root.path)],
+            ["provider": "folder", "repository": "acme/design"]
+        ] {
+            res = await h.call(.storageConfigure, arguments)
+            XCTAssertTrue(res.isError, "\(arguments)")
+        }
+
+        // A folder that an earlier version saved for Dropbox still syncs, so Dropbox stays listed until it is removed.
+        h.store.configureStorageProvider(id: "dropbox", config: StorageProviderConfig(localFolderPath: h.root.path))
+        let dropbox = await listed().first { $0["id"] == "dropbox" }
+        XCTAssertEqual(dropbox?["is_ready"], true)
+        XCTAssertEqual(dropbox?["requires_network"], false)
+        XCTAssertEqual(dropbox?["folder"], .string(h.root.path))
+        res = await h.call(.storageSync, ["provider": "dropbox"], origin: .mcp, allowances: StudioToolAllowances(storageSync: true))
+        XCTAssertFalse(res.isError, "\(res.body)")
+        res = await h.call(.storageConfigure, ["provider": "dropbox", "folder": ""])
+        XCTAssertFalse(res.isError, "\(res.body)")
+        now = await ids()
+        XCTAssertEqual(now, ["local-vault", "folder", "icloud", "nextcloud-webdav", "s3-compatible"])
     }
 }

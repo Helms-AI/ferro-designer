@@ -638,11 +638,17 @@ private struct ConnectorConfigSheet: View {
     }
 }
 
-// MARK: - Storage Providers (9 Backends + Real DLQ Retry; Zero Token Diff / Pull Boxes)
+// MARK: - Storage Providers (only the ones the app has code for, and the retry queue)
 
 struct StorageManagerView: View {
     @Bindable var store: StudioStore
     @State private var configuringProvider: StorageProviderRecord? = nil
+
+    /// The settings a person can change for a provider. None means the row has no Configure button.
+    private func settings(of provider: StorageProviderRecord) -> [StorageProviderSetting] {
+        StorageProviderCatalog.kind(id: provider.id)
+            .map { StorageProviderCatalog.settings(for: $0, config: store.storageConfigs[provider.id]) } ?? []
+    }
 
     var body: some View {
         let p = store.activePalette
@@ -668,6 +674,13 @@ struct StorageManagerView: View {
                     }
                 }
 
+                if store.activeDesignSystem == nil {
+                    // The reason every Sync button on this screen is disabled.
+                    Text("Choose a design system to sync.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+
                 if !store.lastStorageStatus.isEmpty {
                     Text(store.lastStorageStatus)
                         .font(.system(size: 12, design: .monospaced))
@@ -684,17 +697,24 @@ struct StorageManagerView: View {
                                 Spacer()
                                 StatusTag(sp.status, tone: sp.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary), cornerRadius: p.radiusSm)
                             }
+                            // A folder path keeps both ends: the start says which drive, the end says which folder.
                             Text("\(sp.protocolLabel) · \(sp.platformNote)")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Color(rgb: p.textSecondary))
                                 .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(sp.platformNote)
                             HStack(spacing: 8) {
-                                if sp.id != "local-vault" {
+                                if !settings(of: sp).isEmpty {
                                     FerroSecondaryButton(title: "Configure", palette: p) {
                                         configuringProvider = sp
                                     }
                                 }
-                                FerroSecondaryButton(title: "Sync", palette: p, isDisabled: store.activeDesignSystem == nil) {
+                                // The status tag above says why a provider that is not ready cannot sync.
+                                FerroSecondaryButton(
+                                    title: "Sync", palette: p,
+                                    isDisabled: store.activeDesignSystem == nil || !sp.isConnected
+                                ) {
                                     Task { await store.syncStorageProvider(id: sp.id) }
                                 }
                             }
@@ -736,18 +756,40 @@ struct StorageManagerView: View {
         }
         .background(Color(rgb: p.bgCanvas))
         .sheet(item: $configuringProvider) { provider in
-            StorageConfigSheet(store: store, provider: provider)
+            StorageConfigSheet(store: store, provider: provider, settings: settings(of: provider))
         }
     }
 }
 
+/// The settings of one storage provider. It shows only the fields that the provider's sync reads.
 private struct StorageConfigSheet: View {
     @Bindable var store: StudioStore
     let provider: StorageProviderRecord
+    let settings: [StorageProviderSetting]
     @Environment(\.dismiss) private var dismiss
     @State private var endpointURL = ""
-    @State private var repository = ""
     @State private var localFolder = ""
+
+    /// What the folder does for this provider, in one or two sentences.
+    private var folderExplanation: String {
+        let kind = StorageProviderCatalog.kind(id: provider.id)
+        if kind?.id == StorageProviderCatalog.folderID {
+            return "The design system is copied into this folder. A folder that a sync app keeps, such as a Dropbox folder, also works."
+        }
+        if kind?.reach == .folderOnly {
+            return "Ferro Designer cannot sign in to \(provider.name). It copies the design system into this folder. Clear the folder to take \(provider.name) off the list."
+        }
+        return "While a folder is set, the design system is copied there and is not sent to \(provider.name)."
+    }
+
+    /// Set when the typed folder is not a folder on this Mac. Saving stays possible: the drive may be unplugged.
+    private var folderProblem: String? {
+        let path = localFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return nil }
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        return exists ? nil : "This folder is not on this Mac right now. Sync stays off until it is."
+    }
 
     var body: some View {
         let p = store.activePalette
@@ -756,54 +798,53 @@ private struct StorageConfigSheet: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(Color(rgb: p.textPrimary))
 
-            if provider.id == "git" {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Repository (owner/name)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                    TextField("owner/repo", text: $repository)
-                        .textFieldStyle(.roundedBorder)
-                }
-            }
-            if provider.id == "nextcloud-webdav" || provider.id == "s3-compatible" {
+            if settings.contains(.endpoint) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("HTTPS Endpoint URL")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textSecondary))
-                    TextField("https://...", text: $endpointURL)
+                    TextField("https://storage.example.com/designs", text: $endpointURL)
                         .textFieldStyle(.roundedBorder)
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Local Sync Folder (optional)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                HStack {
-                    TextField("/path/to/folder", text: $localFolder)
-                        .textFieldStyle(.roundedBorder)
-                    FerroSecondaryButton(title: "Choose…", palette: p) {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = true
-                        panel.canChooseFiles = false
-                        panel.canCreateDirectories = true
-                        if panel.runModal() == .OK, let url = panel.url {
-                            localFolder = url.path
+            if settings.contains(.folder) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Folder")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    HStack {
+                        TextField("/Users/you/Design", text: $localFolder)
+                            .textFieldStyle(.roundedBorder)
+                        FerroSecondaryButton(title: "Choose…", palette: p) {
+                            let panel = NSOpenPanel()
+                            panel.canChooseDirectories = true
+                            panel.canChooseFiles = false
+                            panel.canCreateDirectories = true
+                            if panel.runModal() == .OK, let url = panel.url {
+                                localFolder = url.path
+                            }
                         }
                     }
+                    Text(folderProblem ?? folderExplanation)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: folderProblem == nil ? p.textMuted : p.warning))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack {
                 Spacer()
                 FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
                 FerroPrimaryButton(title: "Save", palette: p) {
-                    store.configureStorageProvider(
-                        id: provider.id,
-                        config: StorageProviderConfig(
-                            endpointURL: endpointURL.isEmpty ? nil : endpointURL,
-                            repository: repository.isEmpty ? nil : repository,
-                            localFolderPath: localFolder.isEmpty ? nil : localFolder
-                        )
-                    )
+                    // Only the fields on this sheet change. Anything else that is saved stays as it is.
+                    var config = store.storageConfigs[provider.id] ?? StorageProviderConfig()
+                    if settings.contains(.endpoint) {
+                        config.endpointURL = endpointURL.isEmpty ? nil : endpointURL
+                    }
+                    if settings.contains(.folder) {
+                        let folder = localFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+                        config.localFolderPath = folder.isEmpty ? nil : folder
+                    }
+                    store.configureStorageProvider(id: provider.id, config: config)
                     dismiss()
                 }
             }
@@ -814,7 +855,6 @@ private struct StorageConfigSheet: View {
         .onAppear {
             let existing = store.storageConfigs[provider.id]
             endpointURL = existing?.endpointURL ?? ""
-            repository = existing?.repository ?? ""
             localFolder = existing?.localFolderPath ?? ""
         }
     }

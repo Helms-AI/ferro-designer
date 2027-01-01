@@ -363,7 +363,11 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertNil(store.currentForgeAsset)
         XCTAssertEqual(store.selectedModelID, "claude-opus-5-6")
         XCTAssertEqual(store.aiEffort, "high")
-        XCTAssertEqual(store.storageProviders.count, 9)
+        // Only the providers the app has code for. The five it could never sign in to are not offered.
+        XCTAssertEqual(
+            store.storageProviders.map(\.id),
+            ["local-vault", "folder", "icloud", "nextcloud-webdav", "s3-compatible"]
+        )
 
         store.navigate(to: .designSystem)
         store.setPalette(.obsidian)
