@@ -92,11 +92,7 @@ struct ProjectsView: View {
                         )
                         .frame(maxWidth: 280)
                         Spacer()
-                        if store.githubUser.isEmpty && !store.isRefreshingGitHub {
-                            Text("Sign in via gh auth login to browse remote repositories.")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color(rgb: p.textMuted))
-                        } else if !store.availableRepos.isEmpty {
+                        if !store.availableRepos.isEmpty {
                             Text("\(store.availableRepos.count) repositories available")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Color(rgb: p.textMuted))
@@ -110,6 +106,9 @@ struct ProjectsView: View {
                         tone: Color(rgb: p.warning), palette: p
                     )
                 }
+
+                // The one place on this screen that says the GitHub sign-in needs the person.
+                GitHubSignInNotice(signIn: store.githubSignIn, palette: p)
 
                 if let ghError = store.githubError {
                     noticeRow(ghError, tone: Color(rgb: p.warning), palette: p)
@@ -160,21 +159,14 @@ struct ProjectsView: View {
                     }
 
                     if store.activeProject == nil {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Create a project to link repositories and synchronize design tokens across them.")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                            if store.githubUser.isEmpty && !store.isRefreshingGitHub {
-                                Text("Run `gh auth login` in Terminal or switch account from the top bar to browse your repositories.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Color(rgb: p.textMuted))
-                            }
-                        }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(rgb: p.bgSurface))
-                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
+                        Text("Create a project to link repositories and synchronize design tokens across them.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(rgb: p.bgSurface))
+                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 4))
                     } else if (store.activeProject?.repos ?? []).isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("No repositories linked yet.")
@@ -619,11 +611,10 @@ struct ProjectsView: View {
         return Color(rgb: p.textMuted)
     }
 
+    /// The GitHub account is not repeated here: the top bar names it on every screen.
     private var subtitleText: String {
         let count = store.activeProject?.repos.count ?? 0
-        let repoPart = store.activeProject == nil ? "Multi-repo design synchronization" : "\(count) linked repositor\(count == 1 ? "y" : "ies")"
-        let ghPart = store.githubUser.isEmpty ? "GitHub signed out" : "@\(store.githubUser)"
-        return "\(repoPart) · \(ghPart)"
+        return store.activeProject == nil ? "Multi-repo design synchronization" : "\(count) linked repositor\(count == 1 ? "y" : "ies")"
     }
 }
 
@@ -1500,8 +1491,6 @@ struct AppDesignerView: View {
         let ds = store.projectDesignSystem
         let bundleURL = ds.map { store.persistence.bundleDirectoryURL(for: $0.id) }
         let tokens = ds.map { ResolvedDesignTokens(system: $0, fallback: p, lightMode: isLight, bundleURL: bundleURL) }
-        let contrastRatio = tokens?.contrastRatio ?? p.textOnCanvasContrast
-        let grade = contrastRatio >= 7.0 ? "AAA" : (contrastRatio >= 4.5 ? "AA" : "Fail")
         let targetWidth: CGFloat? = {
             switch store.activePreviewTarget {
             case "Chat Inline 360px": return 360
@@ -1622,11 +1611,10 @@ struct AppDesignerView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(width: 108)
-                    StatusTag(
-                        String(format: "%.1f:1 %@", contrastRatio, grade),
-                        tone: contrastRatio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.warning),
-                        cornerRadius: p.radiusSm
-                    )
+                    // The same standing as the header of the Design System tab. Without a design system there is nothing to grade.
+                    if let ds {
+                        ContrastStandingTag(standing: ContrastStanding(designSystem: ds, lightMode: isLight), palette: p)
+                    }
                     FerroSecondaryButton(title: "References", palette: p) {
                         showReferencesSheet = true
                     }

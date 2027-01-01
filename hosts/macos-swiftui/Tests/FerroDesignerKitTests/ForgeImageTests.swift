@@ -22,7 +22,7 @@ private final class FakeImageHarness: ProcessRunning, @unchecked Sendable {
     var calls: [Call] { lock.withLock { recorded } }
     func resolveExecutable(_ name: String) -> String? { installed.contains(name) ? "/fake/\(name)" : nil }
 
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         let fm = FileManager.default
         let inputs = cwd.flatMap { try? fm.contentsOfDirectory(atPath: $0.path) } ?? []
         let call = Call(executable: executable, args: args, stdin: stdinData.map { String(decoding: $0, as: UTF8.self) } ?? "", inputs: inputs.sorted())

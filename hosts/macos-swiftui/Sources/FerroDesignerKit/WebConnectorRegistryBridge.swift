@@ -2,7 +2,7 @@ import Foundation
 import FerroWebConnectorsKit
 import FerroWebConnectorsOAuth
 
-// MARK: - Bridge to Helms-AI/ferro-web@v0.1.0 Multi-App Connector Registry
+// MARK: - Bridge to the Helms-AI/ferro-web connector registry
 
 public enum WebConnectorRegistryError: Error, LocalizedError, Equatable, Sendable {
     case invalidServiceID(String)
@@ -23,19 +23,23 @@ public struct WebConnectorRegistryBridge: Sendable {
     public let mdmPolicyURL: URL?
     public let projectRootURL: URL?
     public let vault: any SecretVault
+    /// Where this build gets its registered OAuth apps. Nil when the build names none.
+    public let registeredAppSettings: RegisteredAppSettings?
     public let discoveryClient: FerroWebConnectorsOAuth.OAuthDiscoveryClient
 
     public init(
         configDirectory: URL = FerroWebConnectorsInfo.defaultConfigDirectory(),
         mdmPolicyURL: URL? = URL(fileURLWithPath: "/Library/Managed Preferences/ai.ferro.web.connectors.json"),
         projectRootURL: URL? = nil,
-        vault: any SecretVault = KeychainSecretVault(),
+        vault: any SecretVault = SecretStorage.process.vault,
+        registeredApps: RegisteredAppSettings? = .process,
         discoveryClient: FerroWebConnectorsOAuth.OAuthDiscoveryClient = FerroWebConnectorsOAuth.OAuthDiscoveryClient()
     ) {
         self.configDirectory = configDirectory
         self.mdmPolicyURL = mdmPolicyURL
         self.projectRootURL = projectRootURL
         self.vault = vault
+        registeredAppSettings = registeredApps
         self.discoveryClient = discoveryClient
     }
 
@@ -47,167 +51,9 @@ public struct WebConnectorRegistryBridge: Sendable {
         configDirectory.appendingPathComponent("custom.d", isDirectory: true)
     }
 
-    /// Official 12-provider baseline from `Helms-AI/ferro-web@v0.1.0` `catalog/providers.json`.
-    /// Embedded so standalone signed `.app` bundles work without requiring a local repo checkout.
-    public static let officialCatalogBaseline: [ProviderSpec] = [
-        ProviderSpec(
-            id: "mobbin",
-            displayName: "Mobbin",
-            category: "design_reference",
-            authKind: .oauthPKCEOrMCP,
-            portalURL: "https://mobbin.com",
-            issuer: "https://mobbin.com",
-            scopes: ["read:screens", "read:flows", "read:collections"],
-            mcpMatchHints: ["mobbin"],
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "figma",
-            displayName: "Figma",
-            category: "design_system",
-            authKind: .oauthPKCEOrMCP,
-            portalURL: "https://www.figma.com",
-            issuer: "https://www.figma.com",
-            authorizeURL: "https://www.figma.com/oauth",
-            tokenURL: "https://api.figma.com/v1/oauth/token",
-            scopes: ["file_content:read", "file_variables:read"],
-            mcpMatchHints: ["figma"],
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "claude-design",
-            displayName: "Claude Design",
-            category: "design_system",
-            authKind: .oauthPKCEOrMCP,
-            portalURL: "https://claude.ai/design",
-            issuer: "https://claude.ai",
-            scopes: ["design:read"],
-            mcpMatchHints: ["claude", "anthropic"],
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "github",
-            displayName: "GitHub",
-            category: "code_hosting",
-            authKind: .oauthPKCEOrDevice,
-            portalURL: "https://github.com",
-            issuer: "https://github.com",
-            authorizeURL: "https://github.com/login/oauth/authorize",
-            tokenURL: "https://github.com/login/oauth/access_token",
-            deviceAuthorizeURL: "https://github.com/login/device/code",
-            scopes: ["read:user", "repo"],
-            mcpMatchHints: ["github"],
-            supportsDeviceFlow: true,
-            supportsWorkloadIdentity: true,
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "linear",
-            displayName: "Linear",
-            category: "issue_tracking",
-            authKind: .oauthPKCEOrMCP,
-            portalURL: "https://linear.app",
-            issuer: "https://linear.app",
-            authorizeURL: "https://linear.app/oauth/authorize",
-            tokenURL: "https://api.linear.app/oauth/token",
-            scopes: ["read"],
-            mcpMatchHints: ["linear"],
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "jira",
-            displayName: "Jira",
-            category: "issue_tracking",
-            authKind: .oauthPKCEOrMCP,
-            portalURL: "https://www.atlassian.com/software/jira",
-            issuer: "https://auth.atlassian.com",
-            authorizeURL: "https://auth.atlassian.com/authorize",
-            tokenURL: "https://auth.atlassian.com/oauth/token",
-            scopes: ["read:jira-work", "offline_access"],
-            mcpMatchHints: ["jira", "atlassian"],
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "notion",
-            displayName: "Notion",
-            category: "knowledge_base",
-            authKind: .oauthPKCEOrMCP,
-            portalURL: "https://www.notion.so",
-            issuer: "https://api.notion.com",
-            authorizeURL: "https://api.notion.com/v1/oauth/authorize",
-            tokenURL: "https://api.notion.com/v1/oauth/token",
-            scopes: ["read"],
-            mcpMatchHints: ["notion"],
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "canva",
-            displayName: "Canva",
-            category: "design_system",
-            authKind: .oauthPKCE,
-            portalURL: "https://www.canva.com",
-            issuer: "https://www.canva.com",
-            authorizeURL: "https://www.canva.com/api/oauth/authorize",
-            tokenURL: "https://api.canva.com/rest/v1/oauth/token",
-            scopes: ["design:meta:read", "asset:read"],
-            mcpMatchHints: ["canva"],
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "google-drive",
-            displayName: "Google Drive",
-            category: "cloud_storage",
-            authKind: .oauthPKCE,
-            portalURL: "https://drive.google.com",
-            issuer: "https://accounts.google.com",
-            authorizeURL: "https://accounts.google.com/o/oauth2/v2/auth",
-            tokenURL: "https://oauth2.googleapis.com/token",
-            scopes: ["https://www.googleapis.com/auth/drive.file"],
-            mcpMatchHints: ["gdrive", "google-drive"],
-            supportsDeviceFlow: true,
-            supportsWorkloadIdentity: true,
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "dropbox",
-            displayName: "Dropbox",
-            category: "cloud_storage",
-            authKind: .oauthPKCE,
-            portalURL: "https://www.dropbox.com",
-            issuer: "https://www.dropbox.com",
-            authorizeURL: "https://www.dropbox.com/oauth2/authorize",
-            tokenURL: "https://api.dropboxapi.com/oauth2/token",
-            scopes: ["files.metadata.read", "files.content.read", "files.content.write"],
-            mcpMatchHints: ["dropbox"],
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "onedrive",
-            displayName: "OneDrive",
-            category: "cloud_storage",
-            authKind: .oauthPKCE,
-            portalURL: "https://onedrive.live.com",
-            issuer: "https://login.microsoftonline.com/common/v2.0",
-            authorizeURL: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-            tokenURL: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-            scopes: ["Files.ReadWrite.AppFolder", "offline_access"],
-            mcpMatchHints: ["onedrive", "microsoft"],
-            supportsDeviceFlow: true,
-            supportsWorkloadIdentity: true,
-            sourceLayer: .signedOfficialCatalog
-        ),
-        ProviderSpec(
-            id: "s3",
-            displayName: "S3-Compatible",
-            category: "cloud_storage",
-            authKind: .workloadOrKey,
-            portalURL: "https://aws.amazon.com/s3/",
-            scopes: ["s3:GetObject", "s3:PutObject"],
-            mcpMatchHints: ["s3", "r2", "minio"],
-            supportsWorkloadIdentity: true,
-            sourceLayer: .signedOfficialCatalog
-        ),
-    ]
+    /// The official catalog that ferro-web ships. Each entry says how its service signs in.
+    /// It is compiled into the library, so a standalone signed `.app` needs no catalog file.
+    public static let officialCatalog: [ProviderSpec] = (try? EmbeddedProviderCatalog.providers()) ?? []
 
     public func loadProviderSpecs() -> [ProviderSpec] {
         let mdm = loadLayer(url: mdmPolicyURL, layer: .enterpriseMDM)
@@ -215,7 +61,7 @@ public struct WebConnectorRegistryBridge: Sendable {
         let project = projectRootURL.map { loadLayer(url: $0.appendingPathComponent(".ferro/connectors.json"), layer: .projectOverride) } ?? []
         return FourLayerRegistry.mergeLayers(
             mdm: mdm,
-            official: Self.officialCatalogBaseline,
+            official: Self.officialCatalog,
             userCustom: custom,
             project: project
         )
@@ -277,30 +123,55 @@ public struct WebConnectorRegistryBridge: Sendable {
                 configuredMcpServers.first(where: { $0.lowercased().contains(hint.lowercased()) })
             }
 
+            // `status` and `connected` are what the row shows. `state` is what Ferro Designer itself can do:
+            // a token an older version left behind, or an MCP server of an assistant tool, lets it act as nobody.
             let status: String
             let connected: Bool
+            let state: ConnectorState
+            // The account the screen names beside "Connected". An account nobody named adds nothing.
+            var signedInAs: String?
+            let offer = Self.signInOffer(for: spec)
             if spec.blockedByPolicy {
                 status = "Policy Locked"
                 connected = false
+                state = .locked
+            } else if offer == .commandLine {
+                // Nothing saved here decides this row. The store fills in what the command line tool says.
+                status = "Not connected"
+                connected = false
+                state = .notConnected
+            } else if let acct = defaultAccount, acct.status == .needsReauth {
+                // The service turned the saved sign-in down. Its item is still in the vault, but it no longer works.
+                status = acct.status.displayName
+                connected = false
+                state = .needsSignIn
             } else if let acct = defaultAccount, (acct.status == .connected || hasVaultSecret) {
                 status = (acct.label == "default") ? "Connected · Keychain" : "Connected · \(acct.label)"
                 connected = true
+                state = .connected
+                signedInAs = acct.label == "default" ? nil : acct.label
             } else if hasLegacyKeychain {
                 status = "Connected · Keychain"
                 connected = true
+                state = .notConnected
             } else if spec.id == "claude-design", let auth = claudeAuth, auth.loggedIn {
                 let label = (auth.email?.isEmpty == false) ? auth.email! : (auth.authMethod ?? "claude.ai")
                 status = "Connected · \(label)"
                 connected = true
+                state = .connected
+                signedInAs = label
             } else if matchedMCP != nil {
                 status = "Connected · MCP"
                 connected = true
+                state = .notConnected
             } else if let acct = defaultAccount {
                 status = acct.status.displayName
                 connected = false
+                state = .notConnected
             } else {
                 status = "Not connected"
                 connected = false
+                state = .notConnected
             }
 
             let layerSlug: String = {
@@ -332,8 +203,35 @@ public struct WebConnectorRegistryBridge: Sendable {
                 sourceLayer: layerSlug,
                 blockedByPolicy: spec.blockedByPolicy,
                 accounts: accountSummaries,
-                defaultAccountLabel: defaultAccount?.label
+                defaultAccountLabel: defaultAccount?.label,
+                state: state,
+                signIn: offer,
+                signedInAs: signedInAs
             )
+        }
+    }
+
+    /// The built-in GitHub service. Ferro Designer reaches GitHub only through the `gh` command
+    /// line tool, so this service follows that tool's sign-in and has no sign-in of its own.
+    static let gitHubServiceID = "github"
+
+    /// How a person signs in to the service of `spec`.
+    static func signInOffer(for spec: ProviderSpec) -> ConnectorSignInOffer {
+        // A project's or a person's own entry with the same ID keeps the sign-in it names.
+        let isBuiltIn = spec.sourceLayer == .signedOfficialCatalog || spec.sourceLayer == .enterpriseMDM
+        if isBuiltIn, spec.id == gitHubServiceID { return .commandLine }
+        switch spec.signIn {
+        case .accessKey?:
+            return .accessKey
+        case .notOffered?:
+            return .notOffered
+        case nil:
+            // A service a person added signs in through the browser, with their own client ID.
+            // A built-in entry that names no way to sign in offers none.
+            let added = spec.sourceLayer == .userCustom || spec.sourceLayer == .projectOverride
+            return added ? .oneClick : .notOffered
+        default:
+            return .oneClick
         }
     }
 
@@ -351,6 +249,10 @@ public struct WebConnectorRegistryBridge: Sendable {
         let slug = PathValidator.slugify(trimmedID)
         guard !slug.isEmpty else {
             throw WebConnectorRegistryError.invalidServiceID("Service ID must contain letters or digits.")
+        }
+        // An added entry replaces a built-in one with the same ID, and with it how that service signs in.
+        guard !Self.officialCatalog.contains(where: { $0.id == slug }) else {
+            throw WebConnectorRegistryError.invalidServiceID("\(slug) is a built-in service. Choose another ID.")
         }
         let cleanName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = cleanName.isEmpty ? slug : cleanName
@@ -456,12 +358,6 @@ public struct WebConnectorRegistryBridge: Sendable {
             detail: "Connected \(label) via \(authSource)"
         )
         return record
-    }
-
-    public func storeAccessToken(for handleID: String, accessToken: String) -> Bool {
-        guard let handle = try? AccountHandleID(value: handleID) else { return false }
-        let buffer = ZeroizingBuffer(utf8String: accessToken)
-        return vault.storeSecret(accountHandle: handle, secret: buffer)
     }
 
     public func setDefaultAccount(handleID: String) throws {

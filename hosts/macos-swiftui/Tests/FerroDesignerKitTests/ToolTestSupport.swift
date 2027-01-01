@@ -4,7 +4,7 @@ import XCTest
 /// Offline fakes and a temporary store for tool tests.
 struct OfflineProcessRunner: ProcessRunning {
     func resolveExecutable(_ name: String) -> String? { nil }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         ProcessResult(exitCode: 127, stdout: "", stderr: "not installed")
     }
 }
@@ -51,7 +51,8 @@ struct ToolHarness {
         imageGenerator: any ImageGenerating = HarnessImageGenerator(processRunner: OfflineProcessRunner()),
         githubService: any GitHubServing = LiveGitHubService(processRunner: OfflineProcessRunner()),
         processRunner: any ProcessRunning = OfflineProcessRunner(),
-        designMarkdownLibrary: any DesignMarkdownLibrary = OfflineDesignMarkdownLibrary()
+        designMarkdownLibrary: any DesignMarkdownLibrary = OfflineDesignMarkdownLibrary(),
+        harnessDiscovery: any HarnessDiscovering = OfflineHarnessDiscovery()
     ) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-tools-\(UUID().uuidString)", isDirectory: true)
         let persistence = DiskPersistenceStore(rootURL: root)
@@ -62,7 +63,7 @@ struct ToolHarness {
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: root.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
-            harnessDiscovery: OfflineHarnessDiscovery(),
+            harnessDiscovery: harnessDiscovery,
             assetGenerator: assetGenerator,
             imageGenerator: imageGenerator,
             assistantEngine: assistantEngine,
@@ -185,7 +186,7 @@ struct GitFixture {
     struct Runner: ProcessRunning {
         let live = LiveProcessRunner()
         func resolveExecutable(_ name: String) -> String? { name == "gh" ? "/stub/gh" : live.resolveExecutable(name) }
-        func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
             guard executable != "/stub/gh" else { return ProcessResult(exitCode: 0, stdout: "https://example.test/o/r/pull/7\n", stderr: "") }
             return await live.run(executable: executable, args: args, stdinData: stdinData, cwd: cwd, timeoutSeconds: timeoutSeconds)
         }

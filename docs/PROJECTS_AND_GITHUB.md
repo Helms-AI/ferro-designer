@@ -78,6 +78,7 @@ App Designer opens on the project's first cloned repository and remembers the so
 - **Before and After.** A page from a repository has a `Before | After` switch centred over it. `Before` is the site as it runs. `After` is the same page with the project's design system applied: the app adds one stylesheet with the system's custom properties to the running page and changes no file. `After` follows the design system, so a token you or the Assistant change shows on the page at once. The note beside the switch says how many properties the system changes, for example `Ferro Web v1.1.0 changes 4 properties`, or that the system matches the site. A site that defines none of the system's properties looks the same on both sides, and the note says so. The Assistant, CLI and MCP use `app_design_preview_set`, and `app_preview_status` lists each changed property with its value before and after.
 - **The assistant changes the design system, not the repository.** While App Designer shows a repository, the assistant's design tools act on the project's design system, also when another system is open in the title bar, so each change shows on the After side. The assistant is told not to edit the repository, the `claude` harness cannot use its file-editing tools inside it, and `codex` runs read-only. If files in the repository changed during a turn anyway, the conversation lists them.
 - **Components on the page.** `app_component_place` puts a component of the project's design system next to an element of the running page: `before`, `after`, as its `first` or `last` child, or in its place (`replace`). The component must have markup (see Component Definitions in `DESIGN_SYSTEM_SPEC.md`). `After` shows it; `Before` and the repository stay as they are. A placement is stored with the repository in the project, so it is there again when the page reloads, and it is refused when its anchor finds nothing on the page. If the site draws its page again and drops a placed component, the app puts it back. `app_component_placements` lists what is placed and what can be placed. `app_component_remove` takes a placement off. The bar over the page counts what After adds, such as "changes 26 properties and adds 1 component".
+- **Design this page.** With the app running, type `/design-page` in the Assistant, or choose the starter prompt `Design this page with its components`. The assistant looks at the page on show, says what it lacks, builds or reuses components of the project's design system, places them and checks the result. The order of work is in `AI_AND_MCP.md` under Designing a page. The repository does not change.
 - **Placing a component by hand.** The inspector's `Components` tab lists the components that can be placed and the ones that are placed. To place one:
   1. Turn on `Inspect` and click an element of the page. The tab stays in front and shows the element and its path.
   2. Choose a `Position`: before it, after it, inside at the start, inside at the end, or in its place.
@@ -91,16 +92,17 @@ App Designer opens on the project's first cloned repository and remembers the so
 
 ## 5. 1:1 CLI == stdio MCP Surface
 
-| Tool | Side Effects | Description |
+| Tool | Asks first | Description |
 | :--- | :--- | :--- |
-| `github_auth_status` | `read_only` | Signed-in user & accessible org count (never returns tokens) |
-| `github_orgs_list` | `network_read` | List organizations and `can_create_repo` flags |
-| `github_repos_list` | `network_read` | List accessible repos across orgs |
-| `github_repo_create` | `network_write` | Create a new repo in an allowed org/account |
-| `github_repo_clone_and_link` | `local_write` | Clone an uncloned GitHub repo to chosen path and link to a Project |
-| `project_list` | `read_only` | List local/synced Projects and bound design systems |
-| `project_create` | `local_write` | Create a new Project bound to a Design System |
-| `project_add_repo` | `local_write` | Attach a GitHub repo and platform target to a Project |
-| `project_sync_design` | `network_write` | Open design-sync PRs across linked repos |
-| `project_component_source` | `read_only` | List the files the components become in a repository, and what changes |
-| `project_sync_components` | `network_write` | Open a PR with the components as code in the repository's stack |
+| `github_auth_status` | No | The signed-in GitHub account and the other available accounts. Never returns a token |
+| `github_repos_list` | No | List the repositories the signed-in account can use. `owner` keeps one user or organization |
+| `github_repo_create` | Yes | Create a repository, link it to a project and optionally clone it |
+| `repo_clone` | No | Clone a repository into a new folder and link it, or link a folder that is already cloned. Never overwrites a folder |
+| `project_list` | No | List the projects and their design systems |
+| `project_create` | No | Create a project bound to a design system |
+| `project_link_repos` | No | Link one or more repositories to a project |
+| `project_sync_design` | Yes | Open design-sync pull requests in the linked repositories |
+| `project_component_source` | No | List the files the components become in a repository, and what changes |
+| `project_sync_components` | Yes | Open a pull request with the components as code in the repository's stack |
+
+No tool lists the organizations of an account. `AI_AND_MCP.md` lists every tool and says which steps ask first.

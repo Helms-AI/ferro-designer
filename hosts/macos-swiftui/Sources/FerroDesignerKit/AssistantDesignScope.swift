@@ -8,12 +8,22 @@ public struct AssistantDesignScope: Equatable, Sendable {
     /// The repository on screen. The assistant reads it and does not change it.
     public let repositoryName: String
     public let repositoryPath: String?
+    /// The page the running app shows, such as "/pricing". Nil while the app does not run,
+    /// and when the page did not say.
+    public let page: String?
+    /// The width the running page is laid out at, in pixels. Nil while the app does not run.
+    public let viewportWidth: Int?
 
-    public init(systemID: String, systemName: String, repositoryName: String, repositoryPath: String?) {
+    public init(
+        systemID: String, systemName: String, repositoryName: String, repositoryPath: String?,
+        page: String? = nil, viewportWidth: Int? = nil
+    ) {
         self.systemID = systemID
         self.systemName = systemName
         self.repositoryName = repositoryName
         self.repositoryPath = repositoryPath
+        self.page = page
+        self.viewportWidth = viewportWidth
     }
 
     /// The lines that tell the model where design changes go.
@@ -30,11 +40,38 @@ public struct AssistantDesignScope: Equatable, Sendable {
             "The repository gets the components through a pull request: project_sync_components writes them as code in its own stack, "
                 + "once the person agrees. project_component_source shows what it would write."
         ]
+        lines.append(pageLine)
+        lines += Self.orderOfWork
         if let repositoryPath {
             lines.append("Do not create, edit or delete files in \(repositoryPath). Read them when you need to.")
         }
         return lines.joined(separator: "\n")
     }
+
+    /// Which page the work is about, or that there is none to look at yet.
+    private var pageLine: String {
+        guard let viewportWidth else {
+            return "The app does not run. Start it with app_preview_start before you look at a page."
+        }
+        guard let page else { return "The app runs, laid out \(viewportWidth) px wide." }
+        return "The page on show is \(page), laid out \(viewportWidth) px wide."
+    }
+
+    /// The steps of a design run, so that a short request such as "design this page" gives
+    /// the same careful work each time: look, say, build, place, check, report.
+    private static let orderOfWork = [
+        "When the person asks you to design or improve the page, work in this order:",
+        "1. Look first: app_snapshot for the picture, app_dom_probe for the elements and their selectors, "
+            + "ds_get for the tokens and components you have.",
+        "2. Say what the page lacks or where it is weak, in at most three changes, before you build anything.",
+        "3. Reuse a component of the design system when one fits. Add one with ds_upsert_component when none does. "
+            + "Its styles use the system's tokens as CSS variables (color.accent is var(--color-accent)), never a raw colour.",
+        "4. Place each one with app_component_place. Then call app_component_placements: "
+            + "fix or remove a placement whose anchor finds nothing.",
+        "5. Look again: app_snapshot, and compare with the first picture. Correct what looks wrong.",
+        "6. End with what you added, where it is, and what the person should look at. "
+            + "Offer project_sync_components to put the components into the repository, and do not call it unasked."
+    ]
 }
 
 public extension StudioStore {
@@ -42,7 +79,12 @@ public extension StudioStore {
     /// the look of that application through the project's design system and leaves the repository alone.
     var assistantDesignScope: AssistantDesignScope? {
         guard screen == .appDesigner, let repo = appPreviewRepo, let system = projectDesignSystem else { return nil }
-        return AssistantDesignScope(systemID: system.id, systemName: system.name, repositoryName: repo.fullName, repositoryPath: repo.localPath)
+        let isRunning = liveRepoURL != nil
+        return AssistantDesignScope(
+            systemID: system.id, systemName: system.name, repositoryName: repo.fullName, repositoryPath: repo.localPath,
+            page: isRunning ? appDesigner.previewReport?.page : nil,
+            viewportWidth: isRunning ? appDesigner.viewport.widthPx : nil
+        )
     }
 
     /// The design system the assistant works on: the project's inside a design scope, the open one elsewhere.

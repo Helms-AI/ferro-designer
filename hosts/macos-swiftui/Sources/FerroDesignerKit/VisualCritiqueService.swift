@@ -215,7 +215,7 @@ public enum VisualCritiqueService {
                         yPct: m.yPct,
                         severity: .error,
                         category: "contrast",
-                        title: "Low contrast (\(String(format: "%.1f", wcag)):1 · Lc \(Int(abs(apca).rounded())))",
+                        title: "Low contrast (\(ContrastLevel.ratioText(wcag)) · \(ContrastLevel.lcText(apca)))",
                         detail: "\(fgHex) on \(bgHex) inside \(m.selector) falls below WCAG \(String(format: "%.1f", minWcag)):1 or APCA Lc \(Int(minApca)).",
                         cssSelector: m.selector,
                         suggestedToken: "color.text.primary",
@@ -377,7 +377,7 @@ public enum VisualCritiqueService {
                     lightMode: lightMode,
                     designSystem: designSystem
                 )
-                let ctx = AssistantContext(
+                var ctx = AssistantContext(
                     screen: .appDesigner,
                     executionMode: .autoParallel,
                     palette: ThemePalette.resolve(ThemePaletteID(rawValue: designSystem.defaultTheme) ?? .ferro),
@@ -388,6 +388,7 @@ public enum VisualCritiqueService {
                     routes: routes,
                     routedSpecialty: .uiDesignEye
                 )
+                ctx.modelRun = target.modelRun
                 let result = await assistantEngine.respond(
                     prompt: prompt,
                     modelID: target.modelID,

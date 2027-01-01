@@ -82,6 +82,23 @@ struct StatusTag: View {
     }
 }
 
+/// The contrast standing of a design system as one tag. Hovering names the pair behind the grade.
+struct ContrastStandingTag: View {
+    let standing: ContrastStanding
+    let palette: ThemePalette
+
+    private var tone: PaletteRGB {
+        if standing.meetsTarget { return palette.success }
+        return standing.isAudited ? palette.warning : palette.textMuted
+    }
+
+    var body: some View {
+        StatusTag(standing.label, tone: Color(rgb: tone), cornerRadius: palette.radiusSm)
+            .help(standing.detail)
+            .accessibilityLabel("\(standing.label). \(standing.detail)")
+    }
+}
+
 struct FerroPrimaryButton: View {
     let title: String
     let palette: ThemePalette

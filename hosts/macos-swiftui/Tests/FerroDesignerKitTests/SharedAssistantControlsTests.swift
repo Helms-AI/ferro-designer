@@ -239,14 +239,19 @@ final class SharedAssistantControlsTests: XCTestCase {
         XCTAssertEqual(messages[0].latencyMs, 300)
     }
 
-    // MARK: - Unrestricted Mode Zero-Prompt Tests
+    // MARK: - Unrestricted mode
 
+    /// Edits run without a question, also in Director mode. A deletion, a pull request or a
+    /// sync still asks: see UnrestrictedApprovalTests. This test held a token deletion until
+    /// that rule came in.
     @MainActor
-    func testUnrestrictedModeBypassesAllAssistantApprovalPrompts() async throws {
+    func testUnrestrictedModeRunsEditsWithoutAsking() async throws {
         let engine = ScriptedAssistant([
             AssistantReply(text: "Updating palette", modelLabel: "T", toolCalls: [
                 AssistantToolCall(name: "studio_set_palette", arguments: StudioToolArguments(["palette": .string("obsidian")])),
-                AssistantToolCall(name: "ds_token_delete", arguments: StudioToolArguments(["token": .string("color.accent")]))
+                AssistantToolCall(name: "ds_update_token", arguments: StudioToolArguments([
+                    "name": .string("color.accent"), "dark_value": .string("#112233")
+                ]))
             ]),
             AssistantReply(text: "Done without prompting.", modelLabel: "T")
         ])

@@ -859,6 +859,9 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var lightTokenOverrides: [String: String]
     public var lightShadowOverrides: [String: String]
     public var darkTokenOverrides: [String: String]
+    /// The values of the high-contrast variant, by token name. A token without a value here keeps its dark value.
+    /// Empty when the system has no high-contrast variant.
+    public var highContrastTokenOverrides: [String: String]
     public var typeScale: [TypeScaleEntry]
     public var components: [ComponentSpec]
     public var assets: [DesignAssetEntry]
@@ -897,6 +900,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         lightTokenOverrides: [String: String] = [:],
         lightShadowOverrides: [String: String] = [:],
         darkTokenOverrides: [String: String] = [:],
+        highContrastTokenOverrides: [String: String] = [:],
         typeScale: [TypeScaleEntry],
         components: [ComponentSpec],
         assets: [DesignAssetEntry] = [],
@@ -934,6 +938,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.lightTokenOverrides = lightTokenOverrides
         self.lightShadowOverrides = lightShadowOverrides
         self.darkTokenOverrides = darkTokenOverrides
+        self.highContrastTokenOverrides = highContrastTokenOverrides
         self.typeScale = typeScale
         self.components = components
         self.assets = assets
@@ -974,6 +979,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.lightTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightTokenOverrides)) ?? [:]
         self.lightShadowOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightShadowOverrides)) ?? [:]
         self.darkTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .darkTokenOverrides)) ?? [:]
+        self.highContrastTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .highContrastTokenOverrides)) ?? [:]
         self.typeScale = (try? c.decodeIfPresent([TypeScaleEntry].self, forKey: .typeScale)) ?? []
         self.components = (try? c.decodeIfPresent([ComponentSpec].self, forKey: .components)) ?? []
         self.assets = (try? c.decodeIfPresent([DesignAssetEntry].self, forKey: .assets)) ?? []
@@ -1181,6 +1187,10 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         for key in darkTokenOverrides.keys.sorted() {
             if let v = darkTokenOverrides[key] { canonical += "|dark:\(key)=\(v)" }
         }
+        // A system without the high-contrast set adds nothing here, so it keeps the lock it had.
+        for key in highContrastTokenOverrides.keys.sorted() {
+            if let v = highContrastTokenOverrides[key] { canonical += "|high-contrast:\(key)=\(v)" }
+        }
         for entry in typeScale {
             canonical += "|type:\(entry.role):\(entry.family):\(entry.sizePx):\(entry.weight)"
         }
@@ -1206,21 +1216,19 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func resolvedTokenValue(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
-        resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: fallback, depth: 0)
+        resolvedTokenValue(named: tokenName, variant: ThemeVariant(lightMode: lightMode), fallback: fallback)
     }
 
-    private func resolvedTokenValue(named tokenName: String, lightMode: Bool, fallback: String, depth: Int) -> String {
+    /// The value of a token in one variant, with references to other tokens followed inside that variant.
+    public func resolvedTokenValue(named tokenName: String, variant: ThemeVariant, fallback: String) -> String {
+        resolvedTokenValue(named: tokenName, variant: variant, fallback: fallback, depth: 0)
+    }
+
+    private func resolvedTokenValue(named tokenName: String, variant: ThemeVariant, fallback: String, depth: Int) -> String {
         guard depth < 8 else { return fallback }
-        if lightMode {
-            if let ov = lightTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !ov.isEmpty {
-                return dereferenceIfNeeded(ov, lightMode: true, fallback: fallback, depth: depth + 1)
-            }
-            if let sov = lightShadowOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !sov.isEmpty {
-                return dereferenceIfNeeded(sov, lightMode: true, fallback: fallback, depth: depth + 1)
-            }
-        } else {
-            if let dov = darkTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !dov.isEmpty {
-                return dereferenceIfNeeded(dov, lightMode: false, fallback: fallback, depth: depth + 1)
+        for table in variantValueTables(variant) {
+            if let own = table[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
+                return dereferenceIfNeeded(own, variant: variant, fallback: fallback, depth: depth + 1)
             }
         }
         guard let tok = tokens.first(where: { $0.name == tokenName || (!tokenName.isEmpty && $0.cssVar == tokenName) }) else {
@@ -1228,26 +1236,31 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         }
         let val = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !val.isEmpty else { return fallback }
-        return dereferenceIfNeeded(val, lightMode: lightMode, fallback: fallback, depth: depth + 1)
+        return dereferenceIfNeeded(val, variant: variant, fallback: fallback, depth: depth + 1)
     }
 
-    private func dereferenceIfNeeded(_ value: String, lightMode: Bool, fallback: String, depth: Int) -> String {
+    private func dereferenceIfNeeded(_ value: String, variant: ThemeVariant, fallback: String, depth: Int) -> String {
         if value.hasPrefix("{"), value.hasSuffix("}") {
             let ref = String(value.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-            return resolvedTokenValue(named: ref, lightMode: lightMode, fallback: fallback, depth: depth)
+            return resolvedTokenValue(named: ref, variant: variant, fallback: fallback, depth: depth)
         }
         return value
     }
 
     public func resolvedColorHex(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
-        let val = resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        resolvedColorHex(named: tokenName, variant: ThemeVariant(lightMode: lightMode), fallback: fallback)
+    }
+
+    public func resolvedColorHex(named tokenName: String, variant: ThemeVariant, fallback: String) -> String {
+        let val = resolvedTokenValue(named: tokenName, variant: variant, fallback: "").trimmingCharacters(in: .whitespacesAndNewlines)
         if val.hasPrefix("#") {
             return Self.normalizeHexColor(val) ?? fallback
         }
         return fallback
     }
 
-    private static func normalizeHexColor(_ raw: String) -> String? {
+    /// A hex colour in lower case with six or eight digits, or nil when the text is not a hex colour.
+    static func normalizeHexColor(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard trimmed.hasPrefix("#") else { return nil }
         let hex = String(trimmed.dropFirst())
@@ -1682,6 +1695,16 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     public var blockedByPolicy: Bool
     public var accounts: [ConnectorAccountSummary]
     public var defaultAccountLabel: String?
+    /// What is saved for the service: locked, connected, needing a new sign-in, or not connected.
+    /// A sign-in that is open right now is not part of it. `ConnectorListEntry` adds that.
+    public var state: ConnectorState
+    public var signIn: ConnectorSignInOffer
+    /// The account the Connectors screen names beside "Connected". Nil when there is no name worth showing.
+    /// It stays on this Mac's screen: no tool returns it.
+    public var signedInAs: String?
+    /// For a service that signs in through a command line tool and is not connected:
+    /// what the tool says and what the person does next. Nil for every other service.
+    public var signInNote: String?
 
     public init(
         id: String,
@@ -1700,8 +1723,16 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         sourceLayer: String = "official",
         blockedByPolicy: Bool = false,
         accounts: [ConnectorAccountSummary] = [],
-        defaultAccountLabel: String? = nil
+        defaultAccountLabel: String? = nil,
+        state: ConnectorState? = nil,
+        signIn: ConnectorSignInOffer = .oneClick,
+        signedInAs: String? = nil,
+        signInNote: String? = nil
     ) {
+        self.state = state ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
+        self.signIn = signIn
+        self.signedInAs = signedInAs
+        self.signInNote = signInNote
         self.id = id
         self.name = name
         self.authLabel = authLabel
@@ -1724,7 +1755,13 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, authLabel, status, isConnected, resourcesSummary, mcpSource
         case category, categoryDisplayName, portalURL, issuerURL, authorizeURL, tokenURL
-        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel
+        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel, state, signIn, signedInAs, signInNote
+    }
+
+    /// The state of a record that was made without one.
+    private static func state(blockedByPolicy: Bool, isConnected: Bool) -> ConnectorState {
+        if blockedByPolicy { return .locked }
+        return isConnected ? .connected : .notConnected
     }
 
     public init(from decoder: Decoder) throws {
@@ -1746,6 +1783,11 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         self.blockedByPolicy = (try? c.decodeIfPresent(Bool.self, forKey: .blockedByPolicy)) ?? false
         self.accounts = (try? c.decodeIfPresent([ConnectorAccountSummary].self, forKey: .accounts)) ?? []
         self.defaultAccountLabel = try? c.decodeIfPresent(String.self, forKey: .defaultAccountLabel)
+        self.state = (try? c.decodeIfPresent(ConnectorState.self, forKey: .state))
+            ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
+        self.signIn = (try? c.decodeIfPresent(ConnectorSignInOffer.self, forKey: .signIn)) ?? .oneClick
+        self.signedInAs = try? c.decodeIfPresent(String.self, forKey: .signedInAs)
+        self.signInNote = try? c.decodeIfPresent(String.self, forKey: .signInNote)
     }
 }
 
@@ -1821,6 +1863,8 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
     public let resolvedId: String?
     public let effortValues: [String]
     public let defaultEffort: String?
+    /// Short names the harness also accepts for this model, such as `opus`.
+    public let aliases: [String]
 
     public init(
         id: String,
@@ -1829,7 +1873,8 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         harnessId: String,
         resolvedId: String? = nil,
         effortValues: [String] = [],
-        defaultEffort: String? = nil
+        defaultEffort: String? = nil,
+        aliases: [String] = []
     ) {
         self.id = id
         self.label = label
@@ -1838,6 +1883,33 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         self.resolvedId = resolvedId
         self.effortValues = effortValues
         self.defaultEffort = defaultEffort
+        self.aliases = aliases
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        label = try values.decode(String.self, forKey: .label)
+        tag = try values.decodeIfPresent(String.self, forKey: .tag) ?? ""
+        harnessId = try values.decode(String.self, forKey: .harnessId)
+        resolvedId = try values.decodeIfPresent(String.self, forKey: .resolvedId)
+        effortValues = try values.decodeIfPresent([String].self, forKey: .effortValues) ?? []
+        defaultEffort = try values.decodeIfPresent(String.self, forKey: .defaultEffort)
+        aliases = try values.decodeIfPresent([String].self, forKey: .aliases) ?? []
+    }
+
+    /// True when `name` is this model's id or one of its short names.
+    public func answers(to name: String) -> Bool {
+        id == name || aliases.contains(name)
+    }
+}
+
+public extension Array where Element == DetectedProviderGroup {
+    /// The model with this id or short name.
+    func model(named name: String) -> DetectedModel? {
+        guard !name.isEmpty else { return nil }
+        let models = flatMap(\.models)
+        return models.first { $0.id == name } ?? models.first { $0.aliases.contains(name) }
     }
 }
 
@@ -2127,7 +2199,7 @@ public enum AssistantAccessMode: String, CaseIterable, Codable, Equatable, Senda
     public var summary: String {
         switch self {
         case .unrestricted:
-            return "Full studio & harness tool access with zero approval prompts (all changes remain undoable)."
+            return "Full studio and harness access. Edits run without asking. Pull requests, syncs and deletions still ask first."
         case .workspace:
             return "Allows edits inside the active project repository while keeping harness sandboxing active."
         case .readOnly:
@@ -2191,6 +2263,11 @@ public enum AssistantDockEdge: String, CaseIterable, Codable, Equatable, Sendabl
 
 public struct WorkspaceLayoutState: Codable, Equatable, Sendable {
     public static let minCenterWidth: Double = 480
+    /// The smallest window. It holds the page and both side panels at their minimum widths.
+    public static let minWindowWidth: Double = 1080
+    public static let minWindowHeight: Double = 700
+    /// The width of the drag handle beside each open side panel.
+    public static let splitterWidth: Double = 8
     public static let bottomHeightRange: ClosedRange<Double> = 150...560
     public static let sideWidthRange: ClosedRange<Double> = 280...620
     public static let mcpWidthRange: ClosedRange<Double> = 260...560
@@ -2265,6 +2342,34 @@ public struct WorkspaceLayoutState: Codable, Equatable, Sendable {
         copy.designSystemSidebarWidth = Self.clamp(designSystemSidebarWidth, to: Self.dsSidebarWidthRange)
         copy.appDesignerInspectorWidth = Self.clamp(appDesignerInspectorWidth, to: Self.appInspectorWidthRange)
         copy.assetForgeInspectorWidth = Self.clamp(assetForgeInspectorWidth, to: Self.forgeInspectorWidthRange)
+        return copy
+    }
+
+    /// The widths to draw with, for the side panels that are open now.
+    ///
+    /// `clamped` limits each panel as if it were alone. Here the open panels share what the
+    /// window has left beside a page of `minCenterWidth`. When they do not fit, the MCP Stream
+    /// drawer gives up width first and the Assistant second, each down to its minimum.
+    /// A panel that is closed, and an Assistant docked at the bottom, take no width.
+    public func fitted(
+        viewportWidth: Double,
+        viewportHeight: Double,
+        sideAssistantOpen: Bool,
+        mcpStreamOpen: Bool
+    ) -> WorkspaceLayoutState {
+        var copy = clamped(viewportWidth: viewportWidth, viewportHeight: viewportHeight)
+        let assistantShown = sideAssistantOpen && assistantDockEdge != .bottom
+        let openPanels: Double = (assistantShown ? 1 : 0) + (mcpStreamOpen ? 1 : 0)
+        let budget = max(0, viewportWidth - Self.minCenterWidth - openPanels * Self.splitterWidth)
+        var excess = (assistantShown ? copy.assistantSideWidth : 0) + (mcpStreamOpen ? copy.mcpStreamDrawerWidth : 0) - budget
+        if mcpStreamOpen, excess > 0 {
+            let given = min(excess, copy.mcpStreamDrawerWidth - Self.mcpWidthRange.lowerBound)
+            copy.mcpStreamDrawerWidth -= given
+            excess -= given
+        }
+        if assistantShown, excess > 0 {
+            copy.assistantSideWidth -= min(excess, copy.assistantSideWidth - Self.sideWidthRange.lowerBound)
+        }
         return copy
     }
 
@@ -2555,6 +2660,9 @@ public struct ProcessPolicy: Codable, Equatable, Sendable {
         self.allowLocal3dTools = try c.decodeIfPresent(Bool.self, forKey: .allowLocal3dTools) ?? false
         self.pauseExternalMcpWrites = try c.decodeIfPresent(Bool.self, forKey: .pauseExternalMcpWrites) ?? false
     }
+
+    /// True when a person may start a browser sign-in to a service: Connector Network is on.
+    public var allowsConnectorSignIn: Bool { !readOnlyDefault && allowConnectorNetwork }
 }
 
 public struct MultiRepoRippleSummary: Equatable, Sendable {

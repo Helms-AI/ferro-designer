@@ -232,6 +232,9 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
     public let requiredInputs: [String]
     /// Destructive or outward-facing: a person must agree before it runs.
     public let requiresConfirmation: Bool
+    /// True-or-false inputs that make one call destructive, such as `all` on a tool that removes
+    /// one item or every item. A call that sets one of them needs the person's agreement too.
+    public let confirmedFlags: [String]
     /// Works on state that exists only inside the open app.
     public let requiresRunningApp: Bool
     public let policyGate: StudioToolPolicyGate
@@ -247,6 +250,7 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
         inputProperties: [String: [String: String]] = [:],
         requiredInputs: [String] = [],
         requiresConfirmation: Bool = false,
+        confirmedFlags: [String] = [],
         requiresRunningApp: Bool = false,
         policyGate: StudioToolPolicyGate = .none
     ) {
@@ -260,8 +264,27 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
         self.inputProperties = inputProperties
         self.requiredInputs = requiredInputs
         self.requiresConfirmation = requiresConfirmation
+        self.confirmedFlags = confirmedFlags
         self.requiresRunningApp = requiresRunningApp
         self.policyGate = policyGate
+    }
+
+    /// True when a call with these arguments needs a confirmation: every call of a tool that
+    /// requires one, and a call that sets one of `confirmedFlags`.
+    public func needsConfirmation(for arguments: StudioToolArguments) -> Bool {
+        requiresConfirmation || confirmedFlags.contains { (try? arguments.bool($0)) == true }
+    }
+
+    /// True when some call of this tool can need a confirmation, so callers are offered `confirm`.
+    public var canNeedConfirmation: Bool {
+        requiresConfirmation || !confirmedFlags.isEmpty
+    }
+
+    /// True for a step the assistant never takes on its own, whatever its access mode: one that
+    /// needs a confirmation (a deletion, a pull request, a new repository, a release), or one
+    /// that sends data to connected storage.
+    public func waitsForThePerson(with arguments: StudioToolArguments) -> Bool {
+        needsConfirmation(for: arguments) || policyGate == .storageSync
     }
 }
 
@@ -476,12 +499,12 @@ public enum StudioCapabilityCatalog {
             "project": prop("Optional project ID when scope is project"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .assistantThreadClear, cliVerb: "assistant-thread-clear", category: "assistant", summary: "Clear messages in the active or specified persisted assistant thread", mutatesDisk: true, inputProperties: [
+        StudioCapabilityDescriptor(id: .assistantThreadClear, cliVerb: "assistant-thread-clear", category: "assistant", summary: "Delete every message of the active or specified assistant conversation", mutatesDisk: true, inputProperties: [
             "thread_id": prop("Optional thread ID (defaults to active thread)"),
             "scope": prop("Optional scope: global or project"),
             "project": prop("Optional project ID when scope is project"),
             "data_dir": prop("Optional Ferro Designer data directory")
-        ]),
+        ], requiresConfirmation: true),
         StudioCapabilityDescriptor(id: .assistantConfigSet, cliVerb: "assistant-config-set", category: "assistant", summary: "Update assistant execution access mode (unrestricted, workspace, read_only) and runtime settings", mutatesDisk: true, inputProperties: [
             "access_mode": prop("unrestricted, workspace, or read_only"),
             "auto_apply": prop("true or false"),
@@ -503,10 +526,6 @@ public enum StudioCapabilityCatalog {
             "reset": prop("Set true to restore default layout sizes and dock"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .connectorList, cliVerb: "connector", cliSubverb: "list", category: "connectors", summary: "List official, MDM, and custom OAuth/MCP services and linked metadata-only accounts", mutatesDisk: false, inputProperties: [
-            "connectors_dir": prop("Optional connector registry directory override"),
-            "data_dir": prop("Optional Ferro Designer data directory")
-        ]),
         StudioCapabilityDescriptor(id: .connectorAddCustom, cliVerb: "connector", cliSubverb: "add-custom", category: "connectors", summary: "Register a custom OAuth or MCP service in the shared connector registry", mutatesDisk: true, inputProperties: [
             "id": prop("Service slug ID (e.g. my-api)"),
             "display_name": prop("Human-readable service name"),
@@ -523,9 +542,9 @@ public enum StudioCapabilityCatalog {
             "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ], policyGate: .connectorNetwork),
-        StudioCapabilityDescriptor(id: .mobbinSearch, cliVerb: "mobbin", cliSubverb: "search", category: "connectors", summary: "Search Mobbin reference screens via active MCP bridge or OAuth lease", mutatesDisk: false, inputProperties: [
+        StudioCapabilityDescriptor(id: .mobbinSearch, cliVerb: "mobbin", cliSubverb: "search", category: "connectors", summary: "Search Mobbin reference screens as the connected Mobbin account", mutatesDisk: false, inputProperties: [
             "query": prop("Search keywords (e.g. onboarding)"),
-            "platform": prop("web, ios, or android (default: web)"),
+            "platform": prop("web or ios (default: web)"),
             "limit": prop("Maximum screens to return (1..50)"),
             "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
@@ -556,6 +575,9 @@ public enum StudioCapabilityCatalog {
             }
             if d.requiresConfirmation {
                 properties["confirm"] = ToolInput.flag("Set true only after the person has agreed")
+            } else if d.canNeedConfirmation {
+                let flags = d.confirmedFlags.joined(separator: ", ")
+                properties["confirm"] = ToolInput.flag("Needed with \(flags). Set true only after the person has agreed")
             }
             return [
                 "name": d.mcpToolName,

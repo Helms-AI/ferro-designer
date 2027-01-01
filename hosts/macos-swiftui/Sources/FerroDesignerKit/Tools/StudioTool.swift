@@ -17,6 +17,59 @@ public enum StudioToolPolicyGate: String, Codable, Equatable, Sendable {
     case localAssetGeneration = "local_asset_generation"
 }
 
+/// How Settings shows each gate: the three switches under Settings > CLI/MCP.
+extension StudioToolPolicyGate {
+    /// The gates a person can switch on, in the order Settings lists them.
+    public static let switches: [StudioToolPolicyGate] = [.storageSync, .connectorNetwork, .localAssetGeneration]
+
+    /// The name a person reads. Other screens use it to point at the switch.
+    public var title: String {
+        switch self {
+        case .none: return "No switch"
+        case .storageSync: return "Storage Sync"
+        case .connectorNetwork: return "Connector Network"
+        case .localAssetGeneration: return "Local 3D Tools"
+        }
+    }
+
+    /// One sentence that says what the switch allows.
+    public var summary: String {
+        switch self {
+        case .none: return "Needs no switch."
+        case .storageSync: return "Sync design systems to remote storage and open GitHub pull requests."
+        case .connectorNetwork: return "Sign in to services in your browser. Command line and MCP calls need it to reach them."
+        case .localAssetGeneration: return "Let command line and MCP calls make 3D assets with the AI tools installed on this Mac."
+        }
+    }
+
+    /// The argument that allows one call from an MCP client. Nil for a tool without a gate.
+    public var settingKey: String? {
+        switch self {
+        case .none: return nil
+        case .storageSync: return "allow_storage_sync"
+        case .connectorNetwork: return "allow_connector_network"
+        case .localAssetGeneration: return "allow_local_3d_tools"
+        }
+    }
+
+    /// The same argument as the command line takes it.
+    public var commandLineFlag: String? {
+        settingKey.map { "--" + $0.replacingOccurrences(of: "_", with: "-") }
+    }
+}
+
+extension ProcessPolicy {
+    /// True when the switch for `gate` is on. A tool without a gate needs none.
+    public func allows(_ gate: StudioToolPolicyGate) -> Bool {
+        switch gate {
+        case .none: return true
+        case .storageSync: return allowStorageSync
+        case .connectorNetwork: return allowConnectorNetwork
+        case .localAssetGeneration: return allowLocal3dTools
+        }
+    }
+}
+
 public enum StudioToolError: Error, LocalizedError, Equatable, Sendable {
     case missingArgument(String)
     case invalidArgument(name: String, reason: String)

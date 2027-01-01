@@ -60,7 +60,7 @@ struct FerroDesignerApp: App {
     var body: some Scene {
         WindowGroup("Ferro Designer") {
             StudioShellView(store: store)
-                .frame(minWidth: 1080, minHeight: 700)
+                .frame(minWidth: WorkspaceLayoutState.minWindowWidth, minHeight: WorkspaceLayoutState.minWindowHeight)
                 .preferredColorScheme(store.activePalette.isDark ? .dark : .light)
                 .onAppear {
                     let capturedStore = store

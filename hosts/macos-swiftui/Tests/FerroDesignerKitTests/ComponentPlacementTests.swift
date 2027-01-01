@@ -569,7 +569,8 @@ final class ComponentPlacementTests: XCTestCase {
         let neither = await h.call(.appComponentRemove, [:])
         XCTAssertEqual(neither.body["error"], "missing required argument: placement or all")
 
-        let all = await h.call(.appComponentRemove, ["all": true])
+        // Removing every placement needs the person's agreement: UnrestrictedApprovalTests.
+        let all = await h.call(.appComponentRemove, ["all": true], confirmed: true)
         XCTAssertEqual(all.body["removed"], ["pricing-card-2"])
         XCTAssertEqual(h.store.componentPlacements, [])
         XCTAssertNil(h.store.persistence.loadProjects().first?.repos.first?.componentPlacements)

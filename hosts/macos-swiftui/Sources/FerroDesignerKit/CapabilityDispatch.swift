@@ -258,12 +258,7 @@ public enum CapabilityDispatchResolver {
     }
 
     private static func findExactModel(id: String, in groups: [DetectedProviderGroup]) -> DetectedModel? {
-        for group in groups {
-            if let model = group.models.first(where: { $0.id == id }) {
-                return model
-            }
-        }
-        return nil
+        groups.model(named: id)
     }
 
     private static func findModel(
@@ -284,7 +279,7 @@ public enum CapabilityDispatchResolver {
                 }
             }
         }
-        if !preferredModelID.isEmpty, let preferred = matchingModels.first(where: { $0.id == preferredModelID }) {
+        if !preferredModelID.isEmpty, let preferred = matchingModels.first(where: { $0.answers(to: preferredModelID) }) {
             return preferred
         }
         return matchingModels.first
@@ -300,8 +295,6 @@ public enum CapabilityDispatchResolver {
             return gp.contains("openai") || gh.contains("codex")
         case "ollama", "local":
             return gp.contains("ollama") || gh.contains("ollama")
-        case "gemini", "gemini-cli", "google":
-            return gp.contains("google") || gh.contains("gemini")
         case "antigravity":
             return gp.contains("antigravity") || gh.contains("antigravity")
         default:
@@ -316,7 +309,6 @@ public enum CapabilityDispatchResolver {
         case "anthropic": return mh == "claude"
         case "openai": return mh == "codex"
         case "local": return mh == "ollama"
-        case "gemini", "google": return mh == "gemini-cli"
         default: return false
         }
     }

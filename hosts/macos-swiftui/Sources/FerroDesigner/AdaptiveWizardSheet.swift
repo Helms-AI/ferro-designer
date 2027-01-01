@@ -25,6 +25,23 @@ struct AdaptiveWizardSheet: View {
         session.currentStepIndex + 1
     }
 
+    private var stepOptions: [WizardVisualOption] {
+        (currentStep?.blocks ?? []).flatMap { block -> [WizardVisualOption] in
+            if case .visualOptions(_, _, _, let options) = block { return options }
+            return []
+        }
+    }
+
+    /// The system a preview shows. A refinement shows its chosen direction before the step is answered;
+    /// the session takes the direction when the step is.
+    private func shownSystem(_ draft: WizardAccumulatedDraft) -> DesignSystemModel? {
+        let base = draft.designSystem ?? store.activeDesignSystem
+        guard let base, let refinement = session.craftDomain?.refinement else { return base }
+        let chosen = stepOptions.first { opt in selectedOptionIDs.contains(opt.id) && opt.stateDelta.domainValues != nil }
+        guard let values = chosen?.stateDelta.domainValues else { return base }
+        return refinement.applying(values, to: base)
+    }
+
     var body: some View {
         let p = store.activePalette
         let s = session
@@ -36,7 +53,7 @@ struct AdaptiveWizardSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text(s.flow.title)
+                        Text(s.title)
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
                         StatusTag(
@@ -195,7 +212,7 @@ struct AdaptiveWizardSheet: View {
         case .adaptiveControls(_, let controls):
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(controls) { ctrl in
-                    renderControl(ctrl, palette: p)
+                    renderControl(ctrl, choicesAsMenus: controls.showsChoicesAsMenus, palette: p)
                 }
             }
             .padding(14)
@@ -295,7 +312,7 @@ struct AdaptiveWizardSheet: View {
 
                 if let preview = opt.previewText, !preview.isEmpty {
                     Text(preview)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(previewFont(for: opt))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                         .lineLimit(2)
                         .padding(6)
@@ -305,12 +322,13 @@ struct AdaptiveWizardSheet: View {
                 }
 
                 if !opt.metrics.isEmpty {
-                    HStack(spacing: 10) {
+                    // One measure per line: side by side, two of them clip in a narrow card.
+                    VStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(opt.metrics.prefix(2).enumerated()), id: \.offset) { _, m in
                             Text(m)
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(Color(rgb: p.textMuted))
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -327,9 +345,26 @@ struct AdaptiveWizardSheet: View {
         .buttonStyle(.plain)
     }
 
+    /// A typeface direction shows its sample in the display face it sets. Every other card keeps the code face.
+    private func previewFont(for opt: WizardVisualOption) -> Font {
+        guard let family = opt.stateDelta.domainValues?[FontRole.display.controlKey] else {
+            return .system(size: 11, design: .monospaced)
+        }
+        // One weight for every sample, so the cards differ by typeface only.
+        return NSFont(name: family, size: 15) == nil ? .system(size: 15) : .custom(family, size: 15)
+    }
+
+    /// A slider's value as its label shows it: whole for whole steps, else with its decimals.
+    private func sliderText(_ value: Double, step: Double) -> String {
+        guard step < 1 else { return String(Int(value.rounded())) }
+        var text = String(format: "%.2f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        return text.hasSuffix(".") ? String(text.dropLast()) : text
+    }
+
     @MainActor
     @ViewBuilder
-    private func renderControl(_ ctrl: WizardControlSpec, palette p: ThemePalette) -> some View {
+    private func renderControl(_ ctrl: WizardControlSpec, choicesAsMenus: Bool, palette p: ThemePalette) -> some View {
         let currentVal = controlOverrides[ctrl.key] ?? ctrl.value
         switch ctrl.kind {
         case .slider:
@@ -343,23 +378,28 @@ struct AdaptiveWizardSheet: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Color(rgb: p.textPrimary))
                     Spacer()
-                    Text("\(Int(round(num)))\(ctrl.unit)")
+                    Text("\(sliderText(num, step: stepV))\(ctrl.unit)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }
-                Slider(
-                    value: Binding(
-                        get: { min(maxV, max(minV, num)) },
-                        set: { newV in
-                            let str = String(format: stepV < 1 ? "%.2f" : "%.0f", newV)
-                            controlOverrides[ctrl.key] = str
-                            store.updateWizardControl(key: ctrl.key, value: str)
-                        }
-                    ),
-                    in: minV...maxV,
-                    step: stepV
+                let position = Binding(
+                    get: { min(maxV, max(minV, num)) },
+                    set: { newV in
+                        let str = ctrl.snapped(newV)
+                        guard str != currentVal else { return }
+                        controlOverrides[ctrl.key] = str
+                        store.updateWizardControl(key: ctrl.key, value: str)
+                    }
                 )
+                // A mark for each step helps on a short scale only. A long scale snaps without marks.
+                if ctrl.marksEachStep {
+                    Slider(value: position, in: minV...maxV, step: stepV)
+                } else {
+                    // A neutral fill: the accent stays for the one primary action of the sheet.
+                    Slider(value: position, in: minV...maxV)
+                        .tint(Color(rgb: p.textSecondary))
+                }
             }
 
         case .segmented:
@@ -368,20 +408,33 @@ struct AdaptiveWizardSheet: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Color(rgb: p.textPrimary))
                 Spacer()
-                Picker(ctrl.label, selection: Binding(
+                let choice = Binding(
                     get: { currentVal },
-                    set: { newV in
+                    set: { (newV: String) in
                         controlOverrides[ctrl.key] = newV
                         store.updateWizardControl(key: ctrl.key, value: newV)
                     }
-                )) {
-                    ForEach(ctrl.options, id: \.self) { opt in
-                        Text(opt.capitalized).tag(opt)
+                )
+                // A long list would outgrow the row as segments. Then every choice in the step is a menu.
+                if choicesAsMenus {
+                    StudioMenuPicker(
+                        selection: choice,
+                        options: ctrl.options,
+                        label: { ctrl.label(forOption: $0) },
+                        palette: p
+                    )
+                    .frame(width: 200)
+                    .accessibilityLabel(ctrl.label)
+                } else {
+                    Picker(ctrl.label, selection: choice) {
+                        ForEach(ctrl.options, id: \.self) { opt in
+                            Text(ctrl.label(forOption: opt)).tag(opt)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 280)
             }
 
         case .toggle:
@@ -428,7 +481,7 @@ struct AdaptiveWizardSheet: View {
     @MainActor
     @ViewBuilder
     private func renderSpecimen(_ kind: WizardSpecimenKind, draft: WizardAccumulatedDraft, palette p: ThemePalette) -> some View {
-        let ds = draft.designSystem ?? store.activeDesignSystem
+        let ds = shownSystem(draft)
         VStack(alignment: .leading, spacing: 8) {
             Text(specimenTitle(for: kind))
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -476,17 +529,41 @@ struct AdaptiveWizardSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
             case .chartColorblind:
                 if let ds {
-                    HStack(spacing: 4) {
-                        ForEach(Array(ds.dataViz.categoricalHexes.prefix(8).enumerated()), id: \.offset) { _, hex in
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Color(rgb: PaletteRGB(hex: hex)))
-                                .frame(height: 28)
+                    chartSpecimen(ds.dataViz, palette: p)
+                }
+            case .typeSpecimen:
+                if let ds {
+                    let t = ResolvedDesignTokens(system: ds, fallback: p, lightMode: false)
+                    VStack(alignment: .leading, spacing: 10) {
+                        typeRow("Display", family: FontRole.display.family(in: ds), sample: "Design with one voice", font: t.displayFont(size: 22), palette: p)
+                        typeRow("Text", family: FontRole.sans.family(in: ds), sample: "Body text sets the reading rhythm of every screen.", font: t.bodyFont(size: 13), palette: p)
+                        typeRow("Code", family: FontRole.mono.family(in: ds), sample: "let tokens = 0123456789", font: t.monoFont(size: 12), palette: p)
+                    }
+                }
+            case .iconStroke:
+                if let ds {
+                    iconStrokeSpecimen(ds.iconography, palette: p)
+                }
+            case .microcopyCheck:
+                if let ds {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(MicrocopyLinter.specimenLabels, id: \.self) { label in
+                            let finding = MicrocopyLinter.lint(text: label, rules: ds.microcopyRules).first
+                            HStack(spacing: 8) {
+                                Text(label)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                Spacer(minLength: 8)
+                                Text(finding.map { microcopyReason($0.rule) } ?? "Passes")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Color(rgb: finding == nil ? p.textMuted : p.warning))
+                            }
                         }
                     }
                 }
             case .motionSpring:
                 if let ds, let spring = ds.motionStudio.springs.first {
-                    let samples = MotionStudioService.sampleSpring(stiffness: spring.stiffness, damping: spring.damping, mass: spring.mass, steps: 32)
+                    let samples = MotionStudioService.sampleSpring(stiffness: spring.stiffness, damping: spring.damping, mass: spring.mass, steps: 96)
                     Canvas { ctx, size in
                         var path = Path()
                         for (i, pt) in samples.enumerated() {
@@ -535,7 +612,7 @@ struct AdaptiveWizardSheet: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(t.textPrimary)
                 Spacer()
-                Text(String(format: "%.1f:1", t.contrastRatio))
+                Text("Text \(ContrastLevel.ratioText(t.textContrastRatio))")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(t.textSecondary)
             }
@@ -566,11 +643,128 @@ struct AdaptiveWizardSheet: View {
         case .componentMatrix: return "LIVE CONTROL PREVIEW"
         case .oklchClusters: return "COLOR SCALE PREVIEW"
         case .migrationDiff: return "MIGRATION DIFF PREVIEW"
-        case .chartColorblind: return "DATAVIZ PALETTE PREVIEW"
+        case .chartColorblind: return "CHART PREVIEW"
         case .motionSpring: return "SPRING CURVE PREVIEW"
         case .svgEmblem: return "EMBLEM PREVIEW"
         case .repoList: return "SELECTED REPOSITORIES"
         case .releaseSummary: return "RELEASE PREVIEW"
+        case .typeSpecimen: return "TYPE PREVIEW"
+        case .iconStroke: return "ICON STROKE PREVIEW"
+        case .microcopyCheck: return "COPY CHECK PREVIEW"
+        }
+    }
+
+    // MARK: Previews of one craft domain
+
+    /// One font role: its name and family on the left, a sample in the face on the right.
+    private func typeRow(_ role: String, family: String, sample: String, font: Font, palette p: ThemePalette) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(role)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                Text(family)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .lineLimit(1)
+            }
+            .frame(width: 112, alignment: .leading)
+            Text(sample)
+                .font(font)
+                .foregroundStyle(Color(rgb: p.textPrimary))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Three glyphs on a 24px grid at three times their size, drawn with the system's stroke width, ends and corners.
+    private func iconStrokeSpecimen(_ icons: IconographySpec, palette p: ThemePalette) -> some View {
+        let caps: [String: CGLineCap] = ["round": .round, "butt": .butt, "square": .square]
+        let joins: [String: CGLineJoin] = ["round": .round, "miter": .miter, "bevel": .bevel]
+        let capNames = ["round": "round ends", "butt": "flat ends", "square": "square ends"]
+        let joinNames = ["round": "round corners", "miter": "sharp corners", "bevel": "bevelled corners"]
+        return VStack(alignment: .leading, spacing: 6) {
+            Canvas { ctx, size in
+                let scale = size.height / 24
+                let style = StrokeStyle(
+                    lineWidth: icons.strokeWidthPx * scale,
+                    lineCap: caps[icons.lineCap] ?? .round,
+                    lineJoin: joins[icons.lineJoin] ?? .round
+                )
+                var glyphs = Path()
+                glyphs.addLines([CGPoint(x: 4, y: 18), CGPoint(x: 9, y: 6), CGPoint(x: 14, y: 18), CGPoint(x: 19, y: 6)])
+                glyphs.addRect(CGRect(x: 29, y: 5, width: 14, height: 14))
+                glyphs.addLines([CGPoint(x: 32, y: 12.5), CGPoint(x: 35, y: 15.5), CGPoint(x: 40, y: 9.5)])
+                glyphs.addEllipse(in: CGRect(x: 52, y: 4, width: 16, height: 16))
+                glyphs.addLines([CGPoint(x: 60, y: 8), CGPoint(x: 60, y: 12), CGPoint(x: 63, y: 14)])
+                ctx.stroke(glyphs.applying(CGAffineTransform(scaleX: scale, y: scale)), with: .color(Color(rgb: p.textPrimary)), style: style)
+            }
+            .frame(width: 216, height: 72)
+            Text("\(sliderText(icons.strokeWidthPx, step: 0.25))px stroke, \(capNames[icons.lineCap] ?? icons.lineCap), \(joinNames[icons.lineJoin] ?? icons.lineJoin)")
+                .font(.system(size: 11))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+        }
+    }
+
+    /// A bar chart in the categorical palette with its axes and gridlines, the two ramps, and a row of numbers.
+    private func chartSpecimen(_ charts: DataVizSpec, palette p: ThemePalette) -> some View {
+        let ink = Color(rgb: p.textPrimary)
+        let heights: [CGFloat] = [0.55, 0.8, 0.4, 0.95, 0.65, 0.5, 0.75, 0.35]
+        let numbers = Text("1,204   980   76   1,118").font(.system(size: 11))
+        return VStack(alignment: .leading, spacing: 8) {
+            Canvas { ctx, size in
+                let plot = CGRect(x: 1, y: 0, width: size.width - 1, height: size.height - 1)
+                for line in 1...3 {
+                    let y = plot.maxY - plot.height * CGFloat(line) / 4
+                    var grid = Path()
+                    grid.move(to: CGPoint(x: plot.minX, y: y))
+                    grid.addLine(to: CGPoint(x: plot.maxX, y: y))
+                    ctx.stroke(grid, with: .color(ink.opacity(charts.gridlineOpacity)), lineWidth: 1)
+                }
+                let bars = Array(charts.categoricalHexes.prefix(heights.count))
+                let slot = plot.width / CGFloat(max(1, bars.count))
+                for (index, hex) in bars.enumerated() {
+                    let height = plot.height * heights[index]
+                    let bar = CGRect(x: plot.minX + slot * CGFloat(index) + slot * 0.2, y: plot.maxY - height, width: slot * 0.6, height: height)
+                    ctx.fill(Path(bar), with: .color(Color(rgb: PaletteRGB(hex: hex))))
+                }
+                var axes = Path()
+                axes.move(to: CGPoint(x: plot.minX, y: plot.minY))
+                axes.addLine(to: CGPoint(x: plot.minX, y: plot.maxY))
+                axes.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
+                ctx.stroke(axes, with: .color(ink.opacity(charts.axisOpacity)), lineWidth: 1)
+            }
+            .frame(height: 96)
+            HStack(spacing: 12) {
+                rampStrip(charts.sequentialHexes)
+                rampStrip(charts.divergingHexes)
+            }
+            HStack(spacing: 8) {
+                (charts.useTabularNums ? numbers.monospacedDigit() : numbers)
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                Text(charts.useTabularNums ? "Fixed-width digits" : "Proportional digits")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+            }
+        }
+    }
+
+    private func rampStrip(_ hexes: [String]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(hexes.enumerated()), id: \.offset) { _, hex in
+                Rectangle().fill(Color(rgb: PaletteRGB(hex: hex))).frame(height: 10)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 2))
+    }
+
+    private func microcopyReason(_ rule: String) -> String {
+        switch rule {
+        case "vague_cta": "Vague label"
+        case "exclamation_mark": "Exclamation mark"
+        case "machine_id": "Machine ID"
+        default: "Flagged"
         }
     }
 }

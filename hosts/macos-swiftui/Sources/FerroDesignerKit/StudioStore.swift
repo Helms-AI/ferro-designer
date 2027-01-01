@@ -1,7 +1,9 @@
 import Foundation
 import Observation
 import FerroUIKit
+import FerroWebConnectorsAgent
 import FerroWebConnectorsKit
+import FerroWebConnectorsOAuth
 
 @MainActor
 @Observable
@@ -14,8 +16,13 @@ public final class StudioStore {
     // Projects & GitHub (populated dynamically via bootstrap & GitHubService)
     public var githubUser: String = ""
     public var githubAccounts: [GitHubAuthAccount] = []
+    /// A GitHub call that failed for a reason other than the sign-in. The sign-in itself is `githubSignIn`.
     public var githubError: String? = nil
     public var isRefreshingGitHub: Bool = false
+    /// False until `gh` was asked once who is signed in.
+    var hasReadGitHubSignIn: Bool = false
+    /// Why the last read of `gh` named no account. Nil after a read that named one.
+    var githubSignInFailure: GitHubServiceError? = nil
     public var isLoadingRepos: Bool = false
     public var availableRepos: [GitHubRepoSummary] = []
     public var orgs: [GitHubOrg] = []
@@ -106,6 +113,8 @@ public final class StudioStore {
     public var designSystemPreviewLightMode: Bool = false {
         didSet {
             guard !isRestoringLightMode, !activeDesignSystemID.isEmpty else { return }
+            // Choosing light leaves the high-contrast preview, so a later choice of dark shows dark.
+            if designSystemPreviewLightMode { highContrastPreviewSystemIDs.remove(activeDesignSystemID) }
             designSystemLightModeByID[activeDesignSystemID] = designSystemPreviewLightMode
             if hasBootstrapped {
                 persistSettings()
@@ -113,6 +122,31 @@ public final class StudioStore {
         }
     }
     private var isRestoringLightMode: Bool = false
+    /// The systems whose preview shows the high-contrast variant in place of dark. Kept until the app quits.
+    private var highContrastPreviewSystemIDs: Set<String> = []
+    /// The variant the Design System tab shows for the active system.
+    ///
+    /// High contrast sits on a dark canvas, so `designSystemPreviewLightMode` is false while it is shown.
+    /// Setting high contrast does nothing for a system that holds no such colours.
+    public var designSystemPreviewVariant: ThemeVariant {
+        get {
+            if designSystemPreviewLightMode { return .light }
+            guard let system = activeDesignSystem, system.hasHighContrastColors,
+                  highContrastPreviewSystemIDs.contains(system.id) else { return .dark }
+            return .highContrast
+        }
+        set {
+            guard let system = activeDesignSystem else { return }
+            switch newValue {
+            case .highContrast:
+                guard system.hasHighContrastColors else { return }
+                highContrastPreviewSystemIDs.insert(system.id)
+            case .dark, .light:
+                highContrastPreviewSystemIDs.remove(system.id)
+            }
+            designSystemPreviewLightMode = newValue == .light
+        }
+    }
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var lastExportStatus: String = ""
 
@@ -248,17 +282,8 @@ public final class StudioStore {
     public var mobbinSearchLoading: Bool = false
     public var mobbinSearchError: String? = nil
     private let connectorWatcher: ConnectorFileWatcher
-    public var storageProviders: [StorageProviderRecord] = [
-        StorageProviderRecord(id: "local-vault", name: "Local Vault", protocolLabel: "Filesystem", status: "Connected", isConnected: true, requiresNetwork: false, platformNote: "Zero network default"),
-        StorageProviderRecord(id: "git", name: "Git / GitHub", protocolLabel: "Git HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Configure repository"),
-        StorageProviderRecord(id: "icloud", name: "iCloud Drive", protocolLabel: "Container", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "macOS native"),
-        StorageProviderRecord(id: "google-drive", name: "Google Drive", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "drive.file scope"),
-        StorageProviderRecord(id: "onedrive", name: "OneDrive", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "App folder"),
-        StorageProviderRecord(id: "dropbox", name: "Dropbox", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Scoped access"),
-        StorageProviderRecord(id: "box", name: "Box", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Versioned"),
-        StorageProviderRecord(id: "nextcloud-webdav", name: "Nextcloud / WebDAV", protocolLabel: "HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Self-hosted"),
-        StorageProviderRecord(id: "s3-compatible", name: "S3-Compatible", protocolLabel: "S3 API", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "R2 · MinIO · AWS")
-    ]
+    /// The providers a person is offered. `storageSyncService` is the only place that decides the list.
+    public var storageProviders: [StorageProviderRecord] = []
     public var discoveredClaudeSystems: [DiscoveredDesignSystem] = []
     public var isImportingClaudeSystem: Bool = false
     public var claudeImportError: String? = nil
@@ -315,10 +340,13 @@ public final class StudioStore {
     private var connectorAuthTask: Task<Void, Never>?
     /// Result of the most recent sign-in; nil while one is open.
     public private(set) var lastConnectorAuthResult: Result<ConnectorAuthOutcome, ConnectorError>? = nil
+    /// Why the last sign-in to each service did not finish, in this session.
+    /// A sign-in the person cancelled leaves nothing here.
+    public private(set) var connectorSignInFailures: [String: ConnectorSignInFailure] = [:]
 
     public init(
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
-        secretStore: any SecretStoring = KeychainSecretStore(),
+        secretStore: any SecretStoring = SecretStorage.process.store,
         auditLogger: AuditLogger = AuditLogger(),
         mcpTrafficStore: McpTrafficStore? = nil,
         persistence: any PersistenceStoring = DiskPersistenceStore(),
@@ -351,8 +379,15 @@ public final class StudioStore {
         self.githubService = githubService
         self.repoRecommender = repoRecommender
         self.webConnectorRegistry = webConnectorRegistry
-        self.connectorService = connectorService ?? LiveConnectorService(processRunner: processRunner, registry: webConnectorRegistry)
-        self.mobbinBridge = mobbinBridge ?? MobbinBridgeService(registry: webConnectorRegistry)
+        // One sign-in engine for the app. It signs a person in, and lends the saved sign-in's token to a search.
+        let signIns = webConnectorRegistry.signInCoordinator(urlOpener: urlOpener)
+        self.connectorService = connectorService ?? LiveConnectorService(
+            processRunner: processRunner,
+            registry: webConnectorRegistry,
+            urlOpener: urlOpener,
+            access: InProcessConnectorAccess(coordinator: signIns)
+        )
+        self.mobbinBridge = mobbinBridge ?? MobbinBridgeService(registry: webConnectorRegistry, tokens: signIns)
         self.designMarkdownLibrary = designMarkdownLibrary
         self.connectorWatcher = webConnectorRegistry.makeWatcher()
         self.storageSyncService = storageSyncService
@@ -365,7 +400,8 @@ public final class StudioStore {
             secretStore: secretStore,
             configuredMcpServers: [],
             claudeAuth: nil
-        )
+        ).map { $0.followingGitHub(.checking) }
+        self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
     }
 
     // MARK: - Computed State (Safe Optionals)
@@ -387,12 +423,7 @@ public final class StudioStore {
     }
 
     public var selectedModel: DetectedModel? {
-        for group in providerGroups {
-            if let m = group.models.first(where: { $0.id == selectedModelID }) {
-                return m
-            }
-        }
-        return nil
+        providerGroups.model(named: selectedModelID)
     }
 
     public var selectedModelDisplay: String {
@@ -483,6 +514,7 @@ public final class StudioStore {
     /// `servingTools` answers CLI and MCP calls as soon as saved data is loaded, before the slow probes.
     public func bootstrap(servingTools: Bool = false) async {
         loadPersistedState()
+        migrateLegacyConnectorTokens()
         if servingTools { startToolBridge() }
         await refreshHarnesses()
         await refreshConnectorsAndStorageAsync()
@@ -525,28 +557,31 @@ public final class StudioStore {
     }
 
     public func refreshConnectorsAndStorage() {
+        let signIn = githubSignIn
         self.connectors = connectorService.probeConnectors(
             secretStore: secretStore,
             configuredMcpServers: configuredMcpServerNames
-        )
-        self.storageProviders = storageSyncService.probeProviders(
-            configs: storageConfigs,
-            secretStore: secretStore,
-            persistence: persistence
-        )
+        ).map { $0.followingGitHub(signIn) }
+        self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
     }
 
     public func refreshConnectorsAndStorageAsync() async {
-        self.connectors = await connectorService.probeConnectorsAsync(
+        let probed = await connectorService.probeConnectorsAsync(
             secretStore: secretStore,
             configuredMcpServers: configuredMcpServerNames,
             configs: connectorConfigs
         )
-        self.storageProviders = storageSyncService.probeProviders(
-            configs: storageConfigs,
-            secretStore: secretStore,
-            persistence: persistence
-        )
+        // Read after the probe, so a GitHub read that finished meanwhile is not lost.
+        let signIn = githubSignIn
+        self.connectors = probed.map { $0.followingGitHub(signIn) }
+        self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
+    }
+
+    /// Puts what `gh` says now on the row of the service that follows it.
+    func showGitHubSignInOnConnectors() {
+        let signIn = githubSignIn
+        let updated = connectors.map { $0.followingGitHub(signIn) }
+        if updated != connectors { connectors = updated }
     }
 
     public func setRouteOverride(specialty: String, providerId: String) {
@@ -672,8 +707,25 @@ public final class StudioStore {
         }
     }
 
+    /// Moves sign-ins that older versions saved into the shared vault. It reads and writes Keychain,
+    /// so only the app calls it, not the command line.
+    @discardableResult
+    public func migrateLegacyConnectorTokens() -> LegacyConnectorTokenMigration.Outcome {
+        let outcome = LegacyConnectorTokenMigration(registry: webConnectorRegistry, secretStore: secretStore)
+            .run(configs: connectorConfigs)
+        // The log names the services. It never holds a token.
+        if !outcome.migrated.isEmpty {
+            log("connector", "Moved saved sign-ins into the shared Keychain vault: \(outcome.migrated.joined(separator: ", ")).")
+        }
+        if !outcome.kept.isEmpty {
+            log("connector", "Left older saved sign-ins where they are: \(outcome.kept.joined(separator: ", ")). Sign in again to replace them.")
+        }
+        return outcome
+    }
+
     public func configureConnector(id: String, config: ConnectorOAuthConfig) {
         connectorConfigs[id] = config
+        connectorSignInFailures[id] = nil
         persistSettings()
         lastConnectorStatus = "Saved OAuth settings for \(id)."
         log("connector", lastConnectorStatus)
@@ -699,6 +751,7 @@ public final class StudioStore {
     public func connectConnector(id: String, policy override: ProcessPolicy? = nil) {
         connectorAuthTask?.cancel()
         lastConnectorAuthResult = nil
+        connectorSignInFailures[id] = nil
         authenticatingConnectorID = id
         lastConnectorStatus = "Opening browser to sign in to \(id)…"
         let svc = connectorService
@@ -730,6 +783,7 @@ public final class StudioStore {
                     self.lastConnectorStatus = "Configure OAuth Client ID for \(cid) to launch browser PKCE."
                     self.log("connector", self.lastConnectorStatus)
                 case .failure(let err):
+                    self.connectorSignInFailures[id] = Self.keptSignInFailure(err)
                     self.lastConnectorStatus = err.errorDescription ?? "Authentication failed."
                     self.log("connector_error", self.lastConnectorStatus)
                 }
@@ -737,14 +791,83 @@ public final class StudioStore {
         }
     }
 
-    public func disconnectConnector(id: String) {
-        connectorService.disconnect(connectorId: id, secretStore: secretStore)
-        for account in webConnectorRegistry.loadAccounts() where account.providerID == id {
-            try? webConnectorRegistry.disconnectAccount(handleID: account.accountHandleID)
+    /// The failure a service keeps showing until the next sign-in. Some leave nothing:
+    /// a sign-in the person cancelled, and a setup the list already reads from what is saved.
+    /// The message is shown and returned by tools, so credentials are taken out of it here.
+    private static func keptSignInFailure(_ error: ConnectorError) -> ConnectorSignInFailure? {
+        switch error {
+        case .signInFailed(let code, _) where code == SignInFailure.cancelled.code:
+            return nil
+        case .signInFailed(let code, let message):
+            return ConnectorSignInFailure(code: code, message: ToolLogRedactor.redact(text: message))
+        case .authFailed(let message), .pkceFailed(let message):
+            return ConnectorSignInFailure(code: "sign_in_failed", message: ToolLogRedactor.redact(text: message))
+        case .policyDenied, .missingClientConfiguration, .importFailed:
+            return nil
         }
-        Task { await refreshConnectorsAndStorageAsync() }
+    }
+
+    /// Every service as the tools and the Connectors screen report it.
+    public func connectorListEntries() -> [ConnectorListEntry] {
+        let specs = Dictionary(
+            webConnectorRegistry.loadProviderSpecs().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        return connectors.map { record in
+            ConnectorListEntry(
+                record: record,
+                needsOwnClientID: needsOwnClientID(specs[record.id]),
+                signingIn: authenticatingConnectorID == record.id,
+                lastFailure: connectorSignInFailures[record.id]
+            )
+        }
+    }
+
+    /// The rows of the Connectors screen, made from the same facts as `connectorListEntries()`.
+    public func connectorRows() -> [ConnectorRow] {
+        let specs = Dictionary(
+            webConnectorRegistry.loadProviderSpecs().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        return connectors.map { record in
+            ConnectorRow(
+                record: record,
+                needsOwnClientID: needsOwnClientID(specs[record.id]),
+                signingIn: authenticatingConnectorID == record.id,
+                lastFailure: connectorSignInFailures[record.id],
+                hasOldSignIn: secretStore.hasSecret(account: LegacyConnectorTokenMigration.legacyAccount(for: record.id)),
+                signInAllowed: policy.allowsConnectorSignIn
+            )
+        }
+    }
+
+    /// True for a service the person added that has no OAuth client ID yet, so it cannot start a sign-in.
+    public func connectorNeedsOwnClientID(_ id: String) -> Bool {
+        needsOwnClientID(webConnectorRegistry.providerSpec(for: id))
+    }
+
+    private func needsOwnClientID(_ spec: ProviderSpec?) -> Bool {
+        guard let spec else { return false }
+        return LiveConnectorService.signInRoute(for: spec, config: connectorConfigs[spec.id]) == .needsOwnClient
+    }
+
+    /// Starts the sign-out from the Connectors screen. `signOut(ofConnector:)` does the work.
+    public func disconnectConnector(id: String) {
+        Task { await signOut(ofConnector: id) }
+    }
+
+    /// Signs out of every account of a service, on this Mac and at the service,
+    /// and deletes a token an older version left in Keychain.
+    @discardableResult
+    public func signOut(ofConnector id: String) async -> [ConnectorSignOut] {
+        connectorService.disconnect(connectorId: id, secretStore: secretStore)
+        var signOuts: [ConnectorSignOut] = []
+        for account in webConnectorRegistry.loadAccounts() where account.providerID == id {
+            signOuts.append(await connectorService.signOut(account: account.accountHandleID))
+        }
+        connectorSignInFailures[id] = nil
+        await refreshConnectorsAndStorageAsync()
         lastConnectorStatus = "Disconnected \(id)."
         log("connector", lastConnectorStatus)
+        return signOuts
     }
 
     public func addCustomConnectorService(
@@ -829,16 +952,24 @@ public final class StudioStore {
         }
     }
 
+    /// Starts the sign-out from the Connectors screen. `signOut(ofAccount:providerID:)` does the work.
     public func disconnectConnectorAccount(handleID: String, providerID: String) {
-        do {
-            try webConnectorRegistry.disconnectAccount(handleID: handleID)
-            refreshConnectorsAndStorage()
+        Task { await signOut(ofAccount: handleID, providerID: providerID) }
+    }
+
+    /// Signs out of one account, on this Mac and at the service.
+    @discardableResult
+    public func signOut(ofAccount handleID: String, providerID: String) async -> ConnectorSignOut {
+        let signOut = await connectorService.signOut(account: handleID)
+        await refreshConnectorsAndStorageAsync()
+        if signOut.outcome == .accountRecordNotRemoved {
+            lastConnectorStatus = "The account for \(providerID) could not be removed."
+            log("connector_error", lastConnectorStatus)
+        } else {
             lastConnectorStatus = "Disconnected account for \(providerID)."
             log("connector", lastConnectorStatus)
-        } catch {
-            lastConnectorStatus = error.localizedDescription
-            log("connector_error", lastConnectorStatus)
         }
+        return signOut
     }
 
     public func discoverOAuthService(url: String) async -> Result<OAuthDiscoverySummary, Error> {
@@ -861,12 +992,7 @@ public final class StudioStore {
         mobbinSearchError = nil
         defer { mobbinSearchLoading = false }
         do {
-            let results = try await mobbinBridge.searchScreens(
-                query: query,
-                platform: platform,
-                limit: 12,
-                configuredMcpServers: configuredMcpServerNames
-            )
+            let results = try await mobbinBridge.searchScreens(query: query, platform: platform, limit: 12)
             mobbinSearchResults = results
             return results
         } catch {
@@ -943,12 +1069,15 @@ public final class StudioStore {
         isRefreshingGitHub = true
         isLoadingRepos = true
         githubError = nil
+        showGitHubSignInOnConnectors()
         async let accountsTask = githubService.listAuthAccounts()
         let userRes = await githubService.currentUser()
         self.githubAccounts = await accountsTask
+        hasReadGitHubSignIn = true
         switch userRes {
         case .success(let login):
             self.githubUser = login
+            self.githubSignInFailure = nil
             async let orgsTask = githubService.listOrgs()
             async let reposTask = githubService.listRepos(owner: nil)
             let orgsRes = await orgsTask
@@ -970,13 +1099,15 @@ public final class StudioStore {
             log("github", "Authenticated as @\(login) (\(availableRepos.count) repos across \(availableRepoOwners.count) owners)")
             scheduleRepoRecommendationsRefresh()
         case .failure(let err):
+            // `githubSignIn` says this once. It is not repeated as an error.
             self.githubUser = ""
+            self.githubSignInFailure = err
             self.orgs = []
             self.availableRepos = []
-            self.githubError = err.errorDescription
         }
         isLoadingRepos = false
         isRefreshingGitHub = false
+        showGitHubSignInOnConnectors()
     }
 
     public func switchGitHubAccount(login: String) async {
@@ -1196,16 +1327,18 @@ public final class StudioStore {
         self.ollamaReachable = snapshot.ollamaReachable
         self.routes = HarnessDetectorClient.computeRoutes(snapshot: snapshot, overrides: routeOverrides)
 
-        if selectedModel == nil {
-            if let firstModel = snapshot.providerGroups.first?.models.first {
-                selectedModelID = firstModel.id
-                aiEffort = firstModel.defaultEffort ?? firstModel.effortValues.first ?? ""
-            } else {
-                selectedModelID = ""
-                aiEffort = ""
+        if let chosen = selectedModel {
+            // A saved short name such as `opus` becomes the model it stands for.
+            selectedModelID = chosen.id
+            if aiEffort.isEmpty {
+                aiEffort = chosen.defaultEffort ?? chosen.effortValues.first ?? ""
             }
-        } else if aiEffort.isEmpty, let m = selectedModel {
-            aiEffort = m.defaultEffort ?? m.effortValues.first ?? ""
+        } else if let firstModel = snapshot.providerGroups.first?.models.first {
+            selectedModelID = firstModel.id
+            aiEffort = firstModel.defaultEffort ?? firstModel.effortValues.first ?? ""
+        } else {
+            selectedModelID = ""
+            aiEffort = ""
         }
 
         log("harnesses", "Detected \(detectedHarnessIDs.count) harnesses, \(providerGroups.reduce(0) { $0 + $1.models.count }) models")
@@ -1569,6 +1702,7 @@ public final class StudioStore {
                 ? [CapabilitySpecialty.uiDesignEye]
                 : CapabilityDispatchResolver.classify(prompt: prompt, screen: screen)
             let targets = specialties.map { resolvedDispatchTarget(for: $0) }
+            let targetRuns = targets.map { modelRun(for: $0) }
             let primaryTarget = targets.first ?? resolvedDispatchTarget(for: .uiDesignEye)
             let currentProject = activeProject
             let designScope = assistantDesignScope
@@ -1682,6 +1816,7 @@ public final class StudioStore {
                             )
                             scoped.designScope = designScope
                             scoped.designSources = designSources
+                            scoped.modelRun = targetRuns[index]
                             let ctx = scoped
                             group.addTask { [weak self] in
                                 // Only the lead route gets tools and live streaming, so parallel routes can't repeat a change or interleave tokens.
@@ -2025,27 +2160,18 @@ public final class StudioStore {
         case "/audit":
             aiInput = "Audit the active design system contrast, guardrails, and any linked repository drift."
             submitAssistantPrompt()
+        case "/design-page":
+            startDesignPageRun()
         case "/palette":
             let names = ThemePaletteID.allCases.map { "`\($0.rawValue)`" }.joined(separator: ", ")
-            messages.append(AssistantMessage(
-                id: UUID().uuidString,
-                isUser: false,
-                author: "Ferro Designer",
-                modelLabel: "System",
-                text: "Available palettes: \(names)\n\nAsk me to switch to any palette, or use the Design System dropdown.",
-                timestamp: ConversationPersistenceStore.isoTimestamp()
-            ))
             aiInput = ""
-            persistActiveConversationScope()
+            postStudioNotice("Available palettes: \(names)\n\nAsk me to switch to any palette, or use the Design System dropdown.")
         case "/help":
             let count = StudioCapabilityCatalog.allDescriptors.count
-            messages.append(AssistantMessage(
-                id: UUID().uuidString,
-                isUser: false,
-                author: "Ferro Designer",
-                modelLabel: "System",
-                text: """
+            aiInput = ""
+            postStudioNotice("""
                 ### Assistant commands
+                - `/design-page` — Design the page on show with the design system's components
                 - `/audit` — Audit active design system contrast and linked repo drift
                 - `/components` — Jump to the active Design System components section
                 - `/palette` — List available studio palettes
@@ -2053,11 +2179,7 @@ public final class StudioStore {
                 - `/help` — Show available slash commands
 
                 **Tool parity:** \(count) studio capabilities are available directly in chat and via MCP.
-                """,
-                timestamp: ConversationPersistenceStore.isoTimestamp()
-            ))
-            aiInput = ""
-            persistActiveConversationScope()
+                """)
         default:
             break
         }
@@ -2914,24 +3036,11 @@ public final class StudioStore {
         navigate(to: target.screen)
     }
 
-    /// Builds drift/adherence fix patches for every linked cloned repository in the active project.
+    /// Builds and stages the drift fixes for every cloned repository of a project, one repository at a time.
     @discardableResult
     public func healAllProjectDrift(projectID: String? = nil) -> [RepoDriftPatch] {
-        guard let ds = designSystem(forProject: projectID), let proj = project(projectID) else { return [] }
-        var patches: [RepoDriftPatch] = []
-        for repo in proj.repos {
-            guard let local = repo.localPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) else { continue }
-            guard let report = scanRepoAdherence(fullName: repo.fullName, projectID: projectID) else { continue }
-            let patch = RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
-            if !patch.patchedFiles.isEmpty {
-                patches.append(patch)
-                stageHealPatch(patch, for: repo)
-            }
-        }
-        if !patches.isEmpty {
-            log("drift", "Staged heal patches for \(patches.count) repo\(patches.count == 1 ? "" : "s")")
-        }
-        return patches
+        guard let proj = project(projectID) else { return [] }
+        return proj.repos.compactMap { healRepoDrift(fullName: $0.fullName, projectID: projectID) }
     }
 
     public func stopWorkspaceWatcher() {
@@ -3325,30 +3434,10 @@ public final class StudioStore {
         guard let idx = designSystemIndex(systemID) else { return }
         let twins = ColorScience.deriveThemeTwins(brandHex: brandHex, neutralSeedHex: neutralSeedHex)
         recordSnapshot()
-        for key in twins.dark.keys.sorted() {
-            guard let darkHex = twins.dark[key] else { continue }
-            let token = DesignToken(
-                tier: .semantic,
-                name: key,
-                dtcgType: "color",
-                value: darkHex,
-                usage: "Derived OKLCH theme twin token",
-                cssVar: "--\(key.replacingOccurrences(of: ".", with: "-"))",
-                group: "semantic"
-            )
-            if let existing = designSystems[idx].tokens.firstIndex(where: { $0.name == key }) {
-                designSystems[idx].tokens[existing] = token
-            } else {
-                designSystems[idx].tokens.append(token)
-            }
-            designSystems[idx].darkTokenOverrides[key] = darkHex
-        }
-        for (key, lightHex) in twins.light {
-            designSystems[idx].lightTokenOverrides[key] = lightHex
-        }
+        designSystems[idx].adoptDerivedColors(twins, .keepingOtherColors, usage: "Derived OKLCH theme twin token")
         _ = try? persistence.saveDesignSystem(designSystems[idx])
         scheduleMultiRepoRippleRecompute()
-        log("color_science", "Applied derived dark/light OKLCH theme twins from \(brandHex)")
+        log("color_science", "Applied derived dark, light and high-contrast OKLCH colours from \(brandHex)")
     }
 
     @discardableResult
@@ -3798,6 +3887,8 @@ public final class StudioStore {
     }
 
     /// Writes the draft to the active system. Throws, leaving the session unapplied, if that fails.
+    ///
+    /// A refinement writes its own domain only, so a change made to another domain since it started stays.
     func applyWizard(_ applying: WizardSession) throws {
         var session = applying
         recordSnapshot()
@@ -3805,6 +3896,10 @@ public final class StudioStore {
         if let draftDS = session.accumulatedDraft.designSystem {
             var updated = draftDS
             if let active = activeDesignSystem {
+                if let domain = session.craftDomain {
+                    updated = active
+                    domain.refinement.carry(from: draftDS, into: &updated)
+                }
                 updated.id = active.id
                 updated.name = active.name
             }

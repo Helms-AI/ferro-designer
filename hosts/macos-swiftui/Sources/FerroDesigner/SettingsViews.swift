@@ -120,24 +120,24 @@ struct ConnectorsView: View {
     @State private var categoryFilter = "all"
     @State private var showAddServiceSheet = false
 
-    private var filteredConnectors: [ConnectorRecord] {
+    private func filtered(_ rows: [ConnectorRow]) -> [ConnectorRow] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return store.connectors.filter { conn in
+        return rows.filter { row in
             let matchesCategory: Bool = {
                 switch categoryFilter {
-                case "design": return conn.category == "design_system" || conn.category == "design_reference"
-                case "code": return conn.category == "code_hosting" || conn.category == "issue_tracking" || conn.category == "knowledge_base"
-                case "storage": return conn.category == "cloud_storage"
-                case "custom": return conn.sourceLayer == "user_custom" || conn.category == "custom"
+                case "design": return row.categoryKey == "design_system" || row.categoryKey == "design_reference"
+                case "code": return row.categoryKey == "code_hosting" || row.categoryKey == "issue_tracking" || row.categoryKey == "knowledge_base"
+                case "storage": return row.categoryKey == "cloud_storage"
+                case "custom": return row.isAdded || row.categoryKey == "custom"
                 default: return true
                 }
             }()
             if !matchesCategory { return false }
             if q.isEmpty { return true }
-            return conn.name.lowercased().contains(q)
-                || conn.id.lowercased().contains(q)
-                || conn.categoryDisplayName.lowercased().contains(q)
-                || conn.resourcesSummary.lowercased().contains(q)
+            return row.name.lowercased().contains(q)
+                || row.id.lowercased().contains(q)
+                || row.category.lowercased().contains(q)
+                || row.detail.lowercased().contains(q)
         }
     }
 
@@ -150,7 +150,10 @@ struct ConnectorsView: View {
             },
             set: { store.configuringConnectorID = $0?.id }
         )
-        let connectedCount = store.connectors.filter(\.isConnected).count
+        let rows = store.connectorRows()
+        let shownRows = filtered(rows)
+        // A service counts as connected only when Ferro Designer itself holds a sign-in for it.
+        let connectedCount = rows.filter { $0.state == .connected }.count
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -159,7 +162,7 @@ struct ConnectorsView: View {
                         Text("Connectors")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("\(store.connectors.count) services · \(connectedCount) connected · Shared Keychain registry")
+                        Text("\(rows.count) services · \(connectedCount) connected · \(SecretStorage.process.summary)")
                             .font(.system(size: 12))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -203,21 +206,30 @@ struct ConnectorsView: View {
                     Spacer()
                 }
 
-                if !store.lastConnectorStatus.isEmpty {
+                // The one place that leads to the setting every disabled sign-in button names.
+                if !store.policy.allowsConnectorSignIn {
                     HStack(spacing: 10) {
-                        Text(store.lastConnectorStatus)
-                            .font(.system(size: 12, design: .monospaced))
+                        Text("Connector Network is off, so no service can sign in.")
+                            .font(.system(size: 12.5))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                         Spacer()
-                        if store.lastConnectorStatus.contains("Connector Network") {
-                            FerroSecondaryButton(title: "Open Policy Settings", palette: p) {
-                                store.navigate(to: .cliMcp)
-                            }
+                        FerroSecondaryButton(title: "Open Settings", palette: p) {
+                            store.navigate(to: .cliMcp)
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color(rgb: p.bgSurface))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 }
 
-                if filteredConnectors.isEmpty {
+                if !store.lastConnectorStatus.isEmpty {
+                    Text(store.lastConnectorStatus)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+
+                if shownRows.isEmpty {
                     Text("No services match this filter.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Color(rgb: p.textMuted))
@@ -226,8 +238,8 @@ struct ConnectorsView: View {
                         .background(Color(rgb: p.bgSurface))
                         .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 } else {
-                    ForEach(filteredConnectors) { conn in
-                        connectorRow(conn, palette: p)
+                    ForEach(shownRows) { row in
+                        connectorRow(row, palette: p)
                     }
                 }
             }
@@ -242,98 +254,107 @@ struct ConnectorsView: View {
         }
     }
 
+    /// One status, one category label, at most one button, and a menu for the rest.
     @ViewBuilder
-    private func connectorRow(_ conn: ConnectorRecord, palette p: ThemePalette) -> some View {
-        let isAuthenticating = store.authenticatingConnectorID == conn.id
-        let hasKeychain = store.secretStore.hasSecret(account: "connector.\(conn.id)")
-        let hasPortal = conn.portalURL != nil && !(conn.portalURL?.isEmpty ?? true)
-
+    private func connectorRow(_ row: ConnectorRow, palette p: ThemePalette) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(conn.name)
+                    Text(row.name)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text(conn.sourceLayer == "user_custom" ? "Custom" : conn.categoryDisplayName)
+                    Text(row.category)
                         .font(.system(size: 11))
                         .foregroundStyle(Color(rgb: p.textMuted))
                 }
-                Text("\(conn.authLabel) · \(conn.resourcesSummary)")
+                Text(row.detail)
                     .font(.system(size: 12))
                     .foregroundStyle(Color(rgb: p.textSecondary))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
+                // Why the service stands as it does. A sentence wraps here; it would not fit a tag.
+                if let note = row.note {
+                    Text(inlineCode: note)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
 
-            if !conn.accounts.isEmpty {
-                StudioActionMenu(title: conn.defaultAccountLabel ?? "Account", palette: p) {
-                    ForEach(conn.accounts) { account in
-                        Button {
-                            store.setDefaultConnectorAccount(handleID: account.accountHandleID)
-                        } label: {
-                            if account.isDefault {
-                                Label("\(account.label) (Default)", systemImage: "checkmark")
-                            } else {
-                                Text(account.label)
-                            }
-                        }
-                    }
-                    if let active = conn.accounts.first(where: \.isDefault) ?? conn.accounts.first {
-                        Divider()
-                        Button("Disconnect \(active.label)", role: .destructive) {
-                            store.disconnectConnectorAccount(handleID: active.accountHandleID, providerID: conn.id)
-                        }
-                    }
-                }
-            }
+            StatusTag(row.status, tone: statusColor(row.tone, palette: p), cornerRadius: p.radiusSm)
 
-            StatusTag(
-                conn.status,
-                tone: conn.blockedByPolicy ? Color(rgb: p.warning) : (conn.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary)),
-                cornerRadius: p.radiusSm
-            )
-
-            if hasPortal {
-                FerroSecondaryButton(title: "Open Web", palette: p) {
-                    store.openConnectorPortal(id: conn.id)
-                }
-            }
-            FerroSecondaryButton(title: "Configure", palette: p) {
-                store.configuringConnectorID = conn.id
-            }
-            if conn.blockedByPolicy {
-                // Policy-locked services do not expose sign-in actions.
-            } else if isAuthenticating {
+            if row.isWorking {
                 ProgressView()
                     .controlSize(.small)
-                FerroSecondaryButton(title: "Cancel", palette: p) {
-                    store.cancelConnectorAuth()
-                }
-            } else if hasKeychain {
-                FerroSecondaryButton(title: "Disconnect", palette: p) {
-                    store.disconnectConnector(id: conn.id)
-                }
-            } else {
-                FerroSecondaryButton(title: conn.isConnected ? "Re-auth" : "Sign in", palette: p) {
-                    store.connectConnector(id: conn.id)
+            }
+            if let action = row.action {
+                FerroSecondaryButton(title: action.title, palette: p, isDisabled: row.actionIsBlocked) {
+                    perform(action, on: row)
                 }
             }
-            if conn.sourceLayer == "user_custom" {
-                Button {
-                    store.removeCustomConnectorService(id: conn.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color(rgb: p.textMuted))
+            if !row.menu.isEmpty {
+                StudioActionMenu(title: row.menuTitle, palette: p) {
+                    ForEach(Array(row.menu.enumerated()), id: \.offset) { index, item in
+                        // One divider sets the items that remove something apart from the rest.
+                        if item.removesSomething, index > 0, !row.menu[index - 1].removesSomething {
+                            Divider()
+                        }
+                        menuButton(item, on: row)
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("Remove custom service")
             }
         }
         .padding(14)
         .background(Color(rgb: p.bgSurface))
         .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+    }
+
+    private func statusColor(_ tone: ConnectorRow.Tone, palette p: ThemePalette) -> Color {
+        switch tone {
+        case .success: return Color(rgb: p.success)
+        case .warning: return Color(rgb: p.warning)
+        case .neutral: return Color(rgb: p.textSecondary)
+        }
+    }
+
+    private func perform(_ action: ConnectorRow.Action, on row: ConnectorRow) {
+        switch action {
+        case .connect, .reconnect, .tryAgain:
+            store.connectConnector(id: row.id)
+        case .cancel:
+            store.cancelConnectorAuth()
+        case .edit:
+            store.configuringConnectorID = row.id
+        }
+    }
+
+    @ViewBuilder
+    private func menuButton(_ item: ConnectorRow.MenuItem, on row: ConnectorRow) -> some View {
+        switch item {
+        case .useAccount(let account, _, let isDefault):
+            Button {
+                store.setDefaultConnectorAccount(handleID: account)
+            } label: {
+                if isDefault {
+                    Label(item.title, systemImage: "checkmark")
+                } else {
+                    Text(item.title)
+                }
+            }
+        case .openWebsite:
+            Button(item.title) { store.openConnectorPortal(id: row.id) }
+        case .edit:
+            Button(item.title) { store.configuringConnectorID = row.id }
+        case .signOut(let account, _):
+            Button(item.title, role: .destructive) {
+                store.disconnectConnectorAccount(handleID: account, providerID: row.id)
+            }
+        case .signOutAll, .removeOldSignIn:
+            Button(item.title, role: .destructive) { store.disconnectConnector(id: row.id) }
+        case .removeService:
+            Button(item.title, role: .destructive) { store.removeCustomConnectorService(id: row.id) }
+        }
     }
 
     private func importLocalFile() {
@@ -617,11 +638,17 @@ private struct ConnectorConfigSheet: View {
     }
 }
 
-// MARK: - Storage Providers (9 Backends + Real DLQ Retry; Zero Token Diff / Pull Boxes)
+// MARK: - Storage Providers (only the ones the app has code for, and the retry queue)
 
 struct StorageManagerView: View {
     @Bindable var store: StudioStore
     @State private var configuringProvider: StorageProviderRecord? = nil
+
+    /// The settings a person can change for a provider. None means the row has no Configure button.
+    private func settings(of provider: StorageProviderRecord) -> [StorageProviderSetting] {
+        StorageProviderCatalog.kind(id: provider.id)
+            .map { StorageProviderCatalog.settings(for: $0, config: store.storageConfigs[provider.id]) } ?? []
+    }
 
     var body: some View {
         let p = store.activePalette
@@ -647,6 +674,13 @@ struct StorageManagerView: View {
                     }
                 }
 
+                if store.activeDesignSystem == nil {
+                    // The reason every Sync button on this screen is disabled.
+                    Text("Choose a design system to sync.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                }
+
                 if !store.lastStorageStatus.isEmpty {
                     Text(store.lastStorageStatus)
                         .font(.system(size: 12, design: .monospaced))
@@ -663,17 +697,24 @@ struct StorageManagerView: View {
                                 Spacer()
                                 StatusTag(sp.status, tone: sp.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary), cornerRadius: p.radiusSm)
                             }
+                            // A folder path keeps both ends: the start says which drive, the end says which folder.
                             Text("\(sp.protocolLabel) · \(sp.platformNote)")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Color(rgb: p.textSecondary))
                                 .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(sp.platformNote)
                             HStack(spacing: 8) {
-                                if sp.id != "local-vault" {
+                                if !settings(of: sp).isEmpty {
                                     FerroSecondaryButton(title: "Configure", palette: p) {
                                         configuringProvider = sp
                                     }
                                 }
-                                FerroSecondaryButton(title: "Sync", palette: p, isDisabled: store.activeDesignSystem == nil) {
+                                // The status tag above says why a provider that is not ready cannot sync.
+                                FerroSecondaryButton(
+                                    title: "Sync", palette: p,
+                                    isDisabled: store.activeDesignSystem == nil || !sp.isConnected
+                                ) {
                                     Task { await store.syncStorageProvider(id: sp.id) }
                                 }
                             }
@@ -715,18 +756,40 @@ struct StorageManagerView: View {
         }
         .background(Color(rgb: p.bgCanvas))
         .sheet(item: $configuringProvider) { provider in
-            StorageConfigSheet(store: store, provider: provider)
+            StorageConfigSheet(store: store, provider: provider, settings: settings(of: provider))
         }
     }
 }
 
+/// The settings of one storage provider. It shows only the fields that the provider's sync reads.
 private struct StorageConfigSheet: View {
     @Bindable var store: StudioStore
     let provider: StorageProviderRecord
+    let settings: [StorageProviderSetting]
     @Environment(\.dismiss) private var dismiss
     @State private var endpointURL = ""
-    @State private var repository = ""
     @State private var localFolder = ""
+
+    /// What the folder does for this provider, in one or two sentences.
+    private var folderExplanation: String {
+        let kind = StorageProviderCatalog.kind(id: provider.id)
+        if kind?.id == StorageProviderCatalog.folderID {
+            return "The design system is copied into this folder. A folder that a sync app keeps, such as a Dropbox folder, also works."
+        }
+        if kind?.reach == .folderOnly {
+            return "Ferro Designer cannot sign in to \(provider.name). It copies the design system into this folder. Clear the folder to take \(provider.name) off the list."
+        }
+        return "While a folder is set, the design system is copied there and is not sent to \(provider.name)."
+    }
+
+    /// Set when the typed folder is not a folder on this Mac. Saving stays possible: the drive may be unplugged.
+    private var folderProblem: String? {
+        let path = localFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return nil }
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        return exists ? nil : "This folder is not on this Mac right now. Sync stays off until it is."
+    }
 
     var body: some View {
         let p = store.activePalette
@@ -735,54 +798,53 @@ private struct StorageConfigSheet: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(Color(rgb: p.textPrimary))
 
-            if provider.id == "git" {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Repository (owner/name)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                    TextField("owner/repo", text: $repository)
-                        .textFieldStyle(.roundedBorder)
-                }
-            }
-            if provider.id == "nextcloud-webdav" || provider.id == "s3-compatible" {
+            if settings.contains(.endpoint) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("HTTPS Endpoint URL")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textSecondary))
-                    TextField("https://...", text: $endpointURL)
+                    TextField("https://storage.example.com/designs", text: $endpointURL)
                         .textFieldStyle(.roundedBorder)
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Local Sync Folder (optional)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                HStack {
-                    TextField("/path/to/folder", text: $localFolder)
-                        .textFieldStyle(.roundedBorder)
-                    FerroSecondaryButton(title: "Choose…", palette: p) {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = true
-                        panel.canChooseFiles = false
-                        panel.canCreateDirectories = true
-                        if panel.runModal() == .OK, let url = panel.url {
-                            localFolder = url.path
+            if settings.contains(.folder) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Folder")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    HStack {
+                        TextField("/Users/you/Design", text: $localFolder)
+                            .textFieldStyle(.roundedBorder)
+                        FerroSecondaryButton(title: "Choose…", palette: p) {
+                            let panel = NSOpenPanel()
+                            panel.canChooseDirectories = true
+                            panel.canChooseFiles = false
+                            panel.canCreateDirectories = true
+                            if panel.runModal() == .OK, let url = panel.url {
+                                localFolder = url.path
+                            }
                         }
                     }
+                    Text(folderProblem ?? folderExplanation)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: folderProblem == nil ? p.textMuted : p.warning))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack {
                 Spacer()
                 FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }
                 FerroPrimaryButton(title: "Save", palette: p) {
-                    store.configureStorageProvider(
-                        id: provider.id,
-                        config: StorageProviderConfig(
-                            endpointURL: endpointURL.isEmpty ? nil : endpointURL,
-                            repository: repository.isEmpty ? nil : repository,
-                            localFolderPath: localFolder.isEmpty ? nil : localFolder
-                        )
-                    )
+                    // Only the fields on this sheet change. Anything else that is saved stays as it is.
+                    var config = store.storageConfigs[provider.id] ?? StorageProviderConfig()
+                    if settings.contains(.endpoint) {
+                        config.endpointURL = endpointURL.isEmpty ? nil : endpointURL
+                    }
+                    if settings.contains(.folder) {
+                        let folder = localFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+                        config.localFolderPath = folder.isEmpty ? nil : folder
+                    }
+                    store.configureStorageProvider(id: provider.id, config: config)
                     dismiss()
                 }
             }
@@ -793,7 +855,6 @@ private struct StorageConfigSheet: View {
         .onAppear {
             let existing = store.storageConfigs[provider.id]
             endpointURL = existing?.endpointURL ?? ""
-            repository = existing?.repository ?? ""
             localFolder = existing?.localFolderPath ?? ""
         }
     }
@@ -831,6 +892,10 @@ struct CliMcpAuditView: View {
                         store.runCoreTCK()
                     }
                 }
+
+                // First on the screen: other screens send a person here to turn one of these on,
+                // and the tool catalog below is long.
+                policySection(palette: p)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("LIVE WORKSPACE WATCHER & MCP SERVER")
@@ -1006,46 +1071,6 @@ struct CliMcpAuditView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("PROCESS SAFETY POLICY")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(Color(rgb: p.textMuted))
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("read_only_default")
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.textPrimary))
-                            Text(store.policy.readOnlyDefault ? "Active — all writes and network calls require explicit opt-in below." : "Relaxed while one or more opt-in capabilities are enabled.")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                        }
-                        Spacer()
-                        StatusTag(
-                            store.policy.readOnlyDefault ? "On · Protected" : "Opt-in active",
-                            tone: store.policy.readOnlyDefault ? Color(rgb: p.success) : Color(rgb: p.warning),
-                            cornerRadius: p.radiusSm
-                        )
-                    }
-                    .padding(10)
-                    .background(Color(rgb: p.bgSurface))
-                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-
-                    policyToggle("allow_storage_sync", isOn: Binding(
-                        get: { store.policy.allowStorageSync },
-                        set: { store.setPolicyFlag(storageSync: $0) }
-                    ), description: "Allow syncing bundles to remote storage and opening GitHub PRs.", palette: p)
-                    policyToggle("allow_connector_network", isOn: Binding(
-                        get: { store.policy.allowConnectorNetwork },
-                        set: { store.setPolicyFlag(connectorNetwork: $0) }
-                    ), description: "Allow initiating OAuth 2.0 PKCE flows with connectors.", palette: p)
-                    policyToggle("allow_local_3d_tools", isOn: Binding(
-                        get: { store.policy.allowLocal3dTools },
-                        set: { store.setPolicyFlag(local3dTools: $0) }
-                    ), description: "Allow MCP forge_object_3d tool to invoke installed AI harnesses.", palette: p)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("REDACTED AUDIT TRAIL")
                             .font(.system(size: 10.5, weight: .semibold))
@@ -1081,6 +1106,84 @@ struct CliMcpAuditView: View {
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
+    }
+
+    /// What the app may do beyond this Mac: the read-only default and the three switches that relax it.
+    private func policySection(palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("PROCESS SAFETY POLICY")
+                .font(.system(size: 10.5, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(Color(rgb: p.textMuted))
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Read-Only by Default")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text(store.policy.readOnlyDefault
+                        ? "Nothing syncs to remote storage, signs in to a service or runs local AI tools until you turn on a switch below."
+                        : "One or more of the switches below are on.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                StatusTag(
+                    store.policy.readOnlyDefault ? "On · Protected" : "Off",
+                    tone: store.policy.readOnlyDefault ? Color(rgb: p.success) : Color(rgb: p.warning),
+                    cornerRadius: p.radiusSm
+                )
+            }
+            .padding(10)
+            .background(Color(rgb: p.bgSurface))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+
+            ForEach(StudioToolPolicyGate.switches, id: \.self) { gate in
+                policySwitch(gate, palette: p)
+            }
+        }
+    }
+
+    /// One of the three switches: its plain name, what it allows, and the argument that allows a single call.
+    private func policySwitch(_ gate: StudioToolPolicyGate, palette p: ThemePalette) -> some View {
+        let isOn = Binding(
+            get: { store.policy.allows(gate) },
+            set: { on in
+                switch gate {
+                case .storageSync: store.setPolicyFlag(storageSync: on)
+                case .connectorNetwork: store.setPolicyFlag(connectorNetwork: on)
+                case .localAssetGeneration: store.setPolicyFlag(local3dTools: on)
+                case .none: break
+                }
+            }
+        )
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(gate.title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                Text(gate.summary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let flag = gate.commandLineFlag {
+                    Text("For one command: \(flag)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 12)
+            Toggle(gate.title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
     }
 
     private func policyToggle(_ key: String, isOn: Binding<Bool>, description: String, palette p: ThemePalette) -> some View {

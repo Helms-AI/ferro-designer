@@ -17,9 +17,9 @@ public enum StorageSyncError: Error, LocalizedError, Equatable, Sendable {
 }
 
 public protocol StorageSyncing: Sendable {
+    /// The providers a person is offered, each with what its row says.
     func probeProviders(
         configs: [String: StorageProviderConfig],
-        secretStore: any SecretStoring,
         persistence: any PersistenceStoring
     ) -> [StorageProviderRecord]
 
@@ -55,117 +55,88 @@ public struct LiveStorageSyncService: StorageSyncing, Sendable {
 
     public func probeProviders(
         configs: [String: StorageProviderConfig],
-        secretStore: any SecretStoring,
         persistence: any PersistenceStoring
     ) -> [StorageProviderRecord] {
-        let fm = FileManager.default
-        let iCloudAvailable = fm.fileExists(atPath: iCloudRootURL.path)
-        let gitCfg = configs["git"]
-        let gitReady = (gitCfg?.repository?.isEmpty == false) || (gitCfg?.localFolderPath?.isEmpty == false)
-        let webdavReady = configs["nextcloud-webdav"]?.endpointURL?.isEmpty == false
-        let s3Ready = configs["s3-compatible"]?.endpointURL?.isEmpty == false
-
-        func oauthStatus(_ id: String) -> (String, Bool) {
-            if secretStore.hasSecret(account: "storage.\(id)") {
-                return ("Connected", true)
-            }
-            if let folder = configs[id]?.localFolderPath, !folder.isEmpty, fm.fileExists(atPath: folder) {
-                return ("Folder ready", true)
-            }
-            return ("Not configured", false)
+        StorageProviderCatalog.kinds.compactMap { kind in
+            let config = configs[kind.id]
+            guard StorageProviderCatalog.isOffered(kind, config: config) else { return nil }
+            return record(for: kind, config: config, persistence: persistence)
         }
+    }
 
-        let gdrive = oauthStatus("google-drive")
-        let onedrive = oauthStatus("onedrive")
-        let dropbox = oauthStatus("dropbox")
-        let box = oauthStatus("box")
-
-        return [
-            StorageProviderRecord(
-                id: "local-vault",
-                name: "Local Vault",
+    /// What the row of one provider says. It follows `sync`, which copies into a saved folder before it
+    /// looks at anything else.
+    private func record(
+        for kind: StorageProviderKind,
+        config: StorageProviderConfig?,
+        persistence: any PersistenceStoring
+    ) -> StorageProviderRecord {
+        if kind.id == StorageProviderCatalog.localVaultID {
+            return StorageProviderRecord(
+                id: kind.id,
+                name: kind.name,
                 protocolLabel: "Filesystem",
                 status: "Connected",
                 isConnected: true,
                 requiresNetwork: false,
                 platformNote: persistence.systemsDirectoryURL.lastPathComponent
-            ),
-            StorageProviderRecord(
-                id: "git",
-                name: "Git / GitHub",
-                protocolLabel: "Git HTTPS",
-                status: gitReady ? "Configured" : "Not configured",
-                isConnected: gitReady,
-                requiresNetwork: true,
-                platformNote: gitCfg?.repository ?? "Configure repo or folder",
-                configuredRepo: gitCfg?.repository
-            ),
-            StorageProviderRecord(
-                id: "icloud",
-                name: "iCloud Drive",
-                protocolLabel: "Container",
-                status: iCloudAvailable ? "Available" : "Unavailable",
-                isConnected: iCloudAvailable,
-                requiresNetwork: true,
-                platformNote: iCloudAvailable ? "macOS native container" : "Container not found"
-            ),
-            StorageProviderRecord(
-                id: "google-drive",
-                name: "Google Drive",
-                protocolLabel: "OAuth PKCE",
-                status: gdrive.0,
-                isConnected: gdrive.1,
-                requiresNetwork: true,
-                platformNote: "drive.file scope"
-            ),
-            StorageProviderRecord(
-                id: "onedrive",
-                name: "OneDrive",
-                protocolLabel: "OAuth PKCE",
-                status: onedrive.0,
-                isConnected: onedrive.1,
-                requiresNetwork: true,
-                platformNote: "App folder"
-            ),
-            StorageProviderRecord(
-                id: "dropbox",
-                name: "Dropbox",
-                protocolLabel: "OAuth PKCE",
-                status: dropbox.0,
-                isConnected: dropbox.1,
-                requiresNetwork: true,
-                platformNote: "Scoped access"
-            ),
-            StorageProviderRecord(
-                id: "box",
-                name: "Box",
-                protocolLabel: "OAuth PKCE",
-                status: box.0,
-                isConnected: box.1,
-                requiresNetwork: true,
-                platformNote: "Versioned"
-            ),
-            StorageProviderRecord(
-                id: "nextcloud-webdav",
-                name: "Nextcloud / WebDAV",
-                protocolLabel: "HTTPS",
-                status: webdavReady ? "Configured" : "Not configured",
-                isConnected: webdavReady,
-                requiresNetwork: true,
-                platformNote: configs["nextcloud-webdav"]?.endpointURL ?? "Configure HTTPS endpoint",
-                endpointURL: configs["nextcloud-webdav"]?.endpointURL
-            ),
-            StorageProviderRecord(
-                id: "s3-compatible",
-                name: "S3-Compatible",
-                protocolLabel: "S3 API",
-                status: s3Ready ? "Configured" : "Not configured",
-                isConnected: s3Ready,
-                requiresNetwork: true,
-                platformNote: configs["s3-compatible"]?.endpointURL ?? "R2 · MinIO · AWS endpoint",
-                endpointURL: configs["s3-compatible"]?.endpointURL
             )
-        ]
+        }
+
+        if let folder = StorageProviderCatalog.savedFolder(in: config) {
+            var isDirectory: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory) && isDirectory.boolValue
+            return StorageProviderRecord(
+                id: kind.id,
+                name: kind.name,
+                protocolLabel: kind.id == StorageProviderCatalog.folderID ? "Filesystem" : "Folder",
+                status: exists ? "Folder ready" : "Folder missing",
+                isConnected: exists,
+                requiresNetwork: false,
+                platformNote: folder
+            )
+        }
+
+        switch kind.id {
+        case StorageProviderCatalog.iCloudID:
+            let available = FileManager.default.fileExists(atPath: iCloudRootURL.path)
+            return StorageProviderRecord(
+                id: kind.id,
+                name: kind.name,
+                protocolLabel: "Container",
+                status: available ? "Available" : "Unavailable",
+                isConnected: available,
+                requiresNetwork: true,
+                platformNote: available ? "macOS native container" : "Container not found"
+            )
+
+        case StorageProviderCatalog.webDAVID, StorageProviderCatalog.s3ID:
+            let endpoint = config?.endpointURL.flatMap { $0.isEmpty ? nil : $0 }
+            let isS3 = kind.id == StorageProviderCatalog.s3ID
+            return StorageProviderRecord(
+                id: kind.id,
+                name: kind.name,
+                protocolLabel: isS3 ? "S3 API" : "HTTPS",
+                status: endpoint == nil ? "Not configured" : "Configured",
+                isConnected: endpoint != nil,
+                requiresNetwork: true,
+                platformNote: endpoint ?? (isS3 ? "R2 · MinIO · AWS endpoint" : "Configure HTTPS endpoint"),
+                endpointURL: endpoint
+            )
+
+        default:
+            // The Folder provider before a person chose its folder. A provider without code of its own
+            // never gets here, because it is listed only while it holds a folder.
+            return StorageProviderRecord(
+                id: kind.id,
+                name: kind.name,
+                protocolLabel: "Filesystem",
+                status: "Not configured",
+                isConnected: false,
+                requiresNetwork: false,
+                platformNote: "Any folder on this Mac"
+            )
+        }
     }
 
     public func sync(
@@ -175,7 +146,7 @@ public struct LiveStorageSyncService: StorageSyncing, Sendable {
         persistence: any PersistenceStoring,
         policy: ProcessPolicy
     ) async -> Result<String, StorageSyncError> {
-        if providerId == "local-vault" {
+        if providerId == StorageProviderCatalog.localVaultID {
             do {
                 let lock = try persistence.saveDesignSystem(system)
                 return .success("Saved \(system.id).ferro-ds (\(lock.prefix(12))…)")
@@ -189,21 +160,20 @@ public struct LiveStorageSyncService: StorageSyncing, Sendable {
         }
 
         // If a local folder path is configured for any provider, perform an atomic bundle copy.
-        if let folderPath = config?.localFolderPath?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !folderPath.isEmpty {
+        if let folderPath = StorageProviderCatalog.savedFolder(in: config) {
             let destRoot = URL(fileURLWithPath: folderPath, isDirectory: true)
             return copyBundle(system: system, into: destRoot, providerId: providerId)
         }
 
         switch providerId {
-        case "icloud":
+        case StorageProviderCatalog.iCloudID:
             guard FileManager.default.fileExists(atPath: iCloudRootURL.path) else {
                 return .failure(.notConfigured("iCloud Drive container not available."))
             }
             let targetRoot = iCloudRootURL.appendingPathComponent("FerroDesigner/systems", isDirectory: true)
             return copyBundle(system: system, into: targetRoot, providerId: providerId)
 
-        case "nextcloud-webdav", "s3-compatible":
+        case StorageProviderCatalog.webDAVID, StorageProviderCatalog.s3ID:
             guard let rawEndpoint = config?.endpointURL?.trimmingCharacters(in: .whitespacesAndNewlines),
                   let baseURL = URL(string: rawEndpoint),
                   baseURL.scheme == "https" || baseURL.scheme == "http" else {
@@ -231,7 +201,11 @@ public struct LiveStorageSyncService: StorageSyncing, Sendable {
             }
 
         default:
-            return .failure(.notConfigured("Configure folder or endpoint for \(providerId) before syncing."))
+            // Every other provider the app knows only copies into a folder, and this one has none.
+            guard let kind = StorageProviderCatalog.kind(id: providerId) else {
+                return .failure(.notConfigured("\(providerId) is not a storage provider."))
+            }
+            return .failure(.notConfigured("Choose a folder for \(kind.name) before syncing."))
         }
     }
 

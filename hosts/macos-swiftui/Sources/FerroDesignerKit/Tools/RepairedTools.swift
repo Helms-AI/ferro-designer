@@ -265,17 +265,26 @@ public enum RepairedTools: StudioToolModule {
     // MARK: Wizard
 
     private static let sessionInput = ToolInput.text("Wizard session ID")
+    private static let craftDomains = CraftDomain.allCases.map(\.rawValue).joined(separator: ", ")
 
     private static let startWizard = StudioTool(StudioCapabilityDescriptor(
         id: .wizardStart, cliVerb: "wizard", cliSubverb: "start", category: "wizard",
         summary: "Start a guided wizard and return its first question, options and controls", mutatesDisk: true,
         inputProperties: [
-            "flow": ToolInput.text(WizardFlowKind.allCases.map(\.rawValue).joined(separator: ", ") + " (default: creativeDirection)"),
+            "flow": ToolInput.text(WizardFlowKind.startable.map(\.rawValue).joined(separator: ", ") + " (default: creativeDirection)"),
             "goal": ToolInput.text("What the person wants"),
-            "domain_tag": ToolInput.text("Craft domain, for example iconography or motion")
+            "domain_tag": ToolInput.text("The domain refineCraftDomain changes: " + craftDomains)
         ]
     )) { context in
         let flow = try context.arguments.choice("flow", WizardFlowKind.self) ?? .creativeDirection
+        guard WizardFlowKind.startable.contains(flow) else {
+            throw StudioToolError.invalidArgument(
+                name: "flow", reason: "healing drift has no wizard; use project_heal_drift to stage a repository's fixes"
+            )
+        }
+        if flow == .refineCraftDomain, CraftDomain(tag: context.arguments.text("domain_tag")) == nil {
+            throw StudioToolError.invalidArgument(name: "domain_tag", reason: "a refinement changes one domain; give one of \(craftDomains)")
+        }
         await context.ensureHarnesses()
         // Not presented: the sheet would cover the approval card for the next step.
         let session = await context.store.startWizard(
@@ -517,8 +526,9 @@ public enum RepairedTools: StudioToolModule {
         summary: "Dismiss one staged patch, or all of them", mutatesDisk: true,
         inputProperties: [
             "patch_id": ToolInput.text("Patch ID from repo_patch_list"),
-            "all": ToolInput.flag("Dismiss every staged patch")
-        ]
+            "all": ToolInput.flag("Dismiss every staged patch. The person must agree first")
+        ],
+        confirmedFlags: ["all"]
     )) { context in
         let store = context.store
         let before = store.stagedRepoPatches.count
@@ -536,7 +546,7 @@ public enum RepairedTools: StudioToolModule {
 /// Parts of a design system that `ds_get` can return. Raw values are the encoded field names.
 private enum DesignSystemField: String, CaseIterable {
     case tagline, overview, atAGlance, themesNotes, voiceGuidelines, principles
-    case tokens, lightTokenOverrides, darkTokenOverrides, lightShadowOverrides
+    case tokens, lightTokenOverrides, darkTokenOverrides, lightShadowOverrides, highContrastTokenOverrides
     case fontFamilies, typeScale, components, assets, guidelineCards, references, origin
     case surfaceElevation, zIndexLayers, layoutGrid, densityProfile, interactionStates, guardrails
     case iconography, motionRules, motionEffects, motionStudio, dataViz, microcopyRules, exportTargets

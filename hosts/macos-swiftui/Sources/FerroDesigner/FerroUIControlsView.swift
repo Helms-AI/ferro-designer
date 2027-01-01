@@ -85,9 +85,8 @@ public struct ResolvedDesignTokens: Sendable {
     public let bodyFontName: String?
     public let monoFontName: String?
 
-    // Contrast metrics
-    public let contrastRatio: Double
-    public let contrastGrade: String
+    /// The WCAG ratio of the main text on the canvas. It is one pair: `ContrastStanding` grades the whole system.
+    public let textContrastRatio: Double
 
     // Bundled logo URL (if discovered in assets/)
     public let logoURL: URL?
@@ -97,6 +96,12 @@ public struct ResolvedDesignTokens: Sendable {
     public let interactionStates: InteractionStateSpec
     public let layoutGrid: LayoutGridSpec
     public let guardrails: DesignGuardrailsPolicy
+
+    /// The tokens of a system in one variant. High contrast sits on a dark canvas, so `lightMode` is false for it.
+    /// This is the only place the app reads a copy shown in a variant. The copy is read here and dropped.
+    public init(system: DesignSystemModel, fallback p: ThemePalette, variant: ThemeVariant, bundleURL: URL? = nil) {
+        self.init(system: system.viewed(as: variant), fallback: p, lightMode: variant == .light, bundleURL: bundleURL)
+    }
 
     public init(system: DesignSystemModel, fallback p: ThemePalette, lightMode: Bool, bundleURL: URL? = nil) {
         self.systemId = system.id
@@ -300,9 +305,7 @@ public struct ResolvedDesignTokens: Sendable {
         self.bodyFontName = system.fontFamilies["sans"] ?? system.fontFamilies["body"] ?? system.fontFamilies["font-sans"]
         self.monoFontName = system.fontFamilies["mono"] ?? system.fontFamilies["font-mono"]
 
-        let ratio = PaletteRGB.wcagContrastRatio(self.textPrimaryRGB, self.canvasRGB)
-        self.contrastRatio = ratio
-        self.contrastGrade = ratio >= 7.0 ? "WCAG AAA" : (ratio >= 4.5 ? "WCAG AA" : "Contrast Warn")
+        self.textContrastRatio = PaletteRGB.wcagContrastRatio(self.textPrimaryRGB, self.canvasRGB)
         self.density = system.densityProfile
         self.interactionStates = system.interactionStates
         self.layoutGrid = system.layoutGrid
@@ -1151,7 +1154,7 @@ private struct DSStatusBannerSpecimen: View {
     var body: some View {
         let tones: [(String, Color, Color, DSLedState, String)] = [
             ("info", tokens.info, tokens.infoSoft, .busy, "Token bundle synced with local store."),
-            ("ok", tokens.success, tokens.successSoft, .ok, "WCAG 2.1 AA contrast check passed."),
+            ("ok", tokens.success, tokens.successSoft, .ok, "Changes saved to the local bundle."),
             ("warning", tokens.warning, tokens.warningSoft, .warn, "1 custom token uses non-standard spacing."),
             ("error", tokens.danger, tokens.dangerSoft, .err, "Remote export endpoint returned 503.")
         ]
@@ -1822,12 +1825,14 @@ private struct DSDataTableSpecimen: View {
     @State private var selectedRow: String? = "accent"
     @State private var hoveredRow: String? = nil
 
+    /// Each colour of the preview with its real ratio against the preview canvas.
     private var rows: [(name: String, type: String, metric: Double)] {
+        func onCanvas(_ color: PaletteRGB) -> Double { PaletteRGB.wcagContrastRatio(color, tokens.canvasRGB) }
         let base = [
             ("canvas", "surface", 1.0),
-            ("accent", "brand", 6.8),
-            ("text.primary", "ink", 15.4),
-            ("signal", "status", 5.2)
+            ("accent", "brand", onCanvas(tokens.accentRGB)),
+            ("text.primary", "ink", onCanvas(tokens.textPrimaryRGB)),
+            ("text.muted", "ink", onCanvas(tokens.textMutedRGB))
         ]
         return sortByValueDesc ? base.sorted { $0.2 > $1.2 } : base.sorted { $0.2 < $1.2 }
     }
@@ -1868,7 +1873,7 @@ private struct DSDataTableSpecimen: View {
                         .font(tokens.bodyFont(size: 11.5))
                         .foregroundStyle(tokens.textSecondary)
                         .frame(width: 80, alignment: .leading)
-                    Text(String(format: "%.1f:1", row.metric))
+                    Text(ContrastLevel.ratioText(row.metric))
                         .font(tokens.monoFont(size: 11.5).monospacedDigit())
                         .foregroundStyle(tokens.textPrimary)
                         .frame(width: 72, alignment: .trailing)
@@ -1897,7 +1902,7 @@ private struct DSMetricStripSpecimen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                statCell(label: "CONTRAST", value: String(format: "%.1f:1", tokens.contrastRatio * factor))
+                statCell(label: "TEXT CONTRAST", value: ContrastLevel.ratioText(tokens.textContrastRatio * factor))
                 statCell(label: "RADIUS", value: "\(Int(tokens.radiusControl * factor))px")
                 statCell(label: "FAST", value: "\(Int(tokens.durationFast * 1000 * factor))ms")
             }

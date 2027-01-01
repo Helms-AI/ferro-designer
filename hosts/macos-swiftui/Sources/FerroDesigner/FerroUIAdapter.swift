@@ -114,7 +114,8 @@ extension AssistantMessage {
             id: id,
             role: isUser ? .user : .assistant,
             author: header,
-            timestamp: timestamp ?? "",
+            // The saved time is UTC. The conversation shows it in the person's own time.
+            timestamp: MessageTimeLabel().text(for: timestamp),
             bodyMarkdown: text,
             modelLabel: modelLabel,
             streamState: mappedStreamState,
@@ -149,14 +150,7 @@ extension PendingToolApproval {
 
 extension StudioStore {
     var designerSlashCommands: [FerroSlashCommand] {
-        [
-            FerroSlashCommand(id: "audit", command: "/audit", description: "Audit contrast, guardrails, and repo drift"),
-            FerroSlashCommand(id: "components", command: "/components", description: "Jump to Design System components"),
-            FerroSlashCommand(id: "palette", command: "/palette", description: "List available studio palettes"),
-            FerroSlashCommand(id: "export", command: "/export", description: "Export transcript as Markdown"),
-            FerroSlashCommand(id: "clear", command: "/clear", description: "Clear the active conversation"),
-            FerroSlashCommand(id: "help", command: "/help", description: "Show available commands and tool parity")
-        ]
+        StudioStore.assistantSlashCommands.map { FerroSlashCommand(id: $0.id, command: $0.command, description: $0.summary) }
     }
 
     var composerModelOptions: [FerroComposerOption] {
@@ -168,17 +162,18 @@ extension StudioStore {
                     detail: model.tag,
                     tag: model.tag,
                     group: group.provider,
-                    isActive: model.id == selectedModelID
+                    isActive: model.answers(to: selectedModelID)
                 )
             }
         }
     }
 
+    /// The effort levels the chosen model lists. A model that lists none shows no effort menu.
     var composerEffortOptions: [FerroComposerOption] {
         selectedModelEffortOptions.map { eff in
             FerroComposerOption(
                 id: eff,
-                label: eff.capitalized,
+                label: AssistantModelRun.effortLabel(eff),
                 isActive: eff == aiEffort
             )
         }

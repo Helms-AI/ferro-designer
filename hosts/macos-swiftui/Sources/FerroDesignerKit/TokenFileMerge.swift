@@ -162,6 +162,11 @@ public extension DesignSystemModel {
     /// The custom properties this system defines for a stylesheet, in one colour mode.
     /// Every stylesheet the app writes or checks takes its values from here.
     func cssTokenValues(lightMode: Bool) -> [StylesheetTokenValue] {
+        cssTokenValues(variant: ThemeVariant(lightMode: lightMode))
+    }
+
+    /// The custom properties this system defines for a stylesheet, in one variant.
+    func cssTokenValues(variant: ThemeVariant) -> [StylesheetTokenValue] {
         func cssName(_ tokenName: String) -> String { "--" + tokenName.replacingOccurrences(of: ".", with: "-") }
         func fontStack(role: String, family: String) -> String {
             let trimmed = family.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -176,10 +181,10 @@ public extension DesignSystemModel {
             if role.lowercased() == "sans" { return #"\#(quoted), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif"# }
             return "\(quoted), sans-serif"
         }
-        /// The token a value points to in this mode, when it is written as `{token.name}`.
+        /// The token a value points to in this variant, when it is written as `{token.name}`.
         func reference(of token: DesignToken) -> String? {
-            let overrides = lightMode ? [lightTokenOverrides, lightShadowOverrides] : [darkTokenOverrides]
-            let override = overrides.compactMap { $0[token.name]?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+            let override = variantValueTables(variant)
+                .compactMap { $0[token.name]?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
             let raw = override ?? token.value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard raw.hasPrefix("{"), raw.hasSuffix("}") else { return nil }
             let target = String(raw.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -188,7 +193,6 @@ public extension DesignSystemModel {
 
         var values: [StylesheetTokenValue] = []
         var seen = Set<String>()
-        var resolvedByName: [String: String] = [:]
         func add(_ value: StylesheetTokenValue) {
             if seen.insert(value.name).inserted { values.append(value) }
         }
@@ -196,10 +200,9 @@ public extension DesignSystemModel {
         for token in tokens {
             let name = cssName(token.name)
             guard !seen.contains(name) else { continue }
-            let resolved = resolvedTokenValue(named: token.name, lightMode: lightMode, fallback: token.value)
+            let resolved = resolvedTokenValue(named: token.name, variant: variant, fallback: token.value)
                 .replacingOccurrences(of: "{", with: "")
                 .replacingOccurrences(of: "}", with: "")
-            resolvedByName[token.name] = resolved
             if token.name.hasPrefix("font.") {
                 let stack = fontStack(role: String(token.name.dropFirst("font.".count)), family: resolved)
                 add(StylesheetTokenValue(name: name, value: stack, alternates: [resolved], reference: reference(of: token)))
@@ -218,16 +221,9 @@ public extension DesignSystemModel {
             add(StylesheetTokenValue(name: "--font-\(role)", value: fontStack(role: role, family: family), isToken: false))
         }
 
-        // Elevation follows the resolved canvas, surface and elevated colours, so the two modes never diverge.
-        for step in surfaceElevation {
-            let mirror: String?
-            switch step.level {
-            case 0: mirror = resolvedByName["color.canvas"]
-            case 1: mirror = resolvedByName["color.surface"]
-            case 2: mirror = resolvedByName["color.elevated"]
-            default: mirror = nil
-            }
-            add(StylesheetTokenValue(name: "--elevation-\(step.level)-bg", value: mirror ?? (lightMode ? step.lightHex : step.darkHex), isToken: false))
+        // Elevation follows the canvas, surface and elevated colours, so a level never shows another colour than its token.
+        for level in surfaceStepColors(variant: variant) {
+            add(StylesheetTokenValue(name: "--elevation-\(level.step.level)-bg", value: level.value, isToken: false))
         }
         add(StylesheetTokenValue(name: "--radius-sm", value: "4px", isToken: false))
         add(StylesheetTokenValue(name: "--space-4", value: "16px", isToken: false))
@@ -236,7 +232,11 @@ public extension DesignSystemModel {
 
     /// One rule block that declares every custom property, for example `:root { … }`.
     func cssBlock(selector: String, lightMode: Bool) -> String {
-        (["\(selector) {"] + cssTokenValues(lightMode: lightMode).map { "  \($0.name): \($0.value);" } + ["}"])
+        cssBlock(selector: selector, variant: ThemeVariant(lightMode: lightMode))
+    }
+
+    func cssBlock(selector: String, variant: ThemeVariant) -> String {
+        (["\(selector) {"] + cssTokenValues(variant: variant).map { "  \($0.name): \($0.value);" } + ["}"])
             .joined(separator: "\n")
     }
 }
@@ -253,11 +253,18 @@ struct StylesheetTokenMerge {
 
     private typealias Table = [String: StylesheetTokenValue]
 
+    /// A theme block of the file with the variant whose values it holds.
+    private typealias Theme = (block: Stylesheet.Block, variant: ThemeVariant)
+
     func merge(into current: String, canonical: String) -> TokenFileSync {
         let sheet = Stylesheet(current)
-        let tables = [false: designSystem.cssTokenValues(lightMode: false), true: designSystem.cssTokenValues(lightMode: true)]
+        let tables = Dictionary(uniqueKeysWithValues: designSystem.themeVariants.map { ($0, designSystem.cssTokenValues(variant: $0)) })
         let known = Set(tables.values.joined().map(\.name))
-        let themes = sheet.blocks.filter { isTheme($0, known: known) }
+        // A theme block the system has no values for stays as the site wrote it.
+        let themes: [Theme] = sheet.blocks.compactMap { block in
+            guard isTheme(block, known: known), let variant = variant(of: block.scope) else { return nil }
+            return (block, variant)
+        }
         guard !themes.isEmpty else {
             let separator = current.isEmpty || current.hasSuffix("\n") ? "" : "\n"
             let gap = current.isEmpty ? "" : "\n"
@@ -270,10 +277,9 @@ struct StylesheetTokenMerge {
         var edits: [Edit] = []
         var changes: [TokenValueChange] = []
         var repositoryOnly: [String] = []
-        for block in themes {
-            let isLight = isLight(block.scope)
-            let values = tables[isLight] ?? []
-            let table = lookups[isLight] ?? [:]
+        for (block, variant) in themes {
+            let values = tables[variant] ?? []
+            let table = lookups[variant] ?? [:]
             for declaration in block.declarations {
                 guard let entry = table[declaration.name] else {
                     if !repositoryOnly.contains(declaration.name) { repositoryOnly.append(declaration.name) }
@@ -318,19 +324,33 @@ struct StylesheetTokenMerge {
         }
     }
 
-    private func isLight(_ scope: String) -> Bool {
+    /// The variant whose values a block holds, read from its selector and the rules around it.
+    ///
+    /// A block that names contrast holds the high-contrast variant, which sits on a dark canvas. The answer is
+    /// nil when the system has no values for the block: it has no high-contrast set, or the block asks for less
+    /// contrast or for a light high-contrast theme. Such a block is not the system's to write.
+    private func variant(of scope: String) -> ThemeVariant? {
         let label = scope.lowercased()
-        if label.contains("light") { return true }
-        if label.contains("dark") { return false }
-        return designSystem.isDefaultLight
+        if label.contains("contrast") {
+            let compact = label.filter { !$0.isWhitespace && $0 != "\"" && $0 != "'" }
+            let asksForLess = [
+                "contrast:less", "contrast:no-preference", "contrast=less", "contrast=low",
+                "low-contrast", "lowcontrast", "less-contrast", "contrast-low", "contrast-less"
+            ].contains { compact.contains($0) }
+            guard designSystem.hasHighContrastColors, !asksForLess, !label.contains("light") else { return nil }
+            return .highContrast
+        }
+        if label.contains("light") { return .light }
+        if label.contains("dark") { return .dark }
+        return ThemeVariant(lightMode: designSystem.isDefaultLight)
     }
 
     /// Whether the file spells out values where the system has references. A token added to
     /// such a file is spelled out too; elsewhere it is added as a reference.
-    private func writesLiterals(_ themes: [Stylesheet.Block], lookups: [Bool: Table]) -> Bool {
-        let references = themes.flatMap { block in
-            let table = lookups[isLight(block.scope)] ?? [:]
-            return block.declarations.filter { table[$0.name]?.reference != nil }
+    private func writesLiterals(_ themes: [Theme], lookups: [ThemeVariant: Table]) -> Bool {
+        let references = themes.flatMap { theme in
+            let table = lookups[theme.variant] ?? [:]
+            return theme.block.declarations.filter { table[$0.name]?.reference != nil }
         }
         return !references.isEmpty && references.allSatisfy { Self.referencedName(in: $0.value) == nil }
     }

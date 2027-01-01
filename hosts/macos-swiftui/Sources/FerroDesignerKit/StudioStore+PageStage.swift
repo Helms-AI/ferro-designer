@@ -232,7 +232,7 @@ public extension StudioStore {
                 left.append(.object(entry))
                 continue
             }
-            entry["found"] = .string(String(format: "%.2f:1", (ratio * 100).rounded(.down) / 100))
+            entry["found"] = .string(ContrastLevel.ratioText(ratio, decimals: 2))
             entry["needed"] = .string(words.large ? "AA 3, AAA 4.5" : "AA 4.5, AAA 7")
             measured.append(.object(entry))
             entry["rule"] = "text contrast over a picture"

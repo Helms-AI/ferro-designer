@@ -50,6 +50,21 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 - On every other screen, and for CLI and MCP callers, a tool without `system` acts on the system that is open.
 - A `system` the caller names is always used.
 
+### Designing a page
+
+While App Designer shows a repository, the assistant is told which page is on show and how wide it is laid out, such as `/pricing` at 820 px. When the app does not run, it is told that instead.
+
+Asked to design or improve the page, the assistant follows one order of work:
+
+1. **Look:** a picture of the page (`app_snapshot`), its elements and their selectors (`app_dom_probe`), and the design system's tokens and components (`ds_get`).
+2. **Say** what the page lacks, in at most three changes, before it builds.
+3. **Build:** reuse a component of the design system, or add one with `ds_upsert_component`. Styles use the system's tokens, never a raw colour.
+4. **Place** each one with `app_component_place`, then check the placements and fix one whose anchor finds nothing.
+5. **Look again** and correct what looks wrong.
+6. **Report** what it added and where. It offers the pull request (`project_sync_components`) and does not open it unasked.
+
+Two ways start this run with one step: `/design-page` in the composer, and the starter prompt `Design this page with its components`. Both need a running page. Without one the app says what to do first and sends nothing to a model. Any other request in your own words follows the same order.
+
 ### Where the assistant looks up design references
 
 - On the Design System and App Designer screens the assistant is told which design sources it can use in the turn.
@@ -61,8 +76,23 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 
 ### What needs approval
 
-- The assistant asks before each change unless auto-apply is on. Director mode always asks.
-- Applying a staged patch, deleting, unlinking, opening pull requests, creating repositories, switching GitHub accounts and cutting releases always need approval. CLI and MCP callers pass `confirm=true` after the person agrees.
+- **Some steps always wait for the person**, in every access mode of the assistant, `Unrestricted` too:
+  - opening a pull request, creating a repository, switching the GitHub account and cutting a release;
+  - deleting a project, a token, a type style, a component or a conversation, unlinking a repository, and signing out of or removing a connector;
+  - deleting a brand mark, a design lesson or a recorded trial;
+  - deleting every message of a conversation (`assistant_thread_clear`);
+  - removing everything of a kind in one call: every staged patch (`repo_patch_dismiss` with `all`) or every placed component (`app_component_remove` with `all`);
+  - applying a staged patch to a local clone;
+  - syncing to connected storage, and retrying a sync that failed.
+
+  The assistant shows the step in the app and runs it after `Approve`. A declined step does not run, and the other calls of the same turn still do.
+- **Edits depend on the access mode.** With `Unrestricted` access the assistant makes them without asking, also in Director mode. With `Workspace` access it asks before each change unless auto-apply is on, and Director mode always asks. `Read-Only` access makes no change. Removing one item is an edit: one staged patch, one placed component, one attached reference, or one entry of a list such as the z-index layers.
+- **CLI and MCP callers** pass `confirm=true` after the person agrees, for every step of the first six groups. Storage sync needs the Storage Sync setting or its flag (see Process-Level Safety Boundaries).
+- **A harness has its own shell.** With `Unrestricted` access the `claude` and `codex` harnesses run without their own permission checks, and the app cannot ask about a command that runs there. The assistant is told to take these steps only through the tools, so that the app can ask. The shell also refuses the usual ways to publish:
+  - **A push.** Every harness starts with a Git configuration that refuses a push to a remote server (`https://`, `http://`, `ssh://`, `git://` and `git@` addresses). Git itself refuses, whatever the form of the command. Fetching, a push to a folder on this Mac and the person's own Git settings are unchanged. The configuration is a file in the temporary folder, named by `GIT_CONFIG_GLOBAL` for the harness only.
+  - **A pull request, a repository and a release.** The `claude` harness refuses `git push`, `gh pr create`, `gh pr merge`, `gh pr close`, `gh repo create`, `gh repo delete`, `gh release create` and `gh release delete`, in every permission mode.
+
+  This is a guard, not a sandbox. It does not cover a remote that has its own `pushurl`, another `gh` command such as `gh api`, or a `gh` command in the `codex` harness. Those still depend on the assistant following its instructions.
 - No tool can change the safety policy, the assistant's access mode or auto-apply.
 
 ## 3. Quality, Accessibility & Taste Gates (`@ferro/design-gate@1`)

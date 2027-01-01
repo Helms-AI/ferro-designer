@@ -159,6 +159,7 @@ final class UIToolCoverageTests: XCTestCase {
         "setAssistantMessageFeedback()": .excluded("Saves local thumbs-up or thumbs-down display feedback on a chat message"),
         "regenerateAssistantMessage()": .tool(.assistantAsk),
         "handleAssistantSlashCommand()": .tool(.assistantAsk),
+        "startDesignPageRun()": .tool(.assistantAsk),
         "exportActiveAssistantThreadMarkdown()": .excluded("Formats the active transcript as Markdown for the local save dialog"),
 
         // Projects and repositories
@@ -169,6 +170,7 @@ final class UIToolCoverageTests: XCTestCase {
         "scanAllProjectReposAdherence()": .tool(.projectAudit),
         "scanRepoAdherence()": .tool(.auditRepo),
         "healAllProjectDrift()": .tool(.projectHealDrift),
+        "healRepoDrift()": .tool(.projectHealDrift),
         "previewDriftPatch()": .tool(.repoHealDrift),
         "openBatchSyncPRs()": .tool(.projectSyncDesign),
         "syncRepo()": .tool(.projectSyncDesign),
@@ -278,6 +280,7 @@ final class UIToolCoverageTests: XCTestCase {
         "runCandidates()": .tool(.appPreviewStatus),
         "activePreviewTarget =": .tool(.appPreviewOptionsSet),
         "designSystemPreviewLightMode =": .tool(.appPreviewOptionsSet),
+        "designSystemPreviewVariant =": .tool(.appPreviewOptionsSet),
         "buildCritiqueFixPatch()": .tool(.appCritiqueFix),
         "isLiveInspectMode =": .tool(.appInspectElement),
         "showDesignPreviewSide()": .tool(.appDesignPreviewSet),
@@ -317,6 +320,7 @@ final class UIToolCoverageTests: XCTestCase {
 
         // Connectors
         "refreshConnectorsAndStorageAsync()": .tool(.connectorList),
+        "connectorRows()": .tool(.connectorList),
         "connectConnector()": .tool(.connectorConnect),
         "cancelConnectorAuth()": .tool(.connectorConnect),
         "configureConnector()": .tool(.connectorConfigure),
@@ -329,7 +333,6 @@ final class UIToolCoverageTests: XCTestCase {
         "searchMobbinReferences()": .tool(.mobbinSearch),
         "openConnectorPortal()": .excluded(opensBrowser),
         "configuringConnectorID =": .excluded(presentation),
-        "secretStore.hasSecret()": .excluded(readHelper),
 
         // Storage
         "syncStorageProvider()": .tool(.storageSync),

@@ -9,7 +9,12 @@ public struct StorageSyncOutcome: Equatable, Sendable {
 
 public extension StudioStore {
     /// Providers a specialty can be routed to.
-    nonisolated static let routableProviderIDs = ["claude", "codex", "antigravity", "gemini-cli", "ollama", "mobbin"]
+    nonisolated static let routableProviderIDs = ["claude", "codex", "antigravity", "ollama", "mobbin"]
+
+    /// What a target runs. The chosen effort applies only when the target is the chosen model.
+    func modelRun(for target: ResolvedDispatchTarget) -> AssistantModelRun? {
+        target.model.flatMap { AssistantModelRun(model: $0, chosenEffort: $0.id == selectedModelID ? aiEffort : "") }
+    }
 
     func setExecutionMode(_ mode: ExecutionMode) {
         executionMode = mode
