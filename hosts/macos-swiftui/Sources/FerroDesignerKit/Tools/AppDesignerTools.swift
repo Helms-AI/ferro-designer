@@ -32,6 +32,7 @@ public enum AppDesignerTools: StudioToolModule {
                 }
                 store.startLiveRepoPreview(fullName: repo.fullName)
             }
+            store.liveRepoBelongsToTool = true
             let servesPage = store.activeRunPlan?.kind.surface == .page
             let deadline = Date().addingTimeInterval(startTimeout)
             waiting: while Date() < deadline {

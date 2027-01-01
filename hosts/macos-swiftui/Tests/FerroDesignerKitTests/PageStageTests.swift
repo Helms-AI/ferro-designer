@@ -802,6 +802,24 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(r.body["aa_issues"]?.arrayValue?.map { $0["text"]?.textValue }, ["Too faint"], r.body.jsonString)
     }
 
+    /// Showing hidden words again must not start the page's own fade, or the next words are read while see-through.
+    func testWordsWithAColorTransitionAreAllMeasured() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Answer</title></head><body style="margin:0"><main>
+        <h1 style="margin:0;color:#fff;transition:color 3s;background-image:linear-gradient(#000,#000)">
+        <strong>Ten</strong> <span>four times two and a half</span></h1></main></body></html>
+        """)
+        defer { server.stop() }
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = try await server.start()
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600])
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.map { $0["found"] }, ["21.00:1", "21.00:1"], r.body.jsonString)
+        XCTAssertEqual(r.body["check_by_eye"]?.arrayValue?.count, 0, r.body.jsonString)
+    }
+
     func testReducedMotionReachesStylesAndScripts() async throws {
         _ = NSApplication.shared
         let file = h.root.appendingPathComponent("motion.html")
@@ -852,13 +870,22 @@ final class PageStageTests: XCTestCase {
         defer { real.close() }
         try await real.show(file, size: CGSize(width: 800, height: 600), reload: true)
         try await real.point(.hover, at: CGPoint(x: 50, y: 50))
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let state = try await real.evaluate("return [...seen].sort().join() + '|' + getComputedStyle(b).opacity")
+        let state = try await settled(real, "return [...seen].sort().join() + '|' + getComputedStyle(b).opacity", on: "mouseenter,mousemove,pointermovemouse|0.5")
         XCTAssertEqual(state, "mouseenter,mousemove,pointermovemouse|0.5")
         try await real.point(.hover, at: CGPoint(x: 500, y: 400))
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let left = try await real.evaluate("return getComputedStyle(b).opacity")
+        let left = try await settled(real, "return getComputedStyle(b).opacity", on: "1")
         XCTAssertEqual(left, "1", "the style goes when the pointer leaves")
+    }
+
+    /// The answer of `script`, as soon as it is `wanted`. A busy Mac can take a while to restyle a page; after five seconds the last answer counts.
+    private func settled(_ page: WebPageStage, _ script: String, on wanted: String) async throws -> String {
+        let deadline = Date().addingTimeInterval(5)
+        var answer = try await page.evaluate(script)
+        while answer != wanted, Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            answer = try await page.evaluate(script)
+        }
+        return answer
     }
 
     /// macOS can report the stage's window as covered at any time. WebKit then hides the page and holds back every move after the first.
@@ -878,8 +905,7 @@ final class PageStageTests: XCTestCase {
         XCTAssertFalse(window.occlusionState.contains(.visible), "the test needs a window that macOS counts as covered")
         for (x, over) in [(50, "true"), (500, "false"), (60, "true"), (510, "false")] {
             try await real.point(.hover, at: CGPoint(x: x, y: 50))
-            try await Task.sleep(nanoseconds: 200_000_000)
-            let state = try await real.evaluate("return String(b.matches(':hover')) + ' ' + document.hidden")
+            let state = try await settled(real, "return String(b.matches(':hover')) + ' ' + document.hidden", on: over + " false")
             XCTAssertEqual(state, over + " false", "at \(x)")
         }
     }

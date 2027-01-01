@@ -245,7 +245,13 @@ extension PageStageScripts {
 
     /// Draws the words again, and goes back to where the page was.
     static let showWords = """
-    document.getElementById('ferro-hide-words')?.remove();
+    const hide = document.getElementById('ferro-hide-words');
+    if (hide) {
+      // The colors come back at once. A page's own color transition would leave the next words see-through for a while.
+      hide.textContent = '* { transition: none !important }';
+      for (const e of document.querySelectorAll('*')) void getComputedStyle(e).color;
+      hide.remove();
+    }
     if (window.__ferroReturn !== undefined) {
       scrollTo({ top: window.__ferroReturn, behavior: 'instant' });
       delete window.__ferroReturn;

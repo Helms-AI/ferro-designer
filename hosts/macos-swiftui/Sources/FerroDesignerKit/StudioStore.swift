@@ -245,6 +245,8 @@ public final class StudioStore {
     /// Names the run in progress. Output and exits of an earlier run are ignored.
     @ObservationIgnored var liveRepoRunID: UUID?
     @ObservationIgnored var liveRepoPID: Int32?
+    /// A tool started this run, so it also lasts while a person looks at another tab.
+    @ObservationIgnored var liveRepoBelongsToTool = false
     @ObservationIgnored var runPlanCache: [String: CachedRunPlans] = [:]
     /// Answers whether a local page responds. Tests replace it.
     @ObservationIgnored var pageProbe: @Sendable (URL) async -> Bool = LocalPageProbe.answers
@@ -1537,7 +1539,7 @@ public final class StudioStore {
     public func navigate(to target: StudioScreen) {
         guard target != screen else { return }
         recordSnapshot()
-        if screen == .appDesigner && target != .appDesigner {
+        if screen == .appDesigner && target != .appDesigner && !liveRepoBelongsToTool {
             stopLiveRepoPreview()
         }
         screen = target

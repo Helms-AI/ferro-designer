@@ -4,6 +4,15 @@ All notable changes to `ferro-designer` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- A preview that a tool started keeps running when you open another tab. Before, a glance at another tab ended the work of an agent.
+- `FERRO_DESIGNER_BACKGROUND=1` opens the app behind your other windows, for a copy that only an agent uses.
+- Two design lessons: let a character stand on the live part of the page, and give every possible answer its own picture of one scene.
+
+### Fixed
+- Asset Forge keeps every asset. Before, it forgot all but the newest 100 and left their files behind, so a brand or a character could lose its pictures. Forgotten assets come back by themselves.
+- `app_accessibility` measures every line of words over a picture, also on pages that fade their text color. Before, some lines came back as "not measured".
+
 ## [0.4.0] — 2027-01-01
 
 ### Added

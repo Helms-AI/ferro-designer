@@ -31,7 +31,7 @@ function through([one, two]: Pair): Curve {
 /** A curve that CSS accepts. */
 const allowed = ([a, b, c, d]: Curve): Curve => [round(clamp(a, 0, 1)), round(clamp(b, -0.5, 1.5)), round(clamp(c, 0, 1)), round(clamp(d, -0.5, 1.5))];
 
-/** The bent strip, its two weights, and the parts that move with the curve. */
+/** The bent line on the glass, its two weights, and the riders that move with the curve. */
 export function startSpline(): void {
   const table = document.querySelector<HTMLElement>('.table');
   const canvas = table?.querySelector('canvas');
@@ -42,8 +42,8 @@ export function startSpline(): void {
   const [firstWeight, secondWeight] = weights;
   if (!table || !canvas || !pen || !form || !label || !firstWeight || !secondWeight) return;
   const radios = [...form.querySelectorAll<HTMLInputElement>('input[type=radio]')];
-  const numbers = [...form.querySelectorAll<HTMLInputElement>('input[type=number]')];
-  const parts = [...document.querySelectorAll<HTMLElement>('.lane i')];
+  const numbers = [...document.querySelectorAll<HTMLInputElement>('.exact input')];
+  const riders = document.querySelector<HTMLElement>('.riders');
 
   let curve: Curve = [0.1, 0.8, 0.2, 1];
   let goal = knots(curve);
@@ -79,16 +79,15 @@ export function startSpline(): void {
     strip.lineTo(start.x, start.y);
     strip.bezierCurveTo(one.x, one.y, two.x, two.y, end.x, end.y);
     strip.lineTo(after.x, after.y);
-    const thick = clamp(wide / 75, 6, 12);
-    pen.lineJoin = 'round';
+    // Light on glass: a wide soft glow, then a thin bright line.
+    const thick = clamp(wide / 130, 3, 7);
+    pen.lineJoin = 'round'; pen.lineCap = 'round';
     pen.save();
-    pen.shadowColor = 'rgb(15 23 42 / 0.45)'; pen.shadowBlur = thick * 1.6 * scale; pen.shadowOffsetY = thick * 1.1 * scale;
-    pen.strokeStyle = '#1f2937'; pen.lineWidth = thick; pen.stroke(strip);
+    pen.shadowColor = '#22d3ee'; pen.shadowBlur = thick * 7 * scale;
+    pen.strokeStyle = '#67e8f9'; pen.lineWidth = thick; pen.stroke(strip); pen.stroke(strip);
     pen.restore();
-    const steel = pen.createLinearGradient(start.x, start.y, end.x, end.y);
-    for (const [at, color] of [[0, '#64748b'], [0.25, '#cbd5e1'], [0.45, '#64748b'], [0.7, '#e2e8f0'], [1, '#64748b']] as const) steel.addColorStop(at, color);
-    pen.strokeStyle = steel; pen.lineWidth = thick * 0.66; pen.stroke(strip);
-    for (const point of [start, end]) { pen.beginPath(); pen.arc(point.x, point.y, thick * 0.85, 0, Math.PI * 2); pen.fillStyle = '#0f172a'; pen.fill(); }
+    pen.strokeStyle = '#ecfeff'; pen.lineWidth = thick * 0.45; pen.stroke(strip);
+    for (const point of [start, end]) { pen.beginPath(); pen.arc(point.x, point.y, thick * 1.5, 0, Math.PI * 2); pen.fillStyle = '#ecfeff'; pen.fill(); }
     weights.forEach((weight, index) => {
       const at = place(now[index === 0 ? 0 : 1]);
       weight.style.translate = `${at.x.toFixed(1)}px ${at.y.toFixed(1)}px`;
@@ -113,13 +112,13 @@ export function startSpline(): void {
   };
   const wake = (): void => { if (!frame) frame = requestAnimationFrame(step); };
 
+  // The riders come in from the left, and cross the studio with the curve that stands on the board.
   const play = (): void => {
-    for (const part of parts) {
-      part.getAnimations().forEach(old => { old.cancel(); });
-      if (reducedMotion.matches) continue;
-      const frames = part.classList.contains('fill') ? [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }] : [{ left: '0%', translate: '0 0' }, { left: '100%', translate: '-100% 0' }];
-      part.animate(frames, { duration: 1100, easing: `cubic-bezier(${curve.join(', ')})`, fill: 'both' });
-    }
+    if (!riders) return;
+    riders.getAnimations().forEach(old => { old.cancel(); });
+    if (reducedMotion.matches) return;
+    const from = -(riders.offsetLeft + riders.offsetWidth);
+    riders.animate([{ transform: `translateX(${from}px)` }, { transform: 'none' }], { duration: 1500, easing: `cubic-bezier(${curve.join(', ')})`, fill: 'backwards' });
   };
 
   const set = (next: Curve, replay: boolean): void => {

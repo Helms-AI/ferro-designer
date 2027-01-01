@@ -107,6 +107,28 @@ final class AppDesignerToolsTests: XCTestCase {
         XCTAssertNil(h.store.appPreviewRepo)
     }
 
+    /// A glance at another tab must not end the work of a tool that is using the page.
+    func testAPreviewThatAToolStartedOutlivesATabSwitch() async {
+        let started = await h.call(.appPreviewStart, ["repo": .string(repoName)])
+        XCTAssertFalse(started.isError, message(started.body))
+        h.store.navigate(to: .projects)
+        XCTAssertTrue(h.store.isAppPreviewActive)
+        let stopped = await h.call(.appPreviewStop)
+        XCTAssertFalse(stopped.isError, message(stopped.body))
+
+        h.store.navigate(to: .appDesigner)
+        h.store.startLiveRepoPreview(fullName: repoName)
+        XCTAssertTrue(h.store.isAppPreviewActive)
+        h.store.navigate(to: .projects)
+        XCTAssertFalse(h.store.isAppPreviewActive, "a preview that a person started still ends with the tab")
+    }
+
+    func testACopyForToolsCanOpenBehindOtherWindows() {
+        XCTAssertTrue(StudioLaunch.comesToFront(environment: [:]))
+        XCTAssertTrue(StudioLaunch.comesToFront(environment: ["FERRO_DESIGNER_BACKGROUND": "0"]))
+        XCTAssertFalse(StudioLaunch.comesToFront(environment: ["FERRO_DESIGNER_BACKGROUND": "1"]))
+    }
+
     func testPreviewStartStatusAndStop() async {
         // A project opens on its cloned repository, so "no source" now means the sandbox was chosen.
         var res = await h.call(.appSourceSelect, ["source": "sandbox"])
