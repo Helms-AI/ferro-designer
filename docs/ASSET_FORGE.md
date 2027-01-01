@@ -44,7 +44,7 @@ A new asset is shown from the camera the model gave it. The view mode stays as y
 
 ## The four controls of a 3D asset
 
-Under the bar, four sliders change the asset itself. The viewer follows a slider while you move it. The change is saved with the asset when you let go.
+Under the bar, four sliders change the asset itself. The viewer follows a slider while you move it. The change is saved with the asset when you let go. A change made with the arrow keys or VoiceOver is saved a moment after the last step.
 
 | Control | Range | What it does |
 | :--- | :--- | :--- |

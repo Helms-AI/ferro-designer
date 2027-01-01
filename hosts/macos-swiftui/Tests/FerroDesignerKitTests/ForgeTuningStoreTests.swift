@@ -77,11 +77,15 @@ final class ForgeTuningStoreTests: XCTestCase {
         XCTAssertEqual(h.store.forgeHistory.first?.tuning, expected, "the history holds the same asset as the stage")
     }
 
-    func testTuningIsWrittenWhenItIsSavedAndIsThereAfterARestart() throws {
+    func testADragIsWrittenOnceAtItsEndAndIsThereAfterARestart() async throws {
         let h = try harness()
         defer { h.cleanUp() }
+        h.store.forgeTuningRest = .zero
 
+        h.store.beginForgeTuningSlide()
+        h.store.tuneForgeScene(.chamfer, to: 0.5)
         h.store.tuneForgeScene(.chamfer, to: 1)
+        try await Task.sleep(for: .milliseconds(60))
         XCTAssertNil(reopened(h).currentForgeAsset?.tuning, "a drag writes nothing until it ends")
         h.store.saveForgeTuning()
 
@@ -89,6 +93,66 @@ final class ForgeTuningStoreTests: XCTestCase {
         XCTAssertEqual(later.currentForgeAsset?.id, "lamp")
         XCTAssertEqual(later.forgeTuning[.chamfer], 1)
         XCTAssertEqual(later.shownForgeScene, h.store.shownForgeScene)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<300 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    /// The arrow keys and VoiceOver change a slider without a drag, so no end of a drag saves the value.
+    func testAChangeMadeWithoutADragIsWrittenOnceItRests() async throws {
+        let h = try harness()
+        defer { h.cleanUp() }
+        h.store.forgeTuningRest = .milliseconds(20)
+
+        h.store.tuneForgeScene(.chamfer, to: 0.5)
+        h.store.tuneForgeScene(.chamfer, to: 1)
+        XCTAssertNil(reopened(h).currentForgeAsset?.tuning, "the value is not written while it still moves")
+
+        try await waitUntil { reopened(h).currentForgeAsset?.tuning != nil }
+        XCTAssertEqual(reopened(h).forgeTuning[.chamfer], 1)
+    }
+
+    func testAChangeThatRestsIsWrittenToItsOwnAssetAfterAnotherIsChosen() async throws {
+        let h = try harness()
+        defer { h.cleanUp() }
+        h.store.forgeTuningRest = .milliseconds(20)
+        let older = try XCTUnwrap(h.store.forgeHistory.first { $0.id == "ball" })
+
+        h.store.tuneForgeScene(.profileHeight, to: 2)
+        h.store.selectForgeHistoryItem(older)
+
+        try await waitUntil { reopened(h).forgeHistory.first { $0.id == "lamp" }?.tuning != nil }
+        let later = reopened(h)
+        XCTAssertEqual(later.forgeHistory.first { $0.id == "lamp" }?.tuning?[.profileHeight], 2)
+        XCTAssertNil(later.forgeHistory.first { $0.id == "ball" }?.tuning)
+    }
+
+    func testADragOfAnotherAssetDoesNotLoseAChangeThatStillWaits() throws {
+        let h = try harness()
+        defer { h.cleanUp() }
+        h.store.forgeTuningRest = .seconds(60)
+        let older = try XCTUnwrap(h.store.forgeHistory.first { $0.id == "ball" })
+
+        h.store.tuneForgeScene(.profileHeight, to: 2)
+        h.store.selectForgeHistoryItem(older)
+        h.store.beginForgeTuningSlide()
+
+        XCTAssertEqual(reopened(h).forgeHistory.first { $0.id == "lamp" }?.tuning?[.profileHeight], 2)
+    }
+
+    func testAChangeWithoutADragAfterADragIsWrittenToo() async throws {
+        let h = try harness()
+        defer { h.cleanUp() }
+        h.store.forgeTuningRest = .milliseconds(20)
+        h.store.beginForgeTuningSlide()
+        h.store.tuneForgeScene(.chamfer, to: 1)
+        h.store.saveForgeTuning()
+
+        h.store.tuneForgeScene(.chamfer, to: -1)
+
+        try await waitUntil { reopened(h).forgeTuning[.chamfer] == -1 }
+        XCTAssertEqual(reopened(h).forgeTuning[.chamfer], -1, "the end of a drag ends the hold on saving")
     }
 
     func testSavingTheTuningOfAnOlderAssetKeepsItsPlaceInTheHistory() throws {

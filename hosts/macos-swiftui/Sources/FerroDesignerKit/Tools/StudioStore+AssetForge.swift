@@ -29,30 +29,79 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+/// A save of one asset's control values that waits for the values to rest.
+struct WaitingForgeTuningSave {
+    let assetID: String
+    let wait: Task<Void, Never>
+}
+
 /// The four controls of a 3D asset.
 extension StudioStore {
     /// The control values of the asset on show. Neutral when it has none.
     public var forgeTuning: ForgeSceneTuning { currentForgeAsset?.tuning ?? .neutral }
 
     /// Sets one control of the 3D asset on show. The viewport follows at once.
-    /// Nothing is written until `saveForgeTuning()`, so a drag writes once, at its end.
+    ///
+    /// The value is written once it rests, not at each step: the app reloads its files when one
+    /// changes, and a reload in the middle of a change would fight it. Inside a drag that is the
+    /// end of the drag. A change without a drag (the arrow keys, VoiceOver) is written after `forgeTuningRest`.
     public func tuneForgeScene(_ control: ForgeTuningControl, to value: Double) {
         guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
         var tuning = forgeTuning
         tuning[control] = value
         _ = setForgeTuning(tuning, ofAsset: asset.id)
+        if !isSlidingForgeTuning { saveForgeTuningOnceItRests(ofAsset: asset.id) }
     }
 
-    /// Writes the control values of the asset on show to its file.
+    /// Marks the start of a slider drag. `saveForgeTuning()` ends it.
+    public func beginForgeTuningSlide() {
+        isSlidingForgeTuning = true
+        settleWaitingForgeTuningSave(before: currentForgeAsset?.id)
+    }
+
+    /// Ends a drag and writes the control values of the asset on show to its file.
     public func saveForgeTuning() {
+        isSlidingForgeTuning = false
+        settleWaitingForgeTuningSave(before: currentForgeAsset?.id)
         guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
         saveForgeTuning(of: asset)
     }
 
     /// Returns the asset on show to its generated scene and saves that.
     public func resetForgeTuning() {
+        settleWaitingForgeTuningSave(before: currentForgeAsset?.id)
         guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
         if let reset = setForgeTuning(.neutral, ofAsset: asset.id) { saveForgeTuning(of: reset) }
+    }
+
+    /// Starts the wait for the values of this asset to rest. Each new change starts it again.
+    private func saveForgeTuningOnceItRests(ofAsset id: String) {
+        settleWaitingForgeTuningSave(before: id)
+        let rest = forgeTuningRest
+        let wait = Task { [weak self] in
+            try? await Task.sleep(for: rest)
+            guard !Task.isCancelled, let self else { return }
+            self.waitingForgeTuningSave = nil
+            self.saveForgeTuning(ofAsset: id)
+        }
+        waitingForgeTuningSave = WaitingForgeTuningSave(assetID: id, wait: wait)
+    }
+
+    /// Ends the waiting save before the asset with `nextID` is changed or written.
+    /// A save that waits for another asset is written now, so that it is not lost.
+    /// A save that waits for the same asset is dropped: the caller writes that asset, or will.
+    private func settleWaitingForgeTuningSave(before nextID: String?) {
+        guard let waiting = waitingForgeTuningSave else { return }
+        waiting.wait.cancel()
+        waitingForgeTuningSave = nil
+        if waiting.assetID != nextID { saveForgeTuning(ofAsset: waiting.assetID) }
+    }
+
+    /// Writes the asset with this ID as it stands now, on the stage or in the history.
+    private func saveForgeTuning(ofAsset id: String) {
+        let onStage = currentForgeAsset.flatMap { $0.id == id ? $0 : nil }
+        guard let asset = onStage ?? forgeHistory.first(where: { $0.id == id }) else { return }
+        saveForgeTuning(of: asset)
     }
 
     /// Gives the asset with this ID new control values, on the stage and in the history. Writes nothing.

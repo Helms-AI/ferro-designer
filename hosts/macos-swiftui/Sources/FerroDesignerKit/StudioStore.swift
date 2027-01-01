@@ -160,6 +160,12 @@ public final class StudioStore {
     public var forgeError: String? = nil
     /// View mode, camera and turntable of the 3D viewport.
     public var forgeViewport = ForgeViewportState()
+    /// The save of a 3D asset's control values that waits for the values to rest.
+    @ObservationIgnored var waitingForgeTuningSave: WaitingForgeTuningSave?
+    /// True from the start of a slider drag to its end. The values are written at the end.
+    @ObservationIgnored var isSlidingForgeTuning = false
+    /// How long control values changed without a drag must rest before they are written.
+    @ObservationIgnored var forgeTuningRest: Duration = .milliseconds(400)
 
     // Global Workshop-Style Bottom AI Assistant
     public var aiDrawerOpen: Bool = true {

@@ -298,6 +298,7 @@ final class UIToolCoverageTests: XCTestCase {
         "forgeViewport =": .tool(.forgeViewportSet),
         "chooseForgeCamera()": .tool(.forgeViewportSet),
         "tuneForgeScene()": .tool(.forgeTuningSet),
+        "beginForgeTuningSlide()": .tool(.forgeTuningSet),
         "saveForgeTuning()": .tool(.forgeTuningSet),
         "resetForgeTuning()": .tool(.forgeTuningSet),
         "refreshAssetForgeRefinements()": .tool(.forgeRefinementsList),

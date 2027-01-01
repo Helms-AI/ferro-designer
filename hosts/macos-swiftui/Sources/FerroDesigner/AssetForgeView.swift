@@ -178,7 +178,8 @@ struct AssetForgeView: View {
                     Slider(value: value, in: control.range) {
                         Text(control.label)
                     } onEditingChanged: { isSliding in
-                        if !isSliding { store.saveForgeTuning() }
+                        // A drag is written once, at its end. A change without a drag is written by the store.
+                        if isSliding { store.beginForgeTuningSlide() } else { store.saveForgeTuning() }
                     }
                     .labelsHidden()
                     .controlSize(.small)

@@ -280,6 +280,11 @@ final class AssetForgeInterfaceTests: XCTestCase {
         return store
     }
 
+    /// Moves the slider of one control on the screen.
+    private func slide(_ control: ForgeTuningControl, to value: Double, file: StaticString = #filePath, line: UInt = #line) throws {
+        try screen.slide(control.label, to: value, in: control.range, file: file, line: line)
+    }
+
     func testA3DAssetShowsTheFourControlsAndA2DAssetDoesNot() async throws {
         try await generate("a red cube")
         await screen.expect("History (1)")
@@ -321,11 +326,14 @@ final class AssetForgeInterfaceTests: XCTestCase {
         try await showTheLamp()
         XCTAssertEqual(Double(try viewport().asset.scale.y), 1, accuracy: 0.001)
 
-        try screen.slide("Profile Height", to: 1.5)
+        try slide(.profileHeight, to: 1.5)
 
         _ = await screen.wait { abs(Double(self.viewportNow?.asset.scale.y ?? 0) - 1.5) < 0.001 }
         XCTAssertEqual(Double(try viewport().asset.scale.y), 1.5, accuracy: 0.001, "the viewport does not follow the slider")
-        XCTAssertEqual(h.store.forgeTuning[.profileHeight], 1.5, accuracy: 0.001)
+        XCTAssertEqual(
+            h.store.forgeTuning[.profileHeight], 1.5, accuracy: 0.001,
+            "the slide did not reach the app (the slider: \(screen.drawing(of: "Profile Height")))"
+        )
         _ = await screen.wait { (try? self.screen.spokenValue(of: "Profile Height")) == "150%" }
         XCTAssertEqual(try screen.spokenValue(of: "Profile Height"), "150%")
     }
@@ -335,7 +343,7 @@ final class AssetForgeInterfaceTests: XCTestCase {
         let generated = try XCTUnwrap(part("base")?.geometry as? SCNBox).chamferRadius
         XCTAssertEqual(Double(generated), 0.05, accuracy: 0.001)
 
-        try screen.slide("Chamfer", to: 1)
+        try slide(.chamfer, to: 1)
 
         _ = await screen.wait { ((self.part("base")?.geometry as? SCNBox)?.chamferRadius ?? 0) > 0.17 }
         let round = try XCTUnwrap(part("base")?.geometry as? SCNBox).chamferRadius
@@ -348,7 +356,7 @@ final class AssetForgeInterfaceTests: XCTestCase {
         try await showTheLamp()
         XCTAssertEqual(Double(try XCTUnwrap(part("ring")?.geometry?.firstMaterial).emission.intensity), 0.5, accuracy: 0.001)
 
-        try screen.slide("Seam Glow", to: 1)
+        try slide(.seamGlow, to: 1)
 
         _ = await screen.wait { (self.part("ring")?.geometry?.firstMaterial?.emission.intensity ?? 0) > 1.9 }
         XCTAssertEqual(Double(try XCTUnwrap(part("ring")?.geometry?.firstMaterial).emission.intensity), 2, accuracy: 0.001)
@@ -358,7 +366,7 @@ final class AssetForgeInterfaceTests: XCTestCase {
         try await showTheLamp()
         XCTAssertEqual(Double(try XCTUnwrap(part("base")).position.y), -0.5, accuracy: 0.001)
 
-        try screen.slide("Explode Layers", to: 1)
+        try slide(.explodeLayers, to: 1)
 
         _ = await screen.wait { Double(self.part("base")?.position.y ?? 0) < -1.2 }
         XCTAssertEqual(Double(try XCTUnwrap(part("base")).position.y), -1.25, accuracy: 0.001)
@@ -378,8 +386,8 @@ final class AssetForgeInterfaceTests: XCTestCase {
 
     func testResetReturnsEveryControlAndTheViewport() async throws {
         try await showTheLamp()
-        try screen.slide("Profile Height", to: 2)
-        try screen.slide("Explode Layers", to: 1)
+        try slide(.profileHeight, to: 2)
+        try slide(.explodeLayers, to: 1)
         _ = await screen.wait { (try? self.screen.isEnabled("Reset")) == true }
         XCTAssertTrue(try screen.isEnabled("Reset"))
 
@@ -396,15 +404,19 @@ final class AssetForgeInterfaceTests: XCTestCase {
     func testAChangeOfAControlIsSaved() async throws {
         try await showTheLamp()
 
-        try screen.slide("Profile Height", to: 1.5)
+        try slide(.profileHeight, to: 1.5)
 
         _ = await screen.wait(timeout: .seconds(4)) { self.reopenedStore().currentForgeAsset?.tuning != nil }
-        XCTAssertEqual(reopenedStore().forgeTuning[.profileHeight], 1.5, accuracy: 0.001, "the change is not in the asset's file")
+        XCTAssertEqual(
+            reopenedStore().forgeTuning[.profileHeight], 1.5, accuracy: 0.001,
+            "the change is not in the asset's file (in the app: \(h.store.forgeTuning[.profileHeight]), "
+                + "the slider: \(screen.drawing(of: "Profile Height")))"
+        )
     }
 
     func testChoosingAnotherViewModeKeepsTheTuning() async throws {
         try await showTheLamp()
-        try screen.slide("Profile Height", to: 1.5)
+        try slide(.profileHeight, to: 1.5)
         _ = await screen.wait { abs(Double(self.viewportNow?.asset.scale.y ?? 0) - 1.5) < 0.001 }
 
         try screen.press("Clay")

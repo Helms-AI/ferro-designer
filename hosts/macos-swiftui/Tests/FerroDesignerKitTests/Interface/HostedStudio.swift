@@ -158,14 +158,51 @@ struct ScreenSurface {
         return spoken.isEmpty ? slider.value : spoken
     }
 
-    /// Moves the slider with this label to `value`, the way assistive software sets a slider.
-    func slide(_ label: String, to value: Double, file: StaticString = #filePath, line: UInt = #line) throws {
+    /// Moves the slider with this label to `value`. `range` is the range of the slider's values.
+    ///
+    /// The value goes in the way assistive software sets it. Where an AppKit slider draws the
+    /// control (macOS 15 and older), that alone moves the knob and tells the app nothing, so the
+    /// slider is also moved the way a drag moves it: its value is set and its action is sent.
+    func slide(
+        _ label: String, to value: Double, in range: ClosedRange<Double>, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
         let slider = try control(label, after: nil, file: file, line: line)
         let selector = NSSelectorFromString("setAccessibilityValue:")
         guard slider.role == Self.sliderRole, slider.node.responds(to: selector) else {
-            throw Self.missing("A way to slide \"\(label)\" (\(slider.role))", file: file, line: line)
+            throw Self.missing("A way to slide \"\(label)\" (\(slider.role), \(Swift.type(of: slider.node)))", file: file, line: line)
         }
         _ = slider.node.perform(selector, with: NSNumber(value: value))
+        guard let drawn = appKitSlider(drawing: slider) else { return }
+        // The AppKit slider may count in its own range, so the place goes over as a share of the way.
+        let share = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+        drawn.doubleValue = drawn.minValue + share * (drawn.maxValue - drawn.minValue)
+        _ = drawn.sendAction(drawn.action, to: drawn.target)
+    }
+
+    /// What draws the slider with this label on this system, for the message of a failed check.
+    func drawing(of label: String) -> String {
+        guard let slider = elements().first(where: { $0.role == Self.sliderRole && $0.label == label }) else {
+            return "no slider \"\(label)\""
+        }
+        let node = String(describing: Swift.type(of: slider.node))
+        guard let drawn = appKitSlider(drawing: slider) else { return "\(node), no AppKit slider" }
+        return "\(node), drawn by \(Swift.type(of: drawn)) \(drawn.minValue)...\(drawn.maxValue) at \(drawn.doubleValue)"
+    }
+
+    /// The AppKit slider that draws this element, on a system where one does: the element is its
+    /// cell, or it lies at the element's place in the window.
+    private func appKitSlider(drawing element: ScreenElement) -> NSSlider? {
+        if let own = (element.node as? NSCell)?.controlView as? NSSlider ?? element.node as? NSSlider { return own }
+        let selector = NSSelectorFromString("accessibilityFrame")
+        guard element.node.responds(to: selector), let window = root.window else { return nil }
+        typealias Place = @convention(c) (AnyObject, Selector) -> CGRect
+        let place = unsafeBitCast(element.node.method(for: selector), to: Place.self)(element.node, selector)
+        let middle = CGPoint(x: place.midX, y: place.midY)
+        return Self.sliders(under: root).first { window.convertToScreen($0.convert($0.bounds, to: nil)).contains(middle) }
+    }
+
+    private static func sliders(under view: NSView) -> [NSSlider] {
+        ((view as? NSSlider).map { [$0] } ?? []) + view.subviews.flatMap { sliders(under: $0) }
     }
 
     // MARK: The accessibility tree
