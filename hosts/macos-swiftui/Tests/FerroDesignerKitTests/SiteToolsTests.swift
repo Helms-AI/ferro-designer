@@ -167,6 +167,54 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertTrue(builder.contains("existsSync(join(folder, '../../public', page))"))
     }
 
+    func testEveryFaultyDocumentationPageIsNamedAtOnce() throws {
+        let node = ["/opt/homebrew/bin/node", "/usr/local/bin/node"].first { FileManager.default.isExecutableFile(atPath: $0) }
+        guard let node else { throw XCTSkip("Node.js is not installed") }
+        let site = FileManager.default.temporaryDirectory.appendingPathComponent("docs-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: site) }
+        func put(_ path: String, _ text: String) throws {
+            let file = site.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        }
+        try put("docs-pages.ts", XCTUnwrap(SiteStarter.docsFiles["docs-pages.ts"]))
+        // A small stand-in for the Markdown package. It reads only links, which is all that this check needs.
+        try put("node_modules/marked/package.json", #"{"name":"marked","type":"module","main":"index.js"}"#)
+        try put("node_modules/marked/index.js", #"""
+        export class Marked {
+          constructor({ renderer }) { this.renderer = renderer; }
+          parse(text) {
+            const self = { parser: { parseInline: tokens => tokens[0].text } };
+            return text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, words, href) => this.renderer.link.call(self, { href, tokens: [{ text: words }] }));
+          }
+        }
+        """#)
+        try put("package.json", #"{"type":"module"}"#)
+        try put("content/docs/nav.json", #"[{"title":"Start","pages":["good","short","bare","linked","absent"]}]"#)
+        try put("content/docs/good.md", "# Good\n\nA page that is fine.\n\nText.\n")
+        try put("content/docs/short.md", "# Short\n\n## No summary line\n")
+        try put("content/docs/bare.md", "No title here.\n")
+        try put("content/docs/linked.md", "# Linked\n\nTwo bad links.\n\n[One](nowhere) and [two](lost#part).\n")
+        try put("content/docs/spare.md", "# Spare\n\nNot in the list.\n")
+        try put("run.ts", "import { writeDocs } from './docs-pages.ts';\ntry { writeDocs(process.cwd(), 'Site'); console.log('no error'); } catch (error) { console.log((error as Error).message); }\n")
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: node)
+        process.arguments = ["--experimental-strip-types", "--no-warnings", "run.ts"]
+        process.currentDirectoryURL = site
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+
+        for part in ["spare.md", "short.md must start with", "bare.md must start with", "linked.md links to \"nowhere\"", "linked.md links to \"lost#part\"", "absent.md"] {
+            XCTAssertTrue(said.contains(part), "\(part) is missing from: \(said)")
+        }
+        XCTAssertFalse(said.contains("good.md"), said)
+    }
+
     func testNewSiteHasDocumentation() async throws {
         let r = await h.call(.siteCreate, ["name": "Anvil"])
         let folder = URL(fileURLWithPath: try XCTUnwrap(r.body["folder"]?.textValue))

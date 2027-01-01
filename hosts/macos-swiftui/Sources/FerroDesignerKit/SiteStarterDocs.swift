@@ -24,10 +24,14 @@ extension SiteStarter {
     const plain = (html: string): string => html.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
     const slugged = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-    function readPage(folder: string, slug: string, slugs: ReadonlySet<string>): DocPage {
-      const source = readFileSync(join(folder, `${slug}.md`), 'utf8');
+    /** Reads one page. What is wrong with it goes into `problems`, so that one start names every fault. */
+    function readPage(folder: string, slug: string, slugs: ReadonlySet<string>, problems: string[]): DocPage {
+      const empty: DocPage = { slug, title: slug, summary: '', html: '', headings: [], words: '' };
+      const file = join(folder, `${slug}.md`);
+      if (!existsSync(file)) { problems.push(`nav.json lists "${slug}", and there is no content/docs/${slug}.md`); return empty; }
+      const source = readFileSync(file, 'utf8');
       const head = /^# (.+)\n+([^\n#][^\n]*)\n/.exec(source);
-      if (!head?.[1] || !head[2]) throw new Error(`content/docs/${slug}.md must start with "# Title", an empty line and one summary line`);
+      if (!head?.[1] || !head[2]) { problems.push(`content/docs/${slug}.md must start with "# Title", an empty line and one summary line`); return empty; }
       const headings: Heading[] = [];
       const marked = new Marked({
         renderer: {
@@ -45,7 +49,7 @@ extension SiteStarter {
             const [page = '', anchor] = href.split('#');
             // A path from the root is a file in public/.
             if (page.startsWith('/') && existsSync(join(folder, '../../public', page))) return `<a href="../..${escaped(href)}">${text}</a>`;
-            if (!slugs.has(page)) throw new Error(`content/docs/${slug}.md links to "${href}", and no page has that name`);
+            if (!slugs.has(page)) { problems.push(`content/docs/${slug}.md links to "${href}", and no page has that name`); return text; }
             return `<a href="../${page}/${anchor ? `#${anchor}` : ''}">${text}</a>`;
           },
           code({ text, lang }) {
@@ -69,8 +73,9 @@ extension SiteStarter {
       const order = nav.flatMap(group => group.pages);
       const slugs = new Set(order);
       const lost = readdirSync(folder).filter(name => name.endsWith('.md') && !slugs.has(name.slice(0, -3)));
-      if (lost.length > 0) throw new Error(`Add to content/docs/nav.json: ${lost.join(', ')}`);
-      const pages = new Map(order.map(slug => [slug, readPage(folder, slug, slugs)]));
+      const problems = lost.length > 0 ? [`Add to content/docs/nav.json: ${lost.join(', ')}`] : [];
+      const pages = new Map(order.map(slug => [slug, readPage(folder, slug, slugs, problems)]));
+      if (problems.length > 0) throw new Error(problems.join('\n'));
       const inputs: Record<string, string> = { main: join(root, 'index.html') };
 
       const shell = (title: string, summary: string, up: string, current: string, body: string, aside: string): string => `<!doctype html>
