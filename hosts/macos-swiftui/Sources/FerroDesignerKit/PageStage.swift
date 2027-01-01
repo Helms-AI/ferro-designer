@@ -1,0 +1,332 @@
+import AppKit
+import WebKit
+
+public enum PagePointerAction: String, CaseIterable, Sendable {
+    case click
+    case hover
+}
+
+/// A page that runs at any size without being on screen, so a tool can look at it and use it.
+@MainActor
+public protocol PageStaging: AnyObject {
+    var url: URL? { get }
+    /// Opens the page, or only resizes it when it is already open and `reload` is false.
+    func show(_ url: URL, size: CGSize, reload: Bool) async throws
+    /// Runs the body of an async function that returns a string.
+    func evaluate(_ body: String) async throws -> String
+    /// What the page shows now, `width` pixels wide.
+    func capture(width: Int) async throws -> CGImage
+    /// `point` is in page pixels from the top left of the visible area.
+    func point(_ action: PagePointerAction, at point: CGPoint) async throws
+    func close()
+}
+
+/// Keeps a web view in a fully transparent window. A hidden window would pause animation frames.
+@MainActor
+public final class WebPageStage: NSObject, PageStaging {
+    private var window: NSWindow?
+    private var web: WKWebView?
+    private var loading: CheckedContinuation<Void, any Error>?
+    private var loadTimeout: Task<Void, Never>?
+    public private(set) var url: URL?
+    var timeout: TimeInterval = 20
+
+    public override init() { super.init() }
+
+    public func show(_ url: URL, size: CGSize, reload: Bool) async throws {
+        guard LocalPreviewURLPolicy.allows(url) else {
+            throw StudioToolError.failed("only local pages can be opened, not \(url.absoluteString)")
+        }
+        guard loading == nil else { throw StudioToolError.failed("the page is still loading for another call") }
+        let web = self.web ?? open(size: size)
+        if web.frame.size != size {
+            window?.setContentSize(size)
+            web.setFrameSize(size)
+        }
+        guard reload || self.url != url else { return }
+        self.url = nil
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            loading = continuation
+            loadTimeout = Task { [weak self, timeout] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.finishLoading(.failure(StudioToolError.failed("the page at \(url.absoluteString) did not load in \(Int(timeout)) seconds")))
+            }
+            if url.isFileURL {
+                web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            } else {
+                web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+            }
+        }
+        self.url = url
+    }
+
+    public func evaluate(_ body: String) async throws -> String {
+        guard let web else { throw StudioToolError.failed("no page is open") }
+        do {
+            return try await web.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) as? String ?? ""
+        } catch {
+            let detail = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
+            throw StudioToolError.failed("page script failed: \(detail ?? error.localizedDescription)")
+        }
+    }
+
+    public func capture(width: Int) async throws -> CGImage {
+        guard let web else { throw StudioToolError.failed("no page is open") }
+        let configuration = WKSnapshotConfiguration()
+        // The snapshot is in points, so a 2x display doubles it.
+        configuration.snapshotWidth = NSNumber(value: Double(width) / Double(window?.backingScaleFactor ?? 1))
+        let image = try await web.takeSnapshot(configuration: configuration)
+        guard let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw StudioToolError.failed("the page could not be captured")
+        }
+        return bitmap
+    }
+
+    public func point(_ action: PagePointerAction, at point: CGPoint) async throws {
+        guard let web, let window else { throw StudioToolError.failed("no page is open") }
+        let location = NSPoint(x: point.x, y: web.frame.height - point.y)
+        func send(_ type: NSEvent.EventType, _ deliver: (NSEvent) -> Void) {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1,
+                pressure: type == .leftMouseDown ? 1 : 0) else { return }
+            deliver(event)
+        }
+        send(.mouseMoved, web.mouseMoved)
+        guard action == .click else { return }
+        send(.leftMouseDown, web.mouseDown)
+        send(.leftMouseUp, web.mouseUp)
+    }
+
+    public func close() {
+        finishLoading(.failure(StudioToolError.failed("the page was closed")))
+        web?.stopLoading()
+        web?.navigationDelegate = nil
+        window?.orderOut(nil)
+        window?.contentView = nil
+        window = nil
+        web = nil
+        url = nil
+    }
+
+    private func open(size: CGSize) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: PageStageScripts.recorder, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        let frame = NSRect(origin: .zero, size: size)
+        let web = WKWebView(frame: frame, configuration: configuration)
+        web.navigationDelegate = self
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.acceptsMouseMovedEvents = true
+        window.isExcludedFromWindowsMenu = true
+        window.setAccessibilityElement(false)
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        // In front, so that no other window covers it. WebKit slows a covered page down.
+        window.level = .floating
+        window.orderFrontRegardless()
+        self.window = window
+        self.web = web
+        return web
+    }
+
+    private func finishLoading(_ result: Result<Void, any Error>) {
+        loadTimeout?.cancel()
+        loadTimeout = nil
+        loading?.resume(with: result)
+        loading = nil
+    }
+}
+
+extension WebPageStage: WKNavigationDelegate {
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishLoading(.success(())) }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        finishLoading(.failure(StudioToolError.failed("the page did not load: \(error.localizedDescription)")))
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        finishLoading(.failure(StudioToolError.failed("the page did not load: \(error.localizedDescription)")))
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        close()
+    }
+
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let target = navigationAction.request.url else { return .cancel }
+        return target.scheme == "about" || LocalPreviewURLPolicy.allows(target) ? .allow : .cancel
+    }
+}
+
+public enum PageStageScripts {
+    /// Runs before the page's own scripts and keeps what went wrong.
+    static let recorder = """
+    (() => {
+      if (window.__ferroStage) return;
+      const stage = window.__ferroStage = { problems: [], gpuDevices: 0 };
+      const add = (kind, text) => {
+        text = String(text).slice(0, 600);
+        const last = stage.problems.find(p => p.kind === kind && p.text === text);
+        if (last) { last.count++; return; }
+        if (stage.problems.length < 100) stage.problems.push({ kind, text, count: 1 });
+      };
+      const show = v => v instanceof Error ? (v.stack ? v.message + ' ' + v.stack.split('\\n')[0] : v.message)
+        : typeof v === 'object' && v ? (() => { try { return JSON.stringify(v); } catch { return String(v); } })() : String(v);
+      for (const level of ['error', 'warn']) {
+        const original = console[level];
+        console[level] = (...args) => { add(level === 'warn' ? 'warning' : 'error', args.map(show).join(' ')); original.apply(console, args); };
+      }
+      addEventListener('error', e => {
+        if (e.target && e.target !== window) add('request', 'could not load ' + (e.target.src || e.target.href || e.target.tagName));
+        else add('error', e.message + (e.filename ? ' (' + e.filename + ':' + e.lineno + ')' : ''));
+      }, true);
+      addEventListener('unhandledrejection', e => add('error', 'unhandled rejection: ' + show(e.reason)));
+      const load = window.fetch;
+      window.fetch = async (...args) => {
+        const name = args[0] && args[0].url || args[0];
+        try {
+          const reply = await load(...args);
+          if (!reply.ok) add('request', reply.status + ' ' + name);
+          return reply;
+        } catch (e) { add('request', 'could not load ' + name + ': ' + show(e)); throw e; }
+      };
+      if (window.GPUAdapter) {
+        const request = GPUAdapter.prototype.requestDevice;
+        GPUAdapter.prototype.requestDevice = async function (...args) {
+          const device = await request.apply(this, args);
+          stage.gpuDevices++;
+          device.addEventListener('uncapturederror', e => add('gpu', e.error.message));
+          device.lost.then(i => { if (i.reason !== 'destroyed') add('gpu', 'device lost: ' + i.message); });
+          return device;
+        };
+      }
+    })();
+    """
+
+    static let settle = """
+    await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]);
+    return 'ok';
+    """
+
+    /// Returns {"y", "height", "visible"} after the move.
+    static func scroll(to position: PageScrollPosition) -> String {
+        let top: String
+        switch position {
+        case .pixels(let value): top = "\(value)"
+        case .fraction(let value): top = "max * \(value)"
+        case .selector(let selector):
+            top = "(() => { const e = document.querySelector(\(quoted(selector))); if (!e) throw new Error('no element matches the selector'); const r = e.getBoundingClientRect(); return r.top + scrollY - Math.max(0, (innerHeight - r.height) / 2); })()"
+        }
+        return """
+        const root = document.scrollingElement || document.documentElement;
+        const max = Math.max(0, root.scrollHeight - innerHeight);
+        window.scrollTo({ top: Math.min(max, Math.max(0, \(top))), behavior: 'instant' });
+        return JSON.stringify({ y: Math.round(scrollY), height: root.scrollHeight, visible: innerHeight });
+        """
+    }
+
+    /// Returns {"x", "y"}: the middle of the element, scrolled into view.
+    static func center(of selector: String) -> String {
+        """
+        const e = document.querySelector(\(quoted(selector)));
+        if (!e) throw new Error('no element matches the selector');
+        const seen = r => r.top >= 0 && r.bottom <= innerHeight;
+        if (!seen(e.getBoundingClientRect())) e.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const r = e.getBoundingClientRect();
+        if (!r.width || !r.height) throw new Error('the element has no size');
+        return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+        """
+    }
+
+    static func type(_ text: String, into selector: String) -> String {
+        """
+        const e = document.querySelector(\(quoted(selector)));
+        if (!e) throw new Error('no element matches the selector');
+        e.focus();
+        if (e.isContentEditable) e.textContent = \(quoted(text));
+        else {
+          const kind = e instanceof HTMLTextAreaElement ? HTMLTextAreaElement : e instanceof HTMLSelectElement ? HTMLSelectElement : e instanceof HTMLInputElement ? HTMLInputElement : null;
+          if (!kind) throw new Error('the element does not take text');
+          Object.getOwnPropertyDescriptor(kind.prototype, 'value').set.call(e, \(quoted(text)));
+        }
+        e.dispatchEvent(new Event('input', { bubbles: true }));
+        e.dispatchEvent(new Event('change', { bubbles: true }));
+        return 'ok';
+        """
+    }
+
+    static func press(_ key: String) -> String {
+        """
+        const target = document.activeElement || document.body;
+        for (const type of ['keydown', 'keyup']) target.dispatchEvent(new KeyboardEvent(type, { key: \(quoted(key)), bubbles: true, cancelable: true }));
+        return 'ok';
+        """
+    }
+
+    static let diagnostics = """
+    const stage = window.__ferroStage || { problems: [], gpuDevices: 0 };
+    const gaps = await new Promise(done => {
+      const gaps = []; let last = performance.now(); const end = last + 1000;
+      const tick = now => { gaps.push(now - last); last = now; now < end ? requestAnimationFrame(tick) : done(gaps.slice(1)); };
+      requestAnimationFrame(tick);
+      setTimeout(() => done(gaps.slice(1)), 2500);
+    });
+    const sorted = [...gaps].sort((a, b) => a - b), total = gaps.reduce((a, b) => a + b, 0);
+    const files = performance.getEntriesByType('resource').map(r => ({ url: r.name, bytes: r.transferSize || r.encodedBodySize || 0 }));
+    const nav = performance.getEntriesByType('navigation')[0];
+    const root = document.scrollingElement || document.documentElement;
+    return JSON.stringify({
+      problems: stage.problems,
+      fps: total ? Math.round(1000 * gaps.length / total) : 0,
+      slowest_frame_ms: Math.round(sorted[sorted.length - 1] || 0),
+      load_ms: nav ? Math.round(nav.loadEventEnd) : 0,
+      requests: files.length,
+      transferred_bytes: files.reduce((a, f) => a + f.bytes, nav ? nav.transferSize || nav.encodedBodySize || 0 : 0),
+      largest_files: files.sort((a, b) => b.bytes - a.bytes).slice(0, 5),
+      page_height: root.scrollHeight,
+      overflows_sideways: root.scrollWidth > innerWidth + 1,
+      elements: document.querySelectorAll('*').length,
+      canvases: document.querySelectorAll('canvas').length,
+      webgpu_available: !!navigator.gpu,
+      webgpu_devices: stage.gpuDevices,
+      running_animations: document.getAnimations().filter(a => a.playState === 'running').length,
+      images_without_alt: document.querySelectorAll('img:not([alt])').length,
+      h1_count: document.querySelectorAll('h1').length,
+      title: document.title
+    });
+    """
+
+    /// A JavaScript string literal.
+    static func quoted(_ text: String) -> String {
+        let data = (try? JSONEncoder().encode(text)) ?? Data("\"\"".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+public enum PageScrollPosition: Equatable, Sendable {
+    case pixels(Double)
+    /// 0 is the top of the page and 1 is the end.
+    case fraction(Double)
+    case selector(String)
+
+    /// Reads "top", "bottom", "50%" or a number of pixels.
+    public init?(_ text: String) {
+        let value = text.trimmingCharacters(in: .whitespaces).lowercased()
+        switch value {
+        case "top": self = .fraction(0)
+        case "bottom": self = .fraction(1)
+        default:
+            if value.hasSuffix("%"), let percent = Double(value.dropLast()), (0...100).contains(percent) {
+                self = .fraction(percent / 100)
+            } else if let pixels = Double(value), pixels.isFinite, pixels >= 0 {
+                self = .pixels(pixels)
+            } else { return nil }
+        }
+    }
+}

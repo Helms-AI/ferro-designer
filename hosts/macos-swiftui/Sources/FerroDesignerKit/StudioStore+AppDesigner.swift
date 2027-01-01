@@ -42,6 +42,8 @@ public final class AppDesignerState {
     /// Why the chosen side could not be shown.
     public var previewError: String?
     @ObservationIgnored public weak var surface: (any AppPreviewSurface)?
+    /// The off-screen page that tools look at and use.
+    @ObservationIgnored public var stage: any PageStaging = WebPageStage()
     /// Seconds a tool waits for the page to appear and load.
     @ObservationIgnored var surfaceTimeout: TimeInterval = 10
 

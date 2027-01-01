@@ -1,0 +1,116 @@
+import Foundation
+
+/// Looking at the running page and using it, without the App Designer window.
+public enum PageStageTools: StudioToolModule {
+    private enum Action: String, CaseIterable { case click, hover, type, press }
+
+    private static let pageInput = ToolInput.text("A path such as /pricing, or a full address on this Mac (default: the running preview)")
+    private static let sizeInputs = [
+        "width": ToolInput.integer("Page width in pixels, 320 to 2560 (default: 1440)"),
+        "height": ToolInput.integer("Page height in pixels, 320 to 2560 (default: 900)")
+    ]
+
+    public static let tools: [StudioTool] = [
+        tool(.appCapture, "capture", "See the running page. Returns a picture at any size and scroll position, or a sheet of frames down the page or over time, for scroll effects and animation. The page stays open between calls", inputs: [
+            "page": pageInput,
+            "scroll": ToolInput.text("top, bottom, a percentage such as 50%, or pixels. Without it the page stays where it is"),
+            "selector": ToolInput.text("CSS selector to bring to the middle of the picture, instead of scroll"),
+            "frames": ToolInput.integer("Pictures on the sheet, 1 to 12 (default: 1)"),
+            "across": ToolInput.text("scroll for frames from top to bottom (default), or time for frames of the same place"),
+            "seconds": ToolInput.number("Length of a time sheet, 0.1 to 20 (default: 2)"),
+            "wait": ToolInput.number("Seconds to let the page react after a move, 0 to 10 (default: 0.6)"),
+            "reload": ToolInput.flag("True to load the page again first, for an opening animation or changed files")
+        ].merging(sizeInputs) { first, _ in first }) { ctx in
+            let arguments = ctx.arguments
+            var request = PageCaptureRequest()
+            request.size = try size(arguments)
+            if let scroll = arguments.text("scroll") {
+                guard let position = PageScrollPosition(scroll) else {
+                    throw StudioToolError.invalidArgument(name: "scroll", reason: "use top, bottom, a percentage such as 50%, or pixels")
+                }
+                request.position = position
+            }
+            if let selector = arguments.text("selector") {
+                guard request.position == nil else { throw StudioToolError.invalidArgument(name: "selector", reason: "pass selector or scroll, not both") }
+                request.position = .selector(selector)
+            }
+            request.frames = try arguments.int("frames", in: 1...12) ?? 1
+            request.spread = try arguments.choice("across", PageFrameSpread.self) ?? .scroll
+            if request.position != nil, request.frames > 1, request.spread == .scroll {
+                throw StudioToolError.invalidArgument(name: "across", reason: "a sheet down the page starts at the top; use across=time with scroll or selector")
+            }
+            request.duration = try arguments.double("seconds", in: 0.1...20) ?? 2
+            request.wait = try arguments.double("wait", in: 0...10) ?? 0.6
+            request.reload = try arguments.bool("reload") ?? false
+            return output(try await ctx.store.capturePage(arguments.text("page"), request))
+        },
+        tool(.appInteract, "interact", "Use the running page: click, hover, type or press a key, then see the result as a picture", inputs: [
+            "action": ToolInput.text("click, hover, type or press"),
+            "selector": ToolInput.text("CSS selector of the element. Required for type"),
+            "x": ToolInput.number("Pixels from the left of the picture's page area, with y, instead of selector"),
+            "y": ToolInput.number("Pixels from the top"),
+            "text": ToolInput.text("Text for type. It replaces what the field holds"),
+            "key": ToolInput.text("Key name for press, such as Enter, Escape or ArrowDown"),
+            "page": pageInput,
+            "frames": ToolInput.integer("Pictures of the result over time, 1 to 12 (default: 1)"),
+            "seconds": ToolInput.number("Time the pictures cover, 0.1 to 20 (default: 1)"),
+            "wait": ToolInput.number("Seconds before a single picture, 0 to 10 (default: 0.6)")
+        ].merging(sizeInputs) { first, _ in first }, required: ["action"]) { ctx in
+            let arguments = ctx.arguments
+            guard let kind = try arguments.choice("action", Action.self) else { throw StudioToolError.missingArgument("action") }
+            let action: PageAction
+            switch kind {
+            case .click, .hover:
+                let target: PageAction.Target
+                if let selector = arguments.text("selector") { target = .selector(selector) } else {
+                    guard let x = try arguments.double("x"), let y = try arguments.double("y") else {
+                        throw StudioToolError.missingArgument("selector, or x and y")
+                    }
+                    target = .point(CGPoint(x: x, y: y))
+                }
+                action = .pointer(kind == .click ? .click : .hover, target)
+            case .type:
+                guard let text = arguments["text"]?.textValue else { throw StudioToolError.missingArgument("text") }
+                action = .type(text, selector: try arguments.requiredText("selector"))
+            case .press: action = .press(try arguments.requiredText("key"))
+            }
+            var request = PageCaptureRequest()
+            request.size = try size(arguments)
+            request.frames = try arguments.int("frames", in: 1...12) ?? 1
+            request.spread = .time
+            request.duration = try arguments.double("seconds", in: 0.1...20) ?? 1
+            let wait = try arguments.double("wait", in: 0...10) ?? 0.6
+            let page = arguments.text("page")
+            try await ctx.store.usePage(page, size: request.size, action: action)
+            if request.frames == 1 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            return output(try await ctx.store.captureStage(request))
+        },
+        tool(.appDiagnostics, "diagnostics", "Report the running page's console, network and GPU errors, frame rate, load time, weight, and layout problems", inputs: [
+            "page": pageInput,
+            "reload": ToolInput.flag("True to load the page again first")
+        ].merging(sizeInputs) { first, _ in first }) { ctx in
+            output(try await ctx.store.diagnosePage(
+                ctx.arguments.text("page"), size: try size(ctx.arguments), reload: try ctx.arguments.bool("reload") ?? false))
+        }
+    ]
+
+    private static func size(_ arguments: StudioToolArguments) throws -> CGSize {
+        CGSize(width: try arguments.int("width", in: 320...2560) ?? 1440, height: try arguments.int("height", in: 320...2560) ?? 900)
+    }
+
+    private static func output(_ value: ToolValue) -> StudioToolOutput {
+        guard case .object(let fields) = value else { return [:] }
+        return StudioToolOutput(fields)
+    }
+
+    private static func tool(
+        _ id: StudioCapabilityID, _ subverb: String, _ summary: String,
+        inputs: [String: [String: String]], required: [String] = [], handler: @escaping StudioTool.Handler
+    ) -> StudioTool {
+        StudioTool(
+            StudioCapabilityDescriptor(
+                id: id, cliVerb: "app", cliSubverb: subverb, category: "app_designer", summary: summary,
+                mutatesDisk: false, inputProperties: inputs, requiredInputs: required, requiresRunningApp: true),
+            handler: handler)
+    }
+}

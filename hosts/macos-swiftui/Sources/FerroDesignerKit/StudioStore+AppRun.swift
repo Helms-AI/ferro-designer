@@ -186,6 +186,7 @@ public extension StudioStore {
         liveRepoURL = nil
         liveRepoFailedStage = nil
         liveRepoState = .stopped
+        appDesigner.stage.close()
         appDesigner.previewReport = nil
         appDesigner.previewError = nil
     }

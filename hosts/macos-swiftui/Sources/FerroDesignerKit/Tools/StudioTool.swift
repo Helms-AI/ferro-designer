@@ -268,6 +268,7 @@ public enum StudioToolRegistry {
         ProjectTools.self,
         DesignSystemTools.self,
         AppDesignerTools.self,
+        PageStageTools.self,
         AssetForgeTools.self,
         StudioTools.self
     ]

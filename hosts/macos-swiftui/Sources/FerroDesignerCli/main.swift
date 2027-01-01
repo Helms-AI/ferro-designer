@@ -264,12 +264,13 @@ enum FerroDesignerCLI {
                     allowances: StudioToolAllowances(storageSync: allowStorage, connectorNetwork: allowConnector, localAssetGeneration: allowLocal3d),
                     bridge: bridge
                 )
+                let pictures = ToolImages.attachments(in: res.json).map { ["type": "image", "mimeType": $0.mimeType, "data": $0.base64] }
                 response = [
                     "jsonrpc": "2.0",
                     "id": id,
                     "result": [
                         "isError": res.isError,
-                        "content": [["type": "text", "text": res.json]]
+                        "content": [["type": "text", "text": res.json]] + pictures
                     ]
                 ]
             } else {
