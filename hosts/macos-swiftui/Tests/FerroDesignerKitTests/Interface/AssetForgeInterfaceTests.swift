@@ -115,7 +115,7 @@ final class AssetForgeInterfaceTests: XCTestCase {
         _ = await screen.wait { !self.h.store.assetForgeRefinements.isEmpty }
         let suggestions = h.store.assetForgeRefinements.prefix(3).map(\.label)
         XCTAssertFalse(suggestions.isEmpty, "the test needs the suggestions under the viewer")
-        let buttons = ["History (1)", "Refine…", "Promote to System", "Export to Repo…", "Export"] + suggestions
+        let buttons = ["History (1)", "Refine…", "Promote to System", "Export to Repo…", "Export…"] + suggestions
             + Self.viewportControls + ["Reset"]
         let sliders = Self.tuningControls
         let all = buttons + sliders

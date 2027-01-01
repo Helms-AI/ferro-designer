@@ -52,7 +52,7 @@ Asset Forge asks `claude` for one answer, with no tools. The call loads nothing 
 | **Refine…** | Starts a guided refinement of the asset on show |
 | **Promote to System** | Saves the asset into the `assets/` folder of the active design system, for the colour mode on show |
 | **Export to Repo…** | Writes the asset into the assets folder of a linked repository's local checkout. It opens no pull request |
-| **Export** | Saves a file: SVG for a 2D asset, JSON for a 3D scene |
+| **Export…** | Lists the formats the asset has. Choose one, then say where to save the file. A line over the viewer then names the file, or says why none was written |
 
 ## The four passes of a 3D asset
 
@@ -116,14 +116,38 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 - **A control with nothing to act on shows its reason in place of the slider.** For example, `Seam Glow` says "No part has a glow colour".
 - **Reset** returns all four to the asset as the model generated it.
 - **Each asset keeps its own values.** History shows an asset with the values you gave it.
-- **Exports and promotion use the asset as shown.** `Export`, `Export to Repo…` and `Promote to System` write the scene with your values worked in. History keeps the generated scene, so Reset still works.
+- **Exports and promotion use the asset as shown.** `Export…`, `Export to Repo…` and `Promote to System` write the scene with your values worked in. History keeps the generated scene, so Reset still works.
 - **Undo does not take a slider change back.** Use Reset.
+
+## The files an asset exports to
+
+**Export…** and the tool `forge_asset_export` write one file. The formats depend on the kind of asset.
+
+| Asset | Format | What it is for |
+| :--- | :--- | :--- |
+| 3D | `.usdz` | Quick Look, AR Quick Look and Apple apps |
+| 3D | `.glb` | The web, Blender and game engines. The file is glTF 2.0 |
+| 3D and 2D | `.json` | The asset as Ferro Designer reads it |
+| 2D | `.svg` | A drawing for the web and for print |
+| Picture | `.png`, `.jpg`, `.avif` | A picture. `.png` and `.avif` can be see-through |
+
+## A mesh file holds the 3D asset as the viewer shows it
+
+A `.usdz` or `.glb` file holds one mesh for each part of the scene.
+
+- **The four controls are worked in**: the height, the rounded edges, the glow and the distance between the parts. The file holds the asset at `v4`, whatever pass is on show.
+- **Each part keeps its name, its place and its turn**, and the asset its title. A name in a `.usdz` file has only letters without accents, digits and `_`: the file holds every other character as `_`, and it numbers the second of two parts with one name.
+- **Each part keeps its surface**: colour, metalness, roughness, see-through and glow. The file holds colours in linear light, as both formats ask.
+- **The camera, the lights and the turntable are not in the file.** The program that opens the file lights the asset itself, so the asset can look brighter or darker there.
+- **A mesh has no texture.** Each part has one colour.
+- **A glow stronger than 1 is kept in full only in a `.glb` file**, and only a reader that knows `KHR_materials_emissive_strength` shows it. Another reader shows the glow at 1. A `.usdz` file holds the glow as bright as its colour allows.
+- **A 2D asset and a picture have no mesh.** The tool then names the formats the asset has.
 
 ## Not built
 
 - An answer in pieces from `codex` or Ollama. Only `claude` builds a 3D asset in the viewer while it answers.
 - A `Split 2D/3D` view.
-- Mesh files. A 3D asset is a scene of basic shapes, saved as JSON. The app writes no `.glb` or `.usdz` file and runs no Blender or CadQuery.
+- Sculpted meshes and textures. A 3D asset is a scene of basic shapes, and a mesh file holds those shapes. The app runs no Blender or CadQuery.
 - Raster images. A 2D asset is always an SVG.
 
 ## Tools
@@ -139,6 +163,6 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 | `forge_tuning_set` | Sets `profile_height`, `chamfer`, `seam_glow` and `explode_layers` of a 3D asset, or resets them. It saves the values with the asset and names each control the asset gives nothing to act on |
 | `forge_asset_attach` | Adds an asset to a design system's bundle |
 | `forge_asset_export_repo` | Writes an asset into a linked repository's local checkout |
-| `forge_asset_export` | Exports an asset to a file. For a picture, `crop` keeps one part, `cut_out` removes a green background, and `unlit` keeps only the light of a scene as a mask |
+| `forge_asset_export` | Exports an asset to a file. `format` is `usdz`, `glb` or `json` for a 3D asset, `svg` or `json` for a 2D asset, and `png`, `jpg` or `avif` for a picture. For a picture, `crop` keeps one part, `cut_out` removes a green background, and `unlit` keeps only the light of a scene as a mask |
 
 Generation from the command line or MCP is off until you turn on local asset generation (see Process-Level Safety Boundaries in `AI_AND_MCP.md`).

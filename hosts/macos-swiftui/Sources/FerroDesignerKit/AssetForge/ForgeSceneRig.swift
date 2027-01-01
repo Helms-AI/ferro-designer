@@ -102,14 +102,7 @@ public final class ForgeSceneRig {
         pivot.scale = SCNVector3(1, spec.drawnHeightScale, 1)
         pivot.childNodes.forEach { $0.removeFromParentNode() }
         for part in spec.parts {
-            let geometry = ForgePartGeometry.make(for: part)
-            geometry.materials = [shading.material(for: part)]
-            let node = SCNNode(geometry: geometry)
-            node.name = part.name
-            node.position = Self.vector(ForgeVector(part.position) ?? .zero)
-            let turn = ForgeVector(part.rotationDeg) ?? .zero
-            node.eulerAngles = SCNVector3(turn.x * .pi / 180, turn.y * .pi / 180, turn.z * .pi / 180)
-            pivot.addChildNode(node)
+            pivot.addChildNode(ForgePartNode.make(for: part, shading: shading))
         }
     }
 
