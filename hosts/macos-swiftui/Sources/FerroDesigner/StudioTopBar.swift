@@ -1,7 +1,7 @@
 import SwiftUI
 import FerroDesignerKit
 
-/// The window's top bar: the brand, the project and design system menus, the four workspace
+/// The window's top bar: the brand, the project and design system menus, the workspace
 /// tabs, the MCP Stream button, the GitHub menu and Settings.
 ///
 /// It has the frame every Ferro app shares: 50 points high, the window's buttons centered in it,
@@ -213,7 +213,7 @@ struct StudioTopBar: View {
                 .foregroundStyle(Color(rgb: active ? p.textPrimary : p.textSecondary))
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 9)
                 .frame(height: 26)
                 .background(active ? Color(rgb: p.bgElevated) : .clear)
                 .overlay(alignment: .bottom) {

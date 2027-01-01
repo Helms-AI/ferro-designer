@@ -48,6 +48,7 @@ struct ToolHarness {
     init(
         assistantEngine: any AssistantServing = ScriptedAssistant([]),
         assetGenerator: (any AssetGenerating)? = nil,
+        imageGenerator: (any ImageGenerating)? = nil,
         githubService: (any GitHubServing)? = nil,
         processRunner: any ProcessRunning = OfflineProcessRunner(),
         designMarkdownLibrary: any DesignMarkdownLibrary = OfflineDesignMarkdownLibrary(),
@@ -61,6 +62,7 @@ struct ToolHarness {
             persistence: persistence,
             harnessDiscovery: harnessDiscovery,
             assetGenerator: assetGenerator,
+            imageGenerator: imageGenerator,
             assistantEngine: assistantEngine,
             githubService: githubService,
             designMarkdownLibrary: designMarkdownLibrary,

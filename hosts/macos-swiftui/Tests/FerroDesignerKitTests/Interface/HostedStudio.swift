@@ -285,9 +285,11 @@ struct ScreenSurface {
 
     private func collect(_ node: AnyObject, depth: Int, into found: inout [ScreenElement]) {
         guard depth < 80 else { return }
+        let label = Self.text(node, "accessibilityLabel")
         found.append(ScreenElement(
             role: Self.text(node, "accessibilityRole"),
-            label: Self.text(node, "accessibilityLabel"),
+            // A menu in the button style has its name as a title, which assistive software reads as well.
+            label: label.isEmpty ? Self.text(node, "accessibilityTitle") : label,
             value: Self.text(node, "accessibilityValue"),
             placeholder: Self.text(node, "accessibilityPlaceholderValue"),
             node: node

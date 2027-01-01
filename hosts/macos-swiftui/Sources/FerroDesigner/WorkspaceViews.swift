@@ -1511,7 +1511,8 @@ struct AppDesignerView: View {
                     label: { id in id == "__sandbox__" ? "Design System Sandbox" : id },
                     palette: p
                 )
-                .frame(width: 210)
+                // The repository's name gives way first, so that no button breaks its word.
+                .frame(minWidth: 96, maxWidth: 210)
 
                 if let repo = selectedRepo {
                     let statusInfo = liveStateBadge(store.liveRepoState, palette: p)
@@ -1520,11 +1521,13 @@ struct AppDesignerView: View {
                         FerroSecondaryButton(title: "Stop", palette: p) {
                             store.stopAppPreview()
                         }
+                        .fixedSize()
                     } else {
                         // The stage says why there is nothing to run and offers Run Setting.
                         FerroSecondaryButton(title: "Run", palette: p, isDisabled: runKind == nil || runKind == .sourceOnly) {
                             store.startLiveRepoPreview(fullName: repo.fullName)
                         }
+                        .fixedSize()
                     }
                     FerroSecondaryButton(
                         title: store.isScanningAdherence ? "Scanning…" : "Rescan",
@@ -1534,6 +1537,7 @@ struct AppDesignerView: View {
                         _ = store.scanRepoAdherence(fullName: repo.fullName)
                         store.appDesigner.bringInspectorForward(.drift)
                     }
+                    .fixedSize()
                     FerroSecondaryButton(
                         title: store.isRunningVisualCritique ? "Critiquing…" : "Visual Critique",
                         palette: p,
@@ -1541,6 +1545,7 @@ struct AppDesignerView: View {
                     ) {
                         Task { await runCritique() }
                     }
+                    .fixedSize()
                     FerroSecondaryButton(
                         title: "Inspect",
                         palette: p,
@@ -1549,6 +1554,7 @@ struct AppDesignerView: View {
                     ) {
                         toggleInspectMode()
                     }
+                    .fixedSize()
                     Spacer(minLength: 6)
                     // A native app sizes its own window, so widths apply to pages only.
                     if runKind?.surface == .page {
@@ -1563,6 +1569,7 @@ struct AppDesignerView: View {
                         .help("The width the page lays out at. A narrower pane scales the page down.")
                     }
                     StatusTag(statusInfo.label, tone: statusInfo.tone, cornerRadius: p.radiusSm)
+                        .fixedSize()
                     // In a shared dock the inspector is a tab there, so this second way in goes away.
                     if !store.inspectorSharesAssistantDock {
                         FerroSecondaryButton(

@@ -44,6 +44,8 @@ struct StudioShellView: View {
                             case .designSystem: DesignSystemView(store: store)
                             case .appDesigner: AppDesignerView(store: store)
                             case .assetForge: AssetForgeView(store: store)
+                            case .brand: BrandView(store: store)
+                            case .knowledge: KnowledgeView(store: store)
                             case .router: CapabilityRouterView(store: store)
                             case .connectors: ConnectorsView(store: store)
                             case .storage: StorageManagerView(store: store)

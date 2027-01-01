@@ -435,4 +435,41 @@ final class RepairedToolsTests: XCTestCase {
         XCTAssertEqual(try git.run("status", "--porcelain"), "")
         XCTAssertFalse(try git.run("branch", "-r").contains("design-fix"))
     }
+
+    // MARK: export_bundle
+
+    /// A changed color must reach every export. Most of them used to hold Ferro's own colors instead.
+    func testEveryExportHoldsTheChosenSystem() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var system = DesignSystemModel.ferroCoreDefault()
+        system.id = "harbor"
+        system.name = "Harbor"
+        for index in system.tokens.indices {
+            if system.tokens[index].name == "color.accent" { system.tokens[index].value = "#0ea5e9" }
+            if system.tokens[index].name == "color.canvas" { system.tokens[index].value = "#102a3c" }
+        }
+        _ = try DiskPersistenceStore(rootURL: root).saveDesignSystem(system)
+        func export(_ target: String) throws -> (isError: Bool, body: [String: Any]) {
+            let result = StudioCommandExecutor.execute(
+                capabilityID: .exportBundle, arguments: ["system": "harbor", "target": target, "data_dir": root.path],
+                bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false)
+            return (result.isError, try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(result.json.utf8)) as? [String: Any]))
+        }
+
+        for target in ["ferro-ui", "dtcg-json", "dtcg-2025", "web-css", "llms-txt", "tailwind-v4", "react-ts", "swiftui", "three-3d"] {
+            let (isError, body) = try export(target)
+            XCTAssertFalse(isError, "\(target): \(body)")
+            XCTAssertEqual(body["design_system_id"] as? String, "harbor", target)
+            XCTAssertTrue((body["content"] as? String ?? "").lowercased().contains("0ea5e9"), "\(target) lost the accent color: \(body)")
+        }
+        XCTAssertTrue((try export("html-pdf").body["content"] as? String ?? "").contains("#102a3c"))
+        for target in ["design-agent-md", "widget-catalog"] {
+            XCTAssertTrue((try export(target).body["content"] as? String ?? "").lowercased().contains("harbor"), target)
+        }
+
+        let unknown = try export("figma")
+        XCTAssertTrue(unknown.isError)
+        XCTAssertTrue((unknown.body["error"] as? String ?? "").contains("swiftui"), "the answer names the formats that exist")
+    }
 }

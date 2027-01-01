@@ -42,16 +42,20 @@ private extension StudioTools {
         },
         StudioTool(StudioCapabilityDescriptor(
             id: .studioNavigate, cliVerb: "studio", cliSubverb: "navigate", category: "studio",
-            summary: "Open a screen, or a Design System section",
+            summary: "Open a screen, a Design System section, or one asset, mark, lesson or page",
             mutatesDisk: false,
             inputProperties: [
                 "screen": ToolInput.text("Screen: \(StudioScreen.allCases.map(\.rawValue).joined(separator: ", "))"),
-                "section": ToolInput.text("Design System section: \(DesignSystemSection.allCases.map(\.slug).joined(separator: ", "))")
+                "section": ToolInput.text("Design System section: \(DesignSystemSection.allCases.map(\.slug).joined(separator: ", "))"),
+                "item": ToolInput.text("What to show there: an asset ID (assetForge), mark ID (brand), or lesson or trial ID (knowledge)")
             ],
             requiresRunningApp: true
         )) { context in
             let store = context.store
-            let requested = try context.arguments.choice("screen", StudioScreen.self)
+            // "app_designer" and "app-designer" mean appDesigner.
+            var arguments = context.arguments
+            if let name = arguments.text("screen") { arguments["screen"] = .string(name.filter(\.isLetter)) }
+            let requested = try arguments.choice("screen", StudioScreen.self)
             let section = try context.arguments.text("section").map { slug in
                 guard let found = DesignSystemSection.allCases.first(where: { $0.slug == slug.lowercased() }) else {
                     throw StudioToolError.invalidArgument(name: "section", reason: "'\(slug)' is not a Design System section")
@@ -64,6 +68,22 @@ private extension StudioTools {
             guard section == nil || screen == .designSystem else {
                 throw StudioToolError.invalidArgument(name: "section", reason: "only the designSystem screen has sections")
             }
+            if let item = arguments.text("item") {
+                switch screen {
+                case .assetForge:
+                    guard let asset = store.forgeHistory.first(where: { $0.id == item.lowercased() }) else { throw StudioToolError.notFound(kind: "asset", id: item) }
+                    store.selectForgeHistoryItem(asset)
+                case .brand:
+                    guard store.brand(for: store.activeDesignSystemID).marks.contains(where: { $0.id == item }) else { throw StudioToolError.notFound(kind: "mark", id: item) }
+                    store.brandFocus = item
+                case .knowledge:
+                    guard store.designLessons.contains(where: { $0.id == item }) || store.designTrials.contains(where: { $0.id == item }) else {
+                        throw StudioToolError.notFound(kind: "lesson or trial", id: item)
+                    }
+                    store.knowledgeFocus = item
+                default: throw StudioToolError.invalidArgument(name: "item", reason: "\(screen.rawValue) has no items to open")
+                }
+            } else if screen == .brand { store.brandFocus = nil }
             let changed = store.screen != screen || section.map { $0.rawValue != store.designSystemSection } ?? false
             if let section { store.designSystemSection = section.rawValue }
             store.navigate(to: screen)

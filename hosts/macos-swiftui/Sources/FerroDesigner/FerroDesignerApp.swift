@@ -111,6 +111,10 @@ struct FerroDesignerApp: App {
                     .keyboardShortcut("3", modifiers: [.command])
                 Button("Asset Forge") { store.navigate(to: .assetForge) }
                     .keyboardShortcut("4", modifiers: [.command])
+                Button("Brand") { store.navigate(to: .brand) }
+                    .keyboardShortcut("5", modifiers: [.command])
+                Button("Knowledge") { store.navigate(to: .knowledge) }
+                    .keyboardShortcut("6", modifiers: [.command])
                 Divider()
                 Button("Refresh Harnesses") {
                     Task { await store.refreshHarnesses() }

@@ -551,6 +551,8 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
         if FileManager.default.fileExists(atPath: assetURL.path) {
             try FileManager.default.removeItem(at: assetURL)
         }
+        let picture = assetURL.deletingPathExtension().appendingPathExtension("png")
+        if FileManager.default.fileExists(atPath: picture.path) { try FileManager.default.removeItem(at: picture) }
         var ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
         ids.removeAll { $0 == safeID }
         try atomicWrite(encodeJSON(ForgeHistoryEnvelope(assetIds: ids)), to: forgeHistoryURL)
