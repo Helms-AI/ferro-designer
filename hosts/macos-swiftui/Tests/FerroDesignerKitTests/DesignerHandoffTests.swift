@@ -256,3 +256,24 @@ extension DesignerHandoffTests {
         XCTAssertEqual(invalid["ok"], false)
     }
 }
+
+extension DesignerHandoffTests {
+    func testProductStagePinsTheWebsiteDraftChecksItsSurfaceAndNeverWritesTheProject() async throws {
+        let mark = BrandMark(id: "symbol", title: "Symbol", role: .symbol, ground: .any, status: .chosen, rationale: "",
+                             svg: #"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="navy"/></svg>"#)
+        try h.store.saveBrandMark(mark, systemID: "ferro-core")
+        let draft = try await call("draft")
+        let id = try XCTUnwrap(draft["draft_id"])
+        let tool = try XCTUnwrap(StudioCapabilityCatalog.descriptor(mcpToolName: "designer_product")?.id)
+        let mismatch = await h.call(tool, ["action": "stage", "project": "demo", "native_repo": "demo/web", "native_handoff_id": id])
+        XCTAssertTrue(mismatch.isError)
+        let stage = await h.call(tool, ["action": "stage", "project": "demo", "web_repo": "demo/web", "web_handoff_id": id])
+        XCTAssertEqual(stage.body["verified"], true, stage.body.jsonString)
+        let file = checkout.root.appendingPathComponent("src/pages/Home.tsx")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), page)
+        try (page + "// edited").write(to: file, atomically: true, encoding: .utf8)
+        let verify = await h.call(tool, ["action": "verify", "project": "demo", "stage_id": try XCTUnwrap(stage.body["stage_id"])])
+        XCTAssertEqual(verify.body["verified"], false)
+        XCTAssertEqual(verify.body["drifts"], ["web_handoff"])
+    }
+}
