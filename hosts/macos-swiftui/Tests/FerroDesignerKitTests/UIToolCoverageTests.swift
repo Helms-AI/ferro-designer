@@ -301,6 +301,8 @@ final class UIToolCoverageTests: XCTestCase {
         "showDesignPreviewSide()": .tool(.appDesignPreviewSet),
         "placeComponentAtPickedElement()": .tool(.appComponentPlace),
         "makeComponentFromPickedElement()": .tool(.appComponentFromElement),
+        "makeComponent()": .tool(.appComponentFromElement),
+        "refreshSiteComponents()": .tool(.appSiteComponents),
         "removeComponentPlacements()": .tool(.appComponentRemove),
         "componentSourcePlan()": .tool(.projectComponentSource),
         "openComponentSourcePR()": .tool(.projectSyncComponents),

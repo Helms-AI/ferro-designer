@@ -160,6 +160,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appComponentRemove = "app_component_remove"
     case appComponentPlacements = "app_component_placements"
     case appComponentFromElement = "app_component_from_element"
+    case appSiteComponents = "app_site_components"
     case designerReview = "designer_review"
     case appCapture = "app_capture"
     case appInteract = "app_interact"
