@@ -10,12 +10,30 @@ Asset Forge shows one generated asset in a full-width viewer. You describe the a
 
    | Kind | What the model returns | How it shows |
    | :--- | :--- | :--- |
-   | `scene3d` | A list of parts. Each part is a basic shape (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) with a colour, metalness, roughness, glow, chamfer and opacity | `SceneKit` draws the parts under four lights. Drag to orbit, scroll to zoom. A bar under the viewer sets the view mode, the camera and the turntable |
+   | `scene3d` | The parts of the object in three stages: `scaffold` (the shape, size and place of each part), `geometry` (its turn and chamfer) and `materials` (its colour, metalness, roughness, glow and opacity). Each part is a basic shape (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) | `SceneKit` draws the parts under four lights. Drag to orbit, scroll to zoom. A bar under the viewer sets the view mode, the camera and the turntable |
    | `visual2d` | One SVG | A web view that can load nothing from outside the SVG |
 
 4. **Refine it.** A follow-up prompt, or one of up to three suggestions under the viewer, generates a changed version. Each version is saved as a new asset. Undo takes a generation back.
 
 When no harness is installed, or the answer is neither a scene nor an SVG, generation fails with a message and **Retry**. The app makes no placeholder asset.
+
+## A 3D asset is built while the answer arrives
+
+With `claude`, the answer for a 3D asset arrives piece by piece. The viewer shows each part as soon as the answer gives it:
+
+1. **`v1` Spatial Scaffold.** Each part appears in matte grey, at its place and in its size.
+2. **`v2` Live Geometry.** Each part takes its turn and its rounded edges.
+3. **`v3` PBR Maps.** Each part takes its surface.
+4. **`v4` Parametric Binding.** The answer has ended. The asset is saved, and its four controls appear.
+
+- **The strip of passes marks the stage that arrives.** A stage gets its picture when it is complete. You choose a pass once the asset is complete.
+- **The bar under the viewer says how far the answer is**, for example `Claude Sonnet · v2 Live Geometry · 3 of 8 parts`, and has the **Cancel** button. Until the first part is there, a line over the viewer names the model, with the same button.
+- **View mode, camera and turntable work while the asset is built.** The finished asset keeps the camera you set.
+- **The buttons over the viewer wait until the asset is complete.** They act on a finished asset.
+- **Until the first part is there, the viewer shows the asset before it.**
+- **Cancel, or an answer that is cut off, leaves no asset.** The viewer shows the asset before it again.
+- **`codex` and a local Ollama answer in one piece.** The viewer then shows nothing of the new asset until the whole answer is there. So does a `claude` too old to answer in pieces, and every 2D asset.
+- **An answer that gives the parts as one list is still read.**
 
 ## The buttons over the viewer
 
@@ -40,7 +58,7 @@ Under the viewer, a strip shows the asset at four passes, each with a small pict
 
 - **A new asset is shown at `v4`.** So is an asset you choose from History.
 - **A pass changes how you look at the asset, not the asset.** Exports and promotion always write the whole asset.
-- **The passes are worked out from the finished asset.** The model answers in one piece (see Not built).
+- **The passes of a finished asset are worked out from the asset.** They show the same as the stages it was built in.
 - **On a Mac with no graphics device the strip shows the names without pictures.**
 
 ## The bar under a 3D asset
@@ -78,7 +96,7 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 
 ## Not built
 
-- Staged streaming. The model answers in one piece, and the viewer shows nothing of a 3D object until the whole answer is there. The four passes are worked out from the finished asset.
+- An answer in pieces from `codex` or Ollama. Only `claude` builds a 3D asset in the viewer while it answers.
 - Branching from a pass. A follow-up prompt refines the whole asset, whatever pass is on show.
 - A `Split 2D/3D` view.
 - Mesh files. A 3D asset is a scene of basic shapes, saved as JSON. The app writes no `.glb` or `.usdz` file and runs no Blender or CadQuery.
@@ -91,7 +109,7 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 | `forge_object_3d` | Generates a 2D or 3D asset and saves it to the history |
 | `forge_asset_refine` | Generates a changed version of an asset and saves it as a new asset |
 | `forge_refinements_list` | Suggests next steps for an asset |
-| `forge_status`, `forge_cancel` | Says whether an asset is being generated; stops the generation |
+| `forge_status`, `forge_cancel` | Says whether an asset is being generated, and the stage and the number of parts of a 3D asset that is being built; stops the generation |
 | `forge_asset_list`, `forge_asset_get`, `forge_asset_select` | Lists the assets, returns one with its SVG or scene, shows one on the screen |
 | `forge_viewport_set` | Sets the view mode, the camera side, the turntable and the pass (`scaffold`, `geometry`, `materials` or `binding`) of the 3D viewport in the running app |
 | `forge_tuning_set` | Sets `profile_height`, `chamfer`, `seam_glow` and `explode_layers` of a 3D asset, or resets them. It saves the values with the asset and names each control the asset gives nothing to act on |

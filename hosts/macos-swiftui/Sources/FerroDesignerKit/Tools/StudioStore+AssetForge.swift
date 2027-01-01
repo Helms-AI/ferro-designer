@@ -35,6 +35,84 @@ struct WaitingForgeTuningSave {
     let wait: Task<Void, Never>
 }
 
+/// Numbers the drafts of one generation in the order the generator reports them.
+final class ForgeDraftCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
+    }
+}
+
+/// Names what stands on the Asset Forge stage. The viewport places its camera anew when the name changes.
+public enum ForgeStageKey: Hashable, Sendable {
+    case nothing
+    /// An asset, by its ID.
+    case asset(String)
+    /// The draft of a generation, and the asset that takes the draft's place when the answer ends.
+    case generation(Int)
+}
+
+/// The asset that took the place of its draft on the stage.
+struct ForgeDraftedAsset: Equatable, Sendable {
+    let assetID: String
+    let generation: Int
+}
+
+/// The draft of a 3D asset while its answer arrives.
+extension StudioStore {
+    /// What stands on the stage now. An asset that took the place of its draft keeps the draft's key,
+    /// so that the viewport leaves its camera where the person has it.
+    public var forgeStageKey: ForgeStageKey {
+        if isShowingForgeDraft { return .generation(forgeGeneration) }
+        guard let asset = currentForgeAsset else { return .nothing }
+        if let drafted = forgeDraftedAsset, drafted.assetID == asset.id { return .generation(drafted.generation) }
+        return .asset(asset.id)
+    }
+
+    /// True while the viewport shows the draft of the asset that is being generated: from its first part on.
+    public var isShowingForgeDraft: Bool { forgeDraft?.scene != nil }
+
+    /// The pass the filmstrip marks: the stage of the draft on show, or else the pass chosen for the asset.
+    public var forgePassOnShow: ForgePass {
+        isShowingForgeDraft ? forgeDraft?.stage ?? forgeViewport.pass : forgeViewport.pass
+    }
+
+    /// One line on how far the generation is: the model, then the stage once the answer names one.
+    /// Nil when nothing is generated.
+    public var forgeProgressLine: String? {
+        guard isForging else { return nil }
+        let model = activeForgeModelLabel
+        if let progress = forgeDraft?.progress {
+            return model.isEmpty ? progress : "\(model) · \(progress)"
+        }
+        return model.isEmpty ? "Generating…" : "Generating with \(model)…"
+    }
+
+    /// Takes a draft from the generator. A draft of a generation that is over is left out, and so is a draft
+    /// that arrives after a later one.
+    ///
+    /// - Parameters:
+    ///   - number: The place of the draft among the drafts of its generation, from 1.
+    ///   - generation: The generation the draft belongs to.
+    func takeForgeDraft(_ draft: ForgeDraft, number: Int, ofGeneration generation: Int) {
+        guard isForging, generation == forgeGeneration, number > lastForgeDraftNumber else { return }
+        lastForgeDraftNumber = number
+        let comesOnShow = !isShowingForgeDraft
+        forgeDraft = draft
+        // The first part puts the draft on show. It is seen as the asset will ask to be seen:
+        // from its own camera, and turning when it asks to. The view mode stays.
+        if comesOnShow, let scene = draft.scene {
+            forgeViewport.camera = nil
+            forgeViewport.turntable = scene.autoRotate
+        }
+    }
+}
+
 /// The four controls of a 3D asset.
 extension StudioStore {
     /// The control values of the asset on show. Neutral when it has none.

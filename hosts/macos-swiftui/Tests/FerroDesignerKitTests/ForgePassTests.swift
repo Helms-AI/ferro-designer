@@ -20,6 +20,13 @@ final class ForgePassTests: XCTestCase {
         )
     }
 
+    func testALaterPassIsGreaterThanAnEarlierOne() {
+        XCTAssertEqual(ForgePass.allCases.map(\.number), [1, 2, 3, 4])
+        XCTAssertEqual(ForgePass.allCases.shuffled().sorted(), [.scaffold, .geometry, .materials, .binding])
+        XCTAssertLessThan(ForgePass.scaffold, .geometry)
+        XCTAssertEqual(max(ForgePass.materials, .geometry), .materials)
+    }
+
     func testEachPassSaysInOneLineWhatItHolds() {
         XCTAssertEqual(ForgePass.allCases.map(\.summary), [
             "Where each part stands and how large it is.",

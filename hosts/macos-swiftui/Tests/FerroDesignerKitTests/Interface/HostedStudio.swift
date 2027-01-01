@@ -92,13 +92,26 @@ struct ScreenSurface {
     /// Where the control with this label is and how large, in the window: zero is its bottom left corner.
     /// For what the words do not tell: whether a control is cut, squeezed or wrapped.
     func frame(of label: String, after anchor: String? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
-        let control = try control(label, after: anchor, file: file, line: line)
+        try place(of: try control(label, after: anchor, file: file, line: line), named: label, file: file, line: line)
+    }
+
+    /// Where the one line of text with exactly these words is, in the window: zero is its bottom left corner.
+    /// For what the words do not tell: whether a control runs over the text beside it.
+    func frame(ofLine words: String, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
+        let lines = elements().filter { $0.role == "AXStaticText" && $0.words == words }
+        guard let found = lines.first, lines.count == 1 else {
+            throw Self.missing("One line \"\(words)\" (found \(lines.count))", file: file, line: line)
+        }
+        return try place(of: found, named: words, file: file, line: line)
+    }
+
+    private func place(of element: ScreenElement, named name: String, file: StaticString, line: UInt) throws -> CGRect {
         let selector = NSSelectorFromString("accessibilityFrame")
-        guard control.node.responds(to: selector), let window = root.window else {
-            throw Self.missing("The place of \"\(label)\"", file: file, line: line)
+        guard element.node.responds(to: selector), let window = root.window else {
+            throw Self.missing("The place of \"\(name)\"", file: file, line: line)
         }
         typealias Place = @convention(c) (AnyObject, Selector) -> CGRect
-        let onScreen = unsafeBitCast(control.node.method(for: selector), to: Place.self)(control.node, selector)
+        let onScreen = unsafeBitCast(element.node.method(for: selector), to: Place.self)(element.node, selector)
         return onScreen.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
     }
 
