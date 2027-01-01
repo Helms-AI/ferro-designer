@@ -76,11 +76,12 @@ public enum AssetForgeTools: StudioToolModule {
 
     private static let viewport = StudioTool(describe(
         .forgeViewportSet, verb: "viewport",
-        "Set how the 3D viewport shows the asset on screen: view mode, camera side and turntable. Changes no asset; with no input it reports the viewport",
+        "Set how the 3D viewport shows the asset on screen: view mode, camera side, turntable and pass. Changes no asset; with no input it reports the viewport",
         inputs: [
             "view_mode": ToolInput.text("pbr, wireframe, clay or normals"),
             "camera": ToolInput.text("iso, front or top"),
-            "turntable": ToolInput.flag("True to turn the asset, false to stop it")
+            "turntable": ToolInput.flag("True to turn the asset, false to stop it"),
+            "pass": ToolInput.text("scaffold, geometry, materials or binding: v1 to v4. binding is the asset itself")
         ], live: true
     )) { context in
         let store = context.store
@@ -91,13 +92,16 @@ public enum AssetForgeTools: StudioToolModule {
         let viewMode = try context.arguments.choice("view_mode", ForgeViewMode.self)
         let camera = try context.arguments.choice("camera", ForgeCameraPreset.self)
         let turntable = try context.arguments.bool("turntable")
+        let pass = try context.arguments.choice("pass", ForgePass.self)
         if let viewMode { store.forgeViewport.viewMode = viewMode }
         if let camera { store.chooseForgeCamera(camera) }
         if let turntable { store.forgeViewport.turntable = turntable }
+        if let pass { store.forgeViewport.pass = pass }
         return [
             "view_mode": .string(store.forgeViewport.viewMode.rawValue),
             "camera": .text(store.forgeViewport.camera?.rawValue),
-            "turntable": .bool(store.forgeViewport.turntable)
+            "turntable": .bool(store.forgeViewport.turntable),
+            "pass": .string(store.forgeViewport.pass.rawValue)
         ]
     }
 

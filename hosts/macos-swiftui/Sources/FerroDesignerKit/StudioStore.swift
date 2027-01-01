@@ -151,14 +151,17 @@ public final class StudioStore {
     public var lastExportStatus: String = ""
 
     // Asset Forge (Clean Full-Bleed Viewer + Live Harness Generation)
-    public var currentForgeAsset: ForgeAsset? = nil
+    public var currentForgeAsset: ForgeAsset? = nil {
+        // Another asset on the stage is shown whole: at its last pass.
+        didSet { if currentForgeAsset?.id != oldValue?.id { forgeViewport.pass = .binding } }
+    }
     public var forgeHistory: [ForgeAsset] = []
     public var activeForgePrompt: String = ""
     /// The model the current or last generation runs on.
     public var activeForgeModelLabel: String = ""
     public var isForging: Bool = false
     public var forgeError: String? = nil
-    /// View mode, camera and turntable of the 3D viewport.
+    /// View mode, camera, turntable and pass of the 3D viewport.
     public var forgeViewport = ForgeViewportState()
     /// The save of a 3D asset's control values that waits for the values to rest.
     @ObservationIgnored var waitingForgeTuningSave: WaitingForgeTuningSave?
@@ -1668,16 +1671,18 @@ public final class StudioStore {
     /// the app opens on. It is seen from its own camera and turns when it asks to. The view mode stays.
     private func showForgeAssetAsItAsks(_ asset: ForgeAsset?) {
         currentForgeAsset = asset
+        forgeViewport.pass = .binding
         guard let scene = asset?.scene3d else { return }
         forgeViewport.camera = nil
         forgeViewport.turntable = scene.autoRotate
     }
 
-    /// The 3D scene the viewport shows: the generated scene as the asset's controls change it.
+    /// The 3D scene the viewport shows: the asset at the pass on show. At the last pass that is the
+    /// generated scene as the asset's controls change it.
     /// `nil` when there is no asset or it is shown as a 2D drawing.
     public var shownForgeScene: ForgeSceneSpec? {
         guard let asset = currentForgeAsset, asset.kind != .visual2d || asset.svgOrHtml == nil else { return nil }
-        return asset.tunedScene
+        return asset.scene(at: forgeViewport.pass)
     }
 
     /// Looks at the current 3D asset from a fixed side.

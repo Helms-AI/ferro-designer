@@ -5,11 +5,46 @@ import AppKit
 import UniformTypeIdentifiers
 import FerroDesignerKit
 
+/// What the pictures of the pass filmstrip are drawn from. They are drawn again when it changes.
+private struct PassPictureSubject: Equatable {
+    /// The asset on show when it is a 3D scene, with its control values.
+    var asset: ForgeAsset?
+    var ink: ForgeSceneInk
+}
+
+/// The small pictures of one asset's passes.
+private struct PassPictures {
+    /// The generated scene they show. Pictures of another asset are not shown.
+    let generated: ForgeSceneSpec
+    let byPass: [ForgePass: CGImage]
+}
+
+/// How much a cell of the pass filmstrip shows. A narrower stage takes a smaller form.
+private enum PassCellForm: CaseIterable {
+    /// The picture, the version and the name of the pass.
+    case named
+    /// The picture with the version beside it.
+    case brief
+    /// A smaller picture with the version under it.
+    case small
+
+    /// The size of a picture in the two larger forms. The pictures are drawn at this size.
+    static let fullPictureSize = CGSize(width: 64, height: 40)
+
+    var pictureSize: CGSize {
+        self == .small ? CGSize(width: 48, height: 30) : Self.fullPictureSize
+    }
+}
+
 struct AssetForgeView: View {
     @Bindable var store: StudioStore
     @State private var showHistory = false
     @State private var showRepoExportPopover = false
     @State private var actionNotice: (message: String, isError: Bool)? = nil
+    @State private var passPictures: PassPictures?
+    @State private var passSnapshotter: ForgeSceneSnapshotter?
+    /// True on a machine with no graphics device: the filmstrip then shows no picture slot.
+    @State private var cannotDrawPassPictures = false
 
     private var clonedRepos: [LinkedRepo] {
         (store.activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
@@ -17,10 +52,13 @@ struct AssetForgeView: View {
 
     var body: some View {
         let p = store.activePalette
+        let shows3D = store.shownForgeScene != nil
+        let pictured = PassPictureSubject(asset: shows3D ? store.currentForgeAsset : nil, ink: ForgeSceneInk(palette: p))
 
         VStack(spacing: 0) {
             stage(palette: p)
-            if store.shownForgeScene != nil {
+            if shows3D {
+                passStrip(palette: p)
                 viewportBar(palette: p)
                 if let generated = store.currentForgeAsset?.scene3d {
                     tuningBar(generated: generated, palette: p)
@@ -38,6 +76,116 @@ struct AssetForgeView: View {
             if newID != nil {
                 Task { await store.refreshAssetForgeRefinements() }
             }
+        }
+        .task(id: pictured) { await drawPassPictures(of: pictured) }
+    }
+
+    // MARK: - The pass filmstrip
+
+    /// Draws the four pictures of the filmstrip once the asset has rested for a moment.
+    /// A slider changes the asset many times a second, and each picture is a drawing of the whole scene.
+    private func drawPassPictures(of subject: PassPictureSubject) async {
+        guard let asset = subject.asset, let generated = asset.scene3d, !cannotDrawPassPictures else { return }
+        try? await Task.sleep(for: .milliseconds(120))
+        guard !Task.isCancelled else { return }
+        let snapshotter = passSnapshotter ?? ForgeSceneSnapshotter(ink: subject.ink)
+        guard let snapshotter else {
+            cannotDrawPassPictures = true
+            return
+        }
+        passSnapshotter = snapshotter
+        snapshotter.apply(ink: subject.ink)
+        var drawn: [ForgePass: CGImage] = [:]
+        for pass in ForgePass.allCases {
+            guard let scene = asset.scene(at: pass) else { continue }
+            drawn[pass] = snapshotter.picture(of: scene, size: PassCellForm.fullPictureSize, scale: 2)
+        }
+        passPictures = PassPictures(generated: generated, byPass: drawn)
+    }
+
+    /// The four passes of the 3D asset on show, each with a small picture. A press shows the asset
+    /// at that pass. Docked under the viewer, so it covers none of the asset.
+    private func passStrip(palette p: ThemePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            passCells(.named, palette: p)
+            passCells(.brief, palette: p)
+            passCells(.small, palette: p)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+        }
+    }
+
+    private func passCells(_ form: PassCellForm, palette p: ThemePalette) -> some View {
+        HStack(spacing: form == .named ? 18 : 12) {
+            ForEach(ForgePass.allCases) { pass in
+                passCell(pass, form: form, palette: p)
+            }
+        }
+    }
+
+    private func passCell(_ pass: ForgePass, form: PassCellForm, palette p: ThemePalette) -> some View {
+        let isChosen = store.forgeViewport.pass == pass
+        let version = Text(pass.version)
+            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(Color(rgb: isChosen ? p.accent : p.textMuted))
+        return Button {
+            store.forgeViewport.pass = pass
+        } label: {
+            Group {
+                switch form {
+                case .named:
+                    HStack(spacing: 8) {
+                        passPicture(pass, size: form.pictureSize, isChosen: isChosen, palette: p)
+                        VStack(alignment: .leading, spacing: 2) {
+                            version
+                            Text(pass.title)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(rgb: isChosen ? p.textPrimary : p.textSecondary))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                case .brief:
+                    HStack(spacing: 6) {
+                        passPicture(pass, size: form.pictureSize, isChosen: isChosen, palette: p)
+                        version
+                    }
+                case .small:
+                    VStack(spacing: 3) {
+                        passPicture(pass, size: form.pictureSize, isChosen: isChosen, palette: p)
+                        version
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(pass.version) \(pass.title)")
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .help(pass.summary)
+    }
+
+    /// The picture of the asset at a pass. Until it is drawn, its place shows the viewer's backdrop.
+    /// A machine that cannot draw pictures gets no place for one.
+    @ViewBuilder
+    private func passPicture(_ pass: ForgePass, size: CGSize, isChosen: Bool, palette p: ThemePalette) -> some View {
+        if !cannotDrawPassPictures {
+            let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+            let current = passPictures.flatMap { $0.generated == store.currentForgeAsset?.scene3d ? $0.byPass[pass] : nil }
+            ZStack {
+                Color(rgb: p.bgCanvas)
+                if let current {
+                    Image(decorative: current, scale: 2).resizable()
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color(rgb: isChosen ? p.accent : p.borderSubtle), lineWidth: isChosen ? 1.5 : 1))
         }
     }
 
@@ -105,11 +253,28 @@ struct AssetForgeView: View {
 
     /// The four controls of the 3D asset, and the way back to the asset as generated.
     /// All four in a row where the stage has the width, two to a row in a narrower stage, and one to a row in the narrowest.
+    ///
+    /// The controls act on the asset itself, which the last pass shows. At a pass before it the bar
+    /// keeps its height and says so in their place, so that the viewer does not jump from pass to pass.
     private func tuningBar(generated: ForgeSceneSpec, palette p: ThemePalette) -> some View {
-        ViewThatFits(in: .horizontal) {
+        let controls = ViewThatFits(in: .horizontal) {
             tuningRows(of: 4, generated: generated, palette: p)
             tuningRows(of: 2, generated: generated, palette: p)
             tuningRows(of: 1, generated: generated, palette: p)
+        }
+        return Group {
+            if store.forgeViewport.pass == .binding {
+                controls
+            } else {
+                // Hidden only here: a modifier that un-hides would also bring back the names that the sliders say themselves.
+                controls.hidden().accessibilityHidden(true).overlay(alignment: .leading) {
+                    Text("The controls change the asset itself. Choose \(ForgePass.binding.version) to use them.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

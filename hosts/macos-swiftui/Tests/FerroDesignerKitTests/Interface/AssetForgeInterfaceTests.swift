@@ -1,3 +1,4 @@
+import Metal
 import SceneKit
 import XCTest
 @testable import FerroDesignerKit
@@ -424,5 +425,164 @@ final class AssetForgeInterfaceTests: XCTestCase {
         _ = await screen.wait { self.h.store.forgeViewport.viewMode == .clay }
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(Double(try viewport().asset.scale.y), 1.5, accuracy: 0.001)
+    }
+
+    // MARK: - The pass filmstrip
+
+    private static let passes = ["v1 Spatial Scaffold", "v2 Live Geometry", "v3 PBR Maps", "v4 Parametric Binding"]
+    private static let passReason = "The controls change the asset itself. Choose v4 to use them."
+    /// The colour of a part that has no surface of its own yet, and of a part that names no colour.
+    private static let blankSurface = [140, 145, 153]
+    private static let usualSurface = [42, 49, 64]
+
+    private var passesOnScreen: [String] { screen.controls().filter(Self.passes.contains) }
+
+    /// The colour of a part's surface in the viewport, each part 0 to 255.
+    private func surface(of name: String) -> [Int]? {
+        guard let contents = part(name)?.geometry?.firstMaterial?.diffuse.contents else { return nil }
+        let object = contents as AnyObject
+        let colour = CFGetTypeID(object) == CGColor.typeID ? unsafeDowncast(object, to: CGColor.self) : (object as? NSColor)?.cgColor
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let parts = colour?.converted(to: srgb, intent: .defaultIntent, options: nil)?.components else { return nil }
+        return parts.prefix(3).map { Int(($0 * 255).rounded()) }
+    }
+
+    private var baseChamfer: Double { Double((part("base")?.geometry as? SCNBox)?.chamferRadius ?? -1) }
+
+    func testA3DAssetShowsTheFourPassesAndA2DAssetDoesNot() async throws {
+        try await generate("a red cube")
+        await screen.expect("History (1)")
+        XCTAssertEqual(passesOnScreen, [])
+
+        try await generate("a 3D lamp")
+        await screen.expect("History (2)")
+
+        _ = await screen.wait { self.passesOnScreen == Self.passes }
+        XCTAssertEqual(passesOnScreen, Self.passes, "the four passes, in their order")
+        XCTAssertEqual(try Self.passes.map { try screen.isSelected($0) }, [false, false, false, true], "a new asset is shown whole")
+    }
+
+    func testChoosingAPassShowsTheAssetAsItStoodAtThatPass() async throws {
+        try await showTheLamp()
+        XCTAssertEqual(surface(of: "base"), Self.usualSurface)
+
+        try screen.press("v1 Spatial Scaffold")
+
+        _ = await screen.wait { self.surface(of: "base") == Self.blankSurface }
+        XCTAssertEqual(h.store.forgeViewport.pass, .scaffold)
+        XCTAssertEqual(surface(of: "base"), Self.blankSurface, "the scaffold has no surface of its own")
+        XCTAssertEqual(baseChamfer, 0, accuracy: 0.001, "the scaffold has no rounded edge")
+        XCTAssertEqual(try Self.passes.map { try screen.isSelected($0) }, [true, false, false, false])
+
+        try screen.press("v2 Live Geometry")
+
+        _ = await screen.wait { self.baseChamfer > 0.04 }
+        XCTAssertEqual(baseChamfer, 0.05, accuracy: 0.001, "the geometry pass rounds the edges")
+        XCTAssertEqual(surface(of: "base"), Self.blankSurface)
+
+        try screen.press("v3 PBR Maps")
+
+        _ = await screen.wait { self.surface(of: "base") == Self.usualSurface }
+        XCTAssertEqual(surface(of: "base"), Self.usualSurface)
+        XCTAssertEqual(try Self.passes.map { try screen.isSelected($0) }, [false, false, true, false])
+    }
+
+    func testBeforeTheLastPassTheControlsGiveWayToAReason() async throws {
+        try await showTheLamp()
+        let barBefore = try screen.frame(of: "Iso")
+        XCTAssertFalse(screen.shows(Self.passReason))
+
+        try screen.press("v2 Live Geometry")
+
+        _ = await screen.wait { self.screen.sliders().isEmpty }
+        XCTAssertEqual(screen.sliders(), [], "the controls act on the asset itself, which v4 shows")
+        XCTAssertFalse(screen.controls().contains("Reset"))
+        XCTAssertEqual(screen.words().filter { $0.contains("Choose v4") }, [Self.passReason])
+        XCTAssertEqual(try screen.frame(of: "Iso"), barBefore, "the bars under the viewer must not jump when a pass is chosen")
+
+        try screen.press("v4 Parametric Binding")
+
+        _ = await screen.wait { self.screen.sliders() == Self.tuningControls }
+        XCTAssertEqual(screen.sliders(), Self.tuningControls)
+        XCTAssertFalse(screen.shows(Self.passReason))
+    }
+
+    func testThePassesBeforeTheLastShowTheAssetAsGenerated() async throws {
+        try await showTheLamp()
+        try slide(.profileHeight, to: 1.5)
+        _ = await screen.wait { abs(Double(self.viewportNow?.asset.scale.y ?? 0) - 1.5) < 0.001 }
+
+        try screen.press("v3 PBR Maps")
+
+        _ = await screen.wait { abs(Double(self.viewportNow?.asset.scale.y ?? 0) - 1) < 0.001 }
+        XCTAssertEqual(Double(try viewport().asset.scale.y), 1, accuracy: 0.001, "v3 is the asset before the controls")
+
+        try screen.press("v4 Parametric Binding")
+
+        _ = await screen.wait { abs(Double(self.viewportNow?.asset.scale.y ?? 0) - 1.5) < 0.001 }
+        XCTAssertEqual(Double(try viewport().asset.scale.y), 1.5, accuracy: 0.001)
+    }
+
+    func testVoiceOverReadsEachPassOnce() async throws {
+        try await showTheLamp()
+        for pass in Self.passes {
+            XCTAssertEqual(screen.words().filter { $0.contains(pass.dropFirst(3)) }, [pass], "\(pass) is read more than once")
+        }
+    }
+
+    func testThePassesStayWholeAndInOrderInANarrowStage() async throws {
+        try await generate("a 3D lamp")
+        _ = await screen.wait { self.passesOnScreen == Self.passes }
+
+        // The narrowest stage there is: a small window with the Assistant docked at its side.
+        studio.close()
+        h.store.workspaceLayout.assistantDockEdge = .right
+        studio = HostedStudio(store: h.store, width: 820, height: 760)
+        _ = await screen.wait { self.passesOnScreen == Self.passes && self.screen.sliders() == Self.tuningControls }
+
+        XCTAssertEqual(passesOnScreen, Self.passes, "each pass is on the screen once, in its order")
+        let frames = try Self.passes.map { try screen.frame(of: $0) }
+        let viewport = try XCTUnwrap(studio.nativeView(SCNView.self))
+        let stage = viewport.convert(viewport.bounds, to: nil)
+        for (label, frame) in zip(Self.passes, frames) {
+            XCTAssertGreaterThanOrEqual(frame.minX, stage.minX, "\(label) starts left of the stage")
+            XCTAssertLessThanOrEqual(frame.maxX, stage.maxX, "\(label) runs past the stage, under the Assistant")
+            XCTAssertGreaterThanOrEqual(frame.width, 40, "\(label) is too small to press")
+            XCTAssertLessThanOrEqual(frame.maxY, stage.minY + 0.5, "\(label) lies over the viewer")
+        }
+        XCTAssertEqual(Set(frames.map { Int($0.midY.rounded()) }).count, 1, "the four passes stand in one row")
+        XCTAssertEqual(frames.map(\.minX), frames.map(\.minX).sorted(), "the passes run from left to right")
+        let others = try (Self.viewportControls + Self.tuningControls + ["Reset"]).map { try screen.frame(of: $0) }
+        for (label, frame) in zip(Self.passes, frames) {
+            for (a, first) in frames.enumerated() where Self.passes[a] != label {
+                XCTAssertFalse(first.intersects(frame), "\(Self.passes[a]) and \(label) overlap")
+            }
+            for other in others { XCTAssertFalse(other.intersects(frame), "\(label) overlaps a control under it") }
+        }
+    }
+
+    /// How many pixels of the picture at the start of a pass's cell have a colour that `matches`.
+    private func pixels(ofPictureIn label: String, where matches: (ScreenColour) -> Bool) throws -> Int {
+        var picture = try screen.frame(of: label)
+        picture.size.width = min(picture.width, 64)
+        return studio.colours(in: picture).filter(matches).count
+    }
+
+    func testEachPassHasAPictureOfTheAssetAtThatPass() async throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("This machine has no graphics device to draw with") }
+        let isRed = { (c: ScreenColour) in c.red > c.green + 40 && c.red > c.blue + 40 }
+        // The matte grey of a part with no surface of its own, lit or in shade.
+        let isGrey = { (c: ScreenColour) in
+            abs(c.red - c.green) < 24 && abs(c.green - c.blue) < 24 && (70...235).contains(c.green)
+        }
+        try await generate("a 3D slab")
+        _ = await screen.wait { self.passesOnScreen == Self.passes }
+
+        _ = await screen.wait(timeout: .seconds(5)) { ((try? self.pixels(ofPictureIn: "v3 PBR Maps", where: isRed)) ?? 0) > 60 }
+        XCTAssertGreaterThan(try pixels(ofPictureIn: "v3 PBR Maps", where: isRed), 60, "v3 shows the red slab in its colour")
+        XCTAssertGreaterThan(try pixels(ofPictureIn: "v4 Parametric Binding", where: isRed), 60)
+        XCTAssertEqual(try pixels(ofPictureIn: "v1 Spatial Scaffold", where: isRed), 0, "the scaffold has no colour of its own")
+        XCTAssertEqual(try pixels(ofPictureIn: "v2 Live Geometry", where: isRed), 0)
+        XCTAssertGreaterThan(try pixels(ofPictureIn: "v1 Spatial Scaffold", where: isGrey), 60, "v1 shows the slab in matte grey")
     }
 }
