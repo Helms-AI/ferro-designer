@@ -114,7 +114,10 @@ final class SiteToolsTests: XCTestCase {
         // A section can take the other color mode with data-theme.
         XCTAssertTrue(try text("src/tokens.css").contains("\n[data-theme=\"dark\"] {") || text("src/tokens.css").contains("\n[data-theme=\"light\"] {"))
         XCTAssertTrue(try text("src/stage.ts").contains("WebGPURenderer"))
-        XCTAssertTrue(try text("SITE.md").contains("acme/anvil, acme/remote"))
+        // Only the repository that carries the product's name is its source.
+        XCTAssertTrue(try text("SITE.md").contains("acme/anvil"))
+        XCTAssertFalse(try text("SITE.md").contains("acme/remote"))
+        XCTAssertTrue(try text("SITE.md").contains("1024 by 768"))
         XCTAssertNotNil(ToolValue(json: try text("package.json"))?["dependencies"]?["three"])
         let site = try XCTUnwrap(h.store.projects[0].repos.last)
         XCTAssertEqual(h.store.runPlan(for: site)?.kind, .webDevServer)

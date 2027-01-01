@@ -144,6 +144,26 @@ final class PageStageTests: XCTestCase {
         XCTAssertGreaterThan(Int(seen["moves"]?.textValue ?? "") ?? 0, 3, seen.jsonString)
     }
 
+    private func hoverPage(_ css: String, _ body: String) -> String {
+        "<!doctype html><html lang=en><head><title>Hover</title><style>body{background:#0b0d12;color:#f1f5f9;font:18px sans-serif}button,label span{display:inline-block;padding:20px;border:0;background:#0b0d12;color:#f1f5f9}\(css)</style></head><body><main><h1>Hover</h1>\(body)</main></body></html>"
+    }
+
+    func testAuditFindsALabelThatFadesUnderThePointer() async throws {
+        let chosen = "[aria-pressed=true]{background:#f1f5f9;color:#0f172a}", buttons = "<button aria-pressed=true>Chosen</button><button aria-pressed=false>Other</button>"
+        let bad = try await audit(hoverPage(chosen + "button:hover{background:#1c212e}", buttons))
+        let found = bad["aa_issues"]?.arrayValue?.filter { $0["rule"] == "text contrast under the pointer" } ?? []
+        XCTAssertEqual(found.map { $0["text"]?.textValue }, ["Chosen"], bad.jsonString)
+        let good = try await audit(hoverPage(chosen + "button:not([aria-pressed=true]):hover{background:#1c212e}", buttons))
+        XCTAssertFalse(rules(good, "aa_issues").contains("text contrast under the pointer"), good.jsonString)
+    }
+
+    func testAuditFollowsHoverToTheLabelBesideARadio() async throws {
+        let r = try await audit(hoverPage("label{position:relative}input{position:absolute;inset:0;opacity:0}:checked+span{background:#f1f5f9;color:#0f172a}@media (min-width:1px){input:hover + span{background:#131720}}",
+                                          "<label><input type=radio name=a checked><span>Ferro</span></label><label><input type=radio name=a><span>Paper</span></label>"))
+        let found = r["aa_issues"]?.arrayValue?.filter { $0["rule"] == "text contrast under the pointer" } ?? []
+        XCTAssertEqual(found.map { $0["text"]?.textValue }, ["Ferro"], r.jsonString)
+    }
+
     /// A development server reloads the page when a file changes, and that can happen during a capture.
     func testACaptureSurvivesAPageThatReloadsItself() async throws {
         _ = NSApplication.shared

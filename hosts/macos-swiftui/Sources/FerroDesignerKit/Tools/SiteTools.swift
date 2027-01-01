@@ -73,7 +73,13 @@ public extension StudioStore {
         let manager = FileManager.default
         guard !manager.fileExists(atPath: folder.path) else { throw StudioToolError.failed("\(folder.path) already exists; choose another name or folder") }
 
-        let sources = projects[index].repos.map(\.fullName).filter { !$0.hasPrefix("local/") }
+        let linked = projects[index].repos.map(\.fullName).filter { !$0.hasPrefix("local/") }
+        // A project can hold many products. The repository that carries this one's name is its source.
+        let named = linked.filter { name in
+            let repo = SiteStarter.slug(name.split(separator: "/").last.map(String.init) ?? name)
+            return slug == repo || slug.hasPrefix(repo + "-")
+        }
+        let sources = named.max { $0.count < $1.count }.map { [$0] } ?? linked
         let starter = SiteStarter(title: title, slug: slug, kind: kind, designSystem: designSystem, sources: sources, brand: brand(for: designSystem.id))
         do {
             for (path, text) in starter.files {

@@ -53,22 +53,63 @@ extension PageStageScripts {
       .map(e => ({ e, r: e.getBoundingClientRect() })).filter(p => p.r.width > 40 && p.r.height > 40);
     const fixedOver = (e, r, by) => pictures.some(p => by.contains(p.e) && !e.contains(p.e) && r.left < p.r.right - 1 && r.right > p.r.left + 1 && r.top < p.r.bottom - 1 && r.bottom > p.r.top + 1);
 
-    for (const e of document.body.querySelectorAll('*')) {
-      const words = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' ');
-      if (!words.trim() || /^(script|style|noscript|option|title|desc)$/.test(e.localName) || e.closest(':disabled, [aria-disabled="true"]') || !shown(e)) continue;
-      const s = getComputedStyle(e), ground = behind(e);
-      const range = document.createRange(); range.selectNodeContents(e);
-      if (ground.picture || fixedOver(e, range.getBoundingClientRect(), ground.by)) { const before = eye.size; add(eye, 'text over a picture', e, 'not measured', 'AA 4.5, AAA 7', words); if (eye.size > before) { [...eye.values()].pop().mark = marked.push(e) - 1; } continue; }
+    const wordsOf = e => /^(script|style|noscript|option|title|desc)$/.test(e.localName) || e.closest(':disabled, [aria-disabled="true"]') || !shown(e) ? '' : [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' ').trim();
+    // The contrast of an element's own words, or `picture` when only a capture can tell.
+    const measure = e => {
+      const s = getComputedStyle(e), ground = behind(e), range = document.createRange(); range.selectNodeContents(e);
+      if (ground.picture || fixedOver(e, range.getBoundingClientRect(), ground.by)) return { picture: true };
       let ink = color(s.color), alpha = ink[3];
-      if (alpha === 0) continue;
+      if (alpha === 0) return null;
       for (let at = e; at && at !== ground.by; at = at.parentElement) alpha *= Number(getComputedStyle(at).opacity);
       ink = over([ink[0], ink[1], ink[2], alpha], ground.color);
       const size = parseFloat(s.fontSize), large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700);
-      const ratio = contrast(ink, ground.color), found = (Math.floor(ratio * 100) / 100) + ':1';
-      const aa = large ? 3 : 4.5, aaa = large ? 4.5 : 7;
-      if (ratio < aa) add(issues.aa, 'text contrast', e, found, aa + ':1', words);
-      else if (ratio < aaa) add(issues.aaa, 'text contrast', e, found, aaa + ':1', words);
+      const ratio = contrast(ink, ground.color), aa = large ? 3 : 4.5, aaa = large ? 4.5 : 7;
+      return { found: (Math.floor(ratio * 100) / 100) + ':1', needed: (ratio < aa ? aa : aaa) + ':1', level: ratio < aa ? 0 : ratio < aaa ? 1 : 2 };
+    };
+    for (const e of document.body.querySelectorAll('*')) {
+      const words = wordsOf(e), seen = words && measure(e);
+      if (!seen) continue;
+      if (seen.picture) { const before = eye.size; add(eye, 'text over a picture', e, 'not measured', 'AA 4.5, AAA 7', words); if (eye.size > before) { [...eye.values()].pop().mark = marked.push(e) - 1; } }
+      else if (seen.level < 2) add(seen.level ? issues.aaa : issues.aa, 'text contrast', e, seen.found, seen.needed, words);
     }
+
+    // Each :hover rule gets a copy for an attribute, so every element can be tried without a pointer.
+    const copies = [], hovered = new Map(), mark = 'data-ferro-hover';
+    const copyRules = group => {
+      let rules; try { rules = [...group.cssRules]; } catch { return; }
+      for (const rule of rules) {
+        if (rule.selectorText && rule.selectorText.includes(':hover') && /(^|[\s;])(color|background|background-color|opacity)\s*:/.test(rule.style.cssText)) {
+          for (const part of rule.selectorText.split(/,(?![^(]*\))/)) {
+            const at = part.indexOf(':hover');
+            if (at < 0) continue;
+            const end = at + 6 + part.slice(at + 6).match(/^[^\s>+~]*/)[0].length, beside = /[+~]/.test(part.slice(end));
+            try { for (const e of document.querySelectorAll(part.slice(0, end).replaceAll(':hover', '') || '*')) hovered.set(e, hovered.get(e) || beside); } catch {}
+          }
+          try {
+            const text = rule.cssText.replace(rule.selectorText, rule.selectorText.replaceAll(':hover', `[${mark}]`));
+            const index = [...group.cssRules].indexOf(rule) + 1;
+            group.insertRule(text, index); copies.push([group, group.cssRules[index]]);
+          } catch {}
+        }
+        if (rule.cssRules) copyRules(rule);
+      }
+    };
+    const still = document.createElement('style'); still.textContent = '* { transition: none !important }';
+    document.head.append(still);
+    for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) copyRules(sheet);
+    for (const [e, beside] of [...hovered].slice(0, 200)) {
+      if (!e.checkVisibility({ visibilityProperty: true })) continue;
+      const near = beside && e.parentElement ? e.parentElement : e;
+      const texts = [near, ...near.querySelectorAll('*')].slice(0, 40).map(t => ({ t, words: wordsOf(t) })).filter(x => x.words).map(x => ({ ...x, rest: measure(x.t) }));
+      const line = []; for (let at = e; at && at !== document.documentElement; at = at.parentElement) { at.setAttribute(mark, ''); line.push(at); }
+      for (const { t, words, rest } of texts) {
+        const now = measure(t);
+        if (rest && now && !rest.picture && !now.picture && now.level < rest.level) add(now.level ? issues.aaa : issues.aa, 'text contrast under the pointer', t, now.found, now.needed, words);
+      }
+      for (const at of line) at.removeAttribute(mark);
+    }
+    for (const [group, rule] of copies.reverse()) group.deleteRule([...group.cssRules].indexOf(rule));
+    still.remove();
 
     const nameOf = e => {
       const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => id && document.getElementById(id)?.textContent || '').join(' ');
