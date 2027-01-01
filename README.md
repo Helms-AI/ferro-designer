@@ -62,6 +62,8 @@ FERRO_DESIGNER_DATA_DIR=/tmp/ferro-designer-try/data \
 dist/FerroDesigner.app/Contents/MacOS/FerroDesigner
 ```
 
+`FERRO_DESIGNER_BACKGROUND=1` opens the app behind your other windows. Use it for a copy that only an agent works with.
+
 Any value of `FERRO_DESIGNER_SECRETS` other than `keychain` means memory, so a mistyped value never reaches Keychain. The Connectors screen says when secrets are in memory.
 
 The run still uses the command line tools you are signed in to, such as `gh` and `claude`.

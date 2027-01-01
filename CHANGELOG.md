@@ -5,6 +5,8 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- A preview that a tool started keeps running when you open another tab. Before, a glance at another tab ended the work of an agent.
+- `FERRO_DESIGNER_BACKGROUND=1` opens the app behind your other windows, for a copy that only an agent uses.
 - `forge_asset_export` takes `unlit`, the same scene with its lights off, and writes only the light as a mask. A page can then give the lamps of one picture any colour.
 - A design lesson: let one picture take any colour.
 - `app_accessibility` measures each line over a picture by itself, and names the words that are hardest to read. Before, it named the first of several alike, and many good labels could hide a bad one.

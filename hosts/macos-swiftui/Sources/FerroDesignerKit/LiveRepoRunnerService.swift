@@ -214,7 +214,7 @@ public actor LiveRepoSessionManager {
     private var ending: ProcessEnd? = nil
 
     /// How long an app gets to end on the quit signal before it is ended by force.
-    private static let quitGrace: TimeInterval = 0.4
+    private let quitGrace: TimeInterval
     /// A forced end cannot be ignored. This bound only guards against a stuck system.
     private static let forcedEndBound: TimeInterval = 5
 
@@ -231,7 +231,9 @@ public actor LiveRepoSessionManager {
         }
     }
 
-    public init() {}
+    public init(quitGrace: TimeInterval = 0.4) {
+        self.quitGrace = quitGrace
+    }
 
     public var activePID: Int32? { running?.pgid }
     public var activePGID: Int32? { running?.pgid }
@@ -481,7 +483,7 @@ public actor LiveRepoSessionManager {
     public func stop() async {
         guard let app = running else {
             // Another stop is ending the app right now. Return when it is gone, like that stop.
-            if let ending { _ = await ending.wait(seconds: Self.quitGrace + Self.forcedEndBound) }
+            if let ending { _ = await ending.wait(seconds: quitGrace + Self.forcedEndBound) }
             return
         }
         running = nil
@@ -489,7 +491,7 @@ public actor LiveRepoSessionManager {
         ending = app.end
         LiveRepoProcessRegistry.shared.unregister(app.pgid)
         _ = kill(-app.pgid, SIGTERM)
-        if await !app.end.wait(seconds: Self.quitGrace) {
+        if await !app.end.wait(seconds: quitGrace) {
             _ = kill(-app.pgid, SIGKILL)
             _ = await app.end.wait(seconds: Self.forcedEndBound)
         }
