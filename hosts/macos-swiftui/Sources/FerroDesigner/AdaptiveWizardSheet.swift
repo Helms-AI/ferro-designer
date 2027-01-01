@@ -535,7 +535,7 @@ struct AdaptiveWizardSheet: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(t.textPrimary)
                 Spacer()
-                Text(String(format: "%.1f:1", t.contrastRatio))
+                Text("Text \(ContrastLevel.ratioText(t.textContrastRatio))")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(t.textSecondary)
             }

@@ -1491,8 +1491,6 @@ struct AppDesignerView: View {
         let ds = store.projectDesignSystem
         let bundleURL = ds.map { store.persistence.bundleDirectoryURL(for: $0.id) }
         let tokens = ds.map { ResolvedDesignTokens(system: $0, fallback: p, lightMode: isLight, bundleURL: bundleURL) }
-        let contrastRatio = tokens?.contrastRatio ?? p.textOnCanvasContrast
-        let grade = contrastRatio >= 7.0 ? "AAA" : (contrastRatio >= 4.5 ? "AA" : "Fail")
         let targetWidth: CGFloat? = {
             switch store.activePreviewTarget {
             case "Chat Inline 360px": return 360
@@ -1613,11 +1611,10 @@ struct AppDesignerView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(width: 108)
-                    StatusTag(
-                        String(format: "%.1f:1 %@", contrastRatio, grade),
-                        tone: contrastRatio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.warning),
-                        cornerRadius: p.radiusSm
-                    )
+                    // The same standing as the header of the Design System tab. Without a design system there is nothing to grade.
+                    if let ds {
+                        ContrastStandingTag(standing: ContrastStanding(designSystem: ds, lightMode: isLight), palette: p)
+                    }
                     FerroSecondaryButton(title: "References", palette: p) {
                         showReferencesSheet = true
                     }

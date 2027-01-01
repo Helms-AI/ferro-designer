@@ -396,7 +396,7 @@ struct ContrastMatrixHeatmapView: View {
                                     Text("WCAG")
                                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(Color(rgb: p.textMuted))
-                                    Text(String(format: "%.1f:1", pair.wcagRatio))
+                                    Text(ContrastLevel.ratioText(pair.wcagRatio))
                                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                         .monospacedDigit()
                                         .foregroundStyle(Color(rgb: p.textPrimary))
@@ -405,7 +405,7 @@ struct ContrastMatrixHeatmapView: View {
                                     Text("APCA")
                                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(Color(rgb: p.textMuted))
-                                    Text(String(format: "Lc %+.0f", pair.apcaLc))
+                                    Text(ContrastLevel.lcText(pair.apcaLc, signed: true))
                                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                         .monospacedDigit()
                                         .foregroundStyle(Color(rgb: p.textPrimary))
@@ -631,7 +631,8 @@ struct SurfacesAndZIndexView: View {
 
     var body: some View {
         let p = palette
-        let steps = ds.surfaceElevation.isEmpty ? SurfaceElevationStep.defaults : ds.surfaceElevation
+        // The levels with the colours the stylesheets get. A level that follows a colour token shows that token's colour.
+        let levels = ds.surfaceStepColors(lightMode: lightMode)
         let layers = ds.zIndexLayers.isEmpty ? ZIndexLayerToken.defaults : ds.zIndexLayers
 
         VStack(alignment: .leading, spacing: 20) {
@@ -643,10 +644,18 @@ struct SurfacesAndZIndexView: View {
                     palette: p
                 )
 
+                if levels.isEmpty {
+                    Text("This design system defines no surface levels.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+
                 // Nested visual preview
                 ZStack {
-                    ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
-                        let fillHex = lightMode ? step.lightHex : step.darkHex
+                    ForEach(Array(levels.enumerated()), id: \.element.id) { idx, level in
+                        let step = level.step
+                        // A colour the app cannot draw is shown as a neutral plane, never as another colour.
+                        let fillHex = level.drawableHex ?? p.bgElevated.hexString
                         let inset = CGFloat(idx * 18)
                         RoundedRectangle(cornerRadius: max(2, tokens.radiusPanel))
                             .fill(Color(rgb: PaletteRGB(hex: fillHex)))
@@ -664,15 +673,14 @@ struct SurfacesAndZIndexView: View {
                             .padding(inset)
                     }
                 }
-                .frame(height: CGFloat(max(130, steps.count * 44)))
+                .frame(height: levels.isEmpty ? 0 : CGFloat(max(130, levels.count * 44)))
 
                 // Individual surface & hairline ladder rows
-                ForEach(steps) { step in
-                    let activeHex = lightMode ? step.lightHex : step.darkHex
-                    let ok = OklchColor(hex: activeHex)
+                ForEach(levels) { level in
+                    let step = level.step
                     HStack(spacing: 12) {
                         RoundedRectangle(cornerRadius: max(2, p.radiusSm))
-                            .fill(Color(rgb: PaletteRGB(hex: activeHex)))
+                            .fill(Color(rgb: level.drawableHex.map { PaletteRGB(hex: $0) } ?? p.bgElevated))
                             .overlay(
                                 RoundedRectangle(cornerRadius: max(2, p.radiusSm))
                                     .stroke(Color(rgb: PaletteRGB(hex: step.borderHex)), lineWidth: 1)
@@ -680,9 +688,19 @@ struct SurfacesAndZIndexView: View {
                             .frame(width: 44, height: 30)
 
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(step.name)
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.textPrimary))
+                            HStack(spacing: 6) {
+                                Text(step.name)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(rgb: p.textPrimary))
+                                if let token = level.token {
+                                    Text(token)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(Color(rgb: p.textMuted))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .help("This level takes its colour from \(token).")
+                                }
+                            }
                             Text(step.usage)
                                 .font(.system(size: 11))
                                 .foregroundStyle(Color(rgb: p.textMuted))
@@ -690,11 +708,14 @@ struct SurfacesAndZIndexView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        Text(activeHex)
+                        Text(level.value)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(Color(rgb: p.textSecondary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                             .frame(width: 68, alignment: .trailing)
-                        Text(String(format: "L %.2f", ok.l))
+                            .help(level.value)
+                        Text(level.drawableHex.map { String(format: "L %.2f", OklchColor(hex: $0).l) } ?? "L –")
                             .font(.system(size: 11, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(Color(rgb: p.textMuted))
@@ -1694,7 +1715,7 @@ struct GuardrailsPolicyView: View {
                             Spacer()
                             Slider(value: binding(\.minWcagContrast, policy), in: 3.0...7.0, step: 0.5)
                                 .frame(width: 90)
-                            Text(String(format: "%.1f:1", policy.minWcagContrast))
+                            Text(ContrastLevel.ratioText(policy.minWcagContrast))
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(Color(rgb: p.textPrimary))
@@ -1713,7 +1734,7 @@ struct GuardrailsPolicyView: View {
                             Spacer()
                             Slider(value: binding(\.minApcaBodyLc, policy), in: 45...90, step: 5)
                                 .frame(width: 90)
-                            Text(String(format: "Lc %.0f", policy.minApcaBodyLc))
+                            Text(ContrastLevel.lcText(policy.minApcaBodyLc))
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(Color(rgb: p.textPrimary))

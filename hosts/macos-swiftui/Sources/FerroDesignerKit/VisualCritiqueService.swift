@@ -215,7 +215,7 @@ public enum VisualCritiqueService {
                         yPct: m.yPct,
                         severity: .error,
                         category: "contrast",
-                        title: "Low contrast (\(String(format: "%.1f", wcag)):1 · Lc \(Int(abs(apca).rounded())))",
+                        title: "Low contrast (\(ContrastLevel.ratioText(wcag)) · \(ContrastLevel.lcText(apca)))",
                         detail: "\(fgHex) on \(bgHex) inside \(m.selector) falls below WCAG \(String(format: "%.1f", minWcag)):1 or APCA Lc \(Int(minApca)).",
                         cssSelector: m.selector,
                         suggestedToken: "color.text.primary",

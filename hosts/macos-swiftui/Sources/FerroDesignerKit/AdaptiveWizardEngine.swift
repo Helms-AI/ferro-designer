@@ -826,8 +826,8 @@ public enum AdaptiveWizardEngine {
                 previewText: "\(spec.4) · Aa Bb Cc · 012345",
                 emblemSVG: SVGSanitizer.sanitize(svg),
                 metrics: [
-                    String(format: "WCAG %.1f:1", wcag),
-                    String(format: "Lc %.0f", apca)
+                    "Text \(ContrastLevel.ratioText(wcag))",
+                    ContrastLevel.lcText(apca)
                 ],
                 stateDelta: WizardStateDelta(
                     brandHex: brandHex,

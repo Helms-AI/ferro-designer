@@ -188,7 +188,6 @@ public extension DesignSystemModel {
 
         var values: [StylesheetTokenValue] = []
         var seen = Set<String>()
-        var resolvedByName: [String: String] = [:]
         func add(_ value: StylesheetTokenValue) {
             if seen.insert(value.name).inserted { values.append(value) }
         }
@@ -199,7 +198,6 @@ public extension DesignSystemModel {
             let resolved = resolvedTokenValue(named: token.name, lightMode: lightMode, fallback: token.value)
                 .replacingOccurrences(of: "{", with: "")
                 .replacingOccurrences(of: "}", with: "")
-            resolvedByName[token.name] = resolved
             if token.name.hasPrefix("font.") {
                 let stack = fontStack(role: String(token.name.dropFirst("font.".count)), family: resolved)
                 add(StylesheetTokenValue(name: name, value: stack, alternates: [resolved], reference: reference(of: token)))
@@ -218,16 +216,9 @@ public extension DesignSystemModel {
             add(StylesheetTokenValue(name: "--font-\(role)", value: fontStack(role: role, family: family), isToken: false))
         }
 
-        // Elevation follows the resolved canvas, surface and elevated colours, so the two modes never diverge.
-        for step in surfaceElevation {
-            let mirror: String?
-            switch step.level {
-            case 0: mirror = resolvedByName["color.canvas"]
-            case 1: mirror = resolvedByName["color.surface"]
-            case 2: mirror = resolvedByName["color.elevated"]
-            default: mirror = nil
-            }
-            add(StylesheetTokenValue(name: "--elevation-\(step.level)-bg", value: mirror ?? (lightMode ? step.lightHex : step.darkHex), isToken: false))
+        // Elevation follows the canvas, surface and elevated colours, so a level never shows another colour than its token.
+        for level in surfaceStepColors(lightMode: lightMode) {
+            add(StylesheetTokenValue(name: "--elevation-\(level.step.level)-bg", value: level.value, isToken: false))
         }
         add(StylesheetTokenValue(name: "--radius-sm", value: "4px", isToken: false))
         add(StylesheetTokenValue(name: "--space-4", value: "16px", isToken: false))

@@ -1241,7 +1241,8 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         return fallback
     }
 
-    private static func normalizeHexColor(_ raw: String) -> String? {
+    /// A hex colour in lower case with six or eight digits, or nil when the text is not a hex colour.
+    static func normalizeHexColor(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard trimmed.hasPrefix("#") else { return nil }
         let hex = String(trimmed.dropFirst())
