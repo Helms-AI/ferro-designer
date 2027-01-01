@@ -853,6 +853,9 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var lightTokenOverrides: [String: String]
     public var lightShadowOverrides: [String: String]
     public var darkTokenOverrides: [String: String]
+    /// The values of the high-contrast variant, by token name. A token without a value here keeps its dark value.
+    /// Empty when the system has no high-contrast variant.
+    public var highContrastTokenOverrides: [String: String]
     public var typeScale: [TypeScaleEntry]
     public var components: [ComponentSpec]
     public var assets: [DesignAssetEntry]
@@ -891,6 +894,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         lightTokenOverrides: [String: String] = [:],
         lightShadowOverrides: [String: String] = [:],
         darkTokenOverrides: [String: String] = [:],
+        highContrastTokenOverrides: [String: String] = [:],
         typeScale: [TypeScaleEntry],
         components: [ComponentSpec],
         assets: [DesignAssetEntry] = [],
@@ -928,6 +932,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.lightTokenOverrides = lightTokenOverrides
         self.lightShadowOverrides = lightShadowOverrides
         self.darkTokenOverrides = darkTokenOverrides
+        self.highContrastTokenOverrides = highContrastTokenOverrides
         self.typeScale = typeScale
         self.components = components
         self.assets = assets
@@ -968,6 +973,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.lightTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightTokenOverrides)) ?? [:]
         self.lightShadowOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightShadowOverrides)) ?? [:]
         self.darkTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .darkTokenOverrides)) ?? [:]
+        self.highContrastTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .highContrastTokenOverrides)) ?? [:]
         self.typeScale = (try? c.decodeIfPresent([TypeScaleEntry].self, forKey: .typeScale)) ?? []
         self.components = (try? c.decodeIfPresent([ComponentSpec].self, forKey: .components)) ?? []
         self.assets = (try? c.decodeIfPresent([DesignAssetEntry].self, forKey: .assets)) ?? []
@@ -1175,6 +1181,10 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         for key in darkTokenOverrides.keys.sorted() {
             if let v = darkTokenOverrides[key] { canonical += "|dark:\(key)=\(v)" }
         }
+        // A system without the high-contrast set adds nothing here, so it keeps the lock it had.
+        for key in highContrastTokenOverrides.keys.sorted() {
+            if let v = highContrastTokenOverrides[key] { canonical += "|high-contrast:\(key)=\(v)" }
+        }
         for entry in typeScale {
             canonical += "|type:\(entry.role):\(entry.family):\(entry.sizePx):\(entry.weight)"
         }
@@ -1200,21 +1210,19 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func resolvedTokenValue(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
-        resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: fallback, depth: 0)
+        resolvedTokenValue(named: tokenName, variant: ThemeVariant(lightMode: lightMode), fallback: fallback)
     }
 
-    private func resolvedTokenValue(named tokenName: String, lightMode: Bool, fallback: String, depth: Int) -> String {
+    /// The value of a token in one variant, with references to other tokens followed inside that variant.
+    public func resolvedTokenValue(named tokenName: String, variant: ThemeVariant, fallback: String) -> String {
+        resolvedTokenValue(named: tokenName, variant: variant, fallback: fallback, depth: 0)
+    }
+
+    private func resolvedTokenValue(named tokenName: String, variant: ThemeVariant, fallback: String, depth: Int) -> String {
         guard depth < 8 else { return fallback }
-        if lightMode {
-            if let ov = lightTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !ov.isEmpty {
-                return dereferenceIfNeeded(ov, lightMode: true, fallback: fallback, depth: depth + 1)
-            }
-            if let sov = lightShadowOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !sov.isEmpty {
-                return dereferenceIfNeeded(sov, lightMode: true, fallback: fallback, depth: depth + 1)
-            }
-        } else {
-            if let dov = darkTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !dov.isEmpty {
-                return dereferenceIfNeeded(dov, lightMode: false, fallback: fallback, depth: depth + 1)
+        for table in variantValueTables(variant) {
+            if let own = table[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
+                return dereferenceIfNeeded(own, variant: variant, fallback: fallback, depth: depth + 1)
             }
         }
         guard let tok = tokens.first(where: { $0.name == tokenName || (!tokenName.isEmpty && $0.cssVar == tokenName) }) else {
@@ -1222,19 +1230,23 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         }
         let val = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !val.isEmpty else { return fallback }
-        return dereferenceIfNeeded(val, lightMode: lightMode, fallback: fallback, depth: depth + 1)
+        return dereferenceIfNeeded(val, variant: variant, fallback: fallback, depth: depth + 1)
     }
 
-    private func dereferenceIfNeeded(_ value: String, lightMode: Bool, fallback: String, depth: Int) -> String {
+    private func dereferenceIfNeeded(_ value: String, variant: ThemeVariant, fallback: String, depth: Int) -> String {
         if value.hasPrefix("{"), value.hasSuffix("}") {
             let ref = String(value.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-            return resolvedTokenValue(named: ref, lightMode: lightMode, fallback: fallback, depth: depth)
+            return resolvedTokenValue(named: ref, variant: variant, fallback: fallback, depth: depth)
         }
         return value
     }
 
     public func resolvedColorHex(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
-        let val = resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        resolvedColorHex(named: tokenName, variant: ThemeVariant(lightMode: lightMode), fallback: fallback)
+    }
+
+    public func resolvedColorHex(named tokenName: String, variant: ThemeVariant, fallback: String) -> String {
+        let val = resolvedTokenValue(named: tokenName, variant: variant, fallback: "").trimmingCharacters(in: .whitespacesAndNewlines)
         if val.hasPrefix("#") {
             return Self.normalizeHexColor(val) ?? fallback
         }

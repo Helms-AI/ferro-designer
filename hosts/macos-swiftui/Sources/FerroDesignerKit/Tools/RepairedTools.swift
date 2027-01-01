@@ -536,7 +536,7 @@ public enum RepairedTools: StudioToolModule {
 /// Parts of a design system that `ds_get` can return. Raw values are the encoded field names.
 private enum DesignSystemField: String, CaseIterable {
     case tagline, overview, atAGlance, themesNotes, voiceGuidelines, principles
-    case tokens, lightTokenOverrides, darkTokenOverrides, lightShadowOverrides
+    case tokens, lightTokenOverrides, darkTokenOverrides, lightShadowOverrides, highContrastTokenOverrides
     case fontFamilies, typeScale, components, assets, guidelineCards, references, origin
     case surfaceElevation, zIndexLayers, layoutGrid, densityProfile, interactionStates, guardrails
     case iconography, motionRules, motionEffects, motionStudio, dataViz, microcopyRules, exportTargets

@@ -30,14 +30,9 @@ public extension StudioStore {
         scheduleMultiRepoRippleRecompute()
     }
 
-    /// Removes the token and its light and dark overrides.
+    /// Removes the token and the value every variant holds for it.
     func deleteToken(named name: String, in systemID: String? = nil) {
-        updateDesignSystem(systemID) { ds in
-            ds.tokens.removeAll { $0.name == name }
-            ds.lightTokenOverrides[name] = nil
-            ds.darkTokenOverrides[name] = nil
-            ds.lightShadowOverrides[name] = nil
-        }
+        updateDesignSystem(systemID) { $0.removeToken(named: name) }
         log("design_system", "Deleted token \(name)")
     }
 

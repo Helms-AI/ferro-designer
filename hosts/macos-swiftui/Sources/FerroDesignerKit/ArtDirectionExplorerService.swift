@@ -210,6 +210,9 @@ public enum ArtDirectionExplorerService {
             for (k, v) in candidate.designSystem.darkTokenOverrides {
                 target.darkTokenOverrides[k] = v
             }
+            for (k, v) in candidate.designSystem.highContrastTokenOverrides {
+                target.highContrastTokenOverrides[k] = v
+            }
         }
 
         if layers.contains(.typography) {
@@ -335,29 +338,15 @@ public enum ArtDirectionExplorerService {
             TypeScaleEntry(role: "Code", family: monoFont, sizePx: 12, weight: 400, lineHeightPct: 145, tabularNums: true)
         ]
 
-        // Strip inherited color tokens so stale base primitives (e.g. palette.forge.600) never leak into new directions
-        ds.tokens.removeAll { tok in
-            tok.dtcgType == "color" || tok.name.hasPrefix("palette.") || tok.name.hasPrefix("color.")
-        }
-        ds.darkTokenOverrides = [:]
-        ds.lightTokenOverrides = twins.light
+        // The derived colours become the only colours, so stale base primitives (e.g. palette.forge.600) never leak
+        // into a new direction. The canonical semantic colours come first, for the preview swatch strip.
+        ds.adoptDerivedColors(twins, .replacingColors)
 
-        // Put canonical semantic colors first so preview swatch strips accurately reflect each direction
-        let leadingKeys = ["color.canvas", "color.surface", "color.elevated", "color.accent", "color.text.primary"]
-        let remainingKeys = twins.dark.keys.filter { !leadingKeys.contains($0) }.sorted()
-        var derivedTokens: [DesignToken] = []
-        for key in leadingKeys + remainingKeys {
-            guard let darkHex = twins.dark[key] else { continue }
-            derivedTokens.append(DesignToken(tier: .semantic, name: key, dtcgType: "color", value: darkHex, cssVar: "--\(key.replacingOccurrences(of: ".", with: "-"))", group: "semantic"))
-            ds.darkTokenOverrides[key] = darkHex
+        // Add fresh tonal brand ramp after the derived colours
+        let rampTokens = ramp.map { stop in
+            DesignToken(tier: .primitive, name: "palette.brand.\(stop.step)", dtcgType: "color", value: stop.hex, cssVar: "--palette-brand-\(stop.step)", group: "palette.brand")
         }
-
-        // Add fresh tonal brand ramp
-        for stop in ramp {
-            let name = "palette.brand.\(stop.step)"
-            derivedTokens.append(DesignToken(tier: .primitive, name: name, dtcgType: "color", value: stop.hex, cssVar: "--palette-brand-\(stop.step)", group: "palette.brand"))
-        }
-        ds.tokens = derivedTokens + ds.tokens
+        ds.tokens.insert(contentsOf: rampTokens, at: min(twins.dark.count, ds.tokens.count))
 
         // Apply radius tokens matching this direction
         let radiusUpdates: [(String, Int)] = [

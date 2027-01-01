@@ -515,8 +515,7 @@ public enum AdaptiveWizardEngine {
         switch controlKey {
         case "brandHex":
             if isHex6(value) {
-                let twins = ColorScience.deriveThemeTwins(brandHex: value)
-                applyColorTwins(twins, to: &ds)
+                ds.adoptDerivedColors(ColorScience.deriveThemeTwins(brandHex: value), .replacingColors)
             }
         case "radiusPx":
             if let dv = Double(value) {
@@ -901,7 +900,7 @@ public enum AdaptiveWizardEngine {
         var ds = draft.designSystem ?? DesignSystemModel.blank(id: "adaptive-draft", name: "Adaptive System")
         if let brand = delta.brandHex, isHex6(brand) {
             let twins = ColorScience.deriveThemeTwins(brandHex: brand, neutralSeedHex: delta.neutralSeedHex)
-            applyColorTwins(twins, to: &ds)
+            ds.adoptDerivedColors(twins, .replacingColors)
             draft.controlValues["brandHex"] = brand
         }
         if let r = delta.radiusPx {
@@ -943,21 +942,6 @@ public enum AdaptiveWizardEngine {
             ds.densityProfile = .comfortable
         }
         draft.designSystem = ds
-    }
-
-    private static func applyColorTwins(_ twins: DerivedThemeTwins, to ds: inout DesignSystemModel) {
-        ds.tokens.removeAll { $0.dtcgType == "color" || $0.name.hasPrefix("color.") || $0.name.hasPrefix("palette.") }
-        ds.darkTokenOverrides = [:]
-        ds.lightTokenOverrides = twins.light
-        let leading = ["color.canvas", "color.surface", "color.elevated", "color.accent", "color.text.primary"]
-        let rest = twins.dark.keys.filter { !leading.contains($0) }.sorted()
-        var derived: [DesignToken] = []
-        for key in leading + rest {
-            guard let hex = twins.dark[key] else { continue }
-            derived.append(DesignToken(tier: .semantic, name: key, dtcgType: "color", value: hex, cssVar: "--\(key.replacingOccurrences(of: ".", with: "-"))", group: "semantic"))
-            ds.darkTokenOverrides[key] = hex
-        }
-        ds.tokens = derived + ds.tokens
     }
 
     private static func applyRadius(px: Int, to ds: inout DesignSystemModel) {

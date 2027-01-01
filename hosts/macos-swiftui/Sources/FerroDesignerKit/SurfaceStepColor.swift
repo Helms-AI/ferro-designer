@@ -31,9 +31,15 @@ public extension DesignSystemModel {
     /// A level follows the canvas, surface or elevated colour token when the system defines it, so a level never
     /// shows another colour than the token. The Surfaces section and every stylesheet read the levels from here.
     func surfaceStepColors(lightMode: Bool) -> [SurfaceStepColor] {
+        surfaceStepColors(variant: ThemeVariant(lightMode: lightMode))
+    }
+
+    /// The elevation levels with the colour each has in one variant. A level without a colour token stores a
+    /// light and a dark colour only, so it keeps its dark colour in the high-contrast variant.
+    func surfaceStepColors(variant: ThemeVariant) -> [SurfaceStepColor] {
         surfaceElevation.map { step in
             if let name = step.colorTokenName, tokens.contains(where: { $0.name == name }) {
-                let resolved = resolvedTokenValue(named: name, lightMode: lightMode, fallback: "")
+                let resolved = resolvedTokenValue(named: name, variant: variant, fallback: "")
                     .replacingOccurrences(of: "{", with: "")
                     .replacingOccurrences(of: "}", with: "")
                 if !resolved.isEmpty {
@@ -42,7 +48,7 @@ public extension DesignSystemModel {
                     )
                 }
             }
-            let own = lightMode ? step.lightHex : step.darkHex
+            let own = variant == .light ? step.lightHex : step.darkHex
             return SurfaceStepColor(step: step, value: own, token: nil, drawableHex: Self.normalizeHexColor(own))
         }
     }
