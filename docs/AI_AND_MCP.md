@@ -1,21 +1,29 @@
-# Universal Plugin, Quality Gates & AI-Native CLI/MCP
+# The Plugin, the Command Line, MCP and the Checks
 
-## 1. Universal Plugin (`ferro-designer@helms-ai`)
+## 1. The Plugin (`ferro-designer`)
 
-Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests** kept in strict SemVer lockstep:
-- `.antigravity-plugin/plugin.json`
+`plugin/` packages the command line tool and its MCP server for AI coding tools. It holds five manifests, all at the app's version:
+
 - `.claude-plugin/plugin.json`
 - `.codex-plugin/plugin.json`
-- `.cursor-plugin/plugin.json` (+ `mcp.json`)
-- `plugin.json` + `vendor.json` (Agent Plugins)
+- `.antigravity-plugin/plugin.json`
+- `.cursor-plugin/plugin.json` (with `mcp.json`)
+- `plugin.json` with `vendor.json`
 
-### AI-Native CLI Discovery
-- **`ferro-designer help --json`** — Deterministic RFC 8259 (`schema_version: 1`) manifest listing live capabilities, detected harnesses, 1:1 `mcp_tool` names, side-effect enums (`read_only`, `local_write`, `storage_sync`, `network_auth`, `network_read`, `harness_exec`), and active process policy.
-- **`ferro-designer help --llms`** — Compact agent orientation card (`< 2 KB`).
+The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a launcher script. `scripts/bundle-macos.sh` builds the two programs it starts, for macOS on Apple Silicon. The launcher and `mcp.windows.json` also name Linux and Windows programs; those are **not built**.
+
+### What the command line says about itself
+
+| Command | What it prints |
+| :--- | :--- |
+| `ferro-designer capabilities --json` | Every tool: its name, its CLI verb, a summary and whether it writes to disk |
+| `ferro-designer help --json` | The core's manifest (`schema_version: 1`): the core's 14 commands, each with its `mcp_tool` name and its side effect (`read_only`, `local_write`, `network_read`, `network_write`, `network_auth` or `storage_sync`), and the default safety policy. It does not list every tool; `capabilities` does |
+| `ferro-designer help --llms` | A short card for an agent, under 2 KB. It names the core's commands |
+| `ferro-designer mcp` | Serves every tool over stdio |
 
 ## 2. The assistant, CLI and MCP share one tool catalog
 
-`StudioCapabilityCatalog` declares every tool once. Run `ferro-designer capabilities --json` for the CLI verb, summary and side effects of each one.
+`StudioCapabilityCatalog` declares every tool once. Run `ferro-designer capabilities --json` for the CLI verb and summary of each one, and whether it writes to disk.
 
 | Area | Tools |
 | :--- | :--- |
@@ -92,18 +100,29 @@ Two ways start this run with one step: `/design-page` in the composer, and the s
   This is a guard, not a sandbox. It does not cover a remote that has its own `pushurl`, another `gh` command such as `gh api`, or a `gh` command in the `codex` harness. Those still depend on the assistant following its instructions.
 - No tool can change the safety policy, the assistant's access mode or auto-apply.
 
-## 3. Quality, Accessibility & Taste Gates (`@ferro/design-gate@1`)
+## 3. The Checks
 
-1. **Deterministic Static Gate (Every Render — Offline):**
-   - `ferro-ui` `UiAuditVisitor`: badge cap (`<= 2`/row, `<= 3`/card), single solid primary CTA per surface, distinct control vs. tag grammar, persistent form labels, concise placeholders (`<= 40` chars), preserved technical casing, zero mid-word clipping, honest viewport-fit pagination, clean checklist states (no strikethrough).
-   - WCAG 2.1 AA (and optional AAA) contrast TCK across every theme mode.
-2. **Qualitative Design Eye Critique (Claude — Auto or On-Demand):** Scores hierarchy, typographic rhythm, whitespace balance, focal clarity, density, and brand coherence, emitting reviewable **`FERRO_PROPOSAL`** tweak cards (`Preview` / `Apply` / `Dismiss`).
-3. **Real-App Pattern Lookup (Mobbin MCP — Optional):** Surfaces comparable real-world flows and screens beside the canvas when connected.
-4. **Strict Publish / Export Gate:** Canvas displays inline warnings; publish/export requires deterministic Anti-AI-Slop + WCAG AA pass or an explicit, reason-tagged override logged to the audit trail.
+The app has the checks below. None of them blocks an export or a release.
+
+| What is checked | Tools | What it does |
+| :--- | :--- | :--- |
+| A design system's contrast | `ds_contrast_audit`, `ds_contrast_autofix` | Checks the text and background pairs against the system's WCAG and APCA limits, and adjusts the text colours that fail |
+| The built-in palettes | `gate_audit_wcag` | Checks the seven built-in palettes against WCAG 2.1 |
+| A repository | `audit_repo`, `design_critique_diff`, `project_audit` | Scans a repository, or every cloned repository of a project, for colours, rules and microcopy that differ from the design system |
+| The running page | `app_critique_run`, `app_critique_fix` | **Visual Critique** measures the page App Designer shows for contrast, clipping, small hit targets and geometry problems. When a harness is installed, a run can also ask the model for `ui_design_eye` for further findings. The automatic fixes are staged as patches for review |
+| Microcopy | `design_suggest_copy` | Checks a text against the system's voice rules |
+| A system's look over time | `ds_visual_regression` | Compares the system's rendered specimen with its saved baseline |
+| The core's contracts | `designer_tck` | Runs the 22 checks of the seven contracts |
+
+**Not built:**
+
+- A gate that stops an export or a release when a check fails.
+- Ferro UI's `UiAuditVisitor` run over the app's own screens or over a generated screen.
 
 ## 4. Process-Level Safety Boundaries
 
-External MCP callers can **never** override host process policy:
-- **`read_only_default: true`:** Mutations require explicit write opt-in or interactive `FERRO_PROPOSAL` approval.
-- **Storage sync, connector network and local asset generation (off by default):** turn each on in **Settings > CLI/MCP**, or pass `--allow-storage-sync`, `--allow-connector-network` or `--allow-local-3d-tools` for one process. GitHub pull requests and repository creation always need the Storage Sync setting; the flag alone is not enough. Tokens never leave the OS secret store.
-- **Audit Log:** Every CLI/MCP invocation appends to an `O_APPEND` JSONL audit log inspectable inside **Settings -> CLI/MCP & Audit**.
+A command line or MCP caller cannot change the safety policy:
+- **Off by default:** storage sync, connector network and local asset generation. Turn each on in **Settings -> CLI / MCP & Audit**, or pass `--allow-storage-sync`, `--allow-connector-network` or `--allow-local-3d-tools` for one process. GitHub pull requests and repository creation always need the Storage Sync setting; the flag alone is not enough.
+- **Steps that ask first** need `confirm=true` (see What needs approval).
+- **No tool returns a token.** Sign-ins stay in the macOS Keychain.
+- **Audit log:** every tool call is appended to `audit.jsonl` in the data folder, with secrets removed. **Settings -> CLI / MCP & Audit** shows it and exports it as JSONL.

@@ -1,5 +1,7 @@
 # Ferro Designer — Visual UI Mockups & Interactive Prototype Plan
 
+> **Design, not built.** The pictures in `mockups/concepts/` and the browser prototype `mockups/index.html` show a plan. They show more than the app has, and the app looks different in places. For what the app does, read the [README](../README.md).
+
 ## Phase 3 — Nano Banana Visual UI Concepts (`mockups/concepts/`)
 
 Six high-fidelity visual concept mockups defining the layout, token density, hierarchy, and Anti-AI-Slop constraints before authoring the clickable browser prototype (`mockups/index.html`).
@@ -24,7 +26,7 @@ Open [`mockups/index.html`](../mockups/index.html) directly in any modern browse
   4. `design-system` — **Claude-modeled 5-section Design System** (`Principles & Brand`, 3-tier `Primitive -> Semantic -> Component` Tokens, `Typography & Scales`, `Components & Variants` with interactive states, `Sync & Export`).
   5. `app-designer` — Full-width studio displaying the active **Project's Design System** (toggleable to cross-platform App Preview across macOS, Windows, Linux, Web, and iOS/Android) with zero right-hand AI clutter.
   6. `asset-forge` — **4-Stage Progressive Live-Streaming 3D Viewer** (`Simulate Live Forge`, `PBR | Wireframe | Clay | Normals | Split 2D/3D`, draggable orbit, `Iso | Front | Top | Turntable`, live pass filmstrip `v1`–`v4`, `Profile Height`, `Chamfer`, `Seam Glow`, and `Explode Layers` parametric sliders).
-- **Persistent Global Bottom AI Bar (Every Page):** Workshop-style docked composer + expandable conversation drawer (`Ask anything…`, upward-opening `harness-detection` model picker alphabetized by provider with latest versions first, Effort pill, `Auto-Parallel` / `Director` mode pill, `82% ctx`, and live `Preview` / `Apply` proposal cards).
+- **Persistent Global Bottom AI Bar (Every Page):** docked composer + expandable conversation drawer (`Ask anything…`, upward-opening `harness-detection` model picker alphabetized by provider with latest versions first, Effort pill, `Auto-Parallel` / `Director` mode pill, `82% ctx`, and live `Preview` / `Apply` proposal cards).
   7. `decks-brand` — Live-token brand deck.
   8. `router-connectors` — Real brand icons for all 5 AI harnesses & 4 OAuth connectors (`GitHub`, `Claude Design`, `Figma`, `Mobbin`).
   9. `storage` — Clean 9-provider `@ferro/storage@1` grid with real brand SVG icons (`Sync All` + `Configure`, zero Token Diff / CLI pull clutter).

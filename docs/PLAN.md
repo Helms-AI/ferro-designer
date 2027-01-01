@@ -1,5 +1,7 @@
 # Ferro Designer — Product Plan & Delivery Pipeline
 
+> **Design, not built.** This document is the plan the app started from. Much of it is not built, and some of it changed. It is kept as a record. For what the app does, read the [README](../README.md).
+
 ## 1. Executive Vision
 
 **Ferro Designer** (`Helms-AI/ferro-designer`) is a zero-Electron, local-first, AI-native design system studio and interactive prototyping workbench—think **Claude Design for Ferro, and for every frontend**.

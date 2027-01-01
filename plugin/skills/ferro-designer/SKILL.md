@@ -1,6 +1,6 @@
 ---
 name: ferro-designer
-description: Manage Claude-modeled .ferro-ds/ design systems, run WCAG 2.1 AA/AAA and 7 contract TCK gates, list detected harnesses alphabetically with latest models first, and orchestrate live 2D/3D Asset Forge workflows via the ferro-designer CLI and stdio MCP server.
+description: Work with Ferro Designer through its CLI and stdio MCP server. Create and edit .ferro-ds design systems, check their contrast, sync them to GitHub repositories by pull request, run and restyle a linked app in App Designer, and generate SVG and basic-shape 3D assets.
 ---
 
 # Ferro Designer Skill
@@ -21,4 +21,4 @@ Use the `ferro-designer` MCP server, or the matching CLI verbs, to do anything t
 - **Studio:** `studio_*`, `router_*`, `wizard_*`, `connector_*`, `storage_*`
 
 ## Safety defaults
-Storage sync, connector network calls and local asset generation are off. The person turns them on in Settings > CLI/MCP, or starts the server with `--allow-storage-sync`, `--allow-connector-network` or `--allow-local-3d-tools`. Pull requests and repository creation need the Storage Sync setting itself.
+Storage sync, connector network calls and local asset generation are off. The person turns them on in Settings -> CLI / MCP & Audit, or starts the server with `--allow-storage-sync`, `--allow-connector-network` or `--allow-local-3d-tools`. Pull requests and repository creation need the Storage Sync setting itself.
