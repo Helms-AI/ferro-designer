@@ -162,17 +162,18 @@ extension StudioStore {
                     detail: model.tag,
                     tag: model.tag,
                     group: group.provider,
-                    isActive: model.id == selectedModelID
+                    isActive: model.answers(to: selectedModelID)
                 )
             }
         }
     }
 
+    /// The effort levels the chosen model lists. A model that lists none shows no effort menu.
     var composerEffortOptions: [FerroComposerOption] {
         selectedModelEffortOptions.map { eff in
             FerroComposerOption(
                 id: eff,
-                label: eff.capitalized,
+                label: AssistantModelRun.effortLabel(eff),
                 isActive: eff == aiEffort
             )
         }

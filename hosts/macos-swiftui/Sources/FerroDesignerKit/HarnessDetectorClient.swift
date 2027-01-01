@@ -144,16 +144,17 @@ public enum HarnessDetectorClient {
         public let detected: Bool
     }
 
+    /// Providers in name order. Within a provider the newest version comes first,
+    /// then the harness's own default, then the name.
     public static func sortAndOrder(_ groups: [DetectedProviderGroup]) -> [DetectedProviderGroup] {
         groups
             .sorted { $0.provider.localizedCaseInsensitiveCompare($1.provider) == .orderedAscending }
             .map { group in
                 let sortedModels = group.models.sorted { a, b in
-                    let va = extractVersionKey(a.label)
-                    let vb = extractVersionKey(b.label)
-                    if va != vb { return va > vb }
-                    if a.tag == "Latest" && b.tag != "Latest" { return true }
-                    if b.tag == "Latest" && a.tag != "Latest" { return false }
+                    let va = versionParts(of: a.label)
+                    let vb = versionParts(of: b.label)
+                    if va != vb { return vb.lexicographicallyPrecedes(va) }
+                    if (a.tag == "Default") != (b.tag == "Default") { return a.tag == "Default" }
                     return a.label.localizedCaseInsensitiveCompare(b.label) == .orderedAscending
                 }
                 return DetectedProviderGroup(
@@ -254,16 +255,16 @@ public enum HarnessDetectorClient {
                 continue
             }
 
-            let harnessId = harnessID(forSource: source)
-            // Skip harnesses we cannot execute directly when they duplicate primary providers.
-            guard let mappedHarness = harnessId else { continue }
+            // A model is offered only when the Assistant can start the harness that reported it.
+            guard let mappedHarness = AssistantHarness(detectionSource: source)?.rawValue else { continue }
 
             var parsed: [DetectedModel] = []
             for entry in rawModels {
                 guard let id = entry["id"] as? String, !id.isEmpty else { continue }
-                let resolvedId = entry["resolvedId"] as? String
-                let effectiveID = (id == "default" && resolvedId != nil) ? resolvedId! : id
-                let label = humanizeModelLabel(effectiveID, resolvedId: resolvedId)
+                let resolvedId = (entry["resolvedId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                // The entry stands for the model that runs. A short name such as `opus` becomes an alias of it.
+                let effectiveID = resolvedId ?? id
+                let label = humanizeModelLabel(effectiveID)
 
                 var effortValues: [String] = []
                 var defaultEffort: String? = nil
@@ -276,7 +277,7 @@ public enum HarnessDetectorClient {
                 let tag: String
                 if id == "default" {
                     tag = "Default"
-                } else if id.contains("fast") || id.contains("haiku") {
+                } else if effectiveID.contains("fast") || effectiveID.contains("haiku") {
                     tag = "Fast"
                 } else {
                     tag = ""
@@ -289,11 +290,12 @@ public enum HarnessDetectorClient {
                     harnessId: mappedHarness,
                     resolvedId: resolvedId,
                     effortValues: effortValues,
-                    defaultEffort: defaultEffort
+                    defaultEffort: defaultEffort,
+                    aliases: id == effectiveID || id == "default" ? [] : [id]
                 ))
             }
 
-            best[source] = SnapshotEntry(timestamp: ts, models: parsed)
+            best[source] = SnapshotEntry(timestamp: ts, models: deduplicateModels(parsed))
         }
 
         return best.mapValues(\.models)
@@ -348,57 +350,62 @@ public enum HarnessDetectorClient {
             let ver = registryMeta["codex"]?.version.map { "v\($0)" } ?? "CLI login"
             return ("OpenAI", "Codex", "CLI · \(ver)")
         }
-        if source.hasPrefix("gemini") {
-            return ("Google", "Gemini CLI", "CLI login")
-        }
         if source.hasPrefix("ollama") {
             return ("Local (Ollama)", "Ollama", "Local server")
         }
         return (source, source, "Detected")
     }
 
-    private static func harnessID(forSource source: String) -> String? {
-        if source.hasPrefix("claude") { return "claude" }
-        if source.hasPrefix("codex") { return "codex" }
-        if source.hasPrefix("gemini") { return "gemini-cli" }
-        if source.hasPrefix("ollama") { return "ollama" }
-        return nil
-    }
-
+    /// One entry per model, in the order given. A repeat hands its short names to the entry that stays.
     static func deduplicateModels(_ models: [DetectedModel]) -> [DetectedModel] {
-        var seen = Set<String>()
-        var out: [DetectedModel] = []
-        for m in models where !seen.contains(m.id) {
-            seen.insert(m.id)
-            out.append(m)
+        var order: [String] = []
+        var kept: [String: DetectedModel] = [:]
+        for model in models {
+            guard let first = kept[model.id] else {
+                order.append(model.id)
+                kept[model.id] = model
+                continue
+            }
+            let added = model.aliases.filter { !first.aliases.contains($0) }
+            guard !added.isEmpty else { continue }
+            kept[model.id] = DetectedModel(
+                id: first.id,
+                label: first.label,
+                tag: first.tag,
+                harnessId: first.harnessId,
+                resolvedId: first.resolvedId,
+                effortValues: first.effortValues,
+                defaultEffort: first.defaultEffort,
+                aliases: first.aliases + added
+            )
         }
-        return out
+        return order.compactMap { kept[$0] }
     }
 
-    private static func humanizeModelLabel(_ id: String, resolvedId: String?) -> String {
+    /// `claude-opus-5-6` reads "Claude Opus 5.6" and `gpt-6.3-astra` reads "GPT-6.3 Astra".
+    /// A local model keeps its own name.
+    private static func humanizeModelLabel(_ id: String) -> String {
         if id.contains(":") { return id }
-        let base = resolvedId ?? id
-        if base.lowercased().hasPrefix("gpt-") {
-            return base.replacingOccurrences(of: "gpt-", with: "GPT-")
-                .replacingOccurrences(of: "-astra", with: " Astra")
-                .replacingOccurrences(of: "-sol", with: " Sol")
-                .replacingOccurrences(of: "-terra", with: " Terra")
+        let lower = id.lowercased()
+        if lower.hasPrefix("gpt-") {
+            let words = id.dropFirst(4).split(separator: "-").map(String.init)
+            guard let version = words.first else { return id }
+            return (["GPT-\(version)"] + words.dropFirst().map(\.capitalized)).joined(separator: " ")
         }
-        if base.lowercased().hasPrefix("claude-") {
-            let parts = base.split(separator: "-").map { $0.capitalized }
-            return parts.joined(separator: " ")
+        if lower.hasPrefix("claude-") {
+            let parts = id.dropFirst(7).split(separator: "-").map(String.init)
+            let isNumber: (String) -> Bool = { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+            let family = parts.filter { !isNumber($0) }.map(\.capitalized)
+            // A long number is a release date, which the name leaves out.
+            let version = parts.filter { isNumber($0) && $0.count < 6 }.joined(separator: ".")
+            return (["Claude"] + family + (version.isEmpty ? [] : [version])).joined(separator: " ")
         }
-        return base
+        return id
     }
 
-    private static func extractVersionKey(_ label: String) -> Double {
-        let pattern = #"(\d+(?:\.\d+)?)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: label, range: NSRange(label.startIndex..<label.endIndex, in: label)),
-              let range = Range(match.range(at: 1), in: label),
-              let num = Double(label[range]) else {
-            return -1.0
-        }
-        return num
+    /// The first version in a name as whole numbers, so that 5.10 is newer than 5.9.
+    private static func versionParts(of label: String) -> [Int] {
+        guard let match = label.range(of: #"\d+(\.\d+)*"#, options: .regularExpression) else { return [] }
+        return label[match].split(separator: ".").compactMap { Int($0) }
     }
 }

@@ -137,6 +137,7 @@ public extension StudioStore {
         onStreamEvent: (@Sendable (FerroAssistantStreamEvent) -> Void)?
     ) async -> Result<AssistantReply, AssistantError> {
         var context = context
+        context.modelRun = context.modelRun ?? modelRun(for: target)
         let origin: StudioToolOrigin
         let dispatcher: StudioToolDispatcher
         switch access {

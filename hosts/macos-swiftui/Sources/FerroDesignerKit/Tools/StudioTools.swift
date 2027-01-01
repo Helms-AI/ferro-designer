@@ -123,7 +123,7 @@ private extension StudioTools {
             let effort = context.arguments.text("effort")
             guard requested != nil || effort != nil else { throw StudioToolError.missingArgument("model or effort") }
             let modelID = requested ?? store.selectedModelID
-            guard let model = store.providerGroups.flatMap(\.models).first(where: { $0.id == modelID }) else {
+            guard let model = store.providerGroups.model(named: modelID) else {
                 throw StudioToolError.notFound(kind: "model", id: modelID)
             }
             if let effort, !model.effortValues.contains(effort) {

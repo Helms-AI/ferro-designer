@@ -290,7 +290,7 @@ public enum ArtDirectionExplorerService {
                 Propose ONE distinct visual direction ("\(axis.title)" axis) for brief: "\(brief)".
                 Return ONLY JSON: {"title":"...","rationale":"...","brandHex":"#rrggbb","neutralSeedHex":"#rrggbb","radiusPx":0-16,"displayFont":"...","sansFont":"...","monoFont":"...","emblemSVG":"<svg ...>"}
                 """
-                let ctx = AssistantContext(
+                var ctx = AssistantContext(
                     screen: .designSystem,
                     executionMode: .autoParallel,
                     palette: ThemePalette.resolve(ThemePaletteID(rawValue: baseSystem?.defaultTheme ?? "ferro") ?? .ferro),
@@ -299,6 +299,7 @@ public enum ArtDirectionExplorerService {
                     routes: routes,
                     routedSpecialty: axis.specialty
                 )
+                ctx.modelRun = target.modelRun
                 if case .success(let reply) = await assistantEngine.respond(
                     prompt: prompt,
                     modelID: target.modelID,

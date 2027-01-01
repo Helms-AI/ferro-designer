@@ -413,12 +413,7 @@ public final class StudioStore {
     }
 
     public var selectedModel: DetectedModel? {
-        for group in providerGroups {
-            if let m = group.models.first(where: { $0.id == selectedModelID }) {
-                return m
-            }
-        }
-        return nil
+        providerGroups.model(named: selectedModelID)
     }
 
     public var selectedModelDisplay: String {
@@ -1319,16 +1314,18 @@ public final class StudioStore {
         self.ollamaReachable = snapshot.ollamaReachable
         self.routes = HarnessDetectorClient.computeRoutes(snapshot: snapshot, overrides: routeOverrides)
 
-        if selectedModel == nil {
-            if let firstModel = snapshot.providerGroups.first?.models.first {
-                selectedModelID = firstModel.id
-                aiEffort = firstModel.defaultEffort ?? firstModel.effortValues.first ?? ""
-            } else {
-                selectedModelID = ""
-                aiEffort = ""
+        if let chosen = selectedModel {
+            // A saved short name such as `opus` becomes the model it stands for.
+            selectedModelID = chosen.id
+            if aiEffort.isEmpty {
+                aiEffort = chosen.defaultEffort ?? chosen.effortValues.first ?? ""
             }
-        } else if aiEffort.isEmpty, let m = selectedModel {
-            aiEffort = m.defaultEffort ?? m.effortValues.first ?? ""
+        } else if let firstModel = snapshot.providerGroups.first?.models.first {
+            selectedModelID = firstModel.id
+            aiEffort = firstModel.defaultEffort ?? firstModel.effortValues.first ?? ""
+        } else {
+            selectedModelID = ""
+            aiEffort = ""
         }
 
         log("harnesses", "Detected \(detectedHarnessIDs.count) harnesses, \(providerGroups.reduce(0) { $0 + $1.models.count }) models")
@@ -1692,6 +1689,7 @@ public final class StudioStore {
                 ? [CapabilitySpecialty.uiDesignEye]
                 : CapabilityDispatchResolver.classify(prompt: prompt, screen: screen)
             let targets = specialties.map { resolvedDispatchTarget(for: $0) }
+            let targetRuns = targets.map { modelRun(for: $0) }
             let primaryTarget = targets.first ?? resolvedDispatchTarget(for: .uiDesignEye)
             let currentProject = activeProject
             let designScope = assistantDesignScope
@@ -1805,6 +1803,7 @@ public final class StudioStore {
                             )
                             scoped.designScope = designScope
                             scoped.designSources = designSources
+                            scoped.modelRun = targetRuns[index]
                             let ctx = scoped
                             group.addTask { [weak self] in
                                 // Only the lead route gets tools and live streaming, so parallel routes can't repeat a change or interleave tokens.

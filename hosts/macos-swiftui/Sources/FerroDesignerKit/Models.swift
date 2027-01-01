@@ -1857,6 +1857,8 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
     public let resolvedId: String?
     public let effortValues: [String]
     public let defaultEffort: String?
+    /// Short names the harness also accepts for this model, such as `opus`.
+    public let aliases: [String]
 
     public init(
         id: String,
@@ -1865,7 +1867,8 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         harnessId: String,
         resolvedId: String? = nil,
         effortValues: [String] = [],
-        defaultEffort: String? = nil
+        defaultEffort: String? = nil,
+        aliases: [String] = []
     ) {
         self.id = id
         self.label = label
@@ -1874,6 +1877,33 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         self.resolvedId = resolvedId
         self.effortValues = effortValues
         self.defaultEffort = defaultEffort
+        self.aliases = aliases
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        label = try values.decode(String.self, forKey: .label)
+        tag = try values.decodeIfPresent(String.self, forKey: .tag) ?? ""
+        harnessId = try values.decode(String.self, forKey: .harnessId)
+        resolvedId = try values.decodeIfPresent(String.self, forKey: .resolvedId)
+        effortValues = try values.decodeIfPresent([String].self, forKey: .effortValues) ?? []
+        defaultEffort = try values.decodeIfPresent(String.self, forKey: .defaultEffort)
+        aliases = try values.decodeIfPresent([String].self, forKey: .aliases) ?? []
+    }
+
+    /// True when `name` is this model's id or one of its short names.
+    public func answers(to name: String) -> Bool {
+        id == name || aliases.contains(name)
+    }
+}
+
+public extension Array where Element == DetectedProviderGroup {
+    /// The model with this id or short name.
+    func model(named name: String) -> DetectedModel? {
+        guard !name.isEmpty else { return nil }
+        let models = flatMap(\.models)
+        return models.first { $0.id == name } ?? models.first { $0.aliases.contains(name) }
     }
 }
 

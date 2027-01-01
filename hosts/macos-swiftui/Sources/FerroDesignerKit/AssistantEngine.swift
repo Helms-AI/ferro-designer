@@ -28,6 +28,9 @@ public struct AssistantContext: Sendable {
     public var designScope: AssistantDesignScope?
     /// Places outside the studio where the harness can look up design references.
     public var designSources: [DesignSource] = []
+    /// The harness, model and effort this request runs, when a harness reported the model.
+    /// Without it the engine places the model by its name.
+    public var modelRun: AssistantModelRun?
 
     public init(
         screen: StudioScreen,
@@ -362,29 +365,51 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         )
     }
 
+    /// Where a request goes: a harness command, Ollama over HTTP, or nowhere.
+    private enum HarnessLaunch {
+        case command(path: String, run: AssistantModelRun)
+        case ollama(modelID: String)
+        case unavailable(AssistantError)
+    }
+
+    /// A model that a harness reported runs on that harness or fails. Another harness never answers for it.
+    /// A model that no harness reported is placed by its name, then takes whichever harness is installed.
+    private func launch(modelID: String, context: AssistantContext) -> HarnessLaunch {
+        if let run = context.modelRun {
+            guard let command = run.harness.executableName else { return .ollama(modelID: run.modelID) }
+            guard let path = processRunner.resolveExecutable(command) else {
+                return .unavailable(.failed(
+                    "\(run.harness.displayName) is not installed, so \(run.modelID) cannot run. Choose another model."
+                ))
+            }
+            return .command(path: path, run: run)
+        }
+        let guess = AssistantModelRun.inferred(modelID: modelID)
+        if guess.harness == .ollama { return .ollama(modelID: modelID) }
+        for harness in [guess.harness, .claude, .codex] {
+            if let command = harness.executableName, let path = processRunner.resolveExecutable(command) {
+                return .command(path: path, run: AssistantModelRun(harness: harness, modelID: modelID))
+            }
+        }
+        return .unavailable(.noHarnessInstalled)
+    }
+
     private func invokeHarness(
         modelID: String,
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval
     ) async -> Result<String, AssistantError> {
-        let lower = modelID.lowercased()
-        let isOllama = lower.contains(":") || lower.hasPrefix("qwen") || lower.hasPrefix("llama") || lower.hasPrefix("mistral")
-        let isCodex = lower.hasPrefix("gpt") || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4")
-
-        if isOllama {
-            return await runOllama(modelID: modelID, instruction: instruction, context: context, timeout: timeout)
+        switch launch(modelID: modelID, context: context) {
+        case .unavailable(let error):
+            return .failure(error)
+        case .ollama(let ollamaModel):
+            return await runOllama(modelID: ollamaModel, instruction: instruction, context: context, timeout: timeout)
+        case .command(let bin, let run) where run.harness == .codex:
+            return await runCodex(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout)
+        case .command(let bin, let run):
+            return await runClaude(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout)
         }
-        if isCodex, let bin = processRunner.resolveExecutable("codex") {
-            return await runCodex(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
-        }
-        if let bin = processRunner.resolveExecutable("claude") {
-            return await runClaude(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
-        }
-        if let bin = processRunner.resolveExecutable("codex") {
-            return await runCodex(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
-        }
-        return .failure(.noHarnessInstalled)
     }
 
     private func invokeHarnessStreaming(
@@ -394,45 +419,31 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         timeout: TimeInterval,
         onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
     ) async -> Result<String, AssistantError> {
-        let lower = modelID.lowercased()
-        let isOllama = lower.contains(":") || lower.hasPrefix("qwen") || lower.hasPrefix("llama") || lower.hasPrefix("mistral")
-        let isCodex = lower.hasPrefix("gpt") || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4")
-
-        if isOllama {
-            return await runOllamaStreaming(modelID: modelID, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+        switch launch(modelID: modelID, context: context) {
+        case .unavailable(let error):
+            return .failure(error)
+        case .ollama(let ollamaModel):
+            return await runOllamaStreaming(modelID: ollamaModel, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+        case .command(let bin, let run) where run.harness == .codex:
+            return await runCodexStreaming(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+        case .command(let bin, let run):
+            return await runClaudeStreaming(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
         }
-        if isCodex, let bin = processRunner.resolveExecutable("codex") {
-            return await runCodexStreaming(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
-        }
-        if let bin = processRunner.resolveExecutable("claude") {
-            return await runClaudeStreaming(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
-        }
-        if let bin = processRunner.resolveExecutable("codex") {
-            return await runCodexStreaming(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
-        }
-        return .failure(.noHarnessInstalled)
     }
 
     private func runClaudeStreaming(
         bin: String,
-        modelID: String,
+        run: AssistantModelRun,
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval,
         onEvent: @escaping @Sendable (FerroAssistantStreamEvent) -> Void
     ) async -> Result<String, AssistantError> {
-        let alias: String
-        let lower = modelID.lowercased()
-        if lower.contains("opus") { alias = "opus" }
-        else if lower.contains("haiku") { alias = "haiku" }
-        else if lower.contains("fable") { alias = "fable" }
-        else { alias = "sonnet" }
-
         var args = ["-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
         let launch = AssistantHarnessAccess.claude(for: context)
         args.append(contentsOf: launch.arguments)
         let cwd = launch.workingDirectory
-        args.append(contentsOf: ["--model", alias])
+        args.append(contentsOf: run.commandArguments)
 
         final class Accumulator: @unchecked Sendable {
             let lock = NSLock()
@@ -491,7 +502,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         }
         // Fallback for older CLI builds that reject --include-partial-messages.
         if res.stderr.contains("unknown option") || res.stderr.contains("include-partial-messages") || res.stderr.contains("stream-json") {
-            let fallback = await runClaude(bin: bin, modelID: modelID, instruction: instruction, context: context, timeout: timeout)
+            let fallback = await runClaude(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout)
             if case .success(let txt) = fallback {
                 var ex = StreamingReplyExtractor()
                 let visible = ex.push(txt)
@@ -509,7 +520,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
 
     private func runCodexStreaming(
         bin: String,
-        modelID: String,
+        run: AssistantModelRun,
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval,
@@ -523,7 +534,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         let launch = AssistantHarnessAccess.codex(for: context)
         args.append(contentsOf: launch.arguments)
         let cwd = launch.workingDirectory
-        if !modelID.isEmpty { args.append(contentsOf: ["-m", modelID]) }
+        args.append(contentsOf: run.commandArguments)
         args.append(contentsOf: ["-o", outFile.path, "-"])
 
         final class CodexAcc: @unchecked Sendable {
@@ -655,23 +666,16 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
 
     private func runClaude(
         bin: String,
-        modelID: String,
+        run: AssistantModelRun,
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval
     ) async -> Result<String, AssistantError> {
-        let alias: String
-        let lower = modelID.lowercased()
-        if lower.contains("opus") { alias = "opus" }
-        else if lower.contains("haiku") { alias = "haiku" }
-        else if lower.contains("fable") { alias = "fable" }
-        else { alias = "sonnet" }
-
         var args = ["-p", "--no-session-persistence"]
         let launch = AssistantHarnessAccess.claude(for: context)
         args.append(contentsOf: launch.arguments)
         let cwd = launch.workingDirectory
-        args.append(contentsOf: ["--model", alias])
+        args.append(contentsOf: run.commandArguments)
 
         let res = await processRunner.run(
             executable: bin,
@@ -691,7 +695,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
 
     private func runCodex(
         bin: String,
-        modelID: String,
+        run: AssistantModelRun,
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval
@@ -704,7 +708,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         let launch = AssistantHarnessAccess.codex(for: context)
         args.append(contentsOf: launch.arguments)
         let cwd = launch.workingDirectory
-        if !modelID.isEmpty { args.append(contentsOf: ["-m", modelID]) }
+        args.append(contentsOf: run.commandArguments)
         args.append(contentsOf: ["-o", outFile.path, "-"])
 
         let res = await processRunner.run(
