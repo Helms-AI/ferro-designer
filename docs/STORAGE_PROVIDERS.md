@@ -40,6 +40,6 @@ A sync copies one way: from this Mac to the provider.
 - **A failed sync waits for a retry.** It goes on a list that is saved on this Mac. **Settings -> Storage** shows the count, and each entry with its provider, its error and its number of attempts. **Retry Queued** and `storage_dlq_retry` run the waiting syncs again.
 - **Pulling is not built.** No command fetches a design system from a provider. To use a synced bundle on another Mac, import its folder with `ds_import`.
 
-## 4. Process Policy Gate
+## 4. The Storage Sync Setting
 
-Outbound cloud/Git pushes from headless MCP callers are **disabled by default** and require explicit `--allow-storage-sync` process opt-in.
+Every sync but `local-vault` needs **Storage Sync**, which is off in a new install. Turn it on in **Settings -> CLI / MCP & Audit**. A command line or MCP caller can pass `--allow-storage-sync` for one process instead. No provider pushes to a Git repository; a design system reaches a repository through a sync pull request (see `PROJECTS_AND_GITHUB.md`).

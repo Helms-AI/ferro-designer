@@ -1,80 +1,91 @@
 # Technical Architecture
 
-Ferro Designer follows the zero-GC, zero-vtable, zero-Electron architecture proven in **FerroCapture** (`ferro-capture`), **Ferro UI** (`ferro-ui`), and **Ferro Plugger** (`ferro-plugger`).
+Ferro Designer is a macOS app written in Swift, with a small core written in Ferro. It uses no Electron and no garbage-collected runtime.
 
-## 1. Three Distinct Binaries
+## 1. The Programs
 
-| Binary | Role | Edited in This Repo? |
-| :--- | :--- | :---: |
-| **`ferro`** | External Ferro compiler toolchain (`Helms-AI/ferro`) | **No** (read-only toolchain) |
-| **`ferro-designer-core`** | Compiled pure-Ferro MVU core (`src/main.ferro`, cross-compiled for `macos-arm64`, `linux-aarch64`, `windows-x86_64`) | **Yes** (`src/`) |
-| **`ferro-designer`** / **`FerroDesigner.app`** | Native SwiftUI 6 desktop studio (Build 1), WinUI 3 (Build 2) & GTK4/Wayland (Build 3) parity hosts, and Universal Plugin CLI + stdio MCP launcher | **Yes** (`hosts/`, `plugin/`) |
+| Program | Role | Source |
+| :--- | :--- | :--- |
+| **`ferro`** | The Ferro compiler. Not part of this repository | `Helms-AI/ferro` |
+| **`ferro-designer-core`** | The core: the app's model, seven contracts with their checks, the palette audit and the help manifest | `src/` (Ferro) |
+| **`FerroDesigner.app`** | The app | `hosts/macos-swiftui/Sources/FerroDesigner` (SwiftUI) |
+| **`ferro-designer`** | The command line tool and the stdio MCP server | `hosts/macos-swiftui/Sources/FerroDesignerCli` (Swift) |
 
-## 2. Native Chrome + Sandboxed Preview Stage
+**Most features are in Swift.** The library `FerroDesignerKit` holds the studio's state, every tool and the services behind them: GitHub, sync, run, import, export, the Assistant. The app and the command line tool both use it. The core is about 2,400 lines of Ferro. The app asks it for the status, the contract checks, the audit of the built-in palettes and the help manifest, and tells it which screen and palette are on show.
 
-- **100% Native Workbench Chrome:** Navigation rail, Design System Studio, Token/Component editors, Capability Router, Connectors panel, Asset Forge browser, Storage Manager, Quality Gate inspector, and Provenance panels render natively from `@ferro/theme@1` tokens (zero Electron, zero WebView chrome).
-- **Isolated Preview & 3D Viewport Stage:** Only the sandboxed live preview canvas embeds a target-appropriate renderer:
-  - HTML / CSS / React / Tailwind / Three.js / WebGPU prototypes -> sandboxed `WKWebView` (macOS), `WebView2` (Windows), or `WebKitGTK` (Linux).
-  - Real `.usdz` / `.glb` mesh previews -> native `SceneKit` / `RealityKit` quick preview on macOS (Three.js/WebGPU cross-platform fallback) with orbit camera, PBR lighting presets, and polycount telemetry.
-  - Native Ferro UI apps -> `ferro-ui` `renderer-swiftui-ir` (native) or `renderer-html-css` (live preview).
+Windows and Linux are **not built**. `hosts/windows-winui3` and `hosts/linux-gtk4-wayland` each hold a window with four navigation buttons, an empty stage and a prompt row, a bridge that starts the core, and a list of storage names. They have no screens, no sign-in and no secret store.
+
+## 2. How the Parts Talk
 
 ```text
-Native OS Host Shell (SwiftUI 6 / WinUI 3 / GTK4)
-  ├── Sandboxed Preview & 3D Stage (WKWebView / RealityKit / Ferro UI IR)
-  └── stdio_ndjson (typed JSON lines)
-        └── ferro-designer-core (Pure-Ferro MVU + EIP Orchestrator)
-              ├── @ferro/design-studio@1     (4 built-in + future studios)
-              ├── @ferro/ai-capability@1     (Capability Router + Provenance)
-              ├── @ferro/design-connector@1  (OAuth PKCE: Claude Design, Figma, Mobbin)
-              ├── @ferro/storage@1           (Local, Git/GitHub, 8 cloud backends)
-              ├── @ferro/design-exporter@1   (Ferro UI, React, SwiftUI, DTCG, 3D, PDF, Gen UI Catalog)
-              ├── @ferro/design-gate@1       (UiAuditVisitor, WCAG AA, Design Eye, Mobbin)
-              └── @ferro/gen-ui@1            (In-Studio Consoles, MCP Widgets, Safe Catalog)
-                    ▲
-                    └── Local IPC (Unix Socket / Named Pipe) <-> CLI & stdio MCP
+FerroDesigner.app (SwiftUI)            ferro-designer (CLI, stdio MCP)
+        │                                       │
+        └──────────── FerroDesignerKit ─────────┘
+                      state, tools, services
+                        │              │
+      Unix socket, one per data folder │
+      (the CLI sends a call to the     │ JSON lines over stdio
+       open app)                       │
+                               ferro-designer-core (Ferro)
 ```
 
-## 3. Pluggable Contracts (`Helms-AI/ferro-plugger`)
+- **One tool catalog.** `StudioCapabilityCatalog` declares every tool once. The Assistant, the command line and MCP call the same tools (see `AI_AND_MCP.md`).
+- **The open app answers for its data folder.** A call from the command line or MCP goes to the app over a Unix socket when the app is open, so the change shows at once. When the app is closed, the tool loads the saved data, runs and saves.
+- **Data is files on this Mac.** The data folder is `~/Library/Application Support/FerroDesigner`, or the folder in `FERRO_DESIGNER_DATA_DIR`. It holds the design systems as `.ferro-ds` bundles, `projects.json`, `settings.json`, the Asset Forge history, the retry list of failed syncs and the audit log `audit.jsonl`.
+- **Sign-ins are in Keychain**, through the sign-in engine of `Helms-AI/ferro-web` (see `CONNECTORS.md`).
 
-All contracts use zero-vtable traits, concrete named structs/enums, and executable TCKs wired via fail-closed `plugger.lock` (`schema_version: 1`):
+## 3. What Draws the Window
 
-| Contract ID | Purpose | v0.1 Providers | Future Extensibility |
-| :--- | :--- | :--- | :--- |
-| **`@ferro/design-studio@1`** | Top-level studio workspaces, canvas tools, inspectors, and CLI/MCP sub-verbs | `studio-design-system`, `studio-prototype-canvas`, `studio-asset-forge`, `studio-decks-brand` | `studio-motion`, `studio-icon-foundry`, `studio-email`, `studio-repo-sync` |
-| **`@ferro/ai-capability@1`** | Specialist AI modalities with typed inputs, outputs, latency class, and provenance | `claude`, `nano-banana`, `astra-6.3`, `ollama`, `mobbin` | BYO providers (Meshy, Tripo, Figma MCP, custom local models) |
-| **`@ferro/design-connector@1`** | External design/reference platform connections (OAuth 2.0 PKCE or MCP pass-through) | `claude-design`, `figma`, `mobbin` | Canva, Linear/Notion, Storybook/Zeroheight/Supernova, Adobe CC, Framer/Webflow |
-| **`@ferro/storage@1`** | `.ferro-ds/` bundle storage, versioning, sync, and DLQ retries | Local Vault, Git/GitHub, iCloud, Google Drive, OneDrive, Dropbox, Box, Nextcloud/WebDAV, S3 | Self-hosted registries, R2/MinIO presets |
-| **`@ferro/design-exporter@1`** | Compiles `.ferro-ds/` & prototypes into target framework bundles | `ferro-ui`, W3C DTCG, Tailwind v4 + CSS, React/TS, SwiftUI, `.glb`/`.usdz` + Three.js, HTML/PDF | Compose Material 3, WinUI ResourceDictionary, Figma Variables JSON |
-| **`@ferro/design-gate@1`** | Quality, contrast, and aesthetic taste evaluators | `UiAuditVisitor`, WCAG 2.1 AA/AAA TCK, Claude Design Eye, Mobbin comparator | Brand policy packs, i18n/RTL overflow check |
-| **`@ferro/gen-ui@1`** | Sandboxed, token-bound Gen UI runtime & schema validator | In-Studio Tweak Consoles, SEP-1865 MCP App widgets, `gen-ui-catalog.json` validator | Custom domain widget packs |
+- **Every screen is SwiftUI**, with controls and the Assistant panel from Ferro UI's Swift package.
+- **Three embedded views:**
+  - `WKWebView` shows the page of the app that App Designer runs.
+  - `WKWebView` shows a 2D asset. It can load nothing from outside the SVG.
+  - `SceneKit` shows a 3D asset.
+- **Not built:** a renderer for native Ferro UI apps inside the tab, Three.js or WebGPU scenes, and `RealityKit` previews of mesh files.
 
-## 4. Native OS Host Adapter Matrix
+## 4. The Core's Contracts
 
-| Capability | macOS (`macos-swiftui`, Build 1) | Windows (`windows-winui3`, Build 2) | Linux (`linux-gtk4-wayland`, Build 3) |
-| :--- | :--- | :--- | :--- |
-| **UI Host** | SwiftUI 6 (native chrome) | WinUI 3 / Windows App SDK | GTK4 (Wayland-native, X11 fallback) |
-| **Prototype Stage** | Sandboxed `WKWebView` | Sandboxed `WebView2` | Sandboxed `WebKitGTK` |
-| **3D Quick Preview** | `SceneKit` / `RealityKit` + Three.js | Three.js / WebGPU in `WebView2` | Three.js / WebGPU in `WebKitGTK` |
-| **Secret Storage** | macOS Keychain | Windows Credential Manager | Secret Service (`libsecret`) |
-| **Local IPC (CLI/MCP)** | Unix domain socket | Named pipe | Unix domain socket |
-| **System Tray** | `NSStatusItem` | NotifyIcon | StatusNotifierItem |
+The core defines seven contracts as Ferro traits, each with a set of checks. `ferro-designer tck --json` runs all 22 checks.
 
-## 5. Design Patterns
+| Contract ID | What the core holds for it | Checks |
+| :--- | :--- | :---: |
+| **`@ferro/design-studio@1`** | Four studio records: design system, app designer, asset forge, decks and brand | 3 |
+| **`@ferro/ai-capability@1`** | Five provider records and a router over them | 4 |
+| **`@ferro/design-connector@1`** | Three connector records | 3 |
+| **`@ferro/storage@1`** | A local vault provider and a retry list | 3 |
+| **`@ferro/design-exporter@1`** | One exporter for the core's export targets | 3 |
+| **`@ferro/design-gate@1`** | A static audit gate and a WCAG contrast gate | 2 |
+| **`@ferro/gen-ui@1`** | A validator for widget definitions | 4 |
 
-- **GoF:** Strategy (execution modes, exporters), Composite (`UiNode` / Atomic trees), Chain of Responsibility (fallback harness routing, guard pipeline), Command + Memento (undo/redo & rollback receipts), Visitor (`UiAuditVisitor`, token resolvers), Adapter (OS hosts, connectors, storage).
-- **EIP:** Canonical Data Model (`.ferro-ds/`), Envelope + Correlation ID (all jobs), Splitter / Aggregator (Auto-Parallel fan-out), Content-Based Router (Capability Router), Wire Tap (`O_APPEND` JSONL audit log), Idempotent Receiver + Dead Letter Channel (storage sync & retries).
+- **The app's services are Swift types of their own.** They are not providers of these contracts, and the app loads no plugin through them.
+- **The core's records name more than the app has.** The core lists a decks studio and providers for image and mesh generation. The app has neither. The other documents say what the app has.
 
-## 6. Target Repository Layout
+## 5. Patterns in the Code
+
+- **One catalog of commands.** Each tool is a value with a name, its inputs and a handler. The same value serves the Assistant, the command line and MCP.
+- **Snapshots for undo.** The studio saves a snapshot before a change. Undo and redo restore one.
+- **A router by content.** The Router reads the prompt and sends it to the provider for that kind of work (see `CAPABILITY_ROUTER.md`).
+- **A log beside every call.** Each tool call is appended to `audit.jsonl` with its secrets removed.
+- **A list for failed deliveries.** A storage sync that fails waits on a saved list until it is retried (see `STORAGE_PROVIDERS.md`).
+- **Services behind protocols.** Process runs, GitHub, detection and sign-in each stand behind a Swift protocol, so tests replace them with fakes.
+
+## 6. Repository Layout
 
 ```text
 ferro-designer/
-├── VERSION, CHANGELOG.md, README.md, workspace.ferro, plugger.lock.example
-├── .github/workflows/ci.yml
-├── docs/          # 8 canonical architecture & product specifications
-├── branding/      # Concept PNGs, locked icon, tray SVGs, dark/light wordmarks
-├── mockups/       # Phase 3 Nano Banana UI mockups + Phase 4 interactive index.html
-├── src/           # Pure-Ferro core -> target/release/ferro-designer-core
-├── tests/         # Pure-Ferro TDD & contract TCK suites
-├── hosts/         # macos-swiftui (Build 1), windows-winui3 (Build 2), linux-gtk4-wayland (Build 3)
-└── plugin/        # Universal plugin (ferro-designer@helms-ai, 5 manifests)
+├── VERSION, CHANGELOG.md, README.md
+├── package.ferro, package.lock    # the core's package and its pinned dependencies
+├── plugger.lock.example
+├── .github/workflows/ferro.yml    # CI
+├── src/                           # the core (Ferro)
+├── tests/                         # the core's tests (Ferro)
+├── hosts/
+│   ├── macos-swiftui/             # the app and the command line tool (Swift)
+│   ├── windows-winui3/            # a window shell; not an app
+│   └── linux-gtk4-wayland/        # a window shell; not an app
+├── plugin/                        # the plugin for AI coding tools
+├── scripts/bundle-macos.sh        # builds dist/FerroDesigner.app
+├── docs/                          # these documents
+├── branding/                      # app icon, wordmarks, icon concepts
+└── mockups/                       # early concept pictures and a browser prototype
 ```

@@ -1,5 +1,7 @@
 # Adaptive UI Specification (`@ferro/gen-ui@1`)
 
+> **Design, not built.** This document is a design for adaptive widgets. The app has none of the widgets and none of the `gen_ui_*` tools it names. What exists is the `widget-catalog` export, which lists a design system's components (see `DESIGN_SYSTEM_SPEC.md`). For what the app does, read the [README](../README.md).
+
 > [!IMPORTANT]
 > **UX Principle — Passive & Transparent by Default:** Adaptive/generative UI MUST **never** be called out as a "Gen UI" tab, badge, tuner title, or raw JSON dump in default user chrome. Controls appear silently and contextually based on what the user selects (`Typography & Spacing`, `3D Seam & Lighting`, `Quick Mood Directions`), while `@ferro/gen-ui@1` operates strictly under the hood as an internal pluggable contract and optional developer export.
 

@@ -1,88 +1,116 @@
 # Design System Bundle (`.ferro-ds/`) & Exporter Specification
 
-## 1. Canonical `.ferro-ds/` Layout
+## 1. The `.ferro-ds` Bundle
 
-Every Ferro Design System is stored as a human-readable, Git-diffable, portable folder secured by FIPS 180-4 SHA-256 content receipts:
+The app saves each design system as a folder of readable files in its data folder:
 
 ```text
-<design-system-slug>.ferro-ds/
-├── design-system.json          # schema_version: 1, id, name, SemVer, default_theme, targets[], optional origin
-├── tokens.dtcg.json            # W3C Design Tokens Community Group canonical source
+<id>.ferro-ds/
+├── design-system.json     # the whole design system
+├── tokens.dtcg.json       # the tokens in the W3C Design Tokens format, by tier
 ├── themes/
-│   ├── dark.ferro              # Compiled @ferro/theme@1 provider (WCAG AA checked)
-│   ├── light.ferro
-│   └── high-contrast.ferro
-├── components/
-│   ├── atoms/                  # Button, Badge, Input, Switch, Icon...
-│   ├── molecules/              # FormField, SearchBar, MetricCard, ProvenanceRow...
-│   ├── organisms/              # NavRail, ComparisonGrid, TokenEditor, AssetCard...
-│   └── templates/              # WorkbenchShell, SplitInspector, DeckSlide...
-├── prototypes/
-│   └── flows.json              # Multi-screen graphs, pin comments, tweak presets
-├── decks/                      # Brand guidelines & presentation definitions
-├── assets/
-│   ├── 2d/                     # Mockups, illustrations, textures + .meta.json provenance
-│   └── 3d/                     # .glb, .usdz, Three.js/WebGPU modules + .meta.json provenance
+│   └── <palette>.ferro    # the tokens as a Ferro UI theme, named after the default palette
+├── assets/                # images added to the system or promoted from Asset Forge
 └── receipts/
-    └── lock.sha256             # Content digest manifest for integrity & sync conflict detection
+    └── lock.sha256        # the SHA-256 digest of the design system
 ```
 
-## 2. `design-system.json` Schema (`schema_version: 1`)
+- **A release adds three files.** `release_cut` also writes `tokens.dtcg-2025.json`, `llms.txt` and `DESIGN_AGENT.md` into the bundle.
+- **The digest is checked on load.** The app does not load a saved bundle whose content does not match `receipts/lock.sha256`. `ds_import` reads a bundle folder without this check.
+- **An asset is at most 15 MB.**
+- **Not built:** separate files for components, prototypes and decks, and a provenance file beside each asset. Components and every other part of the system are inside `design-system.json`.
+
+## 2. `design-system.json`
+
+The file holds everything the Design System screen shows. Its keys are written in camel case.
 
 ```json
 {
-  "schema_version": 1,
+  "schemaVersion": 1,
   "id": "acme-product",
   "name": "Acme Product System",
   "version": "1.0.0",
-  "default_theme": "dark",
-  "targets": ["ferro-ui", "tailwind-v4", "react-ts", "swiftui"],
+  "defaultTheme": "ferro",
+  "exportTargets": ["ferro-ui", "dtcg-json", "tailwind-v4", "react-ts", "swiftui"],
+  "tokens": [
+    { "tier": "primitive", "name": "palette.steel.950", "dtcgType": "color", "value": "#0b0d12" }
+  ],
   "origin": {
     "connector": "claude-design",
-    "source_id": "ds_01J...",
-    "source_name": "Acme Product System",
-    "synced_at": "2026-12-29T15:45:00Z",
-    "inheritance_mode": "linked_base"
+    "sourceId": "acme-product",
+    "sourceName": "Acme Product System",
+    "syncedAt": "2026-12-29T15:45:00Z",
+    "inheritanceMode": "linked_base"
   }
 }
 ```
 
-### Base Inheritance Modes (`origin.inheritance_mode`)
-- **`fork`:** Copies tokens, typography, color ramps, component specs, and guardrails into a fully independent `.ferro-ds/` bundle with no upstream diff tracking.
-- **`linked_base`:** Preserves upstream `origin` metadata. `ds_upstream_check` compares the system with a newer copy of its source, given by path, and `ds_upstream_apply` merges the changes. A value changed locally is kept unless you choose the upstream one.
-
-## 3. Four New Design System Starting Points
-
-1. **Import from Claude Design (Base Seeding):** Sign in with Claude OAuth inside Ferro Designer, browse and select an existing Claude Design system, choose `fork` or `linked_base`, and seed a new `.ferro-ds/`. Falls back to local Claude CLI `/design-sync` or export bundle import when OAuth API access is restricted.
-2. **Import from 3rd-Party OAuth Connector:** Pull Figma Variables/Styles/frames or Mobbin collections/moodboards.
-3. **Read-Only Repo / URL / Screenshot Ingest:** Scan an existing local Git repository (read-only), screenshot, live URL, brand PDF, or natural-language brief.
-4. **Blank Ferro Foundation:** Clean WCAG 2.1 AA `@ferro/theme@1` starter scaffold.
-
-## 4. Claude-Modeled 5-Section Design System Structure
-
-Every managed `.ferro-ds/` artifact follows the **Claude Design System** anatomy as a single editable source of truth:
-
-1. **Principles & Brand Guidelines:** Line-by-line editable guardrails (concise rules AI harnesses enforce on every output), voice & tone, creative direction, and dark/light wordmark lockups.
-2. **Tokens (3-Tier Hierarchy):**
-   - **Primitive Tokens:** Raw values (OKLCH/HEX color ramps, raw pixel scales).
-   - **Semantic Tokens:** Purpose-driven aliases (`--color-accent`, `--surface`, `--text-primary`, `--border-subtle`).
-   - **Component Tokens:** Element-specific bindings (`--button-bg`, `--input-border`, `--card-radius`).
-3. **Typography & Scales:** Font families (`Syne`, native OS UI sans, `IBM Plex Mono`) mapped to semantic roles (`Display`, `Heading 1`, `Heading 2`, `Body`, `Caption`, `Code`) with exact size, weight, and line-height.
-4. **Components & Variants:** Foundational UI (`Button`, `Input`, `Toggle`, `Status Line`) and composed patterns (`MetricCard`, `Modal`, `Table`, `Nav Bar`) with interactive states (`default`, `hover`, `focus`, `disabled`, `error`), responsive collapse thresholds (`< 260px` / `< 360px`), and accessibility role contracts.
-5. **Sync & Export:** Origin metadata (`fork` or `linked_base`), cross-platform export targets, and linked Project repositories.
-
-## 5. Target Exporters (`@ferro/design-exporter@1`)
-
-| Target ID | Output Artifacts |
+| Keys | Content |
 | :--- | :--- |
-| **`ferro-ui`** | Pure-Ferro `@ferro/theme@1` theme files + Atomic `UiNode` scaffolds |
-| **`dtcg-json`** | Canonical W3C Design Tokens Community Group JSON |
-| **`tailwind-v4`** | Tailwind v4 `@theme` CSS + custom properties |
-| **`react-ts`** | Strict TypeScript Atomic primitives bound to CSS custom properties |
-| **`swiftui`** | `DesignTokens.swift` + SwiftUI color/type/spacing extensions |
-| **`three-3d`** | `.glb` / `.usdz` + Three.js / WebGPU scene module & light rig metadata |
-| **`html-pdf`** | Standalone HTML bundles and print-ready PDF brand books / decks |
-| **`gen-ui-catalog`** | Constrained `gen-ui-catalog.json` schema for safe, token-only AI widgets (`<= 450px` inline & side-pane) |
+| `schemaVersion`, `id`, `name`, `version` | What the system is. A release raises `version` |
+| `defaultTheme` | The built-in palette the system started from, such as `ferro` or `paper` |
+| `tokens` | Every token, with its tier: `primitive`, `semantic` or `component` |
+| `lightTokenOverrides`, `darkTokenOverrides`, `highContrastTokenOverrides` | The values that differ in one colour mode |
+| `fontFamilies`, `typeScale` | The fonts and the type styles |
+| `components` | Each component's contract and, when it has one, its definition (section 8) |
+| `principles`, `voiceGuidelines`, `guardrails`, `microcopyRules` | The system's rules |
+| `layoutGrid`, `densityProfile`, `surfaceElevation`, `zIndexLayers`, `interactionStates`, `motionStudio`, `iconography`, `dataViz` | One key for each further section of the screen |
+| `assets`, `references` | The files in `assets/`, and the references attached to the system |
+| `exportTargets` | The export targets the system offers |
+| `origin` | Only on an imported system: where it came from |
+
+### Inheritance modes (`origin.inheritanceMode`)
+
+An import records `fork` or `linked_base`. Both keep the `origin`.
+
+- **`linked_base`** adds **Check Upstream Drift…** to the Design System screen's menu.
+- **`fork`** does not.
+- The tools do not ask for the mode. `ds_upstream_check` compares any system with a newer copy of its source, given by path, and `ds_upstream_apply` merges the changes. A value changed locally is kept unless you choose the upstream one.
+- The app does not fetch a newer copy itself.
+
+## 3. Where a Design System Comes From
+
+| Start | How |
+| :--- | :--- |
+| **A new system** | `ds_create`. It starts from a built-in palette and a small set of tokens, type styles and components |
+| **A Claude Design export** | **Import from Claude Design**. The app finds exports on this Mac: Claude plugins, `DESIGN.md` files in linked repositories and zip files in `~/Downloads`. You can also choose a file or paste the text. `ds_import_sources` lists what it finds and `ds_import` brings one in |
+| **A `.ferro-ds` bundle** | `ds_import` with its `path` |
+| **A DESIGN.md file** | `design_md_apply` (section 7) |
+| **A repository's styles** | `ds_adopt_from_repo` reads the colours, scales and fonts of a cloned repository |
+| **Three directions to choose from** | **Explore Directions…** asks a model for three directions (`ds_directions_explore`, `ds_directions_apply`) |
+
+**Not built:** reading a design system from Claude Design online, and import from Figma or Mobbin. For a system that exists only on `claude.ai/design`, export it as a zip file first. A screenshot gives its main colours (`design_extract_reference_dna`), not a system.
+
+## 4. The Sections of a Design System
+
+The Design System screen has 17 sections. Each edits one part of `design-system.json`:
+
+Overview, Colors & Tokens, Typography, Spacing, Corner Radius, Surfaces & Elevation, Motion, Components, Assets, Files, Layout & Density, Interaction States, Guardrails & A11y, Iconography, DataViz & Colorblind, Microcopy & Voice, and Page Patterns.
+
+- **Tokens have three tiers.** A primitive token is a raw value, such as a step of a colour ramp. A semantic token names a purpose, such as `color.accent`. A component token belongs to one element, such as `button.primary.bg`, and can point at another token.
+- **Contrast is checked.** `ds_contrast_audit` checks the text and background pairs of a system against its WCAG and APCA limits, and `ds_contrast_autofix` adjusts the text colours that fail.
+- **A component has a contract and can have a definition.** The contract is its name, tier, role and states. The definition is its markup and styles (section 8).
+
+## 5. Export Targets
+
+`export_bundle` (CLI: `ferro-designer ds-export`) returns the content of one file for a target. The export on the Design System screen saves it as a file.
+
+| Target ID | What the file is |
+| :--- | :--- |
+| **`ferro-ui`** | The tokens as a Ferro UI theme, in Ferro source |
+| **`dtcg-json`** | The tokens in the W3C Design Tokens format |
+| **`dtcg-2025`** | The tokens in the 2025.10 edition of that format |
+| **`web-css`** | A stylesheet with the tokens as CSS custom properties |
+| **`tailwind-v4`** | A Tailwind v4 `@theme` block with the tokens as custom properties |
+| **`react-ts`** | A `:root` block with the tokens as CSS custom properties. It holds no TypeScript and no components |
+| **`swiftui`** | A Swift `DesignTokens` enum with each token's value as text |
+| **`llms-txt`** | `llms.txt`: the system described for a coding agent |
+| **`design-agent-md`** | `DESIGN_AGENT.md`: the system's rules for a coding agent |
+| **`widget-catalog`** | A JSON list of the system's components, each with the Ferro UI control it maps to |
+| **`three-3d`** | A JSON file with four colours of the system. It holds no scene and no mesh |
+| **`html-pdf`** | One HTML page with the system's name, version and digest. It is not a brand book, and no PDF is written |
+
+Components as code are not an export target. `project_sync_components` writes them into a repository (see `PROJECTS_AND_GITHUB.md`).
 
 ## 6. Cross-Repo Product Consumption
 

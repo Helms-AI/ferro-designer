@@ -1,19 +1,21 @@
-# 3rd-Party OAuth Connectors & Claude Design Import (`@ferro/design-connector@1`)
+# Connectors: Sign-In to Other Services
 
-External design and reference platforms plug into Ferro Designer through the typed, zero-vtable **`@ferro/design-connector@1`** contract.
+A connector is a sign-in to a service outside Ferro Designer, such as Mobbin. **Settings -> Connectors** lists twelve built-in services and the ones you add.
 
-## 1. Security Model (RFC 7636 PKCE + OS Secret Stores)
+**What a sign-in is used for today:** Mobbin search is the one feature of the app that uses a sign-in saved here. A sign-in to another service is saved, and no feature of the app reads from that service yet. GitHub is different: the app uses the sign-in of the `gh` tool (section 2).
 
-- **User-Initiated OAuth 2.0 PKCE (`S256`):** Every connector authenticates through the system browser with PKCE (`S256`) and loopback callback verification. A built-in service never asks for a client ID or a secret (see section 2).
-- **OS-Native Secret Storage:** Access and refresh tokens reside exclusively in macOS Keychain, Windows Credential Manager, or Linux Secret Service (`libsecret`). On macOS one Keychain item holds the whole sign-in of one account.
-- **Zero Token Leakage:** Connector tokens never appear in AI prompts, logs, receipts, CLI stdout, or MCP responses.
-- **Strict Separation from Harness Discovery:** `ferro-harness-detection` continues to **never** read other harnesses' API keys, auth tokens, or `.env` files. Connectors hold only credentials explicitly granted by the user inside Ferro Designer.
+## 1. Security Model
+
+- **A browser sign-in uses OAuth 2.0 with PKCE (`S256`).** The app opens the system browser and takes the answer on a loopback address of this Mac. A built-in service never asks for a client ID or a secret (see section 2). GitHub, Claude Design and S3-Compatible do not sign in this way; the table in section 2 says how each does.
+- **Sign-ins are in the macOS Keychain.** One Keychain item holds the whole sign-in of one account. Windows and Linux secret stores are not built, because the app runs on macOS only.
+- **No tool returns a token.** The Assistant is given no token, and tool results, logs and the audit log pass through a filter that removes secrets.
+- **Discovery reads no credentials.** Harness discovery reads the names of installed tools, models and MCP servers. It reads no API key, no token and no `.env` file. A connector holds only the sign-in you gave it in Ferro Designer.
 
 ## 2. One-Click Sign-In
 
 Under **Settings -> Connectors**, press **Connect** on a service and finish in the browser. The sign-in is saved to Keychain. You type no client ID and no secret.
 
-Connector Network must be on first: the **Connector Network** switch at the top of **Settings -> CLI/MCP**. A command line or MCP caller can allow one call with `--allow-connector-network` instead. The switch is off in a new install. While it is off, every sign-in button is disabled, and a notice at the top of the screen has an **Open Settings** button that leads to the switch.
+Connector Network must be on first: the **Connector Network** switch at the top of **Settings -> CLI / MCP & Audit**. A command line or MCP caller can allow one call with `--allow-connector-network` instead. The switch is off in a new install. While it is off, every sign-in button is disabled, and a notice at the top of the screen has an **Open Settings** button that leads to the switch.
 
 ### What a row shows
 
@@ -92,28 +94,31 @@ Mobbin search (the reference browser and `mobbin_search`) runs as the Mobbin acc
 
 When one of your assistant tools already has an MCP server for a service (e.g., Figma MCP), the row names that server under the service name. Its status stays **Not connected**, and the count of connected services does not include it. The assistant can use that server. Ferro Designer does not call it itself, so Mobbin search still needs its own sign-in. `connector_list` therefore lists such a service as `not_connected` and names the server in `assistant_mcp_server`.
 
-## 3. Built-In v0.1 Connectors
+## 3. What Each Service Gives the App
 
-| Connector ID | Resources Imported | Auth Transport | Fallback |
-| :--- | :--- | :--- | :--- |
-| **`claude-design`** | Design systems (tokens, typography, color ramps, component specs, guardrails) | Claude command line tool sign-in (`claude auth login`) | Local Claude CLI `/design-sync` or Claude Design export bundle import |
-| **`figma`** | Variables, color/text/effect Styles, frames, component metadata | One-click sign-in (needs the registered Ferro app) or local Figma MCP | Exported Figma Variables JSON |
-| **`mobbin`** | Screens, user flows, sections, saved collections / moodboards | One-click sign-in through Mobbin's MCP server | Built-in `ferro-ui` exemplar library |
+| Service | What the app does with it |
+| :--- | :--- |
+| **Mobbin** | Searches screens for references, as your account (`mobbin_search` and the reference browser) |
+| **GitHub** | Repositories, clones and pull requests, through `gh` |
+| **Claude Design** | Shows whether the Claude command line tool is signed in. Design systems come in from files on this Mac (section 4) |
+| **Figma, Canva, Linear, Notion, Jira, Google Drive, Dropbox, OneDrive** | A sign-in can be saved where the table in section 2 says so. The app reads nothing from the service yet |
+| **S3-Compatible** | Nothing. There is no form for access keys |
 
-### Future Extensible Connectors
-Canva, Linear / Notion (PRD ingest), Storybook / Zeroheight / Supernova, Adobe CC, and Framer / Webflow implement the same `@ferro/design-connector@1` trait and TCK without changing core orchestration code.
+**Not built:** import of Figma variables, styles or frames; import of Mobbin collections; reading documents from Linear, Notion or Jira; and files from Google Drive, Dropbox or OneDrive. The Assistant can still use an MCP server that one of your assistant tools has for a service (see MCP servers of your assistant tools in section 2).
 
-## 4. Claude Design System Base Import (`fork` vs. `linked_base`)
+## 4. Import from Claude Design
 
-Inside **New Design System -> Import from Claude Design**:
-1. Sign in with the Claude command line tool (or choose the export fallback).
-2. Browse and select an existing Claude Design system in the visual picker.
-3. Choose an inheritance mode:
-   - **`fork`:** Independent `.ferro-ds/` copy with no upstream tracking.
-   - **`linked_base`:** Records `origin` metadata (`connector`, `source_id`, `source_name`, `synced_at`, `inheritance_mode: "linked_base"`) in `design-system.json`. To take later changes of the source, export it again and give the path to `ds_upstream_check`. It lists each difference and suggests what to take: the upstream value only where the local one has not changed. `ds_upstream_apply` merges the result. The app does not fetch the newer copy itself.
+**Import from Claude Design** brings in a design system from files on this Mac. The app does not read `claude.ai/design` online, so a sign-in is not needed for it.
 
-### Honest OAuth Boundary
-Claude Design has no public OAuth app for Ferro Designer. Sign-in runs through the Claude command line tool. When the tool is not installed, the app opens `claude.ai/design` in the browser, and the picker offers local Claude CLI `/design-sync` or direct export bundle import so base seeding always works.
+1. Choose the source:
+   - **Available in Claude** lists what the app finds: design systems in installed Claude plugins, `DESIGN.md` files in the project's cloned repositories, and zip files in `~/Downloads`.
+   - **Handoff File / .zip** takes a file you choose.
+   - **Paste Handoff** takes the text.
+2. Choose an inheritance mode, `fork` or `linked_base`. Both record where the system came from (see Inheritance modes in `DESIGN_SYSTEM_SPEC.md`).
+
+- For a design system that exists only on `claude.ai/design`, export it there as a zip file and import the file. **Open claude.ai/design** opens the site.
+- To take later changes of the source, export it again and give the path to `ds_upstream_check`. It lists each difference and suggests what to take: the upstream value only where the local one has not changed. `ds_upstream_apply` merges the result. The app does not fetch the newer copy itself.
+- `ds_import_sources` lists the same sources, and `ds_import` imports one.
 
 ## 5. CLI & MCP Surface
 

@@ -1,43 +1,43 @@
-# GitHub Authentication, Organizations & Multi-Repo Projects
+# Projects and GitHub Repositories
 
-**Ferro Designer** treats **Projects** as the primary organizing unit tying one managed **`.ferro-ds/` Design System** to **many GitHub repositories** across desktop, web, mobile, and Ferro UI targets.
+A **project** binds one design system to many GitHub repositories. Each repository has a stack the app detected, a token file the design system syncs to, and a local checkout when it is cloned.
 
-## 1. Direct GitHub Authentication
+## 1. GitHub Sign-In and Repositories
 
-- **User-Initiated OAuth / Device Flow:** Users sign in with GitHub directly inside Ferro Designer (system browser or device code).
-- **OS-Native Secret Storage:** OAuth tokens live exclusively inside macOS Keychain, Windows Credential Manager, or Linux Secret Service (`libsecret`). Tokens never appear in prompts, logs, receipts, CLI stdout, or MCP responses.
-- **Instant Organization & Repository Access:** Immediately upon login, Ferro Designer queries the user's accessible GitHub organizations, repositories, and org/repo creation permissions (showing `Admin` / `Can create repos` vs. `Read-only`).
-- **Permission-Gated Repo Creation:** Users can create new repositories inside their personal account or any organization where they have creation rights directly from the Project view (`+ Create Repo`).
-- **Anytime Repo Linking + Local Clone Prompt:** From **`Projects ▾ -> Link GitHub Repo…`** (or inside any Project), users can link any accessible GitHub repository at any time. If the repository is **not yet cloned locally**, Ferro Designer prompts for the clone destination (defaulting to `~/GitHub/<org>/<repo>`), clones it, records the local path, and attaches it to the active Project.
+- **Sign-in goes through `gh`.** Ferro Designer reaches GitHub only through the GitHub command line tool. You sign in with `gh auth login` in Terminal. The app has no GitHub sign-in of its own and stores no GitHub token (see GitHub follows the `gh` tool in `CONNECTORS.md`).
+- **Accounts.** `github_auth_status` names the account `gh` is signed in to and the other accounts it holds. `github_account_switch` changes the active one and asks first.
+- **Linking a repository.** **Link GitHub Repository** has two tabs:
+  - **Link Existing** lists the repositories the account can use. A repository that is already on this Mac shows its local checkout. For one that is not, you choose the folder to clone into. `repo_clone` never overwrites a folder.
+  - **Create New Repo** takes an owner, a name, a description and the visibility. It needs the Storage Sync setting, and the tool `github_repo_create` asks first.
+- **The stack is detected.** A linked repository is marked as one of `ferro-ui`, `macos-swiftui`, `windows-winui3`, `linux-gtk4`, `web-react`, `tailwind-v4` or `ios-android`, with the path of its token file. `repo_redetect_stack` detects it again.
+- **Not built:** a sign-in to GitHub in the browser, and a list of your organizations with what you may do in each.
 
-## 2. Project Schema (`project.json`)
+## 2. How a Project Is Saved (`projects.json`)
+
+The app keeps all projects in `projects.json` in its data folder. One project:
 
 ```json
 {
-  "schema_version": 1,
-  "id": "ferro-suite",
-  "name": "Ferro Suite",
-  "design_system_ref": {
-    "id": "ferro-core",
-    "version": "1.2.0",
-    "storage": "git"
-  },
+  "id": "acme-suite",
+  "name": "Acme Suite",
+  "designSystemId": "acme-product",
+  "previewSource": "acme/website",
   "repos": [
     {
-      "full_name": "Helms-AI/ferro-capture",
-      "platform_target": "macos-swiftui",
-      "sync_path": "hosts/macos-swiftui/Sources/DesignTokens.swift",
-      "sync_mode": "pr"
-    },
-    {
-      "full_name": "Helms-AI/ferro-ui",
-      "platform_target": "ferro-ui",
-      "sync_path": "src/ui/themes.ferro",
-      "sync_mode": "pr"
+      "fullName": "acme/website",
+      "platformTarget": "web-react",
+      "syncPath": "src/styles/tokens.css",
+      "localPath": "/Users/you/GitHub/acme/website",
+      "syncStatus": "In Sync",
+      "syncMode": "pr"
     }
   ]
 }
 ```
+
+- `designSystemId` names the design system by its ID. A project does not pin a version of it.
+- `previewSource` is the repository App Designer shows. Without it, the first cloned repository shows.
+- A repository entry also keeps its default branch, its open sync pull request, a changed run setting and the components placed on its pages.
 
 ## 3. Multi-Repo Design System Synchronization
 
@@ -90,7 +90,7 @@ App Designer opens on the project's first cloned repository and remembers the so
 - **Picking an element does not change the page.** `Inspect` fills the live override with the element's variable and value. The page changes when you edit the value, and `Commit to Design System` saves it as a token.
 - **Apps with their own window** (Swift, Xcode, Ferro) start and stop from the tab. Showing their window inside the tab is not built yet.
 
-## 5. 1:1 CLI == stdio MCP Surface
+## 5. The Project and GitHub Tools
 
 | Tool | Asks first | Description |
 | :--- | :--- | :--- |

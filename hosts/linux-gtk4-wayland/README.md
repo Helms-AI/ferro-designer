@@ -1,13 +1,30 @@
-# Ferro Designer — Linux GTK4 / Wayland Host (`linux-gtk4-wayland`)
+# Ferro Designer — Linux GTK4 Shell (`linux-gtk4-wayland`)
 
-Native GTK4 + Wayland parity host pairing with the cross-compiled `ferro-designer-core` (`aarch64-unknown-linux-gnu`).
+**Not an app yet.** This folder holds the start of a Linux host. The macOS app in `hosts/macos-swiftui` is the only Ferro Designer you can use.
 
-- **Shell:** GTK4 window (`ferro_designer_gtk4.py`) with single top navigation bar, `WebKitGTK` preview/3D stage, and global bottom AI assistant dock.
-- **IPC:** `stdio_ndjson` core bridge + Unix domain socket (`ferro-designer.sock`).
-- **Secrets:** Secret Service (`libsecret`) via RFC 7636 PKCE (`S256`).
-- **Storage:** 8 Linux backends (macOS-only `icloud` omitted) with dead-letter retry queue.
+## What is here
 
-Run headless unit tests:
+| File | Content |
+| :--- | :--- |
+| `ferro_designer_gtk4.py` | A GTK4 window with four navigation buttons, a label where the stage will be, and a prompt row. No screen is drawn behind the buttons |
+| `ferro_core_bridge.py` | Starts `ferro-designer-core` and exchanges JSON lines with it. Also reads the list of installed harnesses |
+| `storage_and_connectors.py` | A list of eight storage names, a PKCE verifier and challenge pair, a filter that removes secrets from text, and a saved retry list |
+| `test_linux_host.py` | Five unit tests for the two helper files |
+| `meson.build` | The build description |
+
+## Not built
+
+- The screens: Projects, Design System, App Designer, Asset Forge and Settings.
+- The Assistant. The prompt row sends nothing to a model.
+- A `WebKitGTK` stage.
+- Sign-in, and a secret store through `libsecret`.
+- Storage sync. The eight storage names have no code behind them.
+- A socket for the command line tool and MCP.
+
+## Run the tests
+
 ```sh
 python3 -m unittest hosts/linux-gtk4-wayland/test_linux_host.py
 ```
+
+The tests need no GTK. One of them runs only when a built `ferro-designer-core` is present.
