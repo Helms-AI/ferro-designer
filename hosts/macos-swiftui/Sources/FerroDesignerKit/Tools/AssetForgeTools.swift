@@ -207,12 +207,17 @@ public enum AssetForgeTools: StudioToolModule {
     }
 
     private static let status = StudioTool(describe(
-        .forgeStatus, verb: "status", "Report whether an asset is being generated, the last error and the asset on screen", live: true
+        .forgeStatus, verb: "status",
+        "Report whether an asset is being generated, the stage and parts of a 3D asset whose answer arrives, the last error and the asset on screen",
+        live: true
     )) { context in
         let store = context.store
         return [
             "is_generating": .bool(store.isForging),
             "prompt": .text(store.activeForgePrompt.isEmpty ? nil : store.activeForgePrompt),
+            "stage": .text(store.forgeDraft?.stage?.rawValue),
+            "parts": (store.forgeDraft?.parts.count).map { .number(Double($0)) } ?? .null,
+            "progress": .text(store.forgeProgressLine),
             "error": .text(store.forgeError),
             "current_asset": store.currentForgeAsset.map(summary) ?? .null
         ]

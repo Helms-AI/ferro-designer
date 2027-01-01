@@ -152,9 +152,14 @@ public final class StudioStore {
 
     // Asset Forge (Clean Full-Bleed Viewer + Live Harness Generation)
     public var currentForgeAsset: ForgeAsset? = nil {
-        // Another asset on the stage is shown whole: at its last pass.
-        didSet { if currentForgeAsset?.id != oldValue?.id { forgeViewport.pass = .binding } }
+        didSet {
+            // Another asset on the stage is shown whole: at its last pass.
+            if currentForgeAsset?.id != oldValue?.id { forgeViewport.pass = .binding }
+            if currentForgeAsset?.id != forgeDraftedAsset?.assetID { forgeDraftedAsset = nil }
+        }
     }
+    /// The asset on the stage when it took the place of its draft there. Nil for every other asset.
+    var forgeDraftedAsset: ForgeDraftedAsset?
     public var forgeHistory: [ForgeAsset] = []
     public internal(set) var forgeImagesInProgress = 0
     public internal(set) var brands: [String: BrandKit] = [:]
@@ -168,6 +173,13 @@ public final class StudioStore {
     public var activeForgeModelLabel: String = ""
     public var isForging: Bool = false
     public var forgeError: String? = nil
+    /// The 3D asset that is being generated, as far as its answer has arrived.
+    /// Nil when nothing is generated, and for an answer that comes in one piece.
+    public internal(set) var forgeDraft: ForgeDraft?
+    /// Counts the generations, so that a draft of an earlier one is told apart.
+    @ObservationIgnored var forgeGeneration = 0
+    /// The number of the last draft that was taken, so that a draft that arrives late is told apart.
+    @ObservationIgnored var lastForgeDraftNumber = 0
     /// View mode, camera, turntable and pass of the 3D viewport.
     public var forgeViewport = ForgeViewportState()
     /// The save of a 3D asset's control values that waits for the values to rest.
@@ -1602,24 +1614,33 @@ public final class StudioStore {
         let lightMode = designSystemPreviewLightMode
         isForging = true
         forgeError = nil
+        forgeDraft = nil
+        forgeGeneration += 1
+        lastForgeDraftNumber = 0
         activeForgePrompt = prompt
         activeForgeModelLabel = modelID.isEmpty ? "" : modelLabel
         log("asset_forge", "Generating '\(prompt)' via \(specialty.rawValue) -> \(modelID.isEmpty ? "default" : modelID)")
 
+        let request = ForgeGenerationRequest(
+            prompt: prompt, modelID: modelID, providerLabel: attributionLabel, palette: palette, currentAsset: existing,
+            designSystem: activeDS, lightMode: lightMode
+        )
+        let generation = forgeGeneration
+        let drafts = ForgeDraftCounter()
+        let onDraft: @Sendable (ForgeDraft) -> Void = { [weak self] draft in
+            let number = drafts.next()
+            Task { @MainActor [weak self] in
+                self?.takeForgeDraft(draft, number: number, ofGeneration: generation)
+            }
+        }
         let task = Task { [weak self] () -> Result<ForgeAsset, ForgeGenerationError> in
-            let result = await generator.generate(
-                prompt: prompt,
-                modelID: modelID,
-                providerLabel: attributionLabel,
-                palette: palette,
-                currentAsset: existing,
-                designSystem: activeDS,
-                lightMode: lightMode
-            )
+            let result = await generator.generate(request, onDraft: onDraft)
             if Task.isCancelled { return .failure(.cancelled) }
             return await MainActor.run {
                 guard let self else { return .failure(.cancelled) }
                 self.isForging = false
+                let followsItsDraft = self.isShowingForgeDraft
+                self.forgeDraft = nil
                 switch result {
                 case .success(var generated):
                     // History files use lowercase IDs; keep the same ID in memory.
@@ -1628,7 +1649,14 @@ public final class StudioStore {
                     if recordUndoSnapshot {
                         self.recordSnapshot()
                     }
-                    self.showForgeAssetAsItAsks(generated)
+                    if followsItsDraft {
+                        // The draft was shown as the asset asks. The camera and the turn the person set since stay.
+                        self.forgeDraftedAsset = ForgeDraftedAsset(assetID: generated.id, generation: generation)
+                        self.currentForgeAsset = generated
+                        self.forgeViewport.pass = .binding
+                    } else {
+                        self.showForgeAssetAsItAsks(generated)
+                    }
                     self.forgeHistory.removeAll { $0.id == generated.id }
                     self.forgeHistory.insert(generated, at: 0)
                     do { try self.persistence.saveForgeAsset(generated) } catch {
@@ -1667,6 +1695,7 @@ public final class StudioStore {
     public func cancelForge() {
         forgeTask?.cancel()
         forgeTask = nil
+        forgeDraft = nil
         if isForging {
             isForging = false
             forgeError = "Generation cancelled."
@@ -1692,8 +1721,10 @@ public final class StudioStore {
 
     /// The 3D scene the viewport shows: the asset at the pass on show. At the last pass that is the
     /// generated scene as the asset's controls change it.
+    /// While the answer for a new asset arrives, it is the draft of that asset, from its first part on.
     /// `nil` when there is no asset or it is shown as a 2D drawing.
     public var shownForgeScene: ForgeSceneSpec? {
+        if let drafted = forgeDraft?.scene { return drafted }
         guard let asset = currentForgeAsset, asset.kind != .visual2d || asset.svgOrHtml == nil else { return nil }
         return asset.scene(at: forgeViewport.pass)
     }

@@ -1,7 +1,8 @@
 import Foundation
 
 /// One of the four passes a 3D asset is built in. Each pass adds to the one before it.
-public enum ForgePass: String, Codable, CaseIterable, Identifiable, Sendable {
+/// A later pass is greater than an earlier one.
+public enum ForgePass: String, Codable, CaseIterable, Identifiable, Comparable, Sendable {
     /// Where each part stands and how large it is.
     case scaffold
     /// The turn of each part and its edges.
@@ -12,6 +13,20 @@ public enum ForgePass: String, Codable, CaseIterable, Identifiable, Sendable {
     case binding
 
     public var id: String { rawValue }
+
+    /// 1 for the first pass, 4 for the last.
+    public var number: Int {
+        switch self {
+        case .scaffold: 1
+        case .geometry: 2
+        case .materials: 3
+        case .binding: 4
+        }
+    }
+
+    public static func < (earlier: ForgePass, later: ForgePass) -> Bool {
+        earlier.number < later.number
+    }
 
     /// "v1" to "v4".
     public var version: String {
