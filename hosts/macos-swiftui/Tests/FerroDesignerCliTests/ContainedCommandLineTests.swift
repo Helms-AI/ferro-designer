@@ -36,6 +36,17 @@ final class ContainedCommandLineTests: XCTestCase {
         }
     }
 
+    func testClientsIgnoreInheritedStudioAndConnectorRoots() throws {
+        let home = throwawayFolder()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let environment = try ContainedCommandLine.environment(home: home, inherited: [
+            "FERRO_DESIGNER_DATA_DIR": "/unrelated/data",
+            "FERRO_WEB_CONNECTORS_DIR": "/unrelated/connectors"
+        ])
+        XCTAssertEqual(environment["FERRO_DESIGNER_DATA_DIR"], home.appendingPathComponent("data").path)
+        XCTAssertEqual(environment["FERRO_WEB_CONNECTORS_DIR"], home.appendingPathComponent("connectors").path)
+    }
+
     /// `connector list` asks `gh` who is signed in. A contained run gets the stand-in's answer.
     func testTheProgramFindsNoGitHubSignIn() throws {
         let folder = throwawayFolder()

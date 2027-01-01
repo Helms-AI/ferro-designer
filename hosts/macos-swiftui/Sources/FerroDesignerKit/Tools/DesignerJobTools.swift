@@ -1,7 +1,7 @@
 import Foundation
 
 public enum DesignerJobTools: StudioToolModule {
-    public static let tools: [StudioTool] = [delegate, control]
+    public static let tools: [StudioTool] = [delegate, control, rollout, rolloutSet, rolloutRecord]
 
     private static let delegate = StudioTool(StudioCapabilityDescriptor(
         id: .designerDelegate, cliVerb: "designer", cliSubverb: "delegate", category: "assistant",
@@ -103,7 +103,7 @@ public enum DesignerJobTools: StudioToolModule {
         ]
     }
 
-    private static func validate(_ args: StudioToolArguments, for id: StudioCapabilityID) throws {
+    static func validate(_ args: StudioToolArguments, for id: StudioCapabilityID) throws {
         let properties = StudioCapabilityCatalog.descriptor(for: id)?.inputProperties ?? [:]
         for (key, value) in args.values where !["data_dir", "json"].contains(key) {
             guard let type = properties[key]?["type"] else {
@@ -123,11 +123,11 @@ public enum DesignerJobTools: StudioToolModule {
     }
 
     @MainActor
-    private static func caller(_ context: StudioToolContext) -> String {
+    static func caller(_ context: StudioToolContext) -> String {
         context.origin.rawValue + "/" + SecretRedactor.redact(String(context.clientName.prefix(80)))
     }
 
-    private static func requestID(_ args: StudioToolArguments) throws -> String {
+    static func requestID(_ args: StudioToolArguments) throws -> String {
         let id = try args.requiredText("request_id")
         guard id.count <= 160, id == SecretRedactor.redact(id) else {
             throw StudioToolError.invalidArgument(name: "request_id", reason: "use a short, non-sensitive ID")

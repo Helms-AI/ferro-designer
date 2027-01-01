@@ -385,3 +385,181 @@ extension DesignerJobTests {
         XCTAssertEqual(events.filter { $0.jobID == id.textValue && $0.message == "Draft" }.count, 1)
     }
 }
+
+extension DesignerJobRuntimeTests {
+    private func rollout(_ mode: String? = nil, request: String = "change", project: String = "demo",
+                         origin: StudioToolOrigin = .cli, confirm: Bool = true, live: Bool = true) async throws -> ToolValue {
+        let id = try XCTUnwrap(StudioCapabilityID(rawValue: mode == nil ? "designer_rollout" : "designer_rollout_set"))
+        var args: [String: ToolValue] = ["project": .string(project)]
+        if let mode {
+            args["mode"] = .string(mode)
+            args["request_id"] = .string(request)
+        }
+        return await h.call(id, args, origin: origin, confirmed: confirm, live: live).body
+    }
+
+    func testDrainingFinishesTheAcceptedJobButRefusesNewWorkAndRetainsTheReceipt() async throws {
+        let old = try await start()
+        let id = try XCTUnwrap(old["job_id"]?.textValue)
+        try await waitForStart()
+        let drain = try await rollout("drain")
+        XCTAssertEqual(drain["mode"], "drain")
+        XCTAssertEqual(drain["unfinished"], 1)
+        let retry = try await start()
+        XCTAssertEqual(retry, old)
+        let denied = try await start("second")
+        XCTAssertEqual(denied["ok"], false)
+        XCTAssertTrue(denied["error"]?.textValue?.contains("drain") == true)
+        await engine.answer()
+        for _ in 0..<300 where threads.delivered.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(threads.delivered[id], "Draft")
+        let status = try await rollout(live: false)
+        XCTAssertEqual(status["unfinished"], 0)
+        XCTAssertEqual(status["accepting_jobs"], false)
+        XCTAssertEqual(status["metrics"]?["unique_jobs"], 1)
+        XCTAssertEqual(status["metrics"]?["replayed_jobs"], 1)
+        XCTAssertEqual(status["metrics"]?["duplicate_dispatches"], 0)
+        XCTAssertEqual(status["metrics"]?["cost_per_accepted_revision_usd"], .null)
+        XCTAssertNotNil(status["metrics"]?["median_seconds_to_draft"]?.textValue)
+        XCTAssertFalse(status.jsonString.contains("Review the header"))
+        let observer = StudioStore.isolated(persistence: h.store.persistence)
+        observer.loadPersistedState()
+        prepare(observer)
+
+        let next = DesignerJobRequest(
+            project: "demo", thread: "header", caller: "CLI", requestID: "offline",
+            task: "Draft", revision: 1, acceptance: [], requiresApproval: false, timeout: 60, maxSpendUSD: nil)
+        XCTAssertThrowsError(try observer.delegateDesignerJob(next)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("drain"))
+        }
+    }
+
+    func testStopBlocksUnpublishedLegacyResultsOnNextLaunch() async throws {
+        _ = try await start(approval: true)
+        let first = try XCTUnwrap(h.store.designerJobs.first)
+        try h.store.changeDesignerJob(first.id) { job in
+            job.result = "Unpublished"
+            job.publicationPending = true
+            job.end(.completed, "Draft ready.")
+        }
+        let status = try await rollout()
+        XCTAssertEqual(status["unfinished"], 1)
+        XCTAssertEqual(status["metrics"]?["publication_pending"], 1)
+        let stopped = try await rollout("stop", live: false)
+        XCTAssertEqual(stopped["unfinished"], 0)
+        let observer = StudioStore.isolated(persistence: h.store.persistence)
+        observer.loadPersistedState()
+        prepare(observer)
+        try observer.reconcileDesignerJobs()
+        XCTAssertTrue(threads.delivered.isEmpty)
+        XCTAssertEqual(observer.designerJobs.first?.state, .cancelled)
+        XCTAssertNil(observer.designerJobs.first?.result)
+    }
+
+    func testStopCancelsRunningAndPendingWorkDiscardsLateAnswersAndDoesNotReopenOnReplay() async throws {
+        _ = try await start()
+        try await waitForStart()
+        _ = try await start("second", approval: true)
+        let approval = try XCTUnwrap(h.store.designerJobs.compactMap(\.pendingApproval).first)
+        let stopped = try await rollout("stop", request: "shutdown")
+        XCTAssertEqual(stopped["mode"], "stop")
+        XCTAssertEqual(stopped["unfinished"], 0)
+        XCTAssertEqual(stopped["metrics"]?["cancelled"], 2)
+        XCTAssertThrowsError(try h.store.decideDesignerJob(approval, approve: true))
+        let denied = try await start("third")
+        XCTAssertEqual(denied["ok"], false)
+        await engine.answer()
+        for _ in 0..<200 where !h.store.designerJobWorkers.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(threads.delivered.isEmpty)
+        XCTAssertTrue(try h.store.designerJobLedger.read().allSatisfy { $0.state == .cancelled && $0.result == nil })
+        let opened = try await rollout("open", request: "restart")
+        XCTAssertEqual(opened["mode"], "open")
+        let retry = try await rollout("stop", request: "shutdown")
+        XCTAssertEqual(retry["mode"], "open")
+        XCTAssertEqual(retry["replayed"], true)
+        let conflict = try await rollout("drain", request: "shutdown")
+        XCTAssertEqual(conflict["ok"], false)
+        let accepted = try await start("third", approval: true)
+        XCTAssertEqual(accepted["ok"], true)
+    }
+
+    func testRolloutIsProjectScopedConfirmedAndUnavailableToTheAssistant() async throws {
+        h.store.projects.append(GitHubProject(id: "other", name: "Other", designSystemId: "ferro-core", repos: []))
+        let wrongProject = try await rollout("stop", project: "missing")
+        XCTAssertEqual(wrongProject["ok"], false)
+        let unconfirmed = try await rollout("stop", confirm: false)
+        XCTAssertEqual(unconfirmed["confirmation_required"], true)
+        let recursive = try await rollout("stop", origin: .assistant)
+        XCTAssertEqual(recursive["ok"], false)
+        let closed = try await rollout("stop", project: "other", live: false)
+        XCTAssertEqual(closed["mode"], "stop")
+        let own = try await rollout()
+        XCTAssertEqual(own["mode"], "open")
+        let accepted = try await start(approval: true)
+        XCTAssertEqual(accepted["ok"], true)
+        let other = try await rollout(project: "other")
+        XCTAssertEqual(other["metrics"]?["unique_jobs"], 0)
+    }
+}
+
+extension DesignerJobRuntimeTests {
+    private func recordPilot(
+        _ id: String, _ fields: [String: ToolValue], origin: StudioToolOrigin = .cli, confirm: Bool = true
+    ) async throws -> ToolValue {
+        let tool = try XCTUnwrap(StudioCapabilityID(rawValue: "designer_rollout_record"))
+        let inputs: [String: ToolValue] = ["project": "demo", "request_id": .string(id)]
+        return await h.call(tool, inputs.merging(fields) { _, value in value }, origin: origin, confirmed: confirm, live: false).body
+    }
+
+    func testPilotObservationsRemainScopedReplaySafelyAndSeparateMeasuredFromUnknown() async throws {
+        let empty = try await rollout()
+        XCTAssertEqual(empty["metrics"]?["pilot_samples"], 0)
+        XCTAssertEqual(empty["metrics"]?["false_visual_alarms"], .null)
+        let sample: [String: ToolValue] = [
+            "cost_usd": 3, "accepted_revisions": 0, "duplicate_effects": 0, "wrong_project_writes": 0,
+            "interrupted_jobs_recovered": 1, "false_visual_alarms": 2, "seconds_to_first_useful_recommendation": 9.5
+        ]
+        let first = try await recordPilot("initial", sample)
+        XCTAssertEqual(first["metrics"]?["cost_per_accepted_revision_usd"], .null)
+        XCTAssertEqual(first["mode"], "open")
+        let replay = try await recordPilot("initial", sample)
+        XCTAssertEqual(replay["replayed"], true)
+        let changed = try await recordPilot("initial", ["false_visual_alarms": 3])
+        XCTAssertEqual(changed["ok"], false)
+        let second = try await recordPilot("next", [
+            "cost_usd": 5, "accepted_revisions": 2, "seconds_to_first_useful_recommendation": 12.5
+        ])
+        XCTAssertEqual(second["ok"], true)
+        let status = try await rollout(origin: .mcp)
+        let metrics = try XCTUnwrap(status["metrics"])
+        XCTAssertEqual(metrics["pilot_samples"], 2)
+        XCTAssertEqual(metrics["unique_jobs"], 0)
+        XCTAssertEqual(metrics["wrong_project_writes"], 0)
+        XCTAssertEqual(metrics["interrupted_jobs_recovered"], 1)
+        XCTAssertEqual(metrics["false_visual_alarms"], 2)
+        XCTAssertEqual(metrics["duplicate_effects"], 0)
+        XCTAssertEqual(metrics["median_seconds_to_first_useful_recommendation"], 11)
+        XCTAssertEqual(metrics["cost_per_accepted_revision_usd"], 4)
+        h.store.projects.append(GitHubProject(id: "other", name: "Other", designSystemId: "ferro-core", repos: []))
+        let other = try await rollout(project: "other")
+        XCTAssertEqual(other["metrics"]?["pilot_samples"], 0)
+        XCTAssertEqual(other["metrics"]?["duplicate_effects"], .null)
+    }
+
+    func testPilotObservationsRequireExplicitConsentAndValidatedNumbers() async throws {
+        let missing = try await recordPilot("initial", ["wrong_project_writes": 0], confirm: false)
+        XCTAssertEqual(missing["confirmation_required"], true)
+        let denied = try await recordPilot("initial", ["wrong_project_writes": 0], origin: .assistant)
+        XCTAssertEqual(denied["ok"], false)
+        let invalid: [[String: ToolValue]] = [
+            [:], ["cost_usd": 5], ["accepted_revisions": 1], ["wrong_project_writes": -1], ["duplicate_effects": 0.5],
+            ["false_visual_alarms": "invalid"], ["seconds_to_first_useful_recommendation": "NaN"]
+        ]
+        for input in invalid {
+            let refused = try await recordPilot("initial", input)
+            XCTAssertEqual(refused["ok"], false)
+        }
+        let status = try await rollout()
+        XCTAssertEqual(status["metrics"]?["pilot_samples"], 0)
+    }
+}

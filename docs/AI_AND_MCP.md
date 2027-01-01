@@ -38,7 +38,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **Studio navigation and undo** | `studio_set_palette`, `layout_panel_set`, `studio_state_get`, `studio_navigate`, `studio_undo`, `studio_redo` |
 | **Design checks** | `design_critique_diff`, `design_guardrails`, `design_suggest_copy`, `design_scaffold_pattern`, `design_extract_repo`, `design_extract_reference_dna` |
 | **Shared conversations** | `designer_brief`, `designer_consult`, `designer_converse`, `designer_progress` |
-| **Designer jobs** | `designer_delegate`, `designer_control` |
+| **Designer jobs** | `designer_delegate`, `designer_control`, `designer_rollout`, `designer_rollout_set`, `designer_rollout_record` |
 | **Assistant** | `assistant_threads`, `assistant_thread_create`, `assistant_thread_select`, `assistant_thread_clear`, `assistant_ask`, `assistant_thread_delete`, `assistant_scope_set`, `assistant_config_set` |
 | **Connectors** | `connector_list`, `connector_add_custom`, `connector_discover_oauth`, `mobbin_search`, `connector_connect`, `connector_configure`, `connector_disconnect`, `connector_remove_custom`, `connector_account_set_default` |
 | **Releases** | `release_cut`, `release_preview`, `release_history` |
@@ -84,6 +84,8 @@ The first update to an older conversation keeps its original file beside the upg
 Director mode and `require_approval=true` both require a decision inside Designer. A decision covers one model request for the reviewed inputs, expires after 15 minutes and cannot be granted from a terminal. Taking over leaves the draft on hold until the user resumes or cancels it.
 
 Jobs support only `draft` in `allowed_effects`. They permit one model request (`max_calls=1`), zero Designer tool calls (`max_tool_calls=0`) and 1 to 300 seconds (`timeout_seconds`, default 60). An optional `max_spend_usd` cap from 0.01 to 100 is passed to Claude. Other harnesses reject a dollar cap before dispatch. If Designer closes during a model call, it marks the job interrupted. Verify the earlier outcome before submitting a new request.
+
+Use `designer rollout --project <id> --json` to read job intake and local counts. The [pilot and recovery guide](DESIGNER_ROLLOUT.md) covers draining and stopping the queue, measured outcomes, supported hosts and restoring an earlier archive.
 
 ### Which design system the assistant changes
 
@@ -151,6 +153,7 @@ Reviews use measurements only. No model receives an image by default. With appro
 
 ### What needs approval
 
+- **Pilot controls** require confirmation from a CLI or MCP caller. The assistant cannot change job intake or report outcomes itself, even in Unrestricted mode.
 - **Some steps always wait for the person**, in every access mode of the assistant, `Unrestricted` too:
   - opening a pull request, creating a repository, switching the GitHub account and cutting a release;
   - deleting a project, a token, a type style, a component or a conversation, unlinking a repository, and signing out of or removing a connector;

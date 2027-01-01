@@ -54,7 +54,8 @@ final class UnrestrictedApprovalTests: XCTestCase {
             .projectSyncDesign, .projectSyncComponents, .repoPatchOpenPR, .repoPatchApply, .githubRepoCreate,
             .githubAccountSwitch, .releaseCut, .projectDelete, .repoUnlink, .dsTokenDelete, .dsTypeStyleDelete,
             .dsComponentDelete, .assistantThreadDelete, .assistantThreadClear, .connectorDisconnect, .connectorRemoveCustom,
-            .storageSync, .storageDlqRetry, .brandMarkDelete, .brandCharacterDelete, .knowledgeDelete, .trialDelete
+            .storageSync, .storageDlqRetry, .brandMarkDelete, .brandCharacterDelete, .knowledgeDelete, .trialDelete,
+            .designerRolloutSet, .designerRolloutRecord
         ]
         for id in asks {
             XCTAssertTrue(dispatcher.needsApproval(id), "\(id.rawValue) must ask in Unrestricted mode")
@@ -75,7 +76,8 @@ final class UnrestrictedApprovalTests: XCTestCase {
             .projectSyncDesign, .projectSyncComponents, .repoPatchOpenPR, .repoPatchApply, .githubRepoCreate,
             .githubAccountSwitch, .releaseCut, .projectDelete, .repoUnlink, .dsTokenDelete, .dsTypeStyleDelete,
             .dsComponentDelete, .assistantThreadDelete, .assistantThreadClear, .connectorDisconnect, .connectorRemoveCustom,
-            .brandMarkDelete, .brandCharacterDelete, .knowledgeDelete, .trialDelete
+            .brandMarkDelete, .brandCharacterDelete, .knowledgeDelete, .trialDelete,
+            .designerRolloutSet, .designerRolloutRecord
         ])
     }
 
@@ -210,7 +212,8 @@ final class UnrestrictedApprovalTests: XCTestCase {
             let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
             return try XCTUnwrap(schema["properties"] as? [String: Any])
         }
-        for name in ["repo_patch_dismiss", "app_component_remove", "assistant_thread_clear", "ds_token_delete"] {
+        for name in ["repo_patch_dismiss", "app_component_remove", "assistant_thread_clear", "ds_token_delete",
+                     "designer_rollout_set", "designer_rollout_record"] {
             XCTAssertNotNil(try inputs(name)["confirm"], "\(name) must offer confirm")
         }
         XCTAssertNil(try inputs("ds_reference_remove")["confirm"])
