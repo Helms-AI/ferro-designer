@@ -1,0 +1,7 @@
+[
+  { "title": "Start", "pages": ["install", "first-system", "screens"] },
+  { "title": "Design", "pages": ["tokens", "motion", "contrast", "asset-forge"] },
+  { "title": "Ship", "pages": ["projects", "app-designer", "export", "releases"] },
+  { "title": "Work with an agent", "pages": ["agents", "approvals", "tools"] },
+  { "title": "Look things up", "pages": ["storage", "limits"] }
+]
