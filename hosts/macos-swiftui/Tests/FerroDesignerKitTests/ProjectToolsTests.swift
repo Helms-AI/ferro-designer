@@ -125,6 +125,83 @@ final class ProjectToolsTests: XCTestCase {
         assertActiveUnchanged()
     }
 
+    /// Adds a second cloned repository, `acme/docs`, to the demo project.
+    private func addDocsCheckout() throws -> URL {
+        let docs = try checkout("docs", source: "const e = '#cd5678';\n")
+        h.store.projects[0].repos.append(
+            LinkedRepo(fullName: "acme/docs", platformTarget: "web-react", syncPath: "src/tokens.css", localPath: docs.path)
+        )
+        return docs
+    }
+
+    func testHealOneRepositoryStagesOnlyThatRepository() async throws {
+        let docs = try addDocsCheckout()
+        let source = docs.appendingPathComponent("src/app.tsx")
+        let before = try String(contentsOf: source, encoding: .utf8)
+
+        let patch = try XCTUnwrap(h.store.healRepoDrift(fullName: "acme/docs"))
+        XCTAssertEqual(patch.repoFullName, "acme/docs")
+        XCTAssertFalse(h.store.stagedRepoPatches.isEmpty)
+        XCTAssertTrue(h.store.stagedRepoPatches.allSatisfy { $0.repoFullName == "acme/docs" }, "the other cloned repository stays unstaged")
+        XCTAssertEqual(h.store.persistence.loadStagedPatches(), h.store.stagedRepoPatches, "staged fixes survive a reload")
+        XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), before, "healing writes no repository file")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: docs.appendingPathComponent("src/tokens.css").path))
+
+        let count = h.store.stagedRepoPatches.count
+        XCTAssertNotNil(h.store.healRepoDrift(fullName: "ACME/Docs"))
+        XCTAssertEqual(h.store.stagedRepoPatches.count, count, "a second run must not stage twice")
+
+        XCTAssertNil(h.store.healRepoDrift(fullName: "acme/remote"), "a repository that is not cloned has nothing to heal")
+        XCTAssertNil(h.store.healRepoDrift(fullName: "acme/nope"))
+        XCTAssertNil(h.store.healRepoDrift(fullName: "acme/api"), "acme/api belongs to the other project")
+        XCTAssertNotNil(h.store.healRepoDrift(fullName: "acme/api", projectID: "other"))
+        assertActiveUnchanged()
+    }
+
+    func testHealSummaryNamesTheRepository() throws {
+        _ = try addDocsCheckout()
+        let patch = try XCTUnwrap(h.store.healRepoDrift(fullName: "acme/docs"))
+        let staged = StudioStore.healSummary(forRepository: "acme/docs", patch: patch)
+        XCTAssertTrue(staged.hasPrefix("Staged \(patch.patchedFiles.count) file patch"), staged)
+        XCTAssertTrue(staged.contains("acme/docs"), staged)
+        XCTAssertEqual(StudioStore.healSummary(forRepository: "acme/docs", patch: nil), "No drift in acme/docs can be fixed automatically.")
+    }
+
+    func testHealToolTakesOneRepository() async throws {
+        _ = try addDocsCheckout()
+
+        var res = await h.call(.projectHealDrift, ["repo": "acme/docs"])
+        XCTAssertFalse(res.isError)
+        let staged = try XCTUnwrap(res.body["staged_patches"]?.arrayValue)
+        XCTAssertFalse(staged.isEmpty)
+        XCTAssertTrue(staged.allSatisfy { $0["repo"] == "acme/docs" })
+        XCTAssertTrue(h.store.stagedRepoPatches.allSatisfy { $0.repoFullName == "acme/docs" }, "only the named repository is staged")
+        XCTAssertEqual(res.body["message"]?.textValue?.contains("acme/docs"), true)
+        XCTAssertEqual(res.body["skipped"]?.arrayValue?.count, 0, "one named repository skips nothing")
+
+        res = await h.call(.projectHealDrift, ["repo": "acme/remote"])
+        XCTAssertTrue(res.isError, "a repository that is not cloned cannot be healed")
+        res = await h.call(.projectHealDrift, ["repo": "acme/nope"])
+        XCTAssertTrue(res.isError)
+        XCTAssertTrue(h.store.stagedRepoPatches.allSatisfy { $0.repoFullName == "acme/docs" })
+
+        res = await h.call(.projectHealDrift, ["project": "other", "repo": "acme/api"])
+        XCTAssertFalse(res.isError)
+        XCTAssertTrue(h.store.stagedRepoPatches.contains { $0.repoFullName == "acme/api" })
+        assertActiveUnchanged()
+    }
+
+    func testTheInspectorHealsDriftWithoutTheWizard() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/FerroDesigner")
+        let inspector = try String(contentsOf: sources.appendingPathComponent("AppInspectorPanel.swift"), encoding: .utf8)
+        XCTAssertTrue(inspector.contains("store.healRepoDrift(fullName: repo.fullName)"))
+        XCTAssertTrue(inspector.contains("StudioStore.healSummary(forRepository: repo.fullName"))
+        XCTAssertFalse(inspector.contains("flow: .healAppDrift"), "healing drift must not start the palette wizard")
+        XCTAssertFalse(inspector.contains("Heal Drift…"), "the button acts at once, so it has no ellipsis")
+    }
+
     func testSyncReportsEachRepo() async throws {
         var res = await h.call(.projectSyncDesign, ["project": "other"], confirmed: true)
         XCTAssertTrue(res.isError)

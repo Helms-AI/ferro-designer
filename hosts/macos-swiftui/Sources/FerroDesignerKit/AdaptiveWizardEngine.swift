@@ -17,6 +17,10 @@ public enum WizardFlowKind: String, CaseIterable, Codable, Equatable, Sendable, 
 
     public var id: String { rawValue }
 
+    /// The flows a person or a tool can start. Healing drift has no wizard: it stages a repository's
+    /// fixes for review. `healAppDrift` stays a case so a session saved before that still decodes.
+    public static var startable: [WizardFlowKind] { allCases.filter { $0 != .healAppDrift } }
+
     public var title: String {
         switch self {
         case .creativeDirection: return "Creative Direction"
