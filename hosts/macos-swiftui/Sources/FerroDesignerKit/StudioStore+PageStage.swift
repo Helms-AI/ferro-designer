@@ -26,6 +26,7 @@ public struct PageCaptureRequest: Sendable {
 private struct PageScrollReport: Decodable { let y: Int; let height: Int; let visible: Int }
 private struct PagePoint: Decodable { let x: Double; let y: Double }
 private struct PageWords: Decodable {
+    let mark: Int
     let ink: [Double]
     let large: Bool
     let boxes: [TextGround.Box]
@@ -256,35 +257,59 @@ public extension StudioStore {
         ]
     }
 
-    /// Hides the words, looks at what is behind them, and works out the lowest contrast.
+    /// The words that are hardest to read among alike ones over a picture.
+    private struct HardestWords {
+        let ratio: Double
+        let large: Bool
+        let text: String?
+    }
+
+    /// Hides the words, looks at what is behind them, and works out the lowest contrast of each mark.
+    /// One photograph serves all marks that are in view together.
+    private func lowestContrasts(of marks: [Int], on stage: any PageStaging, width: Int) async throws -> [Int: HardestWords] {
+        var left = marks, found: [Int: HardestWords] = [:]
+        while !left.isEmpty {
+            let inView = try Self.decodePageReply([PageWords].self, try await stage.evaluate(PageStageScripts.showGround(of: left)))
+            guard !inView.isEmpty else { throw StudioToolError.failed("the page returned an unreadable answer") }
+            let picture = try await stage.capture(width: width)
+            _ = try await stage.evaluate(PageStageScripts.showWords)
+            for words in inView {
+                guard let lowest = TextGround.lowestContrast(ink: words.ink, on: picture, boxes: words.boxes, pageWidth: width) else { continue }
+                found[words.mark] = HardestWords(ratio: lowest.ratio, large: words.large, text: words.texts.indices.contains(lowest.box) ? words.texts[lowest.box] : nil)
+            }
+            let read = Set(inView.map(\.mark))
+            left.removeAll { read.contains($0) }
+        }
+        return found
+    }
+
+    private static func marks(of item: ToolValue) -> [Int] {
+        item["marks"]?.arrayValue?.compactMap { if case .number(let mark) = $0 { Int(mark) } else { nil } } ?? []
+    }
+
+    /// Replaces "not measured" by the contrast of the words with the picture behind them.
     private func measureTextOverPictures(_ fields: [String: ToolValue], on stage: any PageStaging, width: Int) async throws -> [String: ToolValue] {
         var fields = fields
         var left: [ToolValue] = [], measured: [ToolValue] = []
         var aa = fields["aa_issues"]?.arrayValue ?? [], aaa = fields["aaa_issues"]?.arrayValue ?? []
-        for item in fields["check_by_eye"]?.arrayValue ?? [] {
-            guard case .object(var entry) = item, case .some(.array(let marks)) = entry.removeValue(forKey: "marks"), measured.count < 16 else {
+        let items = fields["check_by_eye"]?.arrayValue ?? []
+        let contrasts = try await lowestContrasts(of: items.flatMap(Self.marks), on: stage, width: width)
+        for item in items {
+            guard case .object(var entry) = item, entry.removeValue(forKey: "marks") != nil else {
                 left.append(item)
                 continue
             }
-            var worst: (ratio: Double, large: Bool, text: String?)?
-            for case .number(let mark) in marks {
-                let words = try Self.decodePageReply(PageWords.self, try await stage.evaluate(PageStageScripts.showGround(of: Int(mark))))
-                let picture = try await stage.capture(width: width)
-                _ = try await stage.evaluate(PageStageScripts.showWords)
-                if let found = TextGround.lowestContrast(ink: words.ink, on: picture, boxes: words.boxes, pageWidth: width), found.ratio < worst?.ratio ?? .infinity {
-                    worst = (found.ratio, words.large, words.texts.indices.contains(found.box) ? words.texts[found.box] : nil)
-                }
-            }
-            guard let (ratio, large, text) = worst else {
+            let worst = Self.marks(of: item).compactMap { contrasts[$0] }.min { $0.ratio < $1.ratio }
+            guard let worst else {
                 left.append(.object(entry))
                 continue
             }
-            entry["found"] = .string(ContrastLevel.ratioText(ratio, decimals: 2))
-            if let text { entry["text"] = .string(text) }
-            entry["needed"] = .string(large ? "AA 3, AAA 4.5" : "AA 4.5, AAA 7")
+            entry["found"] = .string(ContrastLevel.ratioText(worst.ratio, decimals: 2))
+            if let text = worst.text { entry["text"] = .string(text) }
+            entry["needed"] = .string(worst.large ? "AA 3, AAA 4.5" : "AA 4.5, AAA 7")
             measured.append(.object(entry))
             entry["rule"] = "text contrast over a picture"
-            if ratio < (large ? 3 : 4.5) { aa.append(.object(entry)) } else if ratio < (large ? 4.5 : 7) { aaa.append(.object(entry)) }
+            if worst.ratio < (worst.large ? 3 : 4.5) { aa.append(.object(entry)) } else if worst.ratio < (worst.large ? 4.5 : 7) { aaa.append(.object(entry)) }
         }
         fields["aa_issues"] = .array(aa)
         fields["aaa_issues"] = .array(aaa)
