@@ -8,6 +8,7 @@ import XCTest
 struct ScenePicture {
     struct Pixel { let r: Int, g: Int, b: Int }
 
+    /// The width of the picture in pixels.
     let side: Int
     let pixels: [Pixel]
     let backdrop: PaletteRGB
@@ -21,16 +22,21 @@ struct ScenePicture {
         renderer.pointOfView = rig.cameraNode
         let image = renderer.snapshot(atTime: 0, with: CGSize(width: side, height: side), antialiasingMode: .none)
         var rect = CGRect(x: 0, y: 0, width: side, height: side)
-        let drawn = try XCTUnwrap(image.cgImage(forProposedRect: &rect, context: nil, hints: nil))
-        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        try self.init(image: try XCTUnwrap(image.cgImage(forProposedRect: &rect, context: nil, hints: nil)), backdrop: rig.ink.backdrop)
+    }
+
+    /// Reads a picture that is drawn already. `backdrop` is the colour behind the asset.
+    init(image: CGImage, backdrop: PaletteRGB) throws {
+        let (width, height) = (image.width, image.height)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let context = try XCTUnwrap(CGContext(
-            data: &bytes, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        context.draw(drawn, in: rect)
-        self.side = side
-        self.backdrop = rig.ink.backdrop
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        self.side = width
+        self.backdrop = backdrop
         self.pixels = stride(from: 0, to: bytes.count, by: 4).map {
             Pixel(r: Int(bytes[$0]), g: Int(bytes[$0 + 1]), b: Int(bytes[$0 + 2]))
         }

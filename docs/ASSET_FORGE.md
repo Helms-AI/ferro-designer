@@ -10,12 +10,39 @@ Asset Forge shows one generated asset in a full-width viewer. You describe the a
 
    | Kind | What the model returns | How it shows |
    | :--- | :--- | :--- |
-   | `scene3d` | A list of parts. Each part is a basic shape (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) with a colour, metalness, roughness, glow, chamfer and opacity | `SceneKit` draws the parts under four lights. Drag to orbit, scroll to zoom. A bar under the viewer sets the view mode, the camera and the turntable |
+   | `scene3d` | The parts of the object in three stages: `scaffold` (the shape, size and place of each part), `geometry` (its turn and chamfer) and `materials` (its colour, metalness, roughness, glow and opacity). Each part is a basic shape (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) | `SceneKit` draws the parts under four lights. Drag to orbit, scroll to zoom. A bar under the viewer sets the view mode, the camera and the turntable |
    | `visual2d` | One SVG | A web view that can load nothing from outside the SVG |
 
-4. **Refine it.** A follow-up prompt, or one of up to three suggestions under the viewer, generates a changed version. Each version is saved as a new asset. Undo takes a generation back.
+4. **Refine it.** A follow-up prompt, or one of up to three suggestions under the viewer, generates a changed version. The model gets the asset on show with the prompt: the parts of a 3D scene, or the SVG. It changes what the prompt names and keeps the rest. Each version is saved as a new asset. Undo takes a generation back.
 
 When no harness is installed, or the answer is neither a scene nor an SVG, generation fails with a message and **Retry**. The app makes no placeholder asset.
+
+## A 3D asset is built while the answer arrives
+
+With `claude`, the answer for a 3D asset arrives piece by piece. The viewer shows each part as soon as the answer gives it:
+
+1. **`v1` Spatial Scaffold.** Each part appears in matte grey, at its place and in its size.
+2. **`v2` Live Geometry.** Each part takes its turn and its rounded edges.
+3. **`v3` PBR Maps.** Each part takes its surface.
+4. **`v4` Parametric Binding.** The answer has ended. The asset is saved, and its four controls appear.
+
+- **The strip of passes marks the stage that arrives.** A stage gets its picture when it is complete. You choose a pass once the asset is complete.
+- **The bar under the viewer says how far the answer is**, for example `Claude Sonnet · v2 Live Geometry · 3 of 8 parts`, and has the **Cancel** button. Until the first part is there, a line over the viewer names the model, with the same button.
+- **View mode, camera and turntable work while the asset is built.** The finished asset keeps the camera you set.
+- **The buttons over the viewer wait until the asset is complete.** They act on a finished asset.
+- **Until the first part is there, the viewer shows the asset before it.**
+- **Cancel, or an answer that is cut off, leaves no asset.** The viewer shows the asset before it again.
+- **`codex` and a local Ollama answer in one piece.** The viewer then shows nothing of the new asset until the whole answer is there. So does a `claude` too old to answer in pieces, and every 2D asset.
+- **An answer that gives the parts as one list is still read.**
+
+## A call to `claude` leaves your own setup out
+
+Asset Forge asks `claude` for one answer, with no tools. The call loads nothing of your own Claude Code setup: no MCP servers, hooks, skills, plugins or `CLAUDE.md` files. Your sign-in stays.
+
+- **Why.** An asset needs none of the setup, and `claude` sends all of it to the model with every call. On a Mac with many MCP servers, one call went from about 187,000 input tokens to about 5,600, and the first part came after 2 seconds, not 8.
+- **How.** The call passes `--safe-mode` to `claude`.
+- **An older `claude`** names the option it does not know, and Asset Forge asks again without it. Without `--safe-mode`, the call passes `--strict-mcp-config` and `--disable-slash-commands`, which leave out the MCP servers and the skills. A `claude` that knows none of these gets the plain call, with your whole setup.
+- **An error that names no option is not asked again.** You see it with **Retry**.
 
 ## The buttons over the viewer
 
@@ -26,6 +53,38 @@ When no harness is installed, or the answer is neither a scene nor an SVG, gener
 | **Promote to System** | Saves the asset into the `assets/` folder of the active design system, for the colour mode on show |
 | **Export to Repo…** | Writes the asset into the assets folder of a linked repository's local checkout. It opens no pull request |
 | **Export** | Saves a file: SVG for a 2D asset, JSON for a 3D scene |
+
+## The four passes of a 3D asset
+
+Under the viewer, a strip shows the asset at four passes, each with a small picture. Each pass adds to the one before it. Press a pass to see the asset at it. A 2D asset has no strip.
+
+| Pass | What it shows |
+| :--- | :--- |
+| `v1` **Spatial Scaffold** | Where each part stands and how large it is. Every part is matte grey, not turned, with sharp edges |
+| `v2` **Live Geometry** | Adds the turn of each part and its rounded edges |
+| `v3` **PBR Maps** | Adds the surface of each part: colour, metal, roughness, glow and see-through. This is the asset as the model generated it |
+| `v4` **Parametric Binding** | The asset itself, as the four controls change it |
+
+- **A new asset is shown at `v4`.** So is an asset you choose from History.
+- **A pass changes how you look at the asset, not the asset.** Exports and promotion always write the whole asset.
+- **The passes of a finished asset are worked out from the asset.** They show the same as the stages it was built in.
+- **On a Mac with no graphics device the strip shows the names without pictures.**
+
+## A follow-up starts from the pass on show
+
+Choose a pass, then send a follow-up prompt. The new asset starts from what that pass holds. At a pass before `v4`, a line under the viewer says what the follow-up keeps.
+
+| Pass on show | What the model gets | What the model builds anew |
+| :--- | :--- | :--- |
+| `v1` | The shape, size and place of each part | Turn, edges and surfaces |
+| `v2` | As `v1`, with the turn and the edges of each part | Surfaces |
+| `v3` | The asset as generated | Nothing. It changes what the prompt names |
+| `v4` | The asset as the four controls changed it | Nothing. It changes what the prompt names |
+
+- **The asset you started from stays as it was.** The follow-up is saved as a new asset, shown at `v4`.
+- **A stretch in height is passed on.** When **Profile Height** has stretched the asset, the model is told so and asked to keep the stretch. The control of the new asset starts at the middle again.
+- **A 2D asset has no passes.** A follow-up gets its SVG. An SVG of more than 24,000 characters is too long to send: the model then draws the asset anew.
+- **The model can still replace the asset.** A prompt for another object gives another object.
 
 ## The bar under a 3D asset
 
@@ -53,6 +112,7 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 | **Seam Glow** | −100% to +100% | Dims or brightens every part that has a glow colour. −100% turns the glow off |
 | **Explode Layers** | 0% to 100% | Moves the parts apart from their common centre, up to 2.5 times as far |
 
+- **The controls act on `v4`.** At an earlier pass the bar says so in their place.
 - **A control with nothing to act on shows its reason in place of the slider.** For example, `Seam Glow` says "No part has a glow colour".
 - **Reset** returns all four to the asset as the model generated it.
 - **Each asset keeps its own values.** History shows an asset with the values you gave it.
@@ -61,9 +121,8 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 
 ## Not built
 
-- Staged streaming of a 3D object while it is generated.
+- An answer in pieces from `codex` or Ollama. Only `claude` builds a 3D asset in the viewer while it answers.
 - A `Split 2D/3D` view.
-- A version filmstrip. History is a list.
 - Mesh files. A 3D asset is a scene of basic shapes, saved as JSON. The app writes no `.glb` or `.usdz` file and runs no Blender or CadQuery.
 - Raster images. A 2D asset is always an SVG.
 
@@ -72,11 +131,11 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 | Tool | What it does |
 | :--- | :--- |
 | `forge_object_3d` | Generates a 2D or 3D asset and saves it to the history |
-| `forge_asset_refine` | Generates a changed version of an asset and saves it as a new asset |
+| `forge_asset_refine` | Generates a changed version of an asset and saves it as a new asset. The 3D asset on show is changed from the pass on show, any other 3D asset and an SVG from its whole. The answer names the pass as `from_pass`. A picture is changed by the image model that made it, and its answer names no pass |
 | `forge_refinements_list` | Suggests next steps for an asset |
-| `forge_status`, `forge_cancel` | Says whether an asset is being generated; stops the generation |
+| `forge_status`, `forge_cancel` | Says whether an asset is being generated, and the stage and the number of parts of a 3D asset that is being built; stops the generation |
 | `forge_asset_list`, `forge_asset_get`, `forge_asset_select` | Lists the assets, returns one with its SVG or scene, shows one on the screen |
-| `forge_viewport_set` | Sets the view mode, the camera side and the turntable of the 3D viewport in the running app |
+| `forge_viewport_set` | Sets the view mode, the camera side, the turntable and the pass (`scaffold`, `geometry`, `materials` or `binding`) of the 3D viewport in the running app |
 | `forge_tuning_set` | Sets `profile_height`, `chamfer`, `seam_glow` and `explode_layers` of a 3D asset, or resets them. It saves the values with the asset and names each control the asset gives nothing to act on |
 | `forge_asset_attach` | Adds an asset to a design system's bundle |
 | `forge_asset_export_repo` | Writes an asset into a linked repository's local checkout |

@@ -18,6 +18,13 @@ struct ScreenElement {
     var words: String { label.isEmpty ? value : label }
 }
 
+/// The colour of one pixel of the window, each part 0 to 255.
+struct ScreenColour: Equatable {
+    let red: Int
+    let green: Int
+    let blue: Int
+}
+
 /// A control the test asked for is not on the screen.
 struct MissingScreenElement: Error, CustomStringConvertible {
     let wanted: String
@@ -64,6 +71,15 @@ struct ScreenSurface {
         return (answer as? NSNumber)?.boolValue ?? false
     }
 
+    /// True when the control with this label is marked as the chosen one of its group: VoiceOver says "selected".
+    func isSelected(_ label: String, file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
+        let control = try control(label, after: nil, file: file, line: line)
+        let selector = NSSelectorFromString("isAccessibilitySelected")
+        guard control.node.responds(to: selector) else { return false }
+        typealias Flag = @convention(c) (AnyObject, Selector) -> Bool
+        return unsafeBitCast(control.node.method(for: selector), to: Flag.self)(control.node, selector)
+    }
+
     /// False when the control with this label is greyed out.
     func isEnabled(_ label: String, after anchor: String? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
         let control = try control(label, after: anchor, file: file, line: line)
@@ -76,13 +92,26 @@ struct ScreenSurface {
     /// Where the control with this label is and how large, in the window: zero is its bottom left corner.
     /// For what the words do not tell: whether a control is cut, squeezed or wrapped.
     func frame(of label: String, after anchor: String? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
-        let control = try control(label, after: anchor, file: file, line: line)
+        try place(of: try control(label, after: anchor, file: file, line: line), named: label, file: file, line: line)
+    }
+
+    /// Where the one line of text with exactly these words is, in the window: zero is its bottom left corner.
+    /// For what the words do not tell: whether a control runs over the text beside it.
+    func frame(ofLine words: String, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
+        let lines = elements().filter { $0.role == "AXStaticText" && $0.words == words }
+        guard let found = lines.first, lines.count == 1 else {
+            throw Self.missing("One line \"\(words)\" (found \(lines.count))", file: file, line: line)
+        }
+        return try place(of: found, named: words, file: file, line: line)
+    }
+
+    private func place(of element: ScreenElement, named name: String, file: StaticString, line: UInt) throws -> CGRect {
         let selector = NSSelectorFromString("accessibilityFrame")
-        guard control.node.responds(to: selector), let window = root.window else {
-            throw Self.missing("The place of \"\(label)\"", file: file, line: line)
+        guard element.node.responds(to: selector), let window = root.window else {
+            throw Self.missing("The place of \"\(name)\"", file: file, line: line)
         }
         typealias Place = @convention(c) (AnyObject, Selector) -> CGRect
-        let onScreen = unsafeBitCast(control.node.method(for: selector), to: Place.self)(control.node, selector)
+        let onScreen = unsafeBitCast(element.node.method(for: selector), to: Place.self)(element.node, selector)
         return onScreen.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
     }
 
@@ -355,6 +384,29 @@ final class HostedStudio {
             return nil
         }
         return window.contentView.flatMap(find)
+    }
+
+    /// The colours the window draws inside `area`, one per pixel, without the window being shown.
+    /// `area` is in the window, zero at its bottom left corner, as `ScreenSurface.frame(of:)` gives it.
+    /// For what the accessibility tree does not tell: what a picture shows. A 3D viewport stays blank here.
+    func colours(in area: CGRect) -> [ScreenColour] {
+        guard let view = window.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return [] }
+        view.cacheDisplay(in: view.bounds, to: drawn)
+        let perPoint = CGFloat(drawn.pixelsWide) / max(1, view.bounds.width)
+        // The picture counts its rows from the top, the window from the bottom.
+        let columns = Int((area.minX * perPoint).rounded(.up))..<Int((area.maxX * perPoint).rounded(.down))
+        let rows = Int(((view.bounds.height - area.maxY) * perPoint).rounded(.up))..<Int(((view.bounds.height - area.minY) * perPoint).rounded(.down))
+        var found: [ScreenColour] = []
+        for row in rows where row >= 0 && row < drawn.pixelsHigh {
+            for column in columns where column >= 0 && column < drawn.pixelsWide {
+                guard let colour = drawn.colorAt(x: column, y: row)?.usingColorSpace(.sRGB) else { continue }
+                found.append(ScreenColour(
+                    red: Int((colour.redComponent * 255).rounded()), green: Int((colour.greenComponent * 255).rounded()),
+                    blue: Int((colour.blueComponent * 255).rounded())
+                ))
+            }
+        }
+        return found
     }
 
     /// The windows SwiftUI made for this studio's sheets, oldest first.
