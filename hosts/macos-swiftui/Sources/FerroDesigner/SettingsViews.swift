@@ -853,6 +853,10 @@ struct CliMcpAuditView: View {
                     }
                 }
 
+                // First on the screen: other screens send a person here to turn one of these on,
+                // and the tool catalog below is long.
+                policySection(palette: p)
+
                 VStack(alignment: .leading, spacing: 8) {
                     Text("LIVE WORKSPACE WATCHER & MCP SERVER")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -1027,46 +1031,6 @@ struct CliMcpAuditView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("PROCESS SAFETY POLICY")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(Color(rgb: p.textMuted))
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("read_only_default")
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.textPrimary))
-                            Text(store.policy.readOnlyDefault ? "Active — all writes and network calls require explicit opt-in below." : "Relaxed while one or more opt-in capabilities are enabled.")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                        }
-                        Spacer()
-                        StatusTag(
-                            store.policy.readOnlyDefault ? "On · Protected" : "Opt-in active",
-                            tone: store.policy.readOnlyDefault ? Color(rgb: p.success) : Color(rgb: p.warning),
-                            cornerRadius: p.radiusSm
-                        )
-                    }
-                    .padding(10)
-                    .background(Color(rgb: p.bgSurface))
-                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-
-                    policyToggle("allow_storage_sync", isOn: Binding(
-                        get: { store.policy.allowStorageSync },
-                        set: { store.setPolicyFlag(storageSync: $0) }
-                    ), description: "Allow syncing bundles to remote storage and opening GitHub PRs.", palette: p)
-                    policyToggle("allow_connector_network", isOn: Binding(
-                        get: { store.policy.allowConnectorNetwork },
-                        set: { store.setPolicyFlag(connectorNetwork: $0) }
-                    ), description: "Allow initiating OAuth 2.0 PKCE flows with connectors.", palette: p)
-                    policyToggle("allow_local_3d_tools", isOn: Binding(
-                        get: { store.policy.allowLocal3dTools },
-                        set: { store.setPolicyFlag(local3dTools: $0) }
-                    ), description: "Allow MCP forge_object_3d tool to invoke installed AI harnesses.", palette: p)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("REDACTED AUDIT TRAIL")
                             .font(.system(size: 10.5, weight: .semibold))
@@ -1102,6 +1066,84 @@ struct CliMcpAuditView: View {
             .padding(24)
         }
         .background(Color(rgb: p.bgCanvas))
+    }
+
+    /// What the app may do beyond this Mac: the read-only default and the three switches that relax it.
+    private func policySection(palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("PROCESS SAFETY POLICY")
+                .font(.system(size: 10.5, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(Color(rgb: p.textMuted))
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Read-Only by Default")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Text(store.policy.readOnlyDefault
+                        ? "Nothing syncs to remote storage, signs in to a service or runs local AI tools until you turn on a switch below."
+                        : "One or more of the switches below are on.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                StatusTag(
+                    store.policy.readOnlyDefault ? "On · Protected" : "Off",
+                    tone: store.policy.readOnlyDefault ? Color(rgb: p.success) : Color(rgb: p.warning),
+                    cornerRadius: p.radiusSm
+                )
+            }
+            .padding(10)
+            .background(Color(rgb: p.bgSurface))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+
+            ForEach(StudioToolPolicyGate.switches, id: \.self) { gate in
+                policySwitch(gate, palette: p)
+            }
+        }
+    }
+
+    /// One of the three switches: its plain name, what it allows, and the argument that allows a single call.
+    private func policySwitch(_ gate: StudioToolPolicyGate, palette p: ThemePalette) -> some View {
+        let isOn = Binding(
+            get: { store.policy.allows(gate) },
+            set: { on in
+                switch gate {
+                case .storageSync: store.setPolicyFlag(storageSync: on)
+                case .connectorNetwork: store.setPolicyFlag(connectorNetwork: on)
+                case .localAssetGeneration: store.setPolicyFlag(local3dTools: on)
+                case .none: break
+                }
+            }
+        )
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(gate.title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Color(rgb: p.textPrimary))
+                Text(gate.summary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let flag = gate.commandLineFlag {
+                    Text("For one command: \(flag)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 12)
+            Toggle(gate.title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
     }
 
     private func policyToggle(_ key: String, isOn: Binding<Bool>, description: String, palette p: ThemePalette) -> some View {

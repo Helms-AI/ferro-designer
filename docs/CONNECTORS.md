@@ -13,7 +13,7 @@ External design and reference platforms plug into Ferro Designer through the typ
 
 Under **Settings -> Connectors**, press **Connect** on a service and finish in the browser. The sign-in is saved to Keychain. You type no client ID and no secret.
 
-Connector Network must be on first: the `allow_connector_network` switch under **Settings -> CLI/MCP**. It is off in a new install. While it is off, every sign-in button is disabled, and a notice at the top of the screen has an **Open Settings** button that leads to the switch.
+Connector Network must be on first: the **Connector Network** switch at the top of **Settings -> CLI/MCP**. A command line or MCP caller can allow one call with `--allow-connector-network` instead. The switch is off in a new install. While it is off, every sign-in button is disabled, and a notice at the top of the screen has an **Open Settings** button that leads to the switch.
 
 ### What a row shows
 
