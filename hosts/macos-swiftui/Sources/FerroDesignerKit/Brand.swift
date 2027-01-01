@@ -30,6 +30,8 @@ public struct BrandMark: Codable, Equatable, Identifiable, Sendable {
     public var svg: String?
     /// Asset Forge picture, when the mark isn't SVG.
     public var assetID: String?
+    /// A product of the family; nil for the brand itself.
+    public var product: String?
 }
 
 /// What ties a design system's products together: the idea, the voice, the marks and how to use them.
@@ -48,10 +50,12 @@ public struct BrandKit: Codable, Equatable, Sendable {
     public var marks: [BrandMark] = []
 
     /// The mark to use on `ground`: the chosen one drawn for it, else the chosen one for any background.
-    public func mark(_ role: BrandMarkRole, on ground: BrandGround) -> BrandMark? {
-        let chosen = marks.filter { $0.role == role && $0.status == .chosen }
+    public func mark(_ role: BrandMarkRole, on ground: BrandGround, product: String? = nil) -> BrandMark? {
+        let chosen = marks.filter { $0.product == product && $0.role == role && $0.status == .chosen }
         return chosen.first { $0.ground == ground } ?? chosen.first { $0.ground == .any }
     }
+
+    public var products: [String] { Set(marks.compactMap(\.product)).sorted() }
 }
 
 private struct BrandEnvelope: Codable {

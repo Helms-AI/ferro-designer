@@ -15,11 +15,8 @@ struct BrandView: View {
                     row("Board", detail: brand.name.isEmpty ? system.name : brand.name, isSelected: store.brandFocus == nil, palette: p) { store.brandFocus = nil }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(brand.marks) { mark in
-                                row(mark.title, detail: "\(mark.role.title), \(mark.status.rawValue)", isSelected: store.brandFocus == mark.id, palette: p) {
-                                    store.brandFocus = mark.id
-                                }
-                            }
+                            group(nil, in: brand, palette: p)
+                            ForEach(brand.products, id: \.self) { group($0, in: brand, palette: p) }
                         }
                     }
                     Divider()
@@ -50,6 +47,25 @@ struct BrandView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Color(rgb: p.textSecondary))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// One product's marks, chosen ones first.
+    @ViewBuilder
+    private func group(_ product: String?, in brand: BrandKit, palette p: ThemePalette) -> some View {
+        let marks = brand.marks.filter { $0.product == product }
+        if let product {
+            Text(product)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .padding(.horizontal, 12)
+                .padding(.top, 14)
+                .padding(.bottom, 4)
+        }
+        ForEach(marks.filter { $0.status == .chosen } + marks.filter { $0.status != .chosen }) { mark in
+            row(mark.title, detail: "\(mark.role.title), \(mark.status.rawValue)", isSelected: store.brandFocus == mark.id, palette: p) {
+                store.brandFocus = mark.id
+            }
         }
     }
 

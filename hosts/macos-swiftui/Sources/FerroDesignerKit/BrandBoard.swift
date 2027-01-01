@@ -23,7 +23,7 @@ public enum BrandBoard {
         var sections: [String] = []
 
         func lead(_ ground: BrandGround) -> BrandMark? {
-            focused ?? roles.lazy.compactMap { brand.mark($0, on: ground) }.first ?? shown.first
+            focused ?? roles.lazy.compactMap { brand.mark($0, on: ground) }.first ?? shown.first { $0.product == nil }
         }
         if let light = lead(.light), let dark = lead(.dark) {
             sections.append("<section class=\"pair\">\(panel("light", image(light, height: 200)))\(panel("dark", image(dark, height: 200)))</section>")
@@ -43,6 +43,12 @@ public enum BrandBoard {
                 let height = role == .wordmark ? 56 : 96
                 sections.append("<section><h2>\(role.title)</h2><div class=\"pair\">\(panel("light", image(light, height: height)))\(panel("dark", image(dark, height: height)))</div></section>")
             }
+            let family = brand.products.compactMap { name in
+                let role: BrandMarkRole = brand.mark(.symbol, on: .dark, product: name) == nil ? .lockup : .symbol
+                guard let light = brand.mark(role, on: .light, product: name), let dark = brand.mark(role, on: .dark, product: name) else { return nil as String? }
+                return "<figure><div class=\"twin\">\(panel("light", image(light, height: 72)))\(panel("dark", image(dark, height: 72)))</div><figcaption>\(escape(name))</figcaption></figure>"
+            }
+            if !family.isEmpty { sections.append("<section><h2>Family</h2><div class=\"grid\">\(family.joined())</div></section>") }
             let candidates = shown.filter { $0.status == .candidate }
             if !candidates.isEmpty {
                 let cards = candidates.map { mark in
@@ -91,6 +97,7 @@ public enum BrandBoard {
         .row{display:flex;gap:32px;align-items:end;flex-wrap:wrap} figure{display:grid;justify-items:center;gap:10px}
         figcaption{font-size:12px;opacity:.72} .space{outline:1px dashed var(--muted)}
         .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px} .grid figure{justify-items:stretch}
+        .twin{display:grid;grid-template-columns:1fr 1fr} .twin .panel{min-height:132px;padding:24px;border-radius:0}
         ul{padding-left:18px;color:var(--muted)} .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;padding:0;list-style:none}
         .swatches li{display:grid;grid-template-columns:1fr 1fr} .swatches i{height:56px} .swatches b{grid-column:1/3;font:12px/2 ui-monospace,monospace;color:var(--muted)}
         .type{display:flex;gap:24px;align-items:baseline;justify-content:space-between;border-top:1px solid var(--line);padding:12px 0} .type p{font-size:32px;color:var(--ink)} .type span{font-size:13px;color:var(--muted)}

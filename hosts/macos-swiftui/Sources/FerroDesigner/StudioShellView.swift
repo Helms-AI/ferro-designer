@@ -129,8 +129,10 @@ struct StudioShellView: View {
                         } label: {
                             Text(tab.title)
                                 .font(.system(size: 12.5, weight: store.screen == tab ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .foregroundStyle(store.screen == tab ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
                                 .overlay(alignment: .bottom) {
                                     if store.screen == tab {

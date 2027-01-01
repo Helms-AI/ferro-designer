@@ -17,7 +17,7 @@ extension StudioStore {
     public func saveBrandMark(_ mark: BrandMark, systemID: String) throws {
         var brand = brand(for: systemID)
         if mark.status == .chosen {
-            for index in brand.marks.indices where brand.marks[index].id != mark.id && brand.marks[index].role == mark.role
+            for index in brand.marks.indices where brand.marks[index].id != mark.id && brand.marks[index].product == mark.product && brand.marks[index].role == mark.role
                 && brand.marks[index].ground == mark.ground && brand.marks[index].status == .chosen {
                 brand.marks[index].status = .candidate
             }
@@ -52,11 +52,11 @@ extension StudioStore {
 
     /// The chosen marks as files, plus the icons a website and a Mac app need.
     @discardableResult
-    public func exportBrand(_ system: DesignSystemModel, to path: String?) throws -> [URL] {
+    public func exportBrand(_ system: DesignSystemModel, to path: String?, product: String? = nil) throws -> [URL] {
         let brand = brand(for: system.id)
-        let chosen = brand.marks.filter { $0.status == .chosen }
+        let chosen = brand.marks.filter { $0.status == .chosen && $0.product == product }
         guard !chosen.isEmpty else { throw StudioToolError.failed("no mark is chosen yet; save one with status=chosen") }
-        let folder = try writableFolder(path ?? forgeExportsDirectory.appendingPathComponent("brand-\(system.id)", isDirectory: true).path)
+        let folder = try writableFolder(path ?? forgeExportsDirectory.appendingPathComponent("brand-\(PathValidator.slugify(product ?? system.id))", isDirectory: true).path)
         var files: [URL] = []
         func add(_ name: String, _ write: (URL) throws -> Void) throws {
             let file = folder.appendingPathComponent(name)
@@ -67,7 +67,7 @@ extension StudioStore {
             if let svg = mark.svg { try add("\(mark.id).svg") { try Data(svg.utf8).write(to: $0, options: .atomic) } }
             if let image = picture(of: mark, height: 512) { try add("\(mark.id).png") { try PictureFile.write(image, to: $0, format: .png) } }
         }
-        if let symbol = brand.mark(.appIcon, on: .dark) ?? brand.mark(.symbol, on: .dark) ?? brand.mark(.symbol, on: .light) {
+        if let symbol = brand.mark(.appIcon, on: .dark, product: product) ?? brand.mark(.symbol, on: .dark, product: product) ?? brand.mark(.symbol, on: .light, product: product) {
             if let svg = symbol.svg { try add("favicon.svg") { try Data(svg.utf8).write(to: $0, options: .atomic) } }
             func icon(_ size: Int) throws -> CGImage {
                 guard let source = picture(of: symbol, height: size),

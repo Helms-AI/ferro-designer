@@ -47,6 +47,7 @@ public enum BrandTools: StudioToolModule {
             "ground": ToolInput.text("Background it is drawn for: any, light or dark (default any)"),
             "status": ToolInput.text("candidate, chosen or retired (default candidate); choosing replaces the earlier choice"),
             "svg": ToolInput.text("The drawing as SVG, with lettering as paths"), "asset": ToolInput.text("Or an Asset Forge picture's ID"),
+            "product": ToolInput.text("Product of the family it belongs to (default: the brand itself)"),
             "rationale": ToolInput.text("Why it looks this way")
         ]
     )) { context in
@@ -61,6 +62,7 @@ public enum BrandTools: StudioToolModule {
         mark.role = try arguments.choice("role", BrandMarkRole.self) ?? mark.role
         mark.ground = try arguments.choice("ground", BrandGround.self) ?? mark.ground
         mark.status = try arguments.choice("status", BrandMarkStatus.self) ?? mark.status
+        mark.product = arguments.text("product") ?? mark.product
         mark.rationale = arguments.text("rationale") ?? mark.rationale
         if let svg = arguments.text("svg") {
             let clean = SVGSanitizer.sanitize(svg)
@@ -79,7 +81,7 @@ public enum BrandTools: StudioToolModule {
         guard mark.svg != nil || mark.assetID != nil else { throw StudioToolError.missingArgument("svg or asset") }
         try store.saveBrandMark(mark, systemID: system.id)
         return ["mark": ["id": .string(mark.id), "title": .string(mark.title), "role": .string(mark.role.rawValue),
-                         "ground": .string(mark.ground.rawValue), "status": .string(mark.status.rawValue)]]
+                         "ground": .string(mark.ground.rawValue), "status": .string(mark.status.rawValue), "product": .text(mark.product)]]
     }
 
     private static let deleteMark = StudioTool(describe(
@@ -120,8 +122,10 @@ public enum BrandTools: StudioToolModule {
 
     private static let export = StudioTool(describe(
         .brandExport, verb: "export", "Write the chosen marks as SVG and PNG, with website icons and a Mac app icon; replaces files of the same name", mutates: true,
-        inputs: ["path": ToolInput.text("Absolute folder in Desktop, Documents, Downloads or a linked checkout (default: the app's exports folder)")]
+        inputs: ["path": ToolInput.text("Absolute folder in Desktop, Documents, Downloads or a linked checkout (default: the app's exports folder)"),
+                 "product": ToolInput.text("Export this product's marks (default: the brand's own)")]
     )) { context in
-        ["paths": .strings(try context.store.exportBrand(try context.designSystem(), to: context.arguments.text("path")).map(\.path))]
+        let files = try context.store.exportBrand(try context.designSystem(), to: context.arguments.text("path"), product: context.arguments.text("product"))
+        return ["paths": .strings(files.map(\.path))]
     }
 }

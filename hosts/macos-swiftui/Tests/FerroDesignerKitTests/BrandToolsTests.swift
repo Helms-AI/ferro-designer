@@ -45,6 +45,22 @@ final class BrandToolsTests: XCTestCase {
         XCTAssertFalse(marks[0].svg?.contains("script") ?? true)
     }
 
+    func testProductsOfAFamilyEachHaveTheirOwnChosenMarks() async throws {
+        _ = await save("parent", status: "chosen")
+        let r = await h.call(.brandMarkSave, ["id": "disk", "title": "Disk", "product": "FerroDisk", "status": "chosen", "svg": .string(svg)])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        let brand = h.store.brand(for: "ferro-core")
+        XCTAssertEqual(brand.mark(.symbol, on: .dark)?.id, "parent")
+        XCTAssertEqual(brand.mark(.symbol, on: .dark, product: "FerroDisk")?.id, "disk")
+        XCTAssertEqual(brand.products, ["FerroDisk"])
+        XCTAssertTrue(h.store.brandBoardHTML(for: try XCTUnwrap(h.store.activeDesignSystem), focus: nil).contains("<h2>Family"))
+        let out = await h.call(.brandExport, ["product": "FerroDisk"])
+        let names = (out.body["paths"]?.arrayValue ?? []).compactMap { $0.textValue.map { URL(fileURLWithPath: $0).lastPathComponent } }
+        XCTAssertTrue(names.contains("disk.svg") && !names.contains("parent.svg"), "\(names)")
+        let unknown = await h.call(.brandExport, ["product": "Nope"])
+        XCTAssertTrue(unknown.isError)
+    }
+
     func testAMarkNeedsADrawingAndDeletingNeedsApproval() async throws {
         let empty = await h.call(.brandMarkSave, ["title": "Nothing"])
         XCTAssertTrue(empty.isError)
