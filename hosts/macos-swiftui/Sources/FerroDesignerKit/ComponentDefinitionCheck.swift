@@ -41,6 +41,11 @@ public struct ComponentDefinitionCheck: Sendable {
         return found
     }
 
+    /// Whether one declaration, such as `color: var(--color-accent)`, may stand in the component's styles.
+    func allows(declaration: String) -> Bool {
+        styleProblems(".\(rootClass) { \(declaration) }").isEmpty
+    }
+
     // MARK: Markup
 
     private static let inertOnly: Set<String> = [
