@@ -255,3 +255,114 @@ extension DesignerProductTests {
         }
     }
 }
+
+extension DesignerProductTests {
+    func testAssetAuditIsOptInCountsRealFilesAndSeparatesMissingFromChanged() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        try choose(h)
+        let stage = try await call(h)
+        let id = try XCTUnwrap(stage["stage_id"])
+        let folder = URL(fileURLWithPath: try XCTUnwrap(stage["folder"]?.textValue))
+        XCTAssertNil(stage["asset_audit"])
+        let args: [String: ToolValue] = ["stage_id": id, "action": "verify", "asset_audit": true]
+        let check = try await call(h, args)
+        let audit = try XCTUnwrap(check["asset_audit"], check.jsonString)
+        XCTAssertEqual(check["verified"], true)
+        XCTAssertEqual(audit["disk"]?["status"], "unavailable")
+        XCTAssertEqual(audit["missing"], [])
+        let groups = try XCTUnwrap(audit["duplicates"]?.arrayValue)
+        XCTAssertTrue(groups.contains { group in
+            let paths = group.arrayValue ?? []
+            return paths.contains("web/favicon.png") && paths.contains("icons/light-32.png")
+        })
+        let sizes = try XCTUnwrap(audit["files"]?.arrayValue)
+        XCTAssertEqual(sizes.count, stage["files"]?.arrayValue?.count)
+        let total = try sizes.reduce(0) { bytes, row in
+            bytes + (try Data(contentsOf: folder.appendingPathComponent(XCTUnwrap(row["path"]?.textValue))).count)
+        }
+        XCTAssertEqual(audit["total_bytes"], .int(total))
+        let missing = folder.appendingPathComponent("icons/light-16.png")
+        try FileManager.default.removeItem(at: missing)
+        try Data("changed".utf8).write(to: folder.appendingPathComponent("web/favicon.png"))
+        let broken = try await call(h, args)
+        XCTAssertEqual(broken["verified"], false)
+        XCTAssertEqual(broken["asset_audit"]?["missing"], ["icons/light-16.png"])
+        XCTAssertEqual(broken["asset_audit"]?["disk"]?["status"], "skipped")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+        let refused = try await call(h, ["action": "stage", "asset_audit": true])
+        XCTAssertEqual(refused["ok"], false)
+    }
+
+    func testDiskOnlyReceivesAnIntactStageAndNoAddedLinksOrOtherFiles() async throws {
+        let h = try ToolHarness(processRunner: DiskFixture())
+        defer { h.cleanUp() }
+        try choose(h)
+        let stage = try await call(h)
+        let id = try XCTUnwrap(stage["stage_id"])
+        let folder = URL(fileURLWithPath: try XCTUnwrap(stage["folder"]?.textValue))
+        let args: [String: ToolValue] = ["stage_id": id, "action": "verify", "asset_audit": true]
+        let check = try await call(h, args)
+        XCTAssertEqual(check["asset_audit"]?["disk"]?["status"], "complete", check.jsonString)
+        XCTAssertEqual(check["asset_audit"]?["disk"]?["stage_bytes"], 12345)
+        let extra = folder.appendingPathComponent("extra")
+        try FileManager.default.createSymbolicLink(at: extra, withDestinationURL: h.root)
+        let refused = try await call(h, args)
+        XCTAssertEqual(refused["asset_audit"]?["disk"]?["status"], "skipped")
+        try FileManager.default.removeItem(at: extra)
+        try Data("unexpected".utf8).write(to: extra)
+        let other = try await call(h, args)
+        XCTAssertEqual(other["asset_audit"]?["disk"]?["status"], "skipped")
+    }
+
+    func testDiskRefusesAStageReplacedByALinkDuringVersionCheck() async throws {
+        let h = try ToolHarness(processRunner: DiskFixture(replaceStage: true))
+        defer { h.cleanUp() }
+        try choose(h)
+        let stage = try await call(h)
+        let id = try XCTUnwrap(stage["stage_id"])
+        let result = try await call(h, ["stage_id": id, "action": "verify", "asset_audit": true])
+        XCTAssertEqual(result["asset_audit"]?["disk"]?["status"], "skipped")
+        XCTAssertEqual(result["verified"], false)
+    }
+}
+
+private struct DiskFixture: ProcessRunning {
+    var replaceStage = false
+    func resolveExecutable(_ name: String) -> String? {
+        name == "/Applications/FerroDisk.app/Contents/Resources/ferrodisk-mcp" ? name : nil
+    }
+
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?,
+             cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        let invalid = ProcessResult(exitCode: 1, stdout: "", stderr: "")
+        guard let cwd, cwd.lastPathComponent.count == 64, let stdinData else { return invalid }
+        let messages = String(decoding: stdinData, as: UTF8.self).split(separator: "\n").compactMap { ToolValue(json: String($0)) }
+        guard messages.first?["method"] == "initialize" else { return invalid }
+        if replaceStage, messages.count == 1 {
+            let destination = cwd.deletingLastPathComponent().appendingPathComponent("moved")
+            do {
+                try FileManager.default.moveItem(at: cwd, to: destination)
+                try FileManager.default.createSymbolicLink(at: cwd, withDestinationURL: destination)
+            } catch { return invalid }
+        }
+        let version: ToolValue = ["jsonrpc":"2.0","id":1,"result":["serverInfo":["name":"ferrodisk-mcp","version":"0.4.0"]]]
+        var lines = [version.jsonString]
+        if messages.count > 1 {
+            guard messages.count == 4, messages[1]["method"] == "notifications/initialized" else { return invalid }
+            for (index, name) in ["ferro_drill_directory", "ferro_find_duplicates"].enumerated() {
+                let request = messages[index + 2]
+                guard request["params"]?["name"] == .string(name),
+                      request["params"]?["arguments"]?["path"] == .string(cwd.path) else { return invalid }
+                let payload: ToolValue = [
+                    "read_only": true, "source": "live_scan", "root_path": .string(cwd.path), "partial": false,
+                    "total_bytes": 12345, "skipped_count": 0, "min_kb": 1, "cluster_count": 0, "clusters": []
+                ]
+                let reply: ToolValue = ["jsonrpc":"2.0","id":.int(index + 2),
+                    "result":["content":[["type":"text","text":.string(payload.jsonString)]]]]
+                lines.append(reply.jsonString)
+            }
+        }
+        return ProcessResult(exitCode: 0, stdout: lines.joined(separator: "\n"), stderr: "")
+    }
+}

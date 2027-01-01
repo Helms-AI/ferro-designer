@@ -20,6 +20,7 @@ public enum DesignerProductTools: StudioToolModule {
                 "native_repo": ToolInput.text("Linked native repo for native_handoff_id"),
                 "native_handoff_id": ToolInput.text("Optional reviewed SwiftUI proposal"),
                 "stage_id": ToolInput.text("Immutable local stage for verify, adopt and defer"),
+                "asset_audit": ToolInput.flag("On verify, report derivative sizes, missing files and duplicates with optional FerroDisk checks"),
                 "destination": ToolInput.text("web, native or icons for a local decision")
             ], requiredInputs: ["action", "project"]
         )) { context in try await execute(context) }
@@ -29,6 +30,10 @@ public enum DesignerProductTools: StudioToolModule {
     private static func execute(_ context: StudioToolContext) async throws -> StudioToolOutput {
         let args = context.arguments
         guard let action = try args.choice("action", Action.self) else { throw StudioToolError.missingArgument("action") }
+        let audit = try args.bool("asset_audit") ?? false
+        guard !audit || action == .verify else {
+            throw StudioToolError.invalidArgument(name: "asset_audit", reason: "available only for verify")
+        }
         _ = try args.requiredText("project")
         let project = try context.project()
         let system = try context.boundSystem(for: project)
@@ -104,7 +109,7 @@ public enum DesignerProductTools: StudioToolModule {
                     "affected": .bool(changed.contains { $0.hasPrefix(target.rawValue + "/") }),
                     "handoff_id": .text(manifest.handoffs.first { $0.destination == target }?.id)]
         }
-        return [
+        var result: StudioToolOutput = [
             "project": .string(project.id), "stage_id": .string(id), "brand_revision": .string(pin),
             "board_id": .text(manifest.board?.id), "board_revision": manifest.board.map { .int($0.revision) } ?? .null,
             "rights_recorded": .bool(manifest.board?.rightsRecorded == true),
@@ -112,5 +117,18 @@ public enum DesignerProductTools: StudioToolModule {
             "changed": .array(changed.sorted().map(ToolValue.string)), "drifts": .array(drifts.map(ToolValue.string)),
             "verified": .bool(drifts.isEmpty), "destinations": .array(statuses), "checkout_written": false
         ]
+        if audit {
+            let assets = try ProductAssetAudit(folder: archive.folder(id), manifest: manifest)
+            result.fields["asset_audit"] = try await assets.report(drifts: drifts, runner: store.processRunner)
+            // An external measurement suspends this task. Never certify a stage changed in the meantime.
+            if let current = try? archive.read(id) {
+                drifts += try archive.drifts(current).filter { !drifts.contains($0) }
+            } else {
+                drifts.append("manifest.json")
+            }
+            result.fields["verified"] = .bool(drifts.isEmpty)
+            result.fields["drifts"] = .strings(drifts)
+        }
+        return result
     }
 }
