@@ -102,7 +102,12 @@ final class ForgeStagedGenerationTests: XCTestCase {
 
     /// One line of `claude`'s stream that carries the next piece of the answer.
     private func piece(_ text: String) throws -> String {
-        try line(["type": "stream_event", "event": ["type": "content_block_delta", "delta": ["type": "text_delta", "text": text]]])
+        try event(["type": "content_block_delta", "delta": ["type": "text_delta", "text": text]])
+    }
+
+    /// One line of `claude`'s stream that carries an event of the model's own stream.
+    private func event(_ event: [String: Any]) throws -> String {
+        try line(["type": "stream_event", "event": event])
     }
 
     /// The line of `claude`'s stream that ends the run and carries the whole answer.
@@ -259,6 +264,41 @@ final class ForgeStagedGenerationTests: XCTestCase {
         for (earlier, later) in zip(drafts, drafts.dropFirst()) {
             XCTAssertNotEqual(earlier, later)
         }
+    }
+
+    /// The kinds of line a real `claude` printed around the pieces of its answer, in the order it printed them.
+    func testTheOtherLinesOfARealStreamChangeNeitherTheDraftsNorTheAsset() async throws {
+        let thought: [String: Any] = ["type": "thinking", "thinking": "", "signature": "c2ln"]
+        let before = [
+            try line(["type": "system", "subtype": "hook_started", "hook_name": "SessionStart:startup"]),
+            try line(["type": "system", "subtype": "hook_response", "hook_name": "SessionStart:startup", "exit_code": 0]),
+            try line(["type": "system", "subtype": "init", "model": "claude-sonnet-5-6", "tools": ["mcp__notes__search"]]),
+            try line(["type": "system", "subtype": "status", "status": "requesting"]),
+            try event(["type": "message_start", "message": ["role": "assistant", "content": [String]()]]),
+            try event(["type": "content_block_start", "index": 0, "content_block": ["type": "thinking", "thinking": "", "signature": ""]]),
+            try line(["type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50]),
+            try event(["type": "content_block_delta", "index": 0, "delta": ["type": "thinking_delta", "thinking": "", "estimated_tokens": 50]]),
+            try event(["type": "content_block_delta", "index": 0, "delta": ["type": "signature_delta", "signature": "c2ln"]]),
+            try line(["type": "assistant", "message": ["role": "assistant", "content": [thought]]]),
+            try event(["type": "content_block_stop", "index": 0]),
+            try event(["type": "content_block_start", "index": 1, "content_block": ["type": "text", "text": ""]])
+        ]
+        let after = [
+            try line(["type": "assistant", "message": ["role": "assistant", "content": [["type": "text", "text": answer]]]]),
+            try event(["type": "content_block_stop", "index": 1]),
+            try event(["type": "message_delta", "delta": ["stop_reason": "end_turn"], "usage": ["output_tokens": 2360]]),
+            try event(["type": "message_stop"]),
+            try line(["type": "rate_limit_event", "rate_limit_info": ["status": "allowed"]])
+        ]
+        let pieces = try stream(answer, withEnd: false)
+        let plain = DraftLog()
+        let real = DraftLog()
+
+        _ = await generate(with: ScriptedClaude(lines: pieces + [try end(answer)]), log: plain)
+        let result = await generate(with: ScriptedClaude(lines: before + pieces + after + [try end(answer)]), log: real)
+
+        XCTAssertEqual(real.drafts, plain.drafts)
+        XCTAssertEqual(try result.get().scene3d, lamp)
     }
 
     func testAnAnswerWhosePiecesAreNotFollowedByAnEndLineIsStillTheAsset() async throws {
