@@ -41,6 +41,7 @@ struct DesignerBriefView: View {
             if let brief = store.activeDesignerBrief {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 17) {
+                        DesignerJobList(store: store, brief: brief)
                         lines("Goals", brief.outcomes)
                         lines("Keep in the design", brief.constraints)
                         lines("References", brief.references)
