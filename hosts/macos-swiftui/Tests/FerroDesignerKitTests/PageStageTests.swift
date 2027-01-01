@@ -911,7 +911,7 @@ final class PageStageTests: XCTestCase {
 }
 
 /// Serves one page with one picture, and lets the browser keep the picture for an hour.
-private final class CachingPictureServer: @unchecked Sendable {
+final class CachingPictureServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "picture-server")
     private let lock = NSLock()

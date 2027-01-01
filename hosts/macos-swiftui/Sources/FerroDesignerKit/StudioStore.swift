@@ -27,6 +27,9 @@ public final class StudioStore {
     public var availableRepos: [GitHubRepoSummary] = []
     public var orgs: [GitHubOrg] = []
     public var projects: [GitHubProject] = []
+    public internal(set) var designerJobs: [DesignerJob] = []
+    @ObservationIgnored var designerJobThreads: any DesignerJobThreads = LiveDesignerJobThreads()
+    @ObservationIgnored var designerJobWorkers: [String: Task<Void, Never>] = [:]
     public var activeProjectID: String = ""
     public var lastSyncMessage: String = ""
     public var repoRecommendationsByProject: [String: RepoRecommendationResult] = [:]
@@ -165,6 +168,7 @@ public final class StudioStore {
     public internal(set) var brands: [String: BrandKit] = [:]
     public internal(set) var savedLessons: [DesignLesson] = []
     public internal(set) var designTrials: [DesignTrial] = []
+    public internal(set) var directionBoards: [DesignerDirectionBoard] = []
     /// The mark shown large on the Brand screen, and the open lesson on the Knowledge screen.
     public var brandFocus: String?
     public var knowledgeFocus: String?
@@ -210,6 +214,7 @@ public final class StudioStore {
     public var assistantScopePreference: AssistantScopePreference = .activeProject
     public var assistantThreads: [AssistantThread] = []
     public var activeAssistantThreadID: String = ""
+    @ObservationIgnored var persistedConversationIDs: Set<String> = []
     /// Tool calls waiting for the person to approve or decline.
     public internal(set) var pendingToolApproval: PendingToolApproval? = nil
     @ObservationIgnored var toolApprovalContinuation: CheckedContinuation<Bool, Never>? = nil
@@ -525,8 +530,10 @@ public final class StudioStore {
         self.brands = persistence.loadBrands()
         self.savedLessons = persistence.loadDesignLessons()
         self.designTrials = persistence.loadDesignTrials()
+        self.directionBoards = (try? directionArchive.read()) ?? []
         self.wizardSessions = persistence.loadWizardSessions()
         self.stagedRepoPatches = persistence.loadStagedPatches()
+        self.designerJobs = (try? designerJobLedger.read()) ?? []
         showForgeAssetAsItAsks(forgeHistory.first)
 
         // Settings without a model mean that the Router picks.
@@ -540,6 +547,10 @@ public final class StudioStore {
         migrateLegacyConnectorTokens()
         if servingTools { startToolBridge() }
         await refreshHarnesses()
+        if servingTools {
+            do { try reconcileDesignerJobs() }
+            catch { log("designer", "Unable to recover Designer jobs. Check local storage.") }
+        }
         await refreshConnectorsAndStorageAsync()
         refreshDiscoveredClaudeSystems()
         await refreshGitHub()
@@ -1750,8 +1761,11 @@ public final class StudioStore {
             ? Array(messages.suffix(assistantConfig.maxHistoryTurns))
             : []
         let now = ConversationPersistenceStore.isoTimestamp()
+        let messageID = UUID().uuidString
+        let brief = activeDesignerBrief
+        let feedback = activeDesignerEvents.last { $0.kind == .feedback }?.message
         messages.append(AssistantMessage(
-            id: UUID().uuidString,
+            id: messageID,
             isUser: true,
             author: "You",
             modelLabel: selectedModelDisplay,
@@ -1760,6 +1774,7 @@ public final class StudioStore {
             timestamp: now
         ))
         persistActiveConversationScope(autoTitleFrom: prompt)
+        let turn = NativeConversationTurn(scope: effectiveConversationScope, threadID: activeAssistantThreadID, messageID: messageID)
         log("assistant", "Prompt via \(routerPicksModel ? AssistantModelMenu.autoID : selectedModelID) (\(executionMode.rawValue), \(assistantConfig.accessMode.rawValue)): \(prompt)")
 
         if screen == .assetForge, ForgePromptIntent.classify(prompt) == .generate {
@@ -1884,6 +1899,8 @@ public final class StudioStore {
                                 conversationHistory: priorHistory,
                                 timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                             )
+                            scoped.designerBrief = brief
+                            scoped.designerFeedback = feedback
                             scoped.designScope = designScope
                             scoped.designSources = designSources
                             scoped.modelRun = targetRuns[index]
@@ -1916,6 +1933,7 @@ public final class StudioStore {
                         self.activeTextStreamer = nil
                         self.activeStreamingMessageID = nil
                         self.isAssisting = false
+                        if self.finishBackgroundConversation(turn, results: orderedResults.map({ $0.2 })) { return }
                         var proposalIDsToAutoApply: [String] = []
                         for (idx, item) in orderedResults.enumerated() {
                             let (_, target, result) = item
@@ -2007,6 +2025,8 @@ public final class StudioStore {
                         conversationHistory: priorHistory,
                         timeoutSeconds: TimeInterval(activeConfig.timeoutSeconds)
                     )
+                    ctx.designerBrief = brief
+                    ctx.designerFeedback = feedback
                     ctx.designScope = designScope
                     ctx.designSources = designSources
                     guard let self else { return }
@@ -2023,6 +2043,7 @@ public final class StudioStore {
                         self.activeTextStreamer = nil
                         self.activeStreamingMessageID = nil
                         self.isAssisting = false
+                        if self.finishBackgroundConversation(turn, results: [result]) { return }
                         let tag = primaryTarget.specialty.title
                         let fallbackSuffix = primaryTarget.usedFallback ? " (fallback)" : ""
                         let replyNow = ConversationPersistenceStore.isoTimestamp()
@@ -2156,9 +2177,17 @@ public final class StudioStore {
     }
 
     public func clearAssistantThread() {
-        messages.removeAll()
-        forgeError = nil
-        persistActiveConversationScope()
+        do {
+            try conversationStore.updateArchive(for: effectiveConversationScope) { archive in
+                if let index = archive.threads.firstIndex(where: { $0.id == activeAssistantThreadID }) {
+                    archive.retireThread(at: index, delete: false)
+                }
+            }
+            forgeError = nil
+            loadConversationsForEffectiveScope()
+        } catch {
+            log("assistant_error", error.localizedDescription)
+        }
     }
 
     public func setAssistantMessageFeedback(messageID: String, feedback: String?) {
@@ -2260,6 +2289,7 @@ public final class StudioStore {
     public func loadConversationsForEffectiveScope() {
         let scope = effectiveConversationScope
         var archive = conversationStore.loadArchive(for: scope)
+        persistedConversationIDs = Set(archive.threads.map(\.id))
         let active = ConversationPersistenceStore.ensureActiveThread(in: &archive, scope: scope)
         assistantThreads = archive.threads
         activeAssistantThreadID = active.id
@@ -2267,28 +2297,11 @@ public final class StudioStore {
     }
 
     public func persistActiveConversationScope(autoTitleFrom firstPrompt: String? = nil) {
-        let scope = effectiveConversationScope
-        let now = ConversationPersistenceStore.isoTimestamp()
-        if assistantThreads.isEmpty {
-            let title = firstPrompt.map { ConversationPersistenceStore.deriveThreadTitle(from: $0) } ?? "New conversation"
-            let created = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: messages)
-            assistantThreads = [created]
-            activeAssistantThreadID = created.id
-        } else if let idx = assistantThreads.firstIndex(where: { $0.id == activeAssistantThreadID }) {
-            assistantThreads[idx].messages = messages
-            assistantThreads[idx].updatedAt = now
-            if let prompt = firstPrompt,
-               assistantThreads[idx].title == "New conversation" {
-                assistantThreads[idx].title = ConversationPersistenceStore.deriveThreadTitle(from: prompt)
-            }
-        } else {
-            let title = firstPrompt.map { ConversationPersistenceStore.deriveThreadTitle(from: $0) } ?? "New conversation"
-            let created = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: messages)
-            assistantThreads.insert(created, at: 0)
-            activeAssistantThreadID = created.id
+        do {
+            try saveNativeConversation(firstPrompt: firstPrompt)
+        } catch {
+            log("assistant_error", error.localizedDescription)
         }
-        let archive = AssistantScopeArchive(schemaVersion: 1, activeThreadID: activeAssistantThreadID, threads: assistantThreads)
-        try? conversationStore.saveArchive(archive, for: scope)
     }
 
     public func setAssistantScopePreference(_ pref: AssistantScopePreference) {
@@ -2331,18 +2344,16 @@ public final class StudioStore {
     }
 
     public func deleteAssistantThread(id: String) {
-        guard let idx = assistantThreads.firstIndex(where: { $0.id == id }) else { return }
-        assistantThreads.remove(at: idx)
-        if activeAssistantThreadID == id {
-            if let next = assistantThreads.first {
-                activeAssistantThreadID = next.id
-                messages = next.messages
-            } else {
-                messages = []
-                activeAssistantThreadID = ""
+        do {
+            try conversationStore.updateArchive(for: effectiveConversationScope) { archive in
+                if let index = archive.threads.firstIndex(where: { $0.id == id }) {
+                    archive.retireThread(at: index, delete: true)
+                }
             }
+            loadConversationsForEffectiveScope()
+        } catch {
+            log("assistant_error", error.localizedDescription)
         }
-        persistActiveConversationScope()
     }
 
     // MARK: - Assistant Autonomy Config & Dockable/Resizable Layout
@@ -3000,6 +3011,10 @@ public final class StudioStore {
             designTrials = diskTrials
             didChange = true
         }
+        if let boards = try? directionArchive.read(), boards != directionBoards {
+            directionBoards = boards
+            didChange = true
+        }
         let diskForgeHistory = persistence.loadForgeHistory()
         if diskForgeHistory != forgeHistory {
             forgeHistory = diskForgeHistory
@@ -3065,10 +3080,7 @@ public final class StudioStore {
         }
         let diskArchive = conversationStore.loadArchive(for: effectiveConversationScope)
         if !diskArchive.threads.isEmpty && (diskArchive.threads != assistantThreads || diskArchive.activeThreadID != activeAssistantThreadID) {
-            assistantThreads = diskArchive.threads
-            let active = diskArchive.threads.first(where: { $0.id == diskArchive.activeThreadID }) ?? diskArchive.threads[0]
-            activeAssistantThreadID = active.id
-            messages = active.messages
+            refreshDesignerConversation(scope: effectiveConversationScope)
             didChange = true
         }
         if didChange {

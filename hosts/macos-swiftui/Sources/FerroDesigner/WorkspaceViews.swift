@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import Combine
 import AppKit
 import UniformTypeIdentifiers
 import FerroDesignerKit
@@ -1409,11 +1410,42 @@ struct DesignSystemView: View {
 
 /// Gives the store access to the web view on screen.
 @MainActor
+@Observable
 final class LocalPreviewWebController: AppPreviewSurface {
-    weak var webView: WKWebView?
+    @ObservationIgnored private weak var webView: WKWebView?
+    private(set) var canGoBack = false
+    private(set) var canGoForward = false
+    private(set) var currentURL: URL?
     /// Runs when the page's own styles may have changed: it finished loading, or it said so.
-    var onPageStylesChanged: (() -> Void)?
-    private var hasFinishedLoading = false
+    @ObservationIgnored var onPageStylesChanged: (() -> Void)?
+    @ObservationIgnored private var hasFinishedLoading = false
+
+    /// WebKit updates history even for changes that never load another document.
+    func observeNavigation(in web: WKWebView) -> AnyCancellable {
+        webView = web
+        return web.publisher(for: \.canGoBack)
+            .combineLatest(web.publisher(for: \.canGoForward), web.publisher(for: \.url))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak web] back, forward, url in
+                guard let self, let web, self.webView === web else { return }
+                self.canGoBack = back
+                self.canGoForward = forward
+                self.currentURL = url
+            }
+    }
+
+    func goBack() { webView?.goBack() }
+    func goForward() { webView?.goForward() }
+    func reload() { webView?.reload() }
+
+    func detach(_ web: WKWebView) {
+        guard webView === web else { return }
+        webView = nil
+        hasFinishedLoading = false
+        currentURL = nil
+        canGoBack = false
+        canGoForward = false
+    }
 
     var isPageLoaded: Bool { webView != nil && hasFinishedLoading }
     /// The size the page lays out at. A zoomed page is wider than the view that shows it.
@@ -1469,7 +1501,9 @@ struct AppDesignerView: View {
     @State private var showReferencesSheet: Bool = false
     @State private var runSettingRepo: LinkedRepo? = nil
     @State private var showsRunLog: Bool = false
+    @State private var zoom: PreviewZoom = .fit
     @State private var stageWidth: CGFloat = 0
+    @State private var inspectorFits = false
 
     private var selectedRepo: LinkedRepo? { store.appPreviewRepo }
 
@@ -1500,88 +1534,48 @@ struct AppDesignerView: View {
         }()
 
         VStack(spacing: 0) {
-            // Single clean toolbar (Anti-AI Slop: <= 2 horizontal bars)
             HStack(spacing: 8) {
-                StudioMenuPicker(
-                    selection: Binding(
-                        get: { selectedRepo?.fullName ?? "__sandbox__" },
-                        set: { try? store.selectAppPreviewSource($0 == "__sandbox__" ? nil : $0) }
-                    ),
-                    options: sourceOptions,
-                    label: { id in id == "__sandbox__" ? "Design System Sandbox" : id },
-                    palette: p
-                )
-                // The repository's name gives way first, so that no button breaks its word.
-                .frame(minWidth: 96, maxWidth: 210)
+                let source = selectedRepo?.fullName ?? "Design System Sandbox"
+                ViewThatFits(in: .horizontal) {
+                    ForEach([TopBarDensity.regular, .compact, .narrow], id: \.self) { density in
+                        let displayTitle = selectedRepo == nil && density != .regular ? "Sandbox" : density.name(source)
+                        StudioActionMenu(title: source, palette: p, displayTitle: displayTitle) {
+                            Picker("Preview source", selection: Binding(
+                                get: { selectedRepo?.fullName ?? "__sandbox__" },
+                                set: { try? store.selectAppPreviewSource($0 == "__sandbox__" ? nil : $0) }
+                            )) {
+                                ForEach(sourceOptions, id: \.self) { id in
+                                    Text(id == "__sandbox__" ? "Design System Sandbox" : id).tag(id)
+                                }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                        }
+                    }
+                }
+                .frame(maxWidth: 180, alignment: .leading)
+                .help(source)
+                // Equal side columns keep Play centered as the source and inspector change.
+                .frame(minWidth: 0, maxWidth: selectedRepo == nil ? 180 : .infinity, alignment: .leading)
 
                 if let repo = selectedRepo {
-                    let statusInfo = liveStateBadge(store.liveRepoState, palette: p)
-                    let runKind = store.runPlan(for: repo)?.kind
-                    if store.isAppPreviewActive {
-                        FerroSecondaryButton(title: "Stop", palette: p) {
-                            store.stopAppPreview()
-                        }
-                        .fixedSize()
-                    } else {
-                        // The stage says why there is nothing to run and offers Run Setting.
-                        FerroSecondaryButton(title: "Run", palette: p, isDisabled: runKind == nil || runKind == .sourceOnly) {
-                            store.startLiveRepoPreview(fullName: repo.fullName)
-                        }
-                        .fixedSize()
-                    }
-                    FerroSecondaryButton(
-                        title: store.isScanningAdherence ? "Scanning…" : "Rescan",
-                        palette: p,
-                        isDisabled: store.projectDesignSystem == nil || store.isScanningAdherence
-                    ) {
-                        _ = store.scanRepoAdherence(fullName: repo.fullName)
-                        store.appDesigner.bringInspectorForward(.drift)
-                    }
-                    .fixedSize()
-                    FerroSecondaryButton(
-                        title: store.isRunningVisualCritique ? "Critiquing…" : "Visual Critique",
-                        palette: p,
-                        isDisabled: store.liveRepoURL == nil || store.projectDesignSystem == nil || store.isRunningVisualCritique
-                    ) {
-                        Task { await runCritique() }
-                    }
-                    .fixedSize()
-                    FerroSecondaryButton(
-                        title: "Inspect",
-                        palette: p,
-                        isActive: store.isLiveInspectMode,
-                        isDisabled: store.liveRepoURL == nil || store.projectDesignSystem == nil
-                    ) {
-                        toggleInspectMode()
-                    }
-                    .fixedSize()
-                    Spacer(minLength: 6)
-                    // A native app sizes its own window, so widths apply to pages only.
-                    if runKind?.surface == .page {
-                        Picker("Viewport", selection: Bindable(store.appDesigner).viewport) {
-                            ForEach(CritiqueViewport.allCases) { vp in
-                                Text(String(vp.widthPx)).tag(vp)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 146)
-                        .help("The width the page lays out at. A narrower pane scales the page down.")
-                    }
-                    StatusTag(statusInfo.label, tone: statusInfo.tone, cornerRadius: p.radiusSm)
-                        .fixedSize()
-                    // In a shared dock the inspector is a tab there, so this second way in goes away.
-                    if !store.inspectorSharesAssistantDock {
-                        FerroSecondaryButton(
-                            title: store.appDesigner.isInspectorOpen ? "Hide Inspector" : "Inspector",
-                            palette: p,
-                            isActive: store.appDesigner.isInspectorOpen
-                        ) {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                store.appDesigner.isInspectorOpen.toggle()
+                    PreviewRunButton(store: store, repo: repo)
+                    HStack(spacing: 10) {
+                        PreviewReviewActions(store: store, repo: repo)
+                        // In a shared dock the inspector is already a tab there.
+                        if inspectorFits && !store.inspectorSharesAssistantDock {
+                            FerroSecondaryButton(
+                                title: store.appDesigner.isInspectorOpen ? "Hide Inspector" : "Inspector",
+                                palette: p,
+                                isActive: store.appDesigner.isInspectorOpen
+                            ) {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    store.appDesigner.isInspectorOpen.toggle()
+                                }
                             }
                         }
                     }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                 } else {
                     StudioMenuPicker(
                         selection: Binding(
@@ -1636,31 +1630,36 @@ struct AppDesignerView: View {
 
             if let repo = selectedRepo {
                 GeometryReader { geo in
-                    let showInspector = store.appDesigner.isInspectorOpen && geo.size.width >= 820
+                    let showInspector = store.appDesigner.isInspectorOpen && inspectorFits
                         && !store.inspectorSharesAssistantDock
                     HStack(spacing: 0) {
                         liveRepoStage(repo: repo, palette: p)
-                            .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: WorkspaceLayoutState.minCenterWidth, maxWidth: .infinity, maxHeight: .infinity)
                         if showInspector {
+                            let available = geo.size.width - WorkspaceLayoutState.minCenterWidth - WorkspaceLayoutState.splitterWidth
+                            let limits = WorkspaceLayoutState.appInspectorWidthRange
+                            let upper = max(limits.lowerBound, min(available, limits.upperBound))
+                            let width = min(store.workspaceLayout.appDesignerInspectorWidth, upper)
                             FerroSplitter(
                                 orientation: .vertical,
                                 inverted: true,
                                 value: Binding(
-                                    get: { store.workspaceLayout.appDesignerInspectorWidth },
+                                    get: { width },
                                     set: { store.workspaceLayout.appDesignerInspectorWidth = $0 }
                                 ),
-                                range: WorkspaceLayoutState.appInspectorWidthRange,
+                                range: limits.lowerBound...upper,
                                 defaultValue: 320,
                                 tokens: p.ferroThemeTokens,
                                 accessibilityLabel: "Resize App Designer inspector width",
                                 onCommit: { _ in store.persistSettings() }
                             )
                             AppInspectorPanel(store: store, repo: repo)
-                                .frame(width: store.workspaceLayout.appDesignerInspectorWidth)
+                                .frame(width: width)
                                 .frame(maxHeight: .infinity)
                         }
                     }
                 }
+                .onGeometryChange(for: Bool.self) { $0.size.width >= 820 } action: { inspectorFits = $0 }
             } else if let ds, let tokens {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -1718,98 +1717,6 @@ struct AppDesignerView: View {
         }
     }
 
-    /// Before and After, centred over the page. Docked, so it never covers the page.
-    private func designPreviewBar(palette p: ThemePalette) -> some View {
-        let hasSystem = store.projectDesignSystem != nil
-        return HStack(spacing: 12) {
-            Spacer(minLength: 0).frame(maxWidth: .infinity)
-            Picker("Design preview", selection: Binding(
-                get: { hasSystem ? store.appDesigner.previewSide : .before },
-                set: { store.showDesignPreviewSide($0) }
-            )) {
-                ForEach(DesignPreviewSide.allCases) { side in
-                    Text(side.label).tag(side)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 148)
-            .disabled(!hasSystem)
-            .help("Before is the site as it runs. After is the same page with the project's design system applied.")
-            designPreviewNote(palette: p)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .background(Color(rgb: p.bgSurface))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
-        }
-    }
-
-    /// What the chosen side shows. A narrow bar gets the short form, then nothing.
-    @ViewBuilder
-    private func designPreviewNote(palette p: ThemePalette) -> some View {
-        let state = store.appDesigner
-        if store.projectDesignSystem == nil {
-            designPreviewText("Bind a design system to this project to see After", color: p.textMuted, wraps: true)
-        } else if let problem = state.previewError {
-            designPreviewText(problem, color: p.danger, wraps: true)
-        } else if let report = state.previewReport {
-            ViewThatFits(in: .horizontal) {
-                designPreviewText(report.summary, color: p.textSecondary)
-                designPreviewText(report.shortSummary, color: p.textSecondary)
-                Color.clear.frame(width: 0, height: 0)
-            }
-        }
-    }
-
-    private func designPreviewText(_ text: String, color: PaletteRGB, wraps: Bool = false) -> some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(Color(rgb: color))
-            .lineLimit(wraps ? 2 : 1)
-            .fixedSize(horizontal: !wraps, vertical: true)
-    }
-
-    /// The person asked for these, so the inspector comes forward: in front of the Assistant
-    /// when they share a dock.
-    private func toggleInspectMode() {
-        let next = !store.isLiveInspectMode
-        store.setLiveInspectMode(next)
-        if next {
-            store.appDesigner.overrideDraft.committedNote = ""
-            // On the Components tab a pick chooses a place, so that tab stays in front.
-            store.appDesigner.bringInspectorForward(store.appDesigner.pickingTab)
-        }
-    }
-
-    private func runCritique() async {
-        do {
-            _ = try await store.runAppPreviewCritique()
-        } catch {
-            store.appDesigner.critiqueError = "Critique failed: \(error.localizedDescription)"
-        }
-        store.appDesigner.bringInspectorForward(.critique)
-    }
-
-    private func liveStateBadge(_ state: LiveRepoSessionState, palette p: ThemePalette) -> (label: String, tone: Color) {
-        switch state {
-        case .idle, .stopped:
-            return ("Stopped", Color(rgb: p.textMuted))
-        case .installing:
-            return ("Installing", Color(rgb: p.warning))
-        case .building:
-            return ("Building", Color(rgb: p.warning))
-        case .starting:
-            return ("Starting", Color(rgb: p.warning))
-        case .running:
-            return ("Running", Color(rgb: p.success))
-        case .failed:
-            return ("Failed", Color(rgb: p.danger))
-        }
-    }
-
     @ViewBuilder
     private func liveRepoStage(repo: LinkedRepo, palette p: ThemePalette) -> some View {
         let plan = store.runPlan(for: repo)
@@ -1818,12 +1725,11 @@ struct AppDesignerView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             if let url = store.liveRepoURL {
-                designPreviewBar(palette: p)
+                PreviewBrowserToolbar(store: store, controller: webController, startURL: url)
                 GeometryReader { geo in
-                    // The page always lays out at the viewport width. A narrower pane scales it down.
-                    let fit = store.appDesigner.viewport.fit(availableWidth: geo.size.width)
-                    ZStack(alignment: .top) {
-                        Color(rgb: p.bgCanvas)
+                    let fit = zoom.layout(for: store.appDesigner.viewport, availableWidth: geo.size.width)
+                    // Keep the same browser and its pins together when the page exceeds the pane.
+                    ScrollView(.horizontal) {
                         ZStack(alignment: .topLeading) {
                             LocalPreviewWebView(
                                 url: url,
@@ -1837,6 +1743,7 @@ struct AppDesignerView: View {
                                     }
                                 }
                             )
+                            .id(url)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                             // Clustered numbered defect pins overlay (yields completely during Inspect mode)
@@ -1906,8 +1813,10 @@ struct AppDesignerView: View {
                             Rectangle()
                                 .stroke(fit.frameWidth < geo.size.width - 1 ? Color(rgb: p.borderStrong) : Color.clear, lineWidth: 1)
                         )
+                        .frame(minWidth: geo.size.width, alignment: .top)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .background(Color(rgb: p.bgCanvas))
                     .onChange(of: geo.size.width, initial: true) { _, width in stageWidth = width }
                 }
 
@@ -1919,33 +1828,8 @@ struct AppDesignerView: View {
                         }
                 }
 
-                HStack(spacing: 8) {
-                    if store.isLiveInspectMode {
-                        StatusTag("Inspect active — click any element", tone: Color(rgb: p.accent), cornerRadius: p.radiusSm)
-                    } else {
-                        Text(plan?.displayCommand ?? "")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Color(rgb: p.textMuted))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Button(showsRunLog ? "Hide Log" : "Show Log") { showsRunLog.toggle() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.accent))
-                    Spacer()
-                    Text("\(store.appDesigner.viewport.fit(availableWidth: stageWidth).label(for: store.appDesigner.viewport)) · \(url.absoluteString)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Color(rgb: p.bgSurface))
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
-                }
+                PreviewStatusBar(store: store, stageWidth: stageWidth, inspectorFits: inspectorFits,
+                                 showsRunLog: $showsRunLog, zoom: $zoom)
             } else {
                 let isFailed: Bool = { if case .failed = store.liveRepoState { return true } else { return false } }()
                 VStack(alignment: .leading, spacing: 14) {
@@ -2107,11 +1991,11 @@ struct AppDesignerView: View {
         }
         switch plan?.kind {
         case .webDevServer:
-            return "Run starts the app and shows its page here."
+            return "Select Play to start the app and see its page here."
         case .localHTML:
-            return "Run opens the page here. Scripts run only for pages on this Mac."
+            return "Select Play to open the page here. Scripts run only for pages on this Mac."
         case .swiftExecutable, .ferroExecutable, .nativeApp:
-            return "Run starts the app. It opens in its own window, and its output shows here."
+            return "Select Play to start the app in its own window. Its output appears here."
         case .sourceOnly, .none:
             return "Add a start command in Run Setting, or use the Drift inspector to review the source."
         }
@@ -2251,6 +2135,23 @@ struct AppDesignerView: View {
     }
 }
 
+/// At actual size the entire page, including its critique pins, pans horizontally.
+/// WebKit still handles vertical scrolling and both axes when the preview fits.
+private final class PreviewPageView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY),
+           let scroll = enclosingScrollView, bounds.width > scroll.contentSize.width + 0.5 {
+            let clip = scroll.contentView
+            let step = event.hasPreciseScrollingDeltas ? 1 : scroll.horizontalLineScroll
+            let target = clip.bounds.offsetBy(dx: -event.scrollingDeltaX * step, dy: 0)
+            clip.scroll(to: clip.constrainBoundsRect(target).origin)
+            scroll.reflectScrolledClipView(clip)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
 struct LocalPreviewWebView: NSViewRepresentable {
     let url: URL
     var controller: LocalPreviewWebController? = nil
@@ -2268,6 +2169,7 @@ struct LocalPreviewWebView: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        var navigationObservation: AnyCancellable?
         var lastURL: URL? = nil
         var lastInspectMode: Bool = false
         var onInspectMessage: ((String) -> Void)? = nil
@@ -2325,19 +2227,23 @@ struct LocalPreviewWebView: NSViewRepresentable {
         contentController.add(handler, name: DesignPreviewBridge.messageHandlerName)
         cfg.userContentController = contentController
 
-        let web = WKWebView(frame: .zero, configuration: cfg)
+        let web = PreviewPageView(frame: .zero, configuration: cfg)
         web.navigationDelegate = context.coordinator
         web.setValue(false, forKey: "drawsBackground")
         context.coordinator.controller = controller
         context.coordinator.onInspectMessage = onInspectMessage
-        controller?.webView = web
+        context.coordinator.navigationObservation = controller?.observeNavigation(in: web)
         return web
     }
 
+    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
+        coordinator.navigationObservation = nil
+        web.navigationDelegate = nil
+        coordinator.controller?.detach(web)
+    }
+
     func updateNSView(_ web: WKWebView, context: Context) {
-        context.coordinator.controller = controller
         context.coordinator.onInspectMessage = onInspectMessage
-        controller?.webView = web
         if abs(web.pageZoom - pageZoom) > 0.001 {
             web.pageZoom = pageZoom
         }

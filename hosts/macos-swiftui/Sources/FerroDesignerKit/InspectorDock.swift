@@ -15,10 +15,10 @@ public struct TokenOverrideDraft: Equatable, Sendable {
     public static let defaultVariable = "--color-accent"
     public static let defaultTokenName = "color.accent"
 
-    public var variable: String
-    public var tokenName: String
-    public var value: String
-    /// What the last commit did. Empty until a commit, and again after the next element.
+    public var variable: String { didSet { if variable != oldValue { committedNote = "" } } }
+    public var tokenName: String { didSet { if tokenName != oldValue { committedNote = "" } } }
+    public var value: String { didSet { if value != oldValue { committedNote = "" } } }
+    /// What the last commit did. Cleared after an edit or a new selection.
     public var committedNote: String
 
     public init(
@@ -35,7 +35,8 @@ public struct TokenOverrideDraft: Equatable, Sendable {
 
     /// A commit needs a token to change and a value to give it.
     public var canCommit: Bool {
-        !tokenName.trimmingCharacters(in: .whitespaces).isEmpty && !value.trimmingCharacters(in: .whitespaces).isEmpty
+        !tokenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Points the fields at the element the person picked. An element with no color keeps the value.
@@ -53,7 +54,77 @@ public struct TokenOverrideDraft: Equatable, Sendable {
     }
 }
 
+/// One CSS hex color for both the inspector's swatch and its before/after comparison.
+public struct InspectorColor: Equatable, Sendable {
+    public let rgb: PaletteRGB
+    public let opacity: Double
+
+    public init?(_ value: String) {
+        guard value.hasPrefix("#") else { return nil }
+        let digits = value.dropFirst()
+        guard [3, 4, 6, 8].contains(digits.count), digits.allSatisfy(\.isHexDigit) else { return nil }
+        let hex = digits.count <= 4 ? digits.map { "\($0)\($0)" }.joined() : String(digits)
+        rgb = PaletteRGB(hex: String(hex.prefix(6)))
+        opacity = hex.count == 8 ? Double(UInt8(hex.suffix(2), radix: 16) ?? 255) / 255 : 1
+    }
+}
+
+/// The change that Commit will make in the project's system, including mode-specific values.
+public struct TokenOverrideReview: Equatable, Sendable {
+    public let tokenName: String
+    public let proposed: String
+    public let original: String?
+    public let commitTitle: String
+    private let disabledReason: String?
+
+    public var canCommit: Bool { disabledReason == nil }
+    public var status: String { disabledReason ?? (original == nil ? "1 new token" : "1 token changed") }
+
+    init(draft: TokenOverrideDraft, system: DesignSystemModel?, lightMode: Bool) {
+        tokenName = draft.tokenName.trimmingCharacters(in: .whitespacesAndNewlines)
+        proposed = draft.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        commitTitle = system.map { "Commit to \($0.name)" } ?? "Commit"
+        let current = system?.resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: "") ?? ""
+        original = current.isEmpty ? nil : current
+
+        // Picking a resolved color must not replace a reference with a literal of the same color.
+        let effective: String
+        if proposed.hasPrefix("{"), proposed.hasSuffix("}"), let system {
+            let name = proposed.dropFirst().dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
+            effective = system.resolvedTokenValue(named: name, lightMode: lightMode, fallback: proposed)
+        } else {
+            effective = proposed
+        }
+        if system == nil {
+            disabledReason = "Choose a design system in Projects."
+        } else if tokenName.isEmpty {
+            disabledReason = "Enter a design token."
+        } else if proposed.isEmpty {
+            disabledReason = "Enter a proposed value."
+        } else if proposed.hasPrefix("#"), InspectorColor(proposed) == nil {
+            disabledReason = "Enter a valid hex color."
+        } else if effective == current || InspectorColor(current).map({ $0 == InspectorColor(effective) }) == true {
+            disabledReason = "No changes"
+        } else {
+            disabledReason = nil
+        }
+    }
+}
+
 public extension StudioStore {
+    var inspectPrompt: String? {
+        guard inspectedElement == nil else { return nil }
+        if projectDesignSystem == nil { return "Choose a design system in Projects to inspect the preview." }
+        if isLiveInspectMode { return "Click an element in the preview." }
+        if liveRepoURL == nil { return "Run the app, then choose Inspect to pick an element." }
+        return "Choose Inspect in the toolbar to pick an element."
+    }
+
+    var overrideReview: TokenOverrideReview {
+        TokenOverrideReview(
+            draft: appDesigner.overrideDraft, system: projectDesignSystem, lightMode: designSystemPreviewLightMode)
+    }
+
     /// True when App Designer's inspector shows as a tab in the Assistant's dock instead of in
     /// its own pane. Two side panes leave the page too little room, so they share one dock
     /// while the Assistant is open at the window's side. Only a repository has an inspector.

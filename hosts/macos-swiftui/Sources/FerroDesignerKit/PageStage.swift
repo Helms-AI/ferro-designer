@@ -187,6 +187,30 @@ public final class WebPageStage: NSObject, PageStaging {
         _ = try? await evaluate(PageStageScripts.noticesRelease(after: before))
     }
 
+    /// Send AppKit key events only to this offscreen WebKit window. No system-wide key injection.
+    func sendReviewKey(_ key: String) throws {
+        let web = try openWeb()
+        guard let window, window.makeFirstResponder(web) else {
+            throw StudioToolError.failed("The review window could not accept keyboard input.")
+        }
+        let input: (code: UInt16, characters: String)
+        switch key {
+        case "Tab": input = (48, "\t")
+        case "Enter": input = (36, "\r")
+        case "Space": input = (49, " ")
+        case "Escape": input = (53, "\u{1b}")
+        default: throw StudioToolError.invalidArgument(name: "key", reason: "use Tab, Enter, Space or Escape")
+        }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: input.characters,
+                charactersIgnoringModifiers: input.characters, isARepeat: false, keyCode: input.code
+            ) else { throw StudioToolError.failed("Could not create a WebKit keyboard event.") }
+            window.sendEvent(event)
+        }
+    }
+
     private func openWeb() throws -> WKWebView {
         guard let web else { throw StudioToolError.failed("no page is open") }
         return web

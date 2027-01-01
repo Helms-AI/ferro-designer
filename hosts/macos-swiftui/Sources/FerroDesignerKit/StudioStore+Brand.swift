@@ -15,7 +15,13 @@ extension StudioStore {
 
     /// Saves a mark. Choosing one returns the earlier choice for the same role and background to the candidates.
     public func saveBrandMark(_ mark: BrandMark, systemID: String) throws {
-        var brand = brand(for: systemID)
+        _ = try saveBrandMark(mark, systemID: systemID, edit: BrandEvidenceEdit())
+    }
+
+    func saveBrandMark(_ input: BrandMark, systemID: String, edit: BrandEvidenceEdit) throws -> BrandMark {
+        var brand = persistence.loadBrands()[systemID] ?? brand(for: systemID)
+        var mark = input
+        mark.evidence = try edit.bind(mark, brand: brand, store: self)
         if mark.status == .chosen {
             for index in brand.marks.indices where brand.marks[index].id != mark.id && brand.marks[index].product == mark.product && brand.marks[index].role == mark.role
                 && brand.marks[index].ground == mark.ground && brand.marks[index].status == .chosen {
@@ -24,6 +30,7 @@ extension StudioStore {
         }
         if let index = brand.marks.firstIndex(where: { $0.id == mark.id }) { brand.marks[index] = mark } else { brand.marks.append(mark) }
         try saveBrand(brand)
+        return mark
     }
 
     public func brandBoardHTML(for system: DesignSystemModel, focus: String?) -> String {
@@ -53,9 +60,16 @@ extension StudioStore {
     /// The chosen marks as files, plus the icons a website and a Mac app need.
     @discardableResult
     public func exportBrand(_ system: DesignSystemModel, to path: String?, product: String? = nil) throws -> [URL] {
-        let brand = brand(for: system.id)
+        let brand = persistence.loadBrands()[system.id] ?? BrandKit(systemID: system.id)
         let chosen = brand.marks.filter { $0.status == .chosen && $0.product == product }
         guard !chosen.isEmpty else { throw StudioToolError.failed("no mark is chosen yet; save one with status=chosen") }
+        for mark in chosen {
+            guard let evidence = mark.evidence else { continue }
+            guard let art = DirectionArtwork(store: self, mark: mark, ground: mark.ground),
+                  evidence.matches(mark, systemID: system.id, digest: art.mark.revision) else {
+                throw StudioToolError.failed("The drawing for \(mark.title) no longer matches its recorded source.")
+            }
+        }
         let folder = try writableFolder(path ?? forgeExportsDirectory.appendingPathComponent("brand-\(PathValidator.slugify(product ?? system.id))", isDirectory: true).path)
         var files: [URL] = []
         func add(_ name: String, _ write: (URL) throws -> Void) throws {

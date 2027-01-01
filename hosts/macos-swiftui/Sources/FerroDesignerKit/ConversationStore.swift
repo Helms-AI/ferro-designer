@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 // MARK: - Persistent Per-Project & Global Conversation Store
 
@@ -42,21 +43,54 @@ public final class ConversationPersistenceStore: Sendable {
     }
 
     public func loadArchive(for scope: ConversationScope) -> AssistantScopeArchive {
-        guard let url = try? archiveURL(for: scope),
-              FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(AssistantScopeArchive.self, from: data) else {
-            return AssistantScopeArchive(schemaVersion: 1, activeThreadID: nil, threads: [])
+        (try? readArchive(for: scope)) ?? AssistantScopeArchive()
+    }
+
+    /// A failed decode must never turn a damaged or newer archive into an empty writable thread.
+    func readArchive(for scope: ConversationScope) throws -> AssistantScopeArchive {
+        let url = try archiveURL(for: scope)
+        guard FileManager.default.fileExists(atPath: url.path) else { return AssistantScopeArchive() }
+        let archive = try JSONDecoder().decode(AssistantScopeArchive.self, from: Data(contentsOf: url))
+        guard (1...2).contains(archive.schemaVersion), archive.threads.allSatisfy({ $0.scope == scope }) else {
+            throw StudioToolError.failed("The conversation archive belongs to a different scope or version.")
         }
-        return decoded
+        return archive
+    }
+
+    /// The lock lives beside the archive because an atomic save replaces the archive inode.
+    /// No async work (especially model execution) happens inside a transaction.
+    @discardableResult
+    func updateArchive<Value>(for scope: ConversationScope, _ edit: (inout AssistantScopeArchive) throws -> Value) throws -> Value {
+        let fm = FileManager.default
+        try ensureSecureDirectory(scope.isGlobal ? conversationsDirectoryURL : projectsDirectoryURL, fileManager: fm)
+        let url = try archiveURL(for: scope)
+        let fd = open(url.appendingPathExtension("lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw StudioToolError.failed("Cannot open the conversation lock.") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw StudioToolError.failed("Cannot lock the conversation.") }
+        defer { flock(fd, LOCK_UN) }
+        var archive = try readArchive(for: scope)
+        let before = archive
+        let value = try edit(&archive)
+        guard before != archive else { return value }
+        if before.schemaVersion == 1, fm.fileExists(atPath: url.path) {
+            let backup = url.appendingPathExtension("v1-backup")
+            if !fm.fileExists(atPath: backup.path) {
+                try fm.copyItem(at: url, to: backup)
+                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+            }
+        }
+        archive.schemaVersion = 2
+        try writeArchive(archive, to: url)
+        return value
     }
 
     public func saveArchive(_ archive: AssistantScopeArchive, for scope: ConversationScope) throws {
-        let fm = FileManager.default
-        let targetDir = scope.isGlobal ? conversationsDirectoryURL : projectsDirectoryURL
-        try ensureSecureDirectory(targetDir, fileManager: fm)
-        let url = try archiveURL(for: scope)
+        try updateArchive(for: scope) { $0 = archive }
+    }
 
+    private func writeArchive(_ archive: AssistantScopeArchive, to url: URL) throws {
+        let fm = FileManager.default
         // Redact secrets across persisted message text before writing to disk
         var sanitized = archive
         sanitized.threads = archive.threads.map { thread in
@@ -70,7 +104,11 @@ public final class ConversationPersistenceStore: Sendable {
                     modelLabel: msg.modelLabel,
                     text: SecretRedactor.redact(msg.text),
                     proposal: msg.proposal,
-                    timestamp: msg.timestamp
+                    timestamp: msg.timestamp,
+                    toolTraces: msg.toolTraces.map {
+                        AssistantToolTrace(id: $0.id, toolName: $0.toolName, status: $0.status, durationMs: $0.durationMs)
+                    },
+                    latencyMs: msg.latencyMs, feedback: msg.feedback.map(SecretRedactor.redact)
                 )
             }
             return copy
