@@ -158,6 +158,8 @@ final class UIToolCoverageTests: XCTestCase {
         "exploreDirections()": .tool(.designerExplore),
         "directionHTML()": .tool(.designerBoard),
         "directionBoard()": .tool(.designerBoard),
+        "designerEvidence()": .excluded("Local browsing of existing screenshots and drafts in the active brief."),
+        "verifyDesignerHandoff()": .tool(.designerHandoff),
         "chooseDirection()": .excluded("Only a person in Designer can keep or reject a design choice."),
         "forgetDirection()": .excluded("Forgetting the history of a regional choice is a native user decision."),
         "updateAssistantConfig()": .tool(.assistantConfigSet),

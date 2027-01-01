@@ -10,6 +10,7 @@ struct DesignerBriefView: View {
     @State private var errorMessage: String?
     @State private var saved = false
     @State private var showingDirections = false
+    @State private var showingEvidence = false
 
     private var palette: ThemePalette { store.activePalette }
     private var events: [DesignerThreadEvent] { store.activeDesignerEvents }
@@ -25,6 +26,8 @@ struct DesignerBriefView: View {
     var body: some View {
         if showingDirections, let brief = store.activeDesignerBrief {
             DesignerDirectionsView(store: store, brief: brief) { showingDirections = false }
+        } else if showingEvidence, let brief = store.activeDesignerBrief {
+            DesignerEvidenceView(store: store, brief: brief) { showingEvidence = false }
         } else {
             briefContent
         }
@@ -52,7 +55,10 @@ struct DesignerBriefView: View {
                     VStack(alignment: .leading, spacing: 17) {
                         DesignerJobList(store: store, brief: brief)
                         lines("Goals", brief.outcomes)
-                        FerroSecondaryButton(title: "Explore directions", palette: palette) { showingDirections = true }
+                        HStack(spacing: 10) {
+                            FerroSecondaryButton(title: "Explore directions", palette: palette) { showingDirections = true }
+                            FerroSecondaryButton(title: "Review evidence", palette: palette) { showingEvidence = true }
+                        }
                         lines("Keep in the design", brief.constraints)
                         lines("References", brief.references)
                         lines("Participants", store.activeDesignerParticipants)

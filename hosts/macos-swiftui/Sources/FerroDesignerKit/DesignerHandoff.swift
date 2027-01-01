@@ -71,7 +71,7 @@ public struct DesignerHandoff: Codable, Sendable, Identifiable {
     }
 }
 
-private struct HandoffArchive {
+struct HandoffArchive {
     let root: URL
     let checkout: URL
 
