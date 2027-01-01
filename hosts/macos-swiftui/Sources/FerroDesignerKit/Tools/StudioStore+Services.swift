@@ -13,7 +13,7 @@ public extension StudioStore {
 
     /// What a target runs. The chosen effort applies only when the target is the chosen model.
     func modelRun(for target: ResolvedDispatchTarget) -> AssistantModelRun? {
-        target.model.flatMap { AssistantModelRun(model: $0, chosenEffort: $0.id == selectedModelID ? aiEffort : "") }
+        target.model.flatMap { AssistantModelRun(model: $0, chosenEffort: $0.id == selectedModel?.id ? aiEffort : "") }
     }
 
     func setExecutionMode(_ mode: ExecutionMode) {

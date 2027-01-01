@@ -154,6 +154,8 @@ public final class StudioStore {
     public var currentForgeAsset: ForgeAsset? = nil
     public var forgeHistory: [ForgeAsset] = []
     public var activeForgePrompt: String = ""
+    /// The model the current or last generation runs on.
+    public var activeForgeModelLabel: String = ""
     public var isForging: Bool = false
     public var forgeError: String? = nil
 
@@ -416,10 +418,11 @@ public final class StudioStore {
         providerGroups.model(named: selectedModelID)
     }
 
+    /// The chosen model's name, "Auto" while the Router picks, or "No harness" when nothing can answer.
     public var selectedModelDisplay: String {
         if let m = selectedModel { return m.label }
         if !selectedModelID.isEmpty { return selectedModelID }
-        return "No harness"
+        return assistantModelMenu.isEmpty ? "No harness" : AssistantModelMenu.autoLabel
     }
 
     public var selectedModelEffortOptions: [String] {
@@ -490,12 +493,9 @@ public final class StudioStore {
         self.stagedRepoPatches = persistence.loadStagedPatches()
         self.currentForgeAsset = forgeHistory.first
 
-        if let savedModel = settings.selectedModelID {
-            self.selectedModelID = savedModel
-        }
-        if let savedEffort = settings.aiEffort {
-            self.aiEffort = savedEffort
-        }
+        // Settings without a model mean that the Router picks.
+        self.selectedModelID = settings.selectedModelID ?? ""
+        self.aiEffort = settings.selectedModelID == nil ? "" : settings.aiEffort ?? ""
     }
 
     /// `servingTools` answers CLI and MCP calls as soon as saved data is loaded, before the slow probes.
@@ -1320,13 +1320,13 @@ public final class StudioStore {
             if aiEffort.isEmpty {
                 aiEffort = chosen.defaultEffort ?? chosen.effortValues.first ?? ""
             }
-        } else if let firstModel = snapshot.providerGroups.first?.models.first {
-            selectedModelID = firstModel.id
-            aiEffort = firstModel.defaultEffort ?? firstModel.effortValues.first ?? ""
-        } else {
+        } else if !assistantModelMenu.isEmpty {
+            // Other models are reported and the chosen one is not, so it cannot answer: the Router picks.
+            // No model is chosen for the person.
             selectedModelID = ""
             aiEffort = ""
         }
+        // When no model is reported at all, a chosen model stays chosen: one failed probe must not undo the choice.
 
         log("harnesses", "Detected \(detectedHarnessIDs.count) harnesses, \(providerGroups.reduce(0) { $0 + $1.models.count }) models")
     }
@@ -1579,6 +1579,7 @@ public final class StudioStore {
         isForging = true
         forgeError = nil
         activeForgePrompt = prompt
+        activeForgeModelLabel = modelID.isEmpty ? "" : modelLabel
         log("asset_forge", "Generating '\(prompt)' via \(specialty.rawValue) -> \(modelID.isEmpty ? "default" : modelID)")
 
         let task = Task { [weak self] () -> Result<ForgeAsset, ForgeGenerationError> in
@@ -1677,7 +1678,7 @@ public final class StudioStore {
             timestamp: now
         ))
         persistActiveConversationScope(autoTitleFrom: prompt)
-        log("assistant", "Prompt via \(selectedModelID) (\(executionMode.rawValue), \(assistantConfig.accessMode.rawValue)): \(prompt)")
+        log("assistant", "Prompt via \(routerPicksModel ? AssistantModelMenu.autoID : selectedModelID) (\(executionMode.rawValue), \(assistantConfig.accessMode.rawValue)): \(prompt)")
 
         if screen == .assetForge, ForgePromptIntent.classify(prompt) == .generate {
             generateForgeAsset(prompt: prompt)
@@ -1688,7 +1689,7 @@ public final class StudioStore {
             let specialties = screen == .assetForge
                 ? [CapabilitySpecialty.uiDesignEye]
                 : CapabilityDispatchResolver.classify(prompt: prompt, screen: screen)
-            let targets = specialties.map { resolvedDispatchTarget(for: $0) }
+            let targets = assistantTargets(for: specialties)
             let targetRuns = targets.map { modelRun(for: $0) }
             let primaryTarget = targets.first ?? resolvedDispatchTarget(for: .uiDesignEye)
             let currentProject = activeProject
@@ -2870,8 +2871,11 @@ public final class StudioStore {
             activePreviewTarget = diskSettings.activePreviewTarget
             didChange = true
         }
-        if let model = diskSettings.selectedModelID, model != selectedModelID {
-            selectedModelID = model
+        // Settings without a model mean that the Router picks.
+        let diskModel = diskSettings.selectedModelID ?? ""
+        if diskModel != selectedModelID {
+            selectedModelID = diskModel
+            if diskModel.isEmpty { aiEffort = "" }
             didChange = true
         }
         if let effort = diskSettings.aiEffort, effort != aiEffort {

@@ -42,6 +42,19 @@ struct CapabilityRouterView: View {
                     .frame(width: 220)
                 }
 
+                if let note = store.chosenModelRoutingNote {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(note)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 10)
+                        FerroSecondaryButton(title: "Use Auto", palette: p) {
+                            store.letRouterPickModel()
+                        }
+                    }
+                }
+
                 ForEach(store.routes) { route in
                     let specialty = CapabilitySpecialty(rawValue: route.specialty)
                     let resolved = specialty.map { store.resolvedDispatchTarget(for: $0) }

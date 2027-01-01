@@ -98,7 +98,7 @@ struct AssetForgeView: View {
                 HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Generating with \(store.selectedModelDisplay)…")
+                    Text(store.activeForgeModelLabel.isEmpty ? "Generating…" : "Generating with \(store.activeForgeModelLabel)…")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textPrimary))
                     Button("Cancel") {
