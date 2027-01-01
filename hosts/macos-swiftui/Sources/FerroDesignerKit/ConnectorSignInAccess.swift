@@ -113,12 +113,11 @@ extension WebConnectorRegistryBridge {
     /// ferro-web's sign-in engine, on this registry's accounts and Keychain items.
     ///
     /// It signs a person in, and it lends and renews the access token of a saved sign-in.
-    /// `apps` lists the OAuth apps registered ahead of time. Without any, only the services that
-    /// register the app themselves can sign in.
+    /// The OAuth apps registered ahead of time are the ones this build names (`registeredAppSettings`).
+    /// Without any, only the services that register the app themselves can sign in.
     public func signInCoordinator(
         urlOpener: any URLOpening = WorkspaceURLOpener(),
         transport: any HTTPTransport = URLSessionHTTPTransport(),
-        apps: any OAuthAppDirectory = NoOAuthApps(),
         timeoutSeconds: TimeInterval = 300
     ) -> ConnectorSignInCoordinator {
         ConnectorSignInCoordinator(environment: SignInEnvironment(
@@ -126,7 +125,7 @@ extension WebConnectorRegistryBridge {
             metadata: metadataStore,
             grants: grantVault,
             registrations: KeychainClientRegistrationStore(secrets: vault),
-            apps: apps,
+            apps: registeredApps(transport: transport),
             transport: transport,
             browser: URLOpenerBrowser(opener: urlOpener),
             timeoutSeconds: timeoutSeconds
@@ -137,11 +136,10 @@ extension WebConnectorRegistryBridge {
     public func inAppConnectorAccess(
         urlOpener: any URLOpening,
         transport: any HTTPTransport = URLSessionHTTPTransport(),
-        apps: any OAuthAppDirectory = NoOAuthApps(),
         timeoutSeconds: TimeInterval = 300
     ) -> any ConnectorAccess {
         InProcessConnectorAccess(coordinator: signInCoordinator(
-            urlOpener: urlOpener, transport: transport, apps: apps, timeoutSeconds: timeoutSeconds
+            urlOpener: urlOpener, transport: transport, timeoutSeconds: timeoutSeconds
         ))
     }
 }

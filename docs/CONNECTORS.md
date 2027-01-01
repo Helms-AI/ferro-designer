@@ -44,6 +44,21 @@ The sign-in engine is `Helms-AI/ferro-web`. Its catalog says how each built-in s
 | The Claude command line tool runs the sign-in | Claude Design | Yes, when the tool is installed |
 | Access keys, not a browser | S3-Compatible | No browser sign-in |
 
+### Registered apps are a build setting
+
+Google Drive, Dropbox, OneDrive, GitHub, Figma and Canva sign in through an app that is registered with the service ahead of time. A build says where the signed list of its registered apps is with two `Info.plist` keys:
+
+| Key | Value |
+| :--- | :--- |
+| `FerroOAuthAppsURL` | The `https` address of the signed list |
+| `FerroOAuthAppsKeys` | A dictionary from key ID to an Ed25519 public key in base64 |
+
+- The list holds public values only: the client ID of each service, and the address of the token broker for a service that demands a client secret. Neither the app nor the list holds a secret.
+- The app uses a list only when one of the named keys signed it. A list it has just fetched must also be unexpired.
+- The app keeps the last verified list beside the accounts (`oauth-apps.json`), so a sign-in also works offline.
+- A build that lacks one of the keys, names an address that is not `https`, or names one invalid key uses no list at all. These six services then say that their sign-in is not set up in this build. They open no page and contact no server.
+- A development build (`swift run`) has no `Info.plist`, so it names no list.
+
 ### Services you add yourself
 
 A service added with **Add Custom Service** has no app registered ahead of time. It needs your own public OAuth client ID: press **Edit…** on its row, or use `connector_configure`. Only these services show **Edit…**. A client ID saved for a built-in service by an older version is ignored, and an added service cannot take the ID of a built-in one.
