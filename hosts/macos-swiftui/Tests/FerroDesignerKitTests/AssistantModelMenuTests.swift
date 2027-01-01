@@ -6,6 +6,8 @@ final class RecordingHarnessRunner: ProcessRunning, @unchecked Sendable {
     struct Launch: Equatable {
         let executable: String
         let arguments: [String]
+        /// The variables added to the ones the harness inherits.
+        let environment: [String: String]
     }
 
     private let lock = NSLock()
@@ -18,8 +20,8 @@ final class RecordingHarnessRunner: ProcessRunning, @unchecked Sendable {
 
     func resolveExecutable(_ name: String) -> String? { installed.contains(name) ? "/bin/\(name)" : nil }
 
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
-        lock.withLock { seen.append(Launch(executable: executable, arguments: args)) }
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        lock.withLock { seen.append(Launch(executable: executable, arguments: args, environment: environment)) }
         return ProcessResult(exitCode: 0, stdout: "Done.", stderr: "")
     }
 }

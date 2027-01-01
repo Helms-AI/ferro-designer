@@ -16,16 +16,25 @@ public struct ProcessResult: Sendable, Equatable {
 
 public protocol ProcessRunning: Sendable {
     func resolveExecutable(_ name: String) -> String?
+    /// Runs a program to its end.
+    ///
+    /// - Parameter environment: Variables added to the ones the program inherits from the app.
+    ///   A variable named here replaces an inherited one of the same name.
     func run(
         executable: String,
         args: [String],
+        environment: [String: String],
         stdinData: Data?,
         cwd: URL?,
         timeoutSeconds: TimeInterval
     ) async -> ProcessResult
+    /// Runs a program and reports each line it prints as it arrives.
+    ///
+    /// - Parameter environment: As for `run`.
     func runStreaming(
         executable: String,
         args: [String],
+        environment: [String: String],
         stdinData: Data?,
         cwd: URL?,
         timeoutSeconds: TimeInterval,
@@ -34,6 +43,7 @@ public protocol ProcessRunning: Sendable {
 }
 
 public extension ProcessRunning {
+    /// Runs a program with the environment it inherits from the app.
     func run(
         executable: String,
         args: [String],
@@ -41,9 +51,10 @@ public extension ProcessRunning {
         cwd: URL? = nil,
         timeoutSeconds: TimeInterval = 30
     ) async -> ProcessResult {
-        await run(executable: executable, args: args, stdinData: stdinData, cwd: cwd, timeoutSeconds: timeoutSeconds)
+        await run(executable: executable, args: args, environment: [:], stdinData: stdinData, cwd: cwd, timeoutSeconds: timeoutSeconds)
     }
 
+    /// Runs a program with the environment it inherits from the app, line by line.
     func runStreaming(
         executable: String,
         args: [String],
@@ -52,7 +63,25 @@ public extension ProcessRunning {
         timeoutSeconds: TimeInterval = 30,
         onStdoutLine: @escaping @Sendable (String) -> Void
     ) async -> ProcessResult {
-        let res = await run(executable: executable, args: args, stdinData: stdinData, cwd: cwd, timeoutSeconds: timeoutSeconds)
+        await runStreaming(
+            executable: executable, args: args, environment: [:], stdinData: stdinData, cwd: cwd,
+            timeoutSeconds: timeoutSeconds, onStdoutLine: onStdoutLine
+        )
+    }
+
+    /// For a runner that has no streaming of its own: runs to the end, then reports the lines.
+    func runStreaming(
+        executable: String,
+        args: [String],
+        environment: [String: String],
+        stdinData: Data?,
+        cwd: URL?,
+        timeoutSeconds: TimeInterval,
+        onStdoutLine: @escaping @Sendable (String) -> Void
+    ) async -> ProcessResult {
+        let res = await run(
+            executable: executable, args: args, environment: environment, stdinData: stdinData, cwd: cwd, timeoutSeconds: timeoutSeconds
+        )
         for line in res.stdout.split(separator: "\n", omittingEmptySubsequences: false) {
             let s = String(line)
             if !s.isEmpty { onStdoutLine(s) }
@@ -95,6 +124,7 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
     public func run(
         executable: String,
         args: [String],
+        environment: [String: String],
         stdinData: Data?,
         cwd: URL?,
         timeoutSeconds: TimeInterval
@@ -103,6 +133,7 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
             Self.runBlocking(
                 executable: executable,
                 args: args,
+                environment: environment,
                 stdinData: stdinData,
                 cwd: cwd,
                 timeoutSeconds: timeoutSeconds
@@ -110,9 +141,17 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
         }.value
     }
 
+    /// Adds `environment` to the variables `process` inherits. With nothing to add, the
+    /// process keeps the app's environment as it is.
+    private static func add(_ environment: [String: String], to process: Process) {
+        guard !environment.isEmpty else { return }
+        process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, added in added }
+    }
+
     private static func runBlocking(
         executable: String,
         args: [String],
+        environment: [String: String],
         stdinData: Data?,
         cwd: URL?,
         timeoutSeconds: TimeInterval
@@ -120,6 +159,7 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = args
+        add(environment, to: proc)
         if let cwd {
             proc.currentDirectoryURL = cwd
         }
@@ -195,6 +235,7 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
     public func runStreaming(
         executable: String,
         args: [String],
+        environment: [String: String],
         stdinData: Data?,
         cwd: URL?,
         timeoutSeconds: TimeInterval,
@@ -206,6 +247,7 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
                 Self.runStreamingBlocking(
                     executable: executable,
                     args: args,
+                    environment: environment,
                     stdinData: stdinData,
                     cwd: cwd,
                     timeoutSeconds: timeoutSeconds,
@@ -221,6 +263,7 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
     private static func runStreamingBlocking(
         executable: String,
         args: [String],
+        environment: [String: String],
         stdinData: Data?,
         cwd: URL?,
         timeoutSeconds: TimeInterval,
@@ -230,6 +273,7 @@ public struct LiveProcessRunner: ProcessRunning, Sendable {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = args
+        add(environment, to: proc)
         if let cwd {
             proc.currentDirectoryURL = cwd
         }

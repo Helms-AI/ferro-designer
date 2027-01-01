@@ -154,13 +154,17 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
     public let processRunner: any ProcessRunning
     public let ollamaBaseURL: URL
     public let timeoutSeconds: TimeInterval
+    /// Keeps the shell of a command-line harness from pushing or opening a pull request by itself.
+    public let shellGuard: AssistantShellGuard
 
     public init(
         processRunner: any ProcessRunning = LiveProcessRunner(),
         ollamaBaseURL: URL? = nil,
-        timeoutSeconds: TimeInterval = 45
+        timeoutSeconds: TimeInterval = 45,
+        shellGuard: AssistantShellGuard = AssistantShellGuard()
     ) {
         self.processRunner = processRunner
+        self.shellGuard = shellGuard
         if let ollamaBaseURL {
             self.ollamaBaseURL = ollamaBaseURL
         } else if let envHost = ProcessInfo.processInfo.environment["OLLAMA_HOST"], !envHost.isEmpty {
@@ -405,10 +409,27 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
             return .failure(error)
         case .ollama(let ollamaModel):
             return await runOllama(modelID: ollamaModel, instruction: instruction, context: context, timeout: timeout)
-        case .command(let bin, let run) where run.harness == .codex:
-            return await runCodex(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout)
         case .command(let bin, let run):
-            return await runClaude(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout)
+            let shell: [String: String]
+            switch shellEnvironment() {
+            case .success(let variables): shell = variables
+            case .failure(let error): return .failure(error)
+            }
+            return run.harness == .codex
+                ? await runCodex(bin: bin, run: run, shell: shell, instruction: instruction, context: context, timeout: timeout)
+                : await runClaude(bin: bin, run: run, shell: shell, instruction: instruction, context: context, timeout: timeout)
+        }
+    }
+
+    /// The variables a command-line harness starts with: the ones that keep its shell from
+    /// pushing. A harness that cannot get them does not start.
+    private func shellEnvironment() -> Result<[String: String], AssistantError> {
+        do {
+            return .success(try shellGuard.prepare())
+        } catch {
+            return .failure(.failed(
+                "Ferro Designer could not set up the assistant's shell, so the assistant did not start: \(error.localizedDescription)"
+            ))
         }
     }
 
@@ -424,16 +445,22 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
             return .failure(error)
         case .ollama(let ollamaModel):
             return await runOllamaStreaming(modelID: ollamaModel, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
-        case .command(let bin, let run) where run.harness == .codex:
-            return await runCodexStreaming(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
         case .command(let bin, let run):
-            return await runClaudeStreaming(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+            let shell: [String: String]
+            switch shellEnvironment() {
+            case .success(let variables): shell = variables
+            case .failure(let error): return .failure(error)
+            }
+            return run.harness == .codex
+                ? await runCodexStreaming(bin: bin, run: run, shell: shell, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
+                : await runClaudeStreaming(bin: bin, run: run, shell: shell, instruction: instruction, context: context, timeout: timeout, onEvent: onEvent)
         }
     }
 
     private func runClaudeStreaming(
         bin: String,
         run: AssistantModelRun,
+        shell: [String: String],
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval,
@@ -441,7 +468,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
     ) async -> Result<String, AssistantError> {
         var args = ["-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
         let launch = AssistantHarnessAccess.claude(for: context)
-        args.append(contentsOf: launch.arguments)
+        args.append(contentsOf: AssistantShellGuard.claudeArguments(launch.arguments, accessMode: context.accessMode))
         let cwd = launch.workingDirectory
         args.append(contentsOf: run.commandArguments)
 
@@ -457,6 +484,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         let res = await processRunner.runStreaming(
             executable: bin,
             args: args,
+            environment: shell,
             stdinData: Data(instruction.utf8),
             cwd: cwd,
             timeoutSeconds: timeout
@@ -502,7 +530,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         }
         // Fallback for older CLI builds that reject --include-partial-messages.
         if res.stderr.contains("unknown option") || res.stderr.contains("include-partial-messages") || res.stderr.contains("stream-json") {
-            let fallback = await runClaude(bin: bin, run: run, instruction: instruction, context: context, timeout: timeout)
+            let fallback = await runClaude(bin: bin, run: run, shell: shell, instruction: instruction, context: context, timeout: timeout)
             if case .success(let txt) = fallback {
                 var ex = StreamingReplyExtractor()
                 let visible = ex.push(txt)
@@ -521,6 +549,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
     private func runCodexStreaming(
         bin: String,
         run: AssistantModelRun,
+        shell: [String: String],
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval,
@@ -549,6 +578,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         let res = await processRunner.runStreaming(
             executable: bin,
             args: args,
+            environment: shell,
             stdinData: Data(instruction.utf8),
             cwd: cwd,
             timeoutSeconds: timeout
@@ -667,19 +697,21 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
     private func runClaude(
         bin: String,
         run: AssistantModelRun,
+        shell: [String: String],
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval
     ) async -> Result<String, AssistantError> {
         var args = ["-p", "--no-session-persistence"]
         let launch = AssistantHarnessAccess.claude(for: context)
-        args.append(contentsOf: launch.arguments)
+        args.append(contentsOf: AssistantShellGuard.claudeArguments(launch.arguments, accessMode: context.accessMode))
         let cwd = launch.workingDirectory
         args.append(contentsOf: run.commandArguments)
 
         let res = await processRunner.run(
             executable: bin,
             args: args,
+            environment: shell,
             stdinData: Data(instruction.utf8),
             cwd: cwd,
             timeoutSeconds: timeout
@@ -696,6 +728,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
     private func runCodex(
         bin: String,
         run: AssistantModelRun,
+        shell: [String: String],
         instruction: String,
         context: AssistantContext,
         timeout: TimeInterval
@@ -714,6 +747,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         let res = await processRunner.run(
             executable: bin,
             args: args,
+            environment: shell,
             stdinData: Data(instruction.utf8),
             cwd: cwd,
             timeoutSeconds: timeout

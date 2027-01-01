@@ -17,7 +17,7 @@ private struct ScriptedGh: ProcessRunning {
     func resolveExecutable(_ name: String) -> String? { name == "gh" ? "/usr/local/bin/gh" : nil }
 
     func run(
-        executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval
+        executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval
     ) async -> ProcessResult {
         switch args {
         case ["api", "user"]: return user

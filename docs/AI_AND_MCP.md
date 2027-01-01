@@ -85,7 +85,11 @@ Two ways start this run with one step: `/design-page` in the composer, and the s
   The assistant shows the step in the app and runs it after `Approve`. A declined step does not run, and the other calls of the same turn still do.
 - **Edits depend on the access mode.** With `Unrestricted` access the assistant makes them without asking, also in Director mode. With `Workspace` access it asks before each change unless auto-apply is on, and Director mode always asks. `Read-Only` access makes no change. Removing one item is an edit: one staged patch, one placed component, one attached reference, or one entry of a list such as the z-index layers.
 - **CLI and MCP callers** pass `confirm=true` after the person agrees, for every step of the first five groups. Storage sync needs the Storage Sync setting or its flag (see Process-Level Safety Boundaries).
-- **A harness has its own shell.** With `Unrestricted` access the `claude` and `codex` harnesses run without their own permission checks. The assistant is told to take these steps only through the tools, so that the app can ask. The app cannot stop a command that the harness runs itself, such as `git push`.
+- **A harness has its own shell.** With `Unrestricted` access the `claude` and `codex` harnesses run without their own permission checks, and the app cannot ask about a command that runs there. The assistant is told to take these steps only through the tools, so that the app can ask. The shell also refuses the usual ways to publish:
+  - **A push.** Every harness starts with a Git configuration that refuses a push to a remote server (`https://`, `http://`, `ssh://`, `git://` and `git@` addresses). Git itself refuses, whatever the form of the command. Fetching, a push to a folder on this Mac and the person's own Git settings are unchanged. The configuration is a file in the temporary folder, named by `GIT_CONFIG_GLOBAL` for the harness only.
+  - **A pull request, a repository and a release.** The `claude` harness refuses `git push`, `gh pr create`, `gh pr merge`, `gh pr close`, `gh repo create`, `gh repo delete`, `gh release create` and `gh release delete`, in every permission mode.
+
+  This is a guard, not a sandbox. It does not cover a remote that has its own `pushurl`, another `gh` command such as `gh api`, or a `gh` command in the `codex` harness. Those still depend on the assistant following its instructions.
 - No tool can change the safety policy, the assistant's access mode or auto-apply.
 
 ## 3. Quality, Accessibility & Taste Gates (`@ferro/design-gate@1`)
