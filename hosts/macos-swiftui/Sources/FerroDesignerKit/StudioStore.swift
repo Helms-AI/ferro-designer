@@ -2012,27 +2012,18 @@ public final class StudioStore {
         case "/audit":
             aiInput = "Audit the active design system contrast, guardrails, and any linked repository drift."
             submitAssistantPrompt()
+        case "/design-page":
+            startDesignPageRun()
         case "/palette":
             let names = ThemePaletteID.allCases.map { "`\($0.rawValue)`" }.joined(separator: ", ")
-            messages.append(AssistantMessage(
-                id: UUID().uuidString,
-                isUser: false,
-                author: "Ferro Designer",
-                modelLabel: "System",
-                text: "Available palettes: \(names)\n\nAsk me to switch to any palette, or use the Design System dropdown.",
-                timestamp: ConversationPersistenceStore.isoTimestamp()
-            ))
             aiInput = ""
-            persistActiveConversationScope()
+            postStudioNotice("Available palettes: \(names)\n\nAsk me to switch to any palette, or use the Design System dropdown.")
         case "/help":
             let count = StudioCapabilityCatalog.allDescriptors.count
-            messages.append(AssistantMessage(
-                id: UUID().uuidString,
-                isUser: false,
-                author: "Ferro Designer",
-                modelLabel: "System",
-                text: """
+            aiInput = ""
+            postStudioNotice("""
                 ### Assistant commands
+                - `/design-page` — Design the page on show with the design system's components
                 - `/audit` — Audit active design system contrast and linked repo drift
                 - `/components` — Jump to the active Design System components section
                 - `/palette` — List available studio palettes
@@ -2040,11 +2031,7 @@ public final class StudioStore {
                 - `/help` — Show available slash commands
 
                 **Tool parity:** \(count) studio capabilities are available directly in chat and via MCP.
-                """,
-                timestamp: ConversationPersistenceStore.isoTimestamp()
-            ))
-            aiInput = ""
-            persistActiveConversationScope()
+                """)
         default:
             break
         }

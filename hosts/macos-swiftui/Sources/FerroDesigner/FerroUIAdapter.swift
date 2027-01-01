@@ -150,14 +150,7 @@ extension PendingToolApproval {
 
 extension StudioStore {
     var designerSlashCommands: [FerroSlashCommand] {
-        [
-            FerroSlashCommand(id: "audit", command: "/audit", description: "Audit contrast, guardrails, and repo drift"),
-            FerroSlashCommand(id: "components", command: "/components", description: "Jump to Design System components"),
-            FerroSlashCommand(id: "palette", command: "/palette", description: "List available studio palettes"),
-            FerroSlashCommand(id: "export", command: "/export", description: "Export transcript as Markdown"),
-            FerroSlashCommand(id: "clear", command: "/clear", description: "Clear the active conversation"),
-            FerroSlashCommand(id: "help", command: "/help", description: "Show available commands and tool parity")
-        ]
+        StudioStore.assistantSlashCommands.map { FerroSlashCommand(id: $0.id, command: $0.command, description: $0.summary) }
     }
 
     var composerModelOptions: [FerroComposerOption] {

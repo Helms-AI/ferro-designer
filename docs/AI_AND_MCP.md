@@ -48,6 +48,21 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 - On every other screen, and for CLI and MCP callers, a tool without `system` acts on the system that is open.
 - A `system` the caller names is always used.
 
+### Designing a page
+
+While App Designer shows a repository, the assistant is told which page is on show and how wide it is laid out, such as `/pricing` at 820 px. When the app does not run, it is told that instead.
+
+Asked to design or improve the page, the assistant follows one order of work:
+
+1. **Look:** a picture of the page (`app_snapshot`), its elements and their selectors (`app_dom_probe`), and the design system's tokens and components (`ds_get`).
+2. **Say** what the page lacks, in at most three changes, before it builds.
+3. **Build:** reuse a component of the design system, or add one with `ds_upsert_component`. Styles use the system's tokens, never a raw colour.
+4. **Place** each one with `app_component_place`, then check the placements and fix one whose anchor finds nothing.
+5. **Look again** and correct what looks wrong.
+6. **Report** what it added and where. It offers the pull request (`project_sync_components`) and does not open it unasked.
+
+Two ways start this run with one step: `/design-page` in the composer, and the starter prompt `Design this page with its components`. Both need a running page. Without one the app says what to do first and sends nothing to a model. Any other request in your own words follows the same order.
+
 ### Where the assistant looks up design references
 
 - On the Design System and App Designer screens the assistant is told which design sources it can use in the turn.

@@ -159,6 +159,7 @@ final class UIToolCoverageTests: XCTestCase {
         "setAssistantMessageFeedback()": .excluded("Saves local thumbs-up or thumbs-down display feedback on a chat message"),
         "regenerateAssistantMessage()": .tool(.assistantAsk),
         "handleAssistantSlashCommand()": .tool(.assistantAsk),
+        "startDesignPageRun()": .tool(.assistantAsk),
         "exportActiveAssistantThreadMarkdown()": .excluded("Formats the active transcript as Markdown for the local save dialog"),
 
         // Projects and repositories
