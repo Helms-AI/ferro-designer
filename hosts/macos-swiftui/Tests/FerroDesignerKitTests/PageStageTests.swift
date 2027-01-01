@@ -441,6 +441,35 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(found.first?["own_size"]?.textValue, "200 x 100")
     }
 
+    /// `overflow: clip` hides the scroll bar that used to give a page that is too wide away.
+    func testDiagnosticsFindsWordsThatAreCutOff() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Cut off</title><style>
+        html, body { overflow-x:clip } body { margin:0; font:20px sans-serif } p { margin:0; white-space:nowrap }
+        .box { width:100px; overflow:hidden } .scroll { width:200px; overflow-x:auto } .dots { width:100px; overflow:hidden; text-overflow:ellipsis }
+        .skip { position:absolute; left:-900px } .track { width:200px; overflow:hidden } .track p { margin-left:300px }
+        .sr { position:absolute; width:1px; height:1px; overflow:hidden }</style></head><body><main><h1>Short</h1>
+        <p id="page" style="width:900px">These words run on past the right edge of a narrow page and nobody can reach them</p>
+        <p id="box" class="box">A box that is too small for its words</p>
+        <p class="scroll">These can be scrolled into view by anyone who wants to read them</p>
+        <p class="dots">This one ends in three dots on purpose</p>
+        <div class="track"><p>The next slide waits outside</p></div>
+        <a class="skip" href="#x">Skip to content</a><span class="sr">For screen readers only</span><p>Fits</p></main></body></html>
+        """)
+        defer { server.stop() }
+        h.store.liveRepoURL = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        let r = await h.call(.appDiagnostics, ["width": 400, "height": 700])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(r.body["overflows_sideways"], false)
+        let found = r.body["cut_off_words"]?.arrayValue ?? []
+        XCTAssertEqual(found.compactMap { $0["where"]?.textValue }, ["p#page", "p#box"], r.body.jsonString)
+        XCTAssertEqual(found.first?["text"]?.textValue, "These words run on past the right edge of a narrow page and n")
+    }
+
     func testTheAuditChecksEachChoice() async throws {
         _ = NSApplication.shared
         let server = try CachingPictureServer(html: """

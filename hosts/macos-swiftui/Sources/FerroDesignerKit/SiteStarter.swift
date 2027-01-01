@@ -175,7 +175,7 @@ public struct SiteStarter: Sendable {
         - Motion that starts by itself and lasts more than 5 seconds has a pause button.
         - It has an installation line for each system, run and working, real screenshots with no private data, and documentation for each thing the product does.
         - `app_accessibility` shows no AA or AAA issues at 1920, 1440, 1024 by 768, 820 and 390 pixels, on the front page and on a documentation page.
-        - `app_diagnostics` shows no problems and close to 60 frames a second.
+        - `app_diagnostics` shows no problems, no `cut_off_words` at 390 pixels wide, and close to 60 frames a second.
         - `app_capture` looks right at 1920, 1440, 1024 by 768, 820 and 390 pixels, from top to bottom, and with `motion` set to `reduced`.
 
         """

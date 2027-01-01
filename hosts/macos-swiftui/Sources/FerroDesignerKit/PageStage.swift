@@ -461,13 +461,32 @@ public enum PageStageScripts {
     const nav = performance.getEntriesByType('navigation')[0];
     const root = document.scrollingElement || document.documentElement;
     const size = (w, h) => `${Math.round(w)} x ${Math.round(h)}`;
+    const nameOf = e => e.localName + (e.id ? '#' + e.id : e.classList.length ? '.' + e.classList[0] : '');
+    // Words that show in part and run under an edge that nobody can scroll. Words that are wholly outside wait there on purpose.
+    const cutOff = [];
+    for (const e of document.body ? document.body.querySelectorAll('*') : []) {
+      if (cutOff.length === 20) break;
+      const own = [...e.childNodes].filter(n => n.nodeType === 3 && n.data.trim());
+      if (!own.length || /^(script|style|noscript|option|title|desc)$/.test(e.localName) || e.closest('[aria-hidden="true"]') || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      let left = 0, right = innerWidth, free = false;
+      for (let at = e; at && at !== document.body && at !== root; at = at.parentElement) {
+        const s = getComputedStyle(at);
+        if (s.overflowX === 'visible') continue;
+        if (/auto|scroll/.test(s.overflowX) || s.textOverflow !== 'clip') { free = true; break; }
+        const box = at.getBoundingClientRect(); left = Math.max(left, box.left); right = Math.min(right, box.right);
+      }
+      if (free || right - left < 8) continue;
+      const lines = own.flatMap(n => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; });
+      const cut = lines.find(r => r.right > left + 2 && r.left < right - 2 && (r.right > right + 2 || r.left < left - 2));
+      if (cut) cutOff.push({ where: nameOf(e), text: own.map(n => n.data).join(' ').trim().replace(/\\s+/g, ' ').slice(0, 61), hidden_pixels: Math.round(Math.max(cut.right - right, left - cut.left)) });
+    }
     const stretched = [...document.images].filter(img => {
       if (!img.naturalWidth || !img.naturalHeight || img.clientWidth < 8 || img.clientHeight < 8) return false;
       if (getComputedStyle(img).objectFit !== 'fill') return false;
       const change = (img.clientWidth / img.clientHeight) / (img.naturalWidth / img.naturalHeight);
       return change > 1.03 || change < 1 / 1.03;
     }).slice(0, 20).map(img => ({
-      where: 'img' + (img.id ? '#' + img.id : img.classList.length ? '.' + img.classList[0] : ''),
+      where: nameOf(img),
       picture: img.currentSrc.startsWith('data:') ? 'inline' : img.currentSrc,
       drawn: size(img.clientWidth, img.clientHeight),
       own_size: size(img.naturalWidth, img.naturalHeight)
@@ -489,6 +508,7 @@ public enum PageStageScripts {
       running_animations: document.getAnimations().filter(a => a.playState === 'running').length,
       images_without_alt: document.querySelectorAll('img:not([alt])').length,
       stretched_images: stretched,
+      cut_off_words: cutOff,
       h1_count: document.querySelectorAll('h1').length,
       title: document.title
     });
