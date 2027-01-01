@@ -30,7 +30,7 @@ struct DesignerReviewPage {
 
     func run(stage: WebPageStage, width: Int, theme: ReviewTheme?, index: Int) async throws -> ReviewCase {
         let size = CGSize(width: width, height: plan.height)
-        stage.reducesMotion = plan.motion == "reduced"
+        stage.setReviewMotion(reduced: plan.motion == "reduced")
         func load() async throws {
             try await stage.show(page, size: size, reload: true)
             _ = try await stage.evaluate(PageStageScripts.sized(to: size))
@@ -82,8 +82,12 @@ struct DesignerReviewPage {
                                           actual: "\(kind) error", retest: "Repeat the action and run app_diagnostics."))
         }
         let layout = try await read(Layout.self, script: Self.layout(waitForImages: true), stage: stage)
-        guard layout.width == width, layout.height == plan.height, layout.reduced == stage.reducesMotion else {
-            throw StudioToolError.failed("The viewport or motion setting changed. Refresh the page and try again.")
+        guard layout.width == width, layout.height == plan.height else {
+            throw StudioToolError.failed("Expected a \(width) × \(plan.height) viewport. The page reported \(layout.width) × \(layout.height).")
+        }
+        guard layout.reduced == stage.reducesMotion else {
+            let observed = layout.reduced ? "reduced" : "full"
+            throw StudioToolError.failed("Expected \(plan.motion) motion. The page reported \(observed) motion.")
         }
         findings.append(contentsOf: layout.overlaps)
         findings.append(contentsOf: layout.unavailableImages)
