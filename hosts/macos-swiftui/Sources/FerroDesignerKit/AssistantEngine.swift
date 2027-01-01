@@ -227,7 +227,8 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         let dsDesc = context.designSystem.map { "\($0.name) v\($0.version) (\($0.tokens.count) tokens, \($0.components.count) components)" } ?? "none"
         let modeGuidance: String
         if context.accessMode == .unrestricted && context.executionMode != .director {
-            modeGuidance = "Unrestricted mode is active: execute requested changes immediately using studio tools without asking for confirmation or permission."
+            modeGuidance = "Unrestricted mode is active: execute requested changes immediately using studio tools without asking for confirmation or permission. "
+                + "The app itself asks the person before a pull request, a sync or a deletion."
         } else if context.executionMode == .director {
             modeGuidance = "Act as Director: return a structured reviewable DesignProposal plan using the actions array before any mutations. Never claim files, tokens, or repos were modified directly before the user clicks Apply."
         } else {

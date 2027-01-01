@@ -96,8 +96,9 @@ public final class StudioToolDispatcher {
     /// True when the assistant must wait for the person before running this call.
     public func needsApproval(_ id: StudioCapabilityID) -> Bool {
         guard let d = StudioCapabilityCatalog.descriptor(for: id) else { return false }
+        // Unrestricted access covers edits. A deletion, a pull request or a sync still waits.
+        if d.waitsForThePerson { return true }
         if store.assistantConfig.accessMode == .unrestricted { return false }
-        if d.requiresConfirmation { return true }
         return d.mutatesDisk && (store.executionMode == .director || !store.assistantConfig.autoApplyProposals)
     }
 
@@ -120,8 +121,8 @@ public final class StudioToolDispatcher {
         if d.requiresRunningApp, !isLiveApp {
             return (Self.failure("\(d.id.rawValue) needs the Ferro Designer app to be open"), .error)
         }
-        let bypassConfirmation = origin == .assistant && store.assistantConfig.accessMode == .unrestricted
-        if d.requiresConfirmation, !confirmed, !bypassConfirmation {
+        // No access mode stands in for the person's answer, the assistant's Unrestricted mode included.
+        if d.requiresConfirmation, !confirmed {
             let body: ToolValue = [
                 "schema_version": 1, "ok": false, "confirmation_required": true,
                 "error": .string("\(d.id.rawValue) needs confirmation: ask the person, then repeat the call with confirm=true")

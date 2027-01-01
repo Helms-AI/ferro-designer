@@ -2121,7 +2121,7 @@ public enum AssistantAccessMode: String, CaseIterable, Codable, Equatable, Senda
     public var summary: String {
         switch self {
         case .unrestricted:
-            return "Full studio & harness tool access with zero approval prompts (all changes remain undoable)."
+            return "Full studio and harness access. Edits run without asking. Pull requests, syncs and deletions still ask first."
         case .workspace:
             return "Allows edits inside the active project repository while keeping harness sandboxing active."
         case .readOnly:
