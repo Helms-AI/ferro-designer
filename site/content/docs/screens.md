@@ -14,15 +14,19 @@ A project ties one design system to your repositories. Each row says what would 
 
 Foundations, behavior, patterns and inventory are in the list on the left. Components are drawn with your own tokens, and you can use them.
 
+In **Overview → Themes**, choose **Create theme…** to select variants and adjust a draft. **Review file** shows the exact JSON. **Save file…** writes a local `.ferro-theme.json` file and leaves the design system unchanged.
+
+To change Designer’s own colors, open the design system menu and choose **Editor appearance**. Follow the shared Ferro selection or choose a local palette. Only **Use … across Ferro apps** writes your choice to the shared preferences.
+
 ## App Designer
 
 <img src="../../shots/app.avif" width="2720" height="1720" alt="App Designer shows a booking page with numbered pins. The list beside it names each finding, such as an off-system color." loading="lazy">
 
-Your running app, with the places marked that don’t follow the system. See [App Designer](app-designer).
+Use **Play** to start the preview. Navigate within it, switch widths and compare the running page with the design system applied. See [App Designer](app-designer).
 
 ## Asset Forge
 
-Describe an object, and see it in 2D or 3D. See [Asset Forge](asset-forge).
+Describe an object, refine it and save the result. A 3D model can leave [Asset Forge](asset-forge) as a USDZ or GLB mesh.
 
 ## Brand
 
@@ -34,7 +38,7 @@ Search lessons about typography, layout, interaction, branding and 3D work. Reco
 
 ## The assistant
 
-It sits at the bottom, left or right. It knows the open project and can use every tool. It asks before each change, unless you turn on auto-apply.
+Dock the assistant at the bottom, left or right. When the thread has a design brief, open **Brief** to share feedback, compare directions or review evidence. See [Work with an agent](agents).
 
 ## Undo
 
