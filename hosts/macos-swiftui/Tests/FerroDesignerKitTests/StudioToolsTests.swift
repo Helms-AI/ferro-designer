@@ -90,19 +90,14 @@ private struct ServiceHarness {
         } else {
             signIns = access
         }
-        store = StudioStore(
-            coreBridge: FerroCoreBridge(binaryURL: nil),
+        store = StudioStore.isolated(
             secretStore: secrets,
-            auditLogger: AuditLogger(fileURL: root.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
-            harnessDiscovery: OfflineHarnessDiscovery(),
             assistantEngine: assistant,
-            githubService: LiveGitHubService(processRunner: OfflineProcessRunner()),
             connectorService: LiveConnectorService(processRunner: OfflineProcessRunner(), registry: registry, access: signIns),
             webConnectorRegistry: registry,
             storageSyncService: storage,
-            urlOpener: opener,
-            processRunner: OfflineProcessRunner()
+            urlOpener: opener
         )
         store.loadPersistedState()
         store.selectDesignSystem(id: "ferro-core")

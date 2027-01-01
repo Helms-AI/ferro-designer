@@ -192,15 +192,11 @@ final class MobbinSearchTests: XCTestCase {
         defer { f.cleanUp() }
         let dataRoot = f.root.appendingPathComponent("data", isDirectory: true)
         let server = FakeMobbinServer(acceptedToken: "access-1", found: Self.found)
-        let store = StudioStore(
-            coreBridge: FerroCoreBridge(binaryURL: nil),
+        let store = StudioStore.isolated(
             secretStore: f.secrets,
-            auditLogger: AuditLogger(fileURL: dataRoot.appendingPathComponent("audit.jsonl")),
             persistence: DiskPersistenceStore(rootURL: dataRoot),
-            harnessDiscovery: OfflineHarnessDiscovery(),
             webConnectorRegistry: f.registry,
-            mobbinBridge: MobbinBridgeService(registry: f.registry, http: server),
-            processRunner: OfflineProcessRunner()
+            mobbinBridge: MobbinBridgeService(registry: f.registry, http: server)
         )
 
         let results = await store.searchMobbinReferences(query: "pricing", platform: "web")
