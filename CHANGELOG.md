@@ -5,6 +5,8 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Hover in `app_interact` reaches the page without a click first, so lamps, menus and tooltips that follow the pointer can be seen. Before, the page received nothing.
+- Three design lessons: give the pointer a job, let an empty place show what is missing, and let visitors see their own data.
 - `forge_asset_export` can keep one part of a picture (`crop`), so versions of one scene line up on a page.
 - Three design lessons: let the first picture be the tool, make the empty scene before its moving part, and run every example in the documentation.
 - `app_diagnostics` lists pictures that are drawn out of shape (`stretched_images`), with their drawn size and own size.

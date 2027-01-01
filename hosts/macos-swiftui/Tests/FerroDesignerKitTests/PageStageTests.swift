@@ -584,6 +584,27 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(r.body["aaa"], false)
     }
 
+    /// A page lit by the pointer, or a menu that opens under it, must react without a click first.
+    func testHoverReachesAPageThatNobodyClicked() async throws {
+        _ = NSApplication.shared
+        let file = h.root.appendingPathComponent("hover.html")
+        try """
+        <!doctype html><style>b{position:fixed;left:0;top:0;width:200px;height:100px;opacity:1}b:hover{opacity:.5}</style><body><b id=b>go</b>
+        <script>const seen = new Set(); for (const n of ['pointermove', 'mousemove', 'mouseenter']) b.addEventListener(n, e => seen.add(n + (e.pointerType ?? '')));</script>
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let real = WebPageStage()
+        defer { real.close() }
+        try await real.show(file, size: CGSize(width: 800, height: 600), reload: true)
+        try await real.point(.hover, at: CGPoint(x: 50, y: 50))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let state = try await real.evaluate("return [...seen].sort().join() + '|' + getComputedStyle(b).opacity")
+        XCTAssertEqual(state, "mouseenter,mousemove,pointermovemouse|0.5")
+        try await real.point(.hover, at: CGPoint(x: 500, y: 400))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let left = try await real.evaluate("return getComputedStyle(b).opacity")
+        XCTAssertEqual(left, "1", "the style goes when the pointer leaves")
+    }
+
     /// Opens a real page: scripts run, problems are recorded, a click arrives, and the picture is not blank.
     func testARealPageRunsOffScreen() async throws {
         _ = NSApplication.shared

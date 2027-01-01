@@ -30,6 +30,23 @@ public protocol PageStaging: AnyObject {
     func close()
 }
 
+/// Says that it is active, without taking the keyboard from the person's own window.
+/// WebKit doesn't tell a page that the pointer moved when its window isn't active.
+private final class StageWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+}
+
+private extension WKWebView {
+    /// WebKit listens for moves through the owner of its tracking area, and ignores `mouseMoved` on the view itself.
+    func pointerMoved(with event: NSEvent) {
+        let move = #selector(NSResponder.mouseMoved(with:))
+        let owner = trackingAreas.lazy.compactMap { $0.owner as? NSObject }.first { $0 !== self && $0.responds(to: move) }
+        guard let owner else { return mouseMoved(with: event) }
+        owner.perform(move, with: event)
+    }
+}
+
 /// Keeps a web view in a fully transparent window. A hidden window would pause animation frames.
 @MainActor
 public final class WebPageStage: NSObject, PageStaging {
@@ -124,7 +141,7 @@ public final class WebPageStage: NSObject, PageStaging {
 
     public func point(_ action: PagePointerAction, at point: CGPoint) async throws {
         let web = try openWeb()
-        try send(.mouseMoved, at: point, web.mouseMoved)
+        try send(.mouseMoved, at: point, web.pointerMoved)
         guard action == .click else { return }
         try send(.leftMouseDown, at: point, web.mouseDown)
         try send(.leftMouseUp, at: point, web.mouseUp)
@@ -132,7 +149,7 @@ public final class WebPageStage: NSObject, PageStaging {
 
     public func drag(from start: CGPoint, to end: CGPoint) async throws {
         let web = try openWeb()
-        try send(.mouseMoved, at: start, web.mouseMoved)
+        try send(.mouseMoved, at: start, web.pointerMoved)
         try send(.leftMouseDown, at: start, web.mouseDown)
         let steps = 12
         for step in 1...steps {
@@ -186,7 +203,7 @@ public final class WebPageStage: NSObject, PageStaging {
         let frame = NSRect(origin: .zero, size: size)
         let web = WKWebView(frame: frame, configuration: configuration)
         web.navigationDelegate = self
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = StageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = web
         window.alphaValue = 0
