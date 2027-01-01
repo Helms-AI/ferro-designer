@@ -3860,6 +3860,8 @@ public final class StudioStore {
     }
 
     /// Writes the draft to the active system. Throws, leaving the session unapplied, if that fails.
+    ///
+    /// A refinement writes its own domain only, so a change made to another domain since it started stays.
     func applyWizard(_ applying: WizardSession) throws {
         var session = applying
         recordSnapshot()
@@ -3867,6 +3869,10 @@ public final class StudioStore {
         if let draftDS = session.accumulatedDraft.designSystem {
             var updated = draftDS
             if let active = activeDesignSystem {
+                if let domain = session.craftDomain {
+                    updated = active
+                    domain.refinement.carry(from: draftDS, into: &updated)
+                }
                 updated.id = active.id
                 updated.name = active.name
             }

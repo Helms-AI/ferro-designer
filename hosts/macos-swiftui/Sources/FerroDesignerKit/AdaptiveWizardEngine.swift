@@ -35,6 +35,14 @@ public enum WizardFlowKind: String, CaseIterable, Codable, Equatable, Sendable, 
         case .refineAssetForge: return "Refine Asset"
         }
     }
+
+    /// What a session of this flow is called. A refinement is named after the domain it changes.
+    public func sessionTitle(domainTag: String?) -> String {
+        if self == .refineCraftDomain, let domain = CraftDomain(tag: domainTag) {
+            return "Refine \(domain.label)"
+        }
+        return title
+    }
 }
 
 public enum WizardControlKind: String, Codable, Equatable, Sendable {
@@ -55,6 +63,8 @@ public struct WizardControlSpec: Identifiable, Codable, Equatable, Sendable {
     public let maxValue: Double?
     public let step: Double?
     public let unit: String
+    /// What each option shows, in the order of `options`. Nil in a session saved before labels existed.
+    public let optionLabels: [String]?
 
     public init(
         id: String? = nil,
@@ -63,6 +73,7 @@ public struct WizardControlSpec: Identifiable, Codable, Equatable, Sendable {
         kind: WizardControlKind,
         value: String,
         options: [String] = [],
+        optionLabels: [String]? = nil,
         minValue: Double? = nil,
         maxValue: Double? = nil,
         step: Double? = nil,
@@ -74,10 +85,48 @@ public struct WizardControlSpec: Identifiable, Codable, Equatable, Sendable {
         self.kind = kind
         self.value = value
         self.options = options
+        self.optionLabels = optionLabels
         self.minValue = minValue
         self.maxValue = maxValue
         self.step = step
         self.unit = unit
+    }
+
+    /// The most options a choice shows side by side as segments. A longer list becomes a menu.
+    public static let mostSegments = 4
+
+    /// The most steps a slider marks one by one. A longer scale would draw a wall of ticks.
+    public static let mostMarkedSteps = 12
+
+    /// True when a slider's scale is short enough to mark each step.
+    public var marksEachStep: Bool {
+        guard let low = minValue, let high = maxValue, let step, step > 0, high > low else { return false }
+        return ((high - low) / step).rounded() <= Double(Self.mostMarkedSteps)
+    }
+
+    /// A slider position as the value the control stores: on its nearest step and inside its scale.
+    public func snapped(_ position: Double) -> String {
+        let low = minValue ?? 0
+        let high = maxValue ?? 100
+        let step = step ?? 1
+        let onStep = step > 0 ? low + ((position - low) / step).rounded() * step : position
+        return String(format: step < 1 ? "%.2f" : "%.0f", min(high, max(low, onStep)))
+    }
+
+    /// What an option shows: its label, or the option with capitals when the control has no labels.
+    public func label(forOption option: String) -> String {
+        if let labels = optionLabels, let index = options.firstIndex(of: option), labels.indices.contains(index) {
+            return labels[index]
+        }
+        return option.capitalized
+    }
+}
+
+public extension Array where Element == WizardControlSpec {
+    /// True when the choices of one step show as menus: one of them has more options than fit as
+    /// segments. Every choice in the step then uses the same control, so a form keeps one grammar.
+    var showsChoicesAsMenus: Bool {
+        contains { $0.kind == .segmented && $0.options.count > WizardControlSpec.mostSegments }
     }
 }
 
@@ -91,6 +140,9 @@ public enum WizardSpecimenKind: String, Codable, Equatable, Sendable {
     case svgEmblem
     case repoList
     case releaseSummary
+    case typeSpecimen
+    case iconStroke
+    case microcopyCheck
 }
 
 public struct WizardStateDelta: Codable, Equatable, Sendable {
@@ -108,6 +160,8 @@ public struct WizardStateDelta: Codable, Equatable, Sendable {
     public var reducedMotionStrategy: String?
     public var guardrailMaxBadges: Int?
     public var summaryTag: String?
+    /// Control values of one craft domain, by control key. Only a refinement of that domain reads them.
+    public var domainValues: [String: String]?
 
     public init(
         brandHex: String? = nil,
@@ -123,8 +177,10 @@ public struct WizardStateDelta: Codable, Equatable, Sendable {
         strokeWidthPx: Double? = nil,
         reducedMotionStrategy: String? = nil,
         guardrailMaxBadges: Int? = nil,
-        summaryTag: String? = nil
+        summaryTag: String? = nil,
+        domainValues: [String: String]? = nil
     ) {
+        self.domainValues = domainValues
         self.brandHex = brandHex
         self.neutralSeedHex = neutralSeedHex
         self.radiusPx = radiusPx
@@ -312,6 +368,9 @@ public struct WizardSession: Identifiable, Codable, Equatable, Sendable {
     public var accumulatedDraft: WizardAccumulatedDraft
     public var applied: Bool
     public var updatedAt: String
+    /// The system a refinement started from. Its draft is this system with the chosen control values,
+    /// so a later choice replaces an earlier one. Nil for every other flow.
+    public var refinementBaseline: DesignSystemModel?
 
     public init(
         id: String = "wiz-\(UUID().uuidString.lowercased().prefix(8))",
@@ -323,7 +382,8 @@ public struct WizardSession: Identifiable, Codable, Equatable, Sendable {
         decisions: [WizardStepDecision] = [],
         accumulatedDraft: WizardAccumulatedDraft,
         applied: Bool = false,
-        updatedAt: String = ISO8601DateFormatter().string(from: Date())
+        updatedAt: String = ISO8601DateFormatter().string(from: Date()),
+        refinementBaseline: DesignSystemModel? = nil
     ) {
         self.id = id
         self.flow = flow
@@ -335,11 +395,22 @@ public struct WizardSession: Identifiable, Codable, Equatable, Sendable {
         self.accumulatedDraft = accumulatedDraft
         self.applied = applied
         self.updatedAt = updatedAt
+        self.refinementBaseline = refinementBaseline
     }
 
     public var currentStep: WizardStepSpec? {
         guard steps.indices.contains(currentStepIndex) else { return steps.last }
         return steps[currentStepIndex]
+    }
+
+    /// The domain this session refines. Nil for every other flow, and for a tag that names no domain.
+    public var craftDomain: CraftDomain? {
+        flow == .refineCraftDomain ? CraftDomain(tag: domainTag) : nil
+    }
+
+    /// What the session is called on screen. A refinement is named after its domain.
+    public var title: String {
+        flow.sessionTitle(domainTag: domainTag)
     }
 }
 
@@ -390,6 +461,18 @@ public enum AdaptiveWizardEngine {
             draft.projectName = context.project?.name
         }
 
+        // A refinement of a known domain builds its own steps. No model takes part.
+        if flow == .refineCraftDomain, let domain = CraftDomain(tag: domainTag), let baseline = draft.designSystem {
+            return WizardSession(
+                flow: flow,
+                domainTag: domainTag,
+                initialGoal: effectiveGoal,
+                steps: [refinementStep(domain, stepIndex: 0, draft: draft, baseline: baseline)],
+                accumulatedDraft: draft,
+                refinementBaseline: baseline
+            )
+        }
+
         let step0 = await synthesizeStep(
             flow: flow,
             stepIndex: 0,
@@ -432,11 +515,18 @@ public enum AdaptiveWizardEngine {
             return []
         } ?? []
 
+        // A refinement changes its own domain only, and acts on no free text.
+        let domain = next.craftDomain
+
         // Apply selected visual options onto accumulated draft
         var chosenTitles: [String] = []
         for optID in selection.selectedOptionIds {
             if let opt = currentOptions.first(where: { $0.id == optID }) {
-                applyStateDelta(opt.stateDelta, to: &next.accumulatedDraft)
+                if let domain {
+                    chooseDirection(opt.stateDelta.domainValues ?? [:], in: &next, domain: domain)
+                } else {
+                    applyStateDelta(opt.stateDelta, to: &next.accumulatedDraft)
+                }
                 chosenTitles.append(opt.title)
                 if !next.accumulatedDraft.selectedOptionIds.contains(optID) {
                     next.accumulatedDraft.selectedOptionIds.append(optID)
@@ -445,12 +535,12 @@ public enum AdaptiveWizardEngine {
         }
 
         // Apply control overrides immediately
-        for (key, value) in selection.controlOverrides {
-            updateLiveDraft(&next, controlKey: key, value: value)
+        for key in selection.controlOverrides.keys.sorted() {
+            if let value = selection.controlOverrides[key] { updateLiveDraft(&next, controlKey: key, value: value) }
         }
 
         // Apply freeform steer signals onto draft if meaningful
-        let steer = selection.freeformText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let steer = domain == nil ? selection.freeformText.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         if !steer.isEmpty {
             applyFreeformSteer(steer, to: &next.accumulatedDraft)
         }
@@ -459,7 +549,7 @@ public enum AdaptiveWizardEngine {
         var summaryParts: [String] = []
         if !chosenTitles.isEmpty { summaryParts.append(chosenTitles.joined(separator: " + ")) }
         if !steer.isEmpty { summaryParts.append("\"\(wordBoundaryTrim(steer, maxLength: 42))\"") }
-        let decisionSummary = summaryParts.isEmpty ? "current tokens" : summaryParts.joined(separator: " · ")
+        let decisionSummary = summaryParts.isEmpty ? (domain?.label ?? "current tokens") : summaryParts.joined(separator: " · ")
         next.accumulatedDraft.summaryTrail.append(decisionSummary)
 
         next.decisions.append(WizardStepDecision(
@@ -472,19 +562,25 @@ public enum AdaptiveWizardEngine {
         ))
 
         let nextIndex = stepIndex + 1
-        let nextStep = await synthesizeStep(
-            flow: next.flow,
-            stepIndex: nextIndex,
-            goal: next.initialGoal,
-            domainTag: next.domainTag,
-            draft: next.accumulatedDraft,
-            lastSelection: selection,
-            context: context,
-            assistantEngine: assistantEngine,
-            routes: routes,
-            providerGroups: providerGroups,
-            selectedModelID: selectedModelID
-        )
+        let nextStep: WizardStepSpec
+        if let domain {
+            let start = baseline(of: &next)
+            nextStep = refinementStep(domain, stepIndex: nextIndex, draft: next.accumulatedDraft, baseline: start)
+        } else {
+            nextStep = await synthesizeStep(
+                flow: next.flow,
+                stepIndex: nextIndex,
+                goal: next.initialGoal,
+                domainTag: next.domainTag,
+                draft: next.accumulatedDraft,
+                lastSelection: selection,
+                context: context,
+                assistantEngine: assistantEngine,
+                routes: routes,
+                providerGroups: providerGroups,
+                selectedModelID: selectedModelID
+            )
+        }
 
         // Trim any stale forward branch before appending adapted step
         if next.steps.count > nextIndex {
@@ -511,7 +607,16 @@ public enum AdaptiveWizardEngine {
     }
 
     /// Updates a live control value and immediately reflects it in `accumulatedDraft.designSystem`.
+    /// A refinement takes the controls of its own domain only.
     public static func updateLiveDraft(_ session: inout WizardSession, controlKey: String, value: String) {
+        if let domain = session.craftDomain {
+            var probe = baseline(of: &session)
+            guard domain.refinement.set(controlKey, to: value, in: &probe) else { return }
+            session.accumulatedDraft.controlValues[controlKey] = value
+            rebuildRefinement(&session, domain: domain)
+            session.updatedAt = ISO8601DateFormatter().string(from: Date())
+            return
+        }
         session.accumulatedDraft.controlValues[controlKey] = value
         session.updatedAt = ISO8601DateFormatter().string(from: Date())
 
@@ -638,6 +743,88 @@ public enum AdaptiveWizardEngine {
         return Array(chips.prefix(3))
     }
 
+    // MARK: - Refining One Craft Domain
+
+    /// A step of a refinement: directions first, then the domain's controls. The directions and controls
+    /// come from the domain, so the step names no model.
+    private static func refinementStep(
+        _ domain: CraftDomain,
+        stepIndex: Int,
+        draft: WizardAccumulatedDraft,
+        baseline: DesignSystemModel
+    ) -> WizardStepSpec {
+        let refinement = domain.refinement
+        let stepID = "\(WizardFlowKind.refineCraftDomain.rawValue)-\(domain.rawValue)-step-\(stepIndex)"
+        if stepIndex == 0 {
+            return WizardStepSpec(
+                id: stepID,
+                stepIndex: 0,
+                title: "Choose a direction",
+                question: refinement.question,
+                rationale: "Only \(domain.label) changes. The rest of the design system stays as it is.",
+                blocks: [
+                    .visualOptions(id: "opts-\(stepID)", promptLabel: "Directions", multiSelect: false, options: refinement.directions(for: baseline)),
+                    .liveSpecimen(id: "spec-\(stepID)", kind: refinement.specimen)
+                ],
+                canAdvance: true,
+                canApply: false,
+                primaryActionLabel: "Next Step",
+                modelLabel: ""
+            )
+        }
+        // The controls describe the system the refinement started from, and show what was chosen since.
+        let controls = refinement.controls(for: baseline).map { control -> WizardControlSpec in
+            var shown = control
+            if let chosen = draft.controlValues[control.key] { shown.value = chosen }
+            return shown
+        }
+        return WizardStepSpec(
+            id: stepID,
+            stepIndex: stepIndex,
+            title: "Fine-tune",
+            question: "Fine-tune \(draft.summaryTrail.last ?? domain.label), then apply.",
+            rationale: "Apply writes \(domain.label) only.",
+            blocks: [
+                .adaptiveControls(id: "ctrl-\(stepID)", controls: controls),
+                .liveSpecimen(id: "spec-\(stepID)", kind: refinement.specimen)
+            ],
+            canAdvance: false,
+            canApply: true,
+            primaryActionLabel: "Apply Changes",
+            modelLabel: ""
+        )
+    }
+
+    /// The system a refinement started from. A session saved before baselines existed starts from its draft.
+    private static func baseline(of session: inout WizardSession) -> DesignSystemModel {
+        if let baseline = session.refinementBaseline { return baseline }
+        let baseline = session.accumulatedDraft.designSystem ?? DesignSystemModel.blank(id: "adaptive-draft", name: session.flow.title)
+        session.refinementBaseline = baseline
+        return baseline
+    }
+
+    /// Takes a direction in place of whatever was chosen for the domain before.
+    private static func chooseDirection(_ values: [String: String], in session: inout WizardSession, domain: CraftDomain) {
+        let start = baseline(of: &session)
+        let refinement = domain.refinement
+        let keys = Set(refinement.controls(for: start).map(\.key))
+        session.accumulatedDraft.controlValues = session.accumulatedDraft.controlValues.filter { !keys.contains($0.key) }
+        for (key, value) in values {
+            var probe = start
+            if refinement.set(key, to: value, in: &probe) { session.accumulatedDraft.controlValues[key] = value }
+        }
+        rebuildRefinement(&session, domain: domain)
+    }
+
+    /// Builds a refinement's draft again: the system it started from, with the chosen values of its domain.
+    private static func rebuildRefinement(_ session: inout WizardSession, domain: CraftDomain) {
+        let start = baseline(of: &session)
+        let refinement = domain.refinement
+        let keys = Set(refinement.controls(for: start).map(\.key))
+        let chosen = session.accumulatedDraft.controlValues.filter { keys.contains($0.key) }
+        session.accumulatedDraft.designSystem = refinement.applying(chosen, to: start)
+    }
+
     // MARK: - Dynamic Step Synthesis
 
     private static func synthesizeStep(
@@ -669,8 +856,6 @@ public enum AdaptiveWizardEngine {
             switch flow {
             case .extractRepoSystem: specimen = .migrationDiff
             case .cutReleaseRollout: specimen = .releaseSummary
-            case .refineCraftDomain:
-                specimen = domainTag == "dataviz" ? .chartColorblind : (domainTag == "motion" ? .motionSpring : .designSystemTwin)
             case .newProjectOnboarding: specimen = .repoList
             case .healAppDrift: specimen = .migrationDiff
             default: specimen = .designSystemTwin
@@ -696,7 +881,7 @@ public enum AdaptiveWizardEngine {
         // Step 0: Initial dynamic branching options
         if stepIndex == 0 {
             let options = buildDynamicStep0Options(flow: flow, goal: goal, seedHue: seedHue, ds: ds, domainTag: domainTag, context: context)
-            let specimen = initialSpecimen(for: flow, domainTag: domainTag)
+            let specimen = initialSpecimen(for: flow)
             return WizardStepSpec(
                 id: "\(flow.rawValue)-step-0",
                 stepIndex: 0,
@@ -719,9 +904,9 @@ public enum AdaptiveWizardEngine {
         let priorSummary = draft.summaryTrail.last ?? "current tokens"
         let currentAccent = ds.resolvedColorHex(named: "color.accent", lightMode: false, fallback: OklchColor(l: 0.62, c: 0.16, h: seedHue).hexString)
         let steerSuffix = (lastSelection?.freeformText.isEmpty == false) ? " + \"\(wordBoundaryTrim(lastSelection!.freeformText, maxLength: 32))\"" : ""
-        let controls = buildAdaptiveStep1Controls(flow: flow, ds: ds, currentAccent: currentAccent, domainTag: domainTag)
+        let controls = buildAdaptiveStep1Controls(ds: ds, currentAccent: currentAccent)
         let followUps = buildAdaptedFollowUpOptions(baseHue: OklchColor(hex: currentAccent).h, ds: ds, steer: lastSelection?.freeformText ?? "")
-        let specimen = initialSpecimen(for: flow, domainTag: domainTag)
+        let specimen = initialSpecimen(for: flow)
 
         return WizardStepSpec(
             id: "\(flow.rawValue)-step-1",
@@ -847,26 +1032,8 @@ public enum AdaptiveWizardEngine {
         }
     }
 
-    private static func buildAdaptiveStep1Controls(
-        flow: WizardFlowKind,
-        ds: DesignSystemModel,
-        currentAccent: String,
-        domainTag: String?
-    ) -> [WizardControlSpec] {
+    private static func buildAdaptiveStep1Controls(ds: DesignSystemModel, currentAccent: String) -> [WizardControlSpec] {
         let curRadius = ds.prefersSquareGeometry ? 0 : 6
-        if flow == .refineCraftDomain && domainTag == "iconography" {
-            return [
-                WizardControlSpec(key: "strokeWidthPx", label: "Stroke width", kind: .slider, value: formatNum(ds.iconography.strokeWidthPx), minValue: 1.0, maxValue: 3.0, step: 0.25, unit: "px"),
-                WizardControlSpec(key: "brandHex", label: "Accent seed", kind: .colorSeed, value: currentAccent),
-                WizardControlSpec(key: "forbidDoubleArrowPickers", label: "Forbid double-arrow pickers", kind: .toggle, value: ds.guardrails.forbidDoubleArrowPickers ? "true" : "false")
-            ]
-        }
-        if flow == .refineCraftDomain && domainTag == "motion" {
-            return [
-                WizardControlSpec(key: "reducedMotionStrategy", label: "Reduced motion", kind: .segmented, value: ds.motionStudio.reducedMotion.strategy, options: ["opacity-fade", "instant"]),
-                WizardControlSpec(key: "densityProfile", label: "Density", kind: .segmented, value: ds.densityProfile.rawValue, options: DensityProfile.allCases.map(\.rawValue))
-            ]
-        }
         return [
             WizardControlSpec(key: "brandHex", label: "Accent seed", kind: .colorSeed, value: currentAccent),
             WizardControlSpec(key: "radiusPx", label: "Corner radius", kind: .slider, value: "\(curRadius)", minValue: 0, maxValue: 16, step: 1, unit: "px"),
@@ -966,18 +1133,13 @@ public enum AdaptiveWizardEngine {
         }
     }
 
-    private static func initialSpecimen(for flow: WizardFlowKind, domainTag: String?) -> WizardSpecimenKind {
+    private static func initialSpecimen(for flow: WizardFlowKind) -> WizardSpecimenKind {
         switch flow {
         case .extractRepoSystem: return .oklchClusters
         case .healAppDrift: return .migrationDiff
         case .cutReleaseRollout: return .releaseSummary
         case .newProjectOnboarding: return .repoList
         case .refineAssetForge: return .svgEmblem
-        case .refineCraftDomain:
-            if domainTag == "dataviz" { return .chartColorblind }
-            if domainTag == "motion" { return .motionSpring }
-            if domainTag == "iconography" { return .svgEmblem }
-            return .designSystemTwin
         default:
             return .designSystemTwin
         }

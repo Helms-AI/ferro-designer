@@ -345,13 +345,13 @@ struct DesignSystemStudioView: View {
                                             )
                                         }
                                     }
-                                } else if let domainTag = Self.craftDomainTag(for: activeSectionID) {
-                                    Button("Refine \(domainTag)…") {
+                                } else if let domain = CraftDomain(sectionID: activeSectionID) {
+                                    Button("Refine \(domain.label)…") {
                                         Task {
                                             _ = await store.startWizard(
                                                 flow: .refineCraftDomain,
-                                                goal: "Refine \(domainTag) for \(ds.name)",
-                                                domainTag: domainTag
+                                                goal: "Refine \(domain.label) for \(ds.name)",
+                                                domainTag: domain.rawValue
                                             )
                                         }
                                     }
@@ -1774,19 +1774,6 @@ struct DesignSystemStudioView: View {
             danger: hex(["color.danger", "rose", "danger"], defDanger),
             radiusSm: t.prefersSquareGeometry ? 0 : min(6, t.radiusControl)
         )
-    }
-
-    private static func craftDomainTag(for sectionID: Int) -> String? {
-        switch sectionID {
-        case 1: return "colors"
-        case 2: return "typography"
-        case 6, 7: return "motion"
-        case 14: return "iconography"
-        case 15: return "dataviz"
-        case 16: return "microcopy"
-        case 17: return "patterns"
-        default: return nil
-        }
     }
 
     private static func humanInheritanceLabel(_ mode: InheritanceMode) -> String {
