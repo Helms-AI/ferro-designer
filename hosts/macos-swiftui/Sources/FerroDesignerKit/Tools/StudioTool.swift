@@ -318,6 +318,7 @@ public protocol StudioToolModule {
 public enum StudioToolRegistry {
     public static let modules: [any StudioToolModule.Type] = [
         RepairedTools.self,
+        DesignerContextTools.self,
         ProjectTools.self,
         DesignSystemTools.self,
         AppDesignerTools.self,

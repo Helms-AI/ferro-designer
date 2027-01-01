@@ -6,6 +6,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     // Core & Inspection (15 existing MCP tools)
     case designerStatus = "designer_status"
     case designerTck = "designer_tck"
+    case designerContext = "designer_context"
+    case designerTools = "designer_tools"
     case dsGet = "ds_get"
     case exportBundle = "export_bundle"
     case routerGet = "router_get"
@@ -576,14 +578,20 @@ public enum StudioCapabilityCatalog {
     }
 
     public static func parityMatrixJSON() -> String {
-        let caps: [[String: Any]] = allDescriptors.map { d in
+        let caps: [[String: Any]] = zip(allDescriptors, mcpToolDefinitions()).map { d, wire in
             var row: [String: Any] = [
                 "id": d.id.rawValue,
                 "cli_verb": d.cliVerb,
                 "mcp_tool": d.mcpToolName,
                 "category": d.category,
                 "summary": d.summary,
-                "mutates_disk": d.mutatesDisk
+                "mutates_disk": d.mutatesDisk,
+                "effect": d.effectLabel,
+                "requires_running_app": d.requiresRunningApp,
+                "policy_gate": d.policyGate.rawValue,
+                "requires_confirmation": d.requiresConfirmation,
+                "confirmed_flags": d.confirmedFlags,
+                "input_schema": wire["inputSchema"] ?? [:]
             ]
             if let sub = d.cliSubverb { row["cli_subverb"] = sub }
             return row
@@ -594,6 +602,7 @@ public enum StudioCapabilityCatalog {
         let payload: [String: Any] = [
             "schema_version": 1,
             "parity_percent": pct,
+            "catalog_fingerprint": catalogFingerprint,
             "capability_count": allDescriptors.count,
             "capabilities": caps
         ]

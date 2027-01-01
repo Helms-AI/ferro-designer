@@ -28,6 +28,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | Area | Tools |
 | :--- | :--- |
 | **Status and checks** | `designer_status`, `designer_tck` |
+| **Design context** | `designer_context`, `designer_tools` |
 | **Export** | `export_bundle`, `widget_catalog_export` |
 | **Models and routing** | `router_get`, `model_select`, `router_set_override`, `router_set_mode` |
 | **Audits** | `gate_audit_wcag`, `audit_repo`, `mcp_events` |
@@ -126,3 +127,9 @@ A command line or MCP caller cannot change the safety policy:
 - **Steps that ask first** need `confirm=true` (see What needs approval).
 - **No tool returns a token.** Sign-ins stay in the macOS Keychain.
 - **Audit log:** every tool call is appended to `audit.jsonl` in the data folder, with secrets removed. **Settings -> CLI / MCP & Audit** shows it and exports it as JSONL.
+
+### Resolve the project before a design session
+
+Use `ferro-designer designer context --project web --json` to look up the project's system, repository and preview. Supply `--system` as an optional assertion. A mismatch fails before an edit. Use the returned system ID explicitly on later calls. An absent revision or preview means the information was unavailable.
+
+Use `ferro-designer designer tools --query ds_upsert_component --known-inputs name,system --json` to compare a client's inputs with this server. Omitting `--known-inputs` lets you search by topic. The tool reports the full input schema, effects and known prerequisites. Authorization is checked again at execution. Compare `catalog_fingerprint` from `capabilities --json` with the same field in the MCP tool list's `_meta` when diagnosing an older installation.
