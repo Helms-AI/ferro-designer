@@ -14,13 +14,15 @@ public struct SiteStarter: Sendable {
     public let kind: SiteStarterKind
     public let designSystem: DesignSystemModel
     public let sources: [String]
+    public let brand: BrandKit?
 
-    public init(title: String, slug: String, kind: SiteStarterKind, designSystem: DesignSystemModel, sources: [String]) {
+    public init(title: String, slug: String, kind: SiteStarterKind, designSystem: DesignSystemModel, sources: [String], brand: BrandKit? = nil) {
         self.title = title
         self.slug = slug
         self.kind = kind
         self.designSystem = designSystem
         self.sources = sources
+        self.brand = brand
     }
 
     public static func slug(_ title: String) -> String {
@@ -39,6 +41,7 @@ public struct SiteStarter: Sendable {
             "content/docs/install.md": "# Install\n\nHow to get \(title) and check that it works.\n\n## Before you start\n\nSay what the reader needs. Give each system its own one-line command, and run every command before you publish it.\n"
         ]
         files.merge(Self.docsFiles) { own, _ in own }
+        for ground in [BrandGround.light, .dark] { files["public/brand/symbol-\(ground.rawValue).svg"] = markFile(.symbol, on: ground) }
         if kind == .scene { files["src/stage.ts"] = Self.stage }
         return files
     }
@@ -69,9 +72,23 @@ public struct SiteStarter: Sendable {
         }
     }
 
-    /// A plain stand-in. `brand_logo_export` gives the real one.
+    /// The brand's own chosen mark for this site, as an SVG file. A family's mark goes only on the family's own site.
+    private func markFile(_ role: BrandMarkRole, on ground: BrandGround) -> String? {
+        guard let brand else { return nil }
+        let product = brand.products.first { Self.slug($0).replacingOccurrences(of: "-", with: "") == slug.replacingOccurrences(of: "-", with: "") }
+        guard product != nil || Self.slug(brand.name) == slug else { return nil }
+        return brand.mark(role, on: ground, product: product)?.svg.map { $0 + "\n" }
+    }
+
+    private var logoNote: String {
+        markFile(.appIcon, on: .any) == nil
+            ? "`public/favicon.svg`: a plain stand-in, because the brand has no logo for \(title). Draw one with `brand_mark_save`, then replace this file."
+            : "`public/favicon.svg` and `public/brand/`: the brand's own logo, for light and dark backgrounds."
+    }
+
+    /// The app icon. Without one, a plain stand-in that SITE.md points out.
     private var favicon: String {
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"10\" fill=\"#0b0d12\"/><path d=\"M18 46V18h28v10H29v18z\" fill=\"#f1f5f9\"/></svg>\n"
+        markFile(.appIcon, on: .any) ?? "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"10\" fill=\"#0b0d12\"/><path d=\"M18 46V18h28v10H29v18z\" fill=\"#f1f5f9\"/></svg>\n"
     }
 
     private var page: String {
@@ -146,6 +163,8 @@ public struct SiteStarter: Sendable {
         - `content/docs/*.md`: the documentation. Each file starts with `# Title`, an empty line and one summary line. `content/docs/nav.json` puts the files in groups. Link to another page by its name, such as `[Install](install#linux)`. The build fails on a link to a missing page.
         - `src/copy.ts`: a `[data-copy]` button copies the code beside it. `src/install.ts`: `[data-install]` shows the visitor's own system first.
 
+        - \(logoNote)
+
         ## Before you start
         - Install a package for each font in `src/tokens.css`. The family name must match, or the page falls back without an error.
         - On phones, give the scene its own place above the words. A fixed scene covers them.
@@ -153,6 +172,7 @@ public struct SiteStarter: Sendable {
         ## Before it is done
         - Every claim comes from a source: \(sources.isEmpty ? "the client's brief" : sources.joined(separator: ", ")). `repo_brief` names the file and line.
         - The page reads well with reduced motion, and without the 3D scene.
+        - Motion that starts by itself and lasts more than 5 seconds has a pause button.
         - It has an installation line for each system, run and working, real screenshots with no private data, and documentation for each thing the product does.
         - `app_accessibility` shows no AA or AAA issues at 1920, 1440, 820 and 390 pixels, on the front page and on a documentation page.
         - `app_diagnostics` shows no problems and close to 60 frames a second.

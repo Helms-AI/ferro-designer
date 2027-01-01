@@ -74,7 +74,7 @@ public extension StudioStore {
         guard !manager.fileExists(atPath: folder.path) else { throw StudioToolError.failed("\(folder.path) already exists; choose another name or folder") }
 
         let sources = projects[index].repos.map(\.fullName).filter { !$0.hasPrefix("local/") }
-        let starter = SiteStarter(title: title, slug: slug, kind: kind, designSystem: designSystem, sources: sources)
+        let starter = SiteStarter(title: title, slug: slug, kind: kind, designSystem: designSystem, sources: sources, brand: brand(for: designSystem.id))
         do {
             for (path, text) in starter.files {
                 let file = folder.appendingPathComponent(path)

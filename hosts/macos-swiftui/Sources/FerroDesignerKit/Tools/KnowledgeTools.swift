@@ -4,7 +4,7 @@ import Foundation
 public enum KnowledgeTools: StudioToolModule {
     public static let tools: [StudioTool] = [search, save, delete]
 
-    private static let kinds = "technique, good (do this) or bad (avoid this)"
+    private static let kinds = "technique, good (do this), neutral (it depends) or bad (avoid this)"
     private static let surfaces = DesignSurface.allCases.map(\.rawValue).joined(separator: ", ")
 
     private static let search = StudioTool(StudioCapabilityDescriptor(

@@ -10,7 +10,7 @@ extension SiteStarter {
     ]
 
     private static let docsBuilder = #"""
-    import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+    import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
     import { join } from 'node:path';
     import { Marked, type Tokens } from 'marked';
 
@@ -43,6 +43,8 @@ extension SiteStarter {
             const text = this.parser.parseInline(tokens);
             if (/^(https?:|mailto:|#)/.test(href)) return `<a href="${escaped(href)}">${text}</a>`;
             const [page = '', anchor] = href.split('#');
+            // A path from the root is a file in public/.
+            if (page.startsWith('/') && existsSync(join(folder, '../../public', page))) return `<a href="../..${escaped(href)}">${text}</a>`;
             if (!slugs.has(page)) throw new Error(`content/docs/${slug}.md links to "${href}", and no page has that name`);
             return `<a href="../${page}/${anchor ? `#${anchor}` : ''}">${text}</a>`;
           },

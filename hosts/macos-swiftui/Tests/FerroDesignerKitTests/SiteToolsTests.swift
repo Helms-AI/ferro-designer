@@ -121,6 +121,46 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertEqual(try h.store.persistence.loadProjects().first?.repos.last?.fullName, "local/anvil-co")
     }
 
+    private func mark(_ name: String, _ role: BrandMarkRole, _ ground: BrandGround, product: String? = nil, status: BrandMarkStatus = .chosen) -> BrandMark {
+        BrandMark(id: name, title: name, role: role, ground: ground, status: status, rationale: "", svg: "<svg id=\"\(name)\"/>", product: product)
+    }
+
+    func testNewSiteStartsWithTheBrandsOwnMarks() async throws {
+        var brand = BrandKit(systemID: "")
+        brand.name = "Acme"
+        brand.marks = [
+            mark("family-icon", .appIcon, .any), mark("family-dark", .symbol, .dark),
+            mark("draft-icon", .appIcon, .any, product: "AnvilPro", status: .candidate),
+            mark("anvil-icon", .appIcon, .any, product: "AnvilPro"), mark("anvil-dark", .symbol, .dark, product: "AnvilPro")
+        ]
+        for system in h.store.designSystems { h.store.brands[system.id] = brand }
+        func folder(_ name: String) async throws -> URL {
+            let r = await h.call(.siteCreate, ["name": .string(name)])
+            return URL(fileURLWithPath: try XCTUnwrap(r.body["folder"]?.textValue))
+        }
+        func text(_ path: String, _ folder: URL) throws -> String { try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8) }
+
+        // "Anvil Pro" is the product that the brand calls "AnvilPro".
+        let product = try await folder("Anvil Pro")
+        XCTAssertTrue(try text("public/favicon.svg", product).contains("anvil-icon"))
+        XCTAssertTrue(try text("public/brand/symbol-dark.svg", product).contains("anvil-dark"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: product.appendingPathComponent("public/brand/symbol-light.svg").path))
+        XCTAssertFalse(try text("SITE.md", product).contains("no logo"))
+
+        let family = try await folder("Acme")
+        XCTAssertTrue(try text("public/favicon.svg", family).contains("family-icon"))
+
+        // Another product must not wear the family's own mark without anyone noticing.
+        let other = try await folder("Bellows")
+        XCTAssertFalse(try text("public/favicon.svg", other).contains("family-icon"))
+        XCTAssertTrue(try text("SITE.md", other).contains("has no logo for Bellows"))
+    }
+
+    func testDocumentationCanLinkToAFileOfTheSite() throws {
+        let builder = try XCTUnwrap(SiteStarter.docsFiles["docs-pages.ts"])
+        XCTAssertTrue(builder.contains("existsSync(join(folder, '../../public', page))"))
+    }
+
     func testNewSiteHasDocumentation() async throws {
         let r = await h.call(.siteCreate, ["name": "Anvil"])
         let folder = URL(fileURLWithPath: try XCTUnwrap(r.body["folder"]?.textValue))

@@ -5,6 +5,7 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Brand in new sites:** `site_create` starts a site with the brand's own logo for that product. If the brand has none, `SITE.md` says so. Documentation pages can link to files in `public/`.
 - **Site from repositories:** `repo_brief` reads cloned repositories and returns what a website can say about them, with the file and line of each statement. `site_create` makes a local website with the design system's values, a scroll engine and an optional WebGPU stage.
 - **Tools that see:** `app_capture` returns pictures of the running page at any size, scroll position or moment. `app_interact` clicks, hovers, types and presses keys. `app_diagnostics` reports errors, frame rate and weight. MCP clients receive real images.
 - **Pictures in Asset Forge:** `forge_image_generate` makes pictures with Astra or Nano Banana through the installed Codex and Antigravity tools. Refine a picture, export it as PNG, JPEG or AVIF, and attach it to a design system.
