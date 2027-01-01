@@ -28,7 +28,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | Area | Tools |
 | :--- | :--- |
 | **Status and checks** | `designer_status`, `designer_tck` |
-| **Design context** | `designer_context`, `designer_tools`, `designer_handoff`, `designer_product` |
+| **Design context** | `designer_context`, `designer_tools`, `designer_readiness`, `designer_handoff`, `designer_product` |
 | **Export** | `export_bundle`, `widget_catalog_export` |
 | **Models and routing** | `router_get`, `model_select`, `router_set_override`, `router_set_mode` |
 | **Audits** | `gate_audit_wcag`, `audit_repo`, `mcp_events` |
@@ -59,6 +59,14 @@ Use `designer_board` with the project and board ID to read the alternatives, reg
 Select or reject a region in Designer and record why. Decisions stay on the project board across model changes. Replacing a choice retains the earlier reason. Forgetting a region removes its decision history and keeps the alternatives. These actions leave project files, shared design lessons and other brands unchanged.
 
 To reuse a kept region in future briefs, open **My mix**, select the region and choose **Remember**. This requires the Ferro Memories CLI on the local path or in `FERRO_MEMORIES_BIN`. Designer stores the decision, reason and evidence reference in a private Ring 0 store under its own data directory, scoped by project and design system. A changed, expired or rejected choice stops informing new work. Replace a saved choice explicitly or remove it from Memories before forgetting its local history. The terminal has no authority to promote a choice.
+
+### Check optional assistant integrations
+
+Run `ferro-designer designer readiness --json` or call `designer_readiness` to inspect the installed Ferro ACP version. Set `FERRO_ACP_BIN` to the absolute path of a released executable if needed. Adding `--scripted` checks the fixed offline fixture from Ferro ACP 0.1.0. Reproduce it directly with `ferro-acp prompt --harness opencode --text "Designer readiness" --mode scripted --json`.
+
+A `scripted_verified` result means the delivered prompt receipt matches its final JSON-RPC frame, the chunks belong to one session in sequence, and the combined text matches. Live initialization, streaming, cancellation and permission handling remain unverified. Designer keeps direct routes and sends no events to AI Studio's prototype provider.
+
+Supply `project` and `job_id` to receive a local `designer_progress` handoff for that job. An optional `thread_id` must match. Pass the returned `handoff.arguments` to the named tool, then use `next_cursor` for later reads. Readiness reports contain neither the job result nor any observed message text.
 
 ### Where a tool runs
 

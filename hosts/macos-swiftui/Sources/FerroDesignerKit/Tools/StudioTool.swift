@@ -324,6 +324,7 @@ public enum StudioToolRegistry {
     public static let modules: [any StudioToolModule.Type] = [
         RepairedTools.self,
         DesignerContextTools.self,
+        DesignerReadinessTools.self,
         DesignerHandoffTools.self,
         DesignerProductTools.self,
         DesignerConversationTools.self,
