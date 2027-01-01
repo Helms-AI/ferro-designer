@@ -419,7 +419,8 @@ final class PageStageTests: XCTestCase {
     /// A page with a choice of themes is a different page in each one.
     func testDiagnosticsNameStretchedPictures() async throws {
         _ = NSApplication.shared
-        let picture = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100'%3E%3C/svg%3E"
+        // A bitmap of 200 by 100 pixels. WebKit versions differ on the natural size of a drawing without a viewBox.
+        let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAABkAQAAAADr/UKmAAAAGUlEQVR42u3BgQAAAADDoPlTH+AKVQEAwBsKKAAB54Y7KQAAAABJRU5ErkJggg=="
         let server = try CachingPictureServer(html: """
         <!doctype html><html lang="en"><head><title>Pictures</title></head><body>
         <img id="tall" alt="" src="\(picture)" style="width:200px;height:300px">
