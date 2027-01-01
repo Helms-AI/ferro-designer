@@ -5,6 +5,7 @@ import FerroDesignerKit
 struct DesignerDirectionsView: View {
     @Bindable var store: StudioStore
     let brief: DesignerBrief
+    let back: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var board: DesignerDirectionBoard?
     @State private var selectedID: String?
@@ -85,7 +86,8 @@ struct DesignerDirectionsView: View {
                 } label: { Label("Boards", systemImage: "rectangle.on.rectangle") }
                 .fixedSize()
             }
-            FerroSecondaryButton(title: "Done", palette: palette) { dismiss() }.keyboardShortcut(.cancelAction)
+            FerroSecondaryButton(title: "Back to brief", palette: palette, action: back)
+                .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 15)

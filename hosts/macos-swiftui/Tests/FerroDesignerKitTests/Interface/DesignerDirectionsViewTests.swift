@@ -21,7 +21,10 @@ final class DesignerDirectionsViewTests: XCTestCase {
         let briefSheet = try await host.sheet()
         await briefSheet.expect("Explore directions")
         try briefSheet.press("Explore directions")
-        let sheet = try await host.sheet()
+        // A second larger sheet can render beyond its parent while assistive
+        // controls outside the parent's bounds are reported as offscreen.
+        let sheet = briefSheet
+        await sheet.expect("Back to brief")
         await sheet.expect("Compare directions")
         XCTAssertFalse(try sheet.isEnabled("Compare directions"))
         try sheet.type("Spaces for every team", into: "Headline")
@@ -48,5 +51,9 @@ final class DesignerDirectionsViewTests: XCTestCase {
         ], origin: .mcp)
         XCTAssertEqual(terminal.body["revision"], 3)
         XCTAssertTrue(terminal.body["html"]?.textValue?.contains("data-navigation=\"editorial\"") == true)
+        try sheet.press("Back to brief")
+        await sheet.expect("Explore directions")
+        try sheet.press("Explore directions")
+        await sheet.expect("Kept choices")
     }
 }
