@@ -167,7 +167,19 @@ public enum StudioCommandExecutor {
         case .routerGet:
             let r = bridge.run(args: ["router", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .gateAuditWcag:
-            let r = bridge.run(args: ["gate-audit", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
+            var args = ["gate-audit", "--json"]
+            if let systemID {
+                guard !systemID.isEmpty else { return fail("Choose a saved design system.") }
+                args += ["--system", systemID, "--data-dir", persistence.rootURL.path]
+            }
+            if let variant = arguments["variant"] {
+                guard systemID != nil, ThemeVariant(rawValue: variant) != nil else {
+                    return fail("Choose a saved system and valid theme variant.")
+                }
+                args += ["--variant", variant]
+            }
+            let result = bridge.run(args: args)
+            return StudioCommandResult(isError: result.exitCode != 0, json: result.stdout)
         case .projectList:
             var args = ["projects", "--json"]
             if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
@@ -181,8 +193,36 @@ public enum StudioCommandExecutor {
             guard case .success(let ds) = resolveExplicitDS() else {
                 return fail("design system not found: \(systemID ?? "")")
             }
+            let requested = arguments["variant"]
+            let mode = requested.flatMap(ThemeVariant.init(rawValue:))
+            if let mode, !ds.themeVariants.contains(mode) { return fail("Variant unavailable.") }
+            if target == "ferro-theme" {
+                guard systemID == ds.id, templateName == nil, let name = arguments["theme_name"],
+                      let slug = arguments["theme_id"], let version = arguments["version"],
+                      mode != nil || requested == "all" else {
+                    return fail("Choose a saved system, variant, theme ID, name and version.")
+                }
+                var draft = ThemeDraft()
+                draft.id = slug
+                draft.name = name
+                draft.version = version
+                for selection in mode.map({ [$0] }) ?? ds.themeVariants {
+                    draft.bases[selection] = selection.defaultBase(for: ds)
+                }
+                if let raw = arguments["base"] {
+                    guard let mode, let base = ThemePaletteID(rawValue: raw) else { return fail("Choose one variant and a valid base.") }
+                    draft.bases[mode] = base
+                }
+                do {
+                    let package = try draft.package(from: ds)
+                    return encode(["schema_version": 1, "ok": true, "target": target,
+                                   "filename": package.filename, "content": package.json])
+                } catch { return fail(error.localizedDescription) }
+            }
+            if requested != nil && mode == nil { return fail("Unknown variant.") }
             // A named template is the core's own example, not a saved system.
             if let templateName, systemID == nil {
+                guard mode == nil else { return fail("Choose a saved system to export a variant.") }
                 var args = ["ds-export", "--target", target == "widget-catalog" ? "gen-ui-catalog" : target, "--template", templateName]
                 if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
                 let r = bridge.run(args: args)
@@ -191,7 +231,8 @@ public enum StudioCommandExecutor {
             guard DesignSystemModel.exportFormats.contains(target) else {
                 return fail("unknown target '\(target)'; use one of \(DesignSystemModel.exportFormats.joined(separator: ", "))")
             }
-            return encode(["schema_version": 1, "ok": true, "target": target, "design_system_id": ds.id, "content": ds.exportTarget(target)])
+            let snapshot = mode.map { ds.exportSnapshot(for: $0) } ?? ds
+            return encode(["schema_version": 1, "ok": true, "target": target, "design_system_id": ds.id, "content": snapshot.exportTarget(target)])
         case .storageSync:
             if !allowStorage {
                 return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-storage-sync to enable remote sync"}"#)
@@ -307,6 +348,7 @@ public enum StudioCommandExecutor {
             }
             var settings = persistence.loadSettings()
             settings.paletteID = id
+            settings.followsSharedAppearance = false
             do { try persistence.saveSettings(settings) } catch { return fail(error.localizedDescription) }
             return encode(["schema_version": 1, "ok": true, "palette": id.rawValue])
 

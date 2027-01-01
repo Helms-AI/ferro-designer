@@ -50,7 +50,7 @@ enum FerroDesignerCLI {
         // Check unified StudioCapabilityCatalog verbs & subverbs (100% parity)
         let subverb: String? = (args.count > 1 && !args[1].hasPrefix("-")) ? args[1] : nil
         if let desc = StudioCapabilityCatalog.descriptor(cliVerb: cmd, subverb: subverb),
-           subverb != nil || !["status", "tck", "router", "gate-audit", "projects", "ds-inspect"].contains(cmd) {
+           subverb != nil || !["status", "tck", "router", "projects", "ds-inspect"].contains(cmd) {
             var toolArguments = StudioToolArguments(commandLine: Array(args.dropFirst(subverb == nil ? 1 : 2)), descriptor: desc)
             if let repoPath = toolArguments["repo"], desc.inputProperties["repo_path"] != nil, toolArguments["repo_path"] == nil {
                 toolArguments["repo_path"] = repoPath
@@ -74,8 +74,6 @@ enum FerroDesignerCLI {
             return emitCore(bridge, args: ["tck", "--json"])
         case "router":
             return emitCore(bridge, args: ["router", "--json"])
-        case "gate-audit":
-            return emitCore(bridge, args: ["gate-audit", "--json"])
         case "projects":
             var coreArgs = ["projects", "--json"]
             if let dataDir { coreArgs.append(contentsOf: ["--data-dir", dataDir]) }

@@ -73,6 +73,9 @@ struct ContainedCommandLine {
         environment["CFFIXED_USER_HOME"] = home.path
         environment["GH_CONFIG_DIR"] = home.appendingPathComponent("gh", isDirectory: true).path
         environment["FERRO_DESIGNER_SECRETS"] = "memory"
+        environment["FERRO_THEME_HOME"] = home.appendingPathComponent("theme").path
+        environment["FERRO_THEME_REGISTRY_URL"] = nil
+        environment["FERRO_THEME_REGISTRY_TOKEN"] = nil
         environment["PATH"] = "\(tools.path):/usr/bin:/bin"
         for secret in ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"] {
             environment[secret] = nil

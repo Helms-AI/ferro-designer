@@ -33,6 +33,12 @@ pub fn push_json_esc(mut out: str, s: str) {
         else if b == 10u8 { out.push("\\n") }
         else if b == 13u8 { out.push("\\r") }
         else if b == 9u8 { out.push("\\t") }
+        else if b < 32u8 {
+            let digits: str = "0123456789abcdef"
+            out.push("\\u00")
+            out.push_byte(digits.byte(b.to_u64() / 16u64))
+            out.push_byte(digits.byte(b.to_u64() % 16u64))
+        }
         else { out.push_byte(b) }
         i = i + 1u64
     }

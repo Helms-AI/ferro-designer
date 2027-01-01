@@ -324,14 +324,23 @@ public enum StudioCapabilityCatalog {
             "system": prop("Design system slug ID"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .exportBundle, cliVerb: "ds-export", category: "export", summary: "Compile a design system to ferro-ui, dtcg-json, dtcg-2025, web-css, llms-txt, design-agent-md, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog", mutatesDisk: false, inputProperties: [
+        StudioCapabilityDescriptor(id: .exportBundle, cliVerb: "ds-export", category: "export", summary: "Compile a design system to ferro-theme (private portable JSON), ferro-ui, dtcg-json, dtcg-2025, web-css, llms-txt, design-agent-md, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog", mutatesDisk: false, inputProperties: [
             "system": prop("Design system slug ID"),
             "target": prop("Export format target"),
+            "variant": prop("dark, light, high-contrast, or all for ferro-theme"),
+            "base": prop("Matching built-in base for one portable variant"),
+            "theme_id": prop("Public theme slug for ferro-theme"),
+            "theme_name": prop("Public display name for ferro-theme"),
+            "version": prop("Public theme version for ferro-theme"),
             "template": prop("Optional template name (ferro-core)"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
         StudioCapabilityDescriptor(id: .routerGet, cliVerb: "router", category: "router", summary: "List actually detected local AI harnesses alphabetically", mutatesDisk: false),
-        StudioCapabilityDescriptor(id: .gateAuditWcag, cliVerb: "gate-audit", category: "audit", summary: "Audit all 7 official palettes against WCAG 2.1 AA/AAA", mutatesDisk: false),
+        StudioCapabilityDescriptor(id: .gateAuditWcag, cliVerb: "gate-audit", category: "audit", summary: "Audit a saved system or the seven built-in palettes for contrast", mutatesDisk: false, inputProperties: [
+            "system": prop("Saved design system slug ID"),
+            "variant": prop("dark, light or high-contrast"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
         StudioCapabilityDescriptor(id: .projectList, cliVerb: "projects", category: "projects", summary: "List persisted GitHub Projects from projects.json", mutatesDisk: false, inputProperties: [
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),

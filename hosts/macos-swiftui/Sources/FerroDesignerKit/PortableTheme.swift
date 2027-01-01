@@ -1,0 +1,162 @@
+import Foundation
+
+public struct ThemeIssue: LocalizedError, Sendable {
+    let message: String
+    public var errorDescription: String? { message }
+    init(_ message: String) { self.message = message }
+}
+
+public extension ThemeVariant {
+    var themeBases: [ThemePaletteID] {
+        switch self {
+        case .dark: [.ferro, .obsidian, .cobalt]
+        case .light: [.ferroLight, .paper, .cobaltLight]
+        case .highContrast: [.highContrast]
+        }
+    }
+
+    func defaultBase(for system: DesignSystemModel) -> ThemePaletteID {
+        if let base = ThemePaletteID(rawValue: system.defaultTheme), themeBases.contains(base) { return base }
+        return themeBases[0]
+    }
+}
+
+/// Public identity is entered separately. A draft never serializes a design system.
+public struct ThemeDraft: Equatable, Sendable {
+    public var id = ""
+    public var name = ""
+    public var version = "1.0.0"
+    public var bases: [ThemeVariant: ThemePaletteID] = [:]
+    public var edits: [ThemeVariant: [String: String]] = [:]
+
+    public init() {}
+
+    public func package(from system: DesignSystemModel) throws -> PortableTheme {
+        guard !bases.isEmpty else { throw ThemeIssue("Select at least one variant.") }
+        let variants = try ThemeVariant.allCases.compactMap { mode -> PortableVariant? in
+            guard let base = bases[mode] else { return nil }
+            guard system.themeVariants.contains(mode) else { throw ThemeIssue("This system has no \(mode.label) variant.") }
+            var values = try system.portableValues(for: mode, replacing: edits[mode] ?? [:])
+            for (key, raw) in edits[mode] ?? [:] {
+                values[key] = try ThemeField.parse(key, raw)
+            }
+            return PortableVariant(mode: mode, base: base, tokens: values)
+        }
+        return try PortableTheme(payload: ThemePayload(schema_version: 1, contract_id: "@ferro/theme-schema@1",
+            id: id, name: name, version: version, variants: variants))
+    }
+}
+
+enum ThemeScalar: Codable, Equatable, Sendable {
+    case text(String)
+    case integer(Int)
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let number = try? value.decode(Int.self) { self = .integer(number) }
+        else { self = .text(try value.decode(String.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .integer(let number): try value.encode(number)
+        case .text(let text): try value.encode(text)
+        }
+    }
+
+    var string: String {
+        switch self {
+        case .integer(let number): String(number)
+        case .text(let text): text
+        }
+    }
+}
+
+struct PortableVariant: Codable, Equatable, Sendable {
+    let mode: ThemeVariant
+    let base: ThemePaletteID
+    let tokens: [String: ThemeScalar]
+
+    func resolved() throws -> [String: ThemeScalar] {
+        var result: [String: ThemeScalar] = [:]
+        for (key, raw) in tokens {
+            let field = try ThemeField.kind(key)
+            var value = raw
+            var seen = Set([key])
+            while case .text(let ref) = value, ref.hasPrefix("{"), ref.hasSuffix("}") {
+                let next = String(ref.dropFirst().dropLast())
+                guard seen.insert(next).inserted, let target = tokens[next], try ThemeField.kind(next) == field
+                else { throw ThemeIssue("Check the reference for \(key).") }
+                value = target
+            }
+            guard try ThemeField.parse(key, value.string) == value else { throw ThemeIssue("Invalid value for \(key).") }
+            result[key] = value
+        }
+        return result
+    }
+}
+
+struct ThemePayload: Codable, Equatable, Sendable {
+    let schema_version: Int
+    let contract_id: String
+    let id: String
+    let name: String
+    let version: String
+    let variants: [PortableVariant]
+}
+
+public struct PortableTheme: Equatable, Sendable {
+    public static let byteLimit = 262_144
+    public static var editableKeys: [String] { ThemeField.sources.keys.sorted() }
+    let payload: ThemePayload
+    public let data: Data
+    public var filename: String { "\(payload.id).ferro-theme.json" }
+    public var json: String { String(decoding: data, as: UTF8.self) }
+
+    init(payload: ThemePayload) throws {
+        guard payload.schema_version == 1, payload.contract_id == "@ferro/theme-schema@1" else {
+            throw ThemeIssue("Unsupported theme format.")
+        }
+        guard Self.validID(payload.id) else { throw ThemeIssue("Use up to 64 lowercase letters, numbers and hyphens for the ID.") }
+        guard Self.plain(payload.name, limit: 80) else { throw ThemeIssue("Enter a plain theme name up to 80 characters.") }
+        guard payload.version.utf8.count < Self.byteLimit,
+              payload.version.wholeMatch(of: /(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)/) != nil
+        else { throw ThemeIssue("Use a version like 1.0.0.") }
+        guard (1...3).contains(payload.variants.count),
+              Set(payload.variants.map(\.mode)).count == payload.variants.count else {
+            throw ThemeIssue("Choose each variant once.")
+        }
+        for variant in payload.variants {
+            guard variant.mode.themeBases.contains(variant.base) else { throw ThemeIssue("Choose a matching base for \(variant.mode.label).") }
+            _ = try variant.resolved()
+        }
+        let encoded = try Self.encode(payload)
+        guard encoded.count <= Self.byteLimit else { throw ThemeIssue("The theme exceeds 256 KB.") }
+        self.payload = payload
+        data = encoded
+    }
+
+    static func validID(_ id: String) -> Bool {
+        (1...64).contains(id.utf8.count) && id.wholeMatch(of: /[a-z0-9]+(?:-[a-z0-9]+)*/) != nil
+    }
+
+    static func plain(_ text: String, limit: Int) -> Bool {
+        (1...limit).contains(text.unicodeScalars.count) && text == text.trimmingCharacters(in: .whitespacesAndNewlines)
+            && text.rangeOfCharacter(from: .controlCharacters.union(.newlines).union(CharacterSet(charactersIn: "<>{}\\;"))) == nil
+            && !text.contains("://") && !text.localizedCaseInsensitiveContains("url(")
+    }
+
+    static func encode<Value: Encodable>(_ value: Value) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(value)
+    }
+
+    public func write(to destination: URL) throws {
+        guard destination.isFileURL, destination.lastPathComponent.hasSuffix(".ferro-theme.json") else {
+            throw ThemeIssue("Choose a local file ending in .ferro-theme.json.")
+        }
+        try data.write(to: destination, options: .atomic)
+    }
+}

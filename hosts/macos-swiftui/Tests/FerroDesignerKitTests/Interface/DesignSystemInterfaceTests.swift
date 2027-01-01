@@ -31,6 +31,22 @@ final class DesignSystemInterfaceTests: XCTestCase {
         h.store.persistence.loadDesignSystems().first { $0.id == "ferro-core" }?.tokens.map(\.name) ?? []
     }
 
+    func testThemeAuthoringIsPrivateUntilReviewed() async throws {
+        let before = h.store.activeDesignSystem
+        try screen.press("Create theme…")
+        let sheet = try await studio.sheet()
+        XCTAssertFalse(try sheet.isEnabled("Review file"))
+        try sheet.type("Midnight", into: "Theme name")
+        try sheet.type("midnight", into: "Theme ID")
+        _ = await sheet.wait { (try? sheet.isEnabled("Review file")) == true }
+        try sheet.press("Review file")
+        await sheet.expect("@ferro/theme-schema@1")
+        XCTAssertTrue(sheet.controls().contains("Save file…"))
+        XCTAssertFalse(sheet.controls().contains("Submit for review"))
+        XCTAssertEqual(h.store.activeDesignSystem, before)
+        try sheet.press("Close")
+    }
+
     func testEachSidebarEntryShowsItsPage() async throws {
         let pages = [
             Page(entry: "Colors", sign: "OKLCH Tonal Generator"),

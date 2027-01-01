@@ -330,6 +330,7 @@ public final class StudioStore {
     private struct Snapshot: Equatable {
         let screen: StudioScreen
         let paletteID: ThemePaletteID
+        let followsSharedAppearance: Bool
         let forgeAsset: ForgeAsset?
         let activeDesignSystem: DesignSystemModel?
         let designSystems: [DesignSystemModel]
@@ -433,7 +434,14 @@ public final class StudioStore {
 
     // MARK: - Computed State (Safe Optionals)
 
-    public var activePalette: ThemePalette { ThemePalette.resolve(paletteID) }
+    public var sharedPalette: ThemePalette?
+    public var followsSharedAppearance = true
+    public var activePalette: ThemePalette { followsSharedAppearance ? sharedPalette ?? ThemePalette.resolve(paletteID) : ThemePalette.resolve(paletteID) }
+
+    public func followSharedAppearance() {
+        followsSharedAppearance = true
+        persistSettings()
+    }
 
     public var activeProject: GitHubProject? {
         if let found = projects.first(where: { $0.id == activeProjectID }) {
@@ -494,6 +502,7 @@ public final class StudioStore {
         let settings = persistence.loadSettings()
         self.screen = settings.activeScreen
         self.paletteID = settings.paletteID
+        followsSharedAppearance = settings.followsSharedAppearance
         self.executionMode = settings.executionMode
         self.policy = settings.policy
         self.routeOverrides = settings.routeOverrides
@@ -700,11 +709,6 @@ public final class StudioStore {
         activeDesignSystemID = model.id
         designSystemSection = 0
         let defaultLight = model.isDefaultLight
-        if let tid = ThemePaletteID(rawValue: model.defaultTheme) {
-            paletteID = tid
-        } else {
-            paletteID = defaultLight ? .ferroLight : .ferro
-        }
         designSystemLightModeByID[model.id] = defaultLight
         isRestoringLightMode = true
         designSystemPreviewLightMode = defaultLight
@@ -1404,6 +1408,7 @@ public final class StudioStore {
         let settings = AppSettings(
             activeScreen: screen,
             paletteID: paletteID,
+            followsSharedAppearance: followsSharedAppearance,
             activeProjectID: activeProjectID.isEmpty ? nil : activeProjectID,
             activeDesignSystemID: activeDesignSystemID.isEmpty ? nil : activeDesignSystemID,
             selectedModelID: selectedModelID.isEmpty ? nil : selectedModelID,
@@ -1445,6 +1450,7 @@ public final class StudioStore {
         return Snapshot(
             screen: screen,
             paletteID: paletteID,
+            followsSharedAppearance: followsSharedAppearance,
             forgeAsset: currentForgeAsset,
             activeDesignSystem: activeDesignSystem,
             designSystems: designSystems,
@@ -1464,6 +1470,7 @@ public final class StudioStore {
     private func restoreSnapshot(_ snap: Snapshot) {
         screen = snap.screen
         paletteID = snap.paletteID
+        followsSharedAppearance = snap.followsSharedAppearance
         currentForgeAsset = snap.forgeAsset
         stagedRepoPatches = snap.stagedRepoPatches
         pendingAdherenceScanRepo = snap.pendingAdherenceScanRepo
@@ -1476,9 +1483,11 @@ public final class StudioStore {
 
         if let savedDS = snap.activeDesignSystem {
             if let idx = designSystems.firstIndex(where: { $0.id == savedDS.id }) {
-                designSystems[idx] = savedDS
                 activeDesignSystemID = savedDS.id
-                _ = try? persistence.saveDesignSystem(savedDS)
+                if designSystems[idx] != savedDS {
+                    designSystems[idx] = savedDS
+                    _ = try? persistence.saveDesignSystem(savedDS)
+                }
             } else {
                 designSystems.append(savedDS)
                 activeDesignSystemID = savedDS.id
@@ -1515,14 +1524,10 @@ public final class StudioStore {
     }
 
     private func applyPaletteSilently(_ id: ThemePaletteID) {
+        followsSharedAppearance = false
         paletteID = id
-        if let idx = designSystems.firstIndex(where: { $0.id == activeDesignSystemID }) {
-            designSystems[idx].defaultTheme = id.rawValue
-            _ = try? persistence.saveDesignSystem(designSystems[idx])
-        }
         persistSettings()
         _ = coreBridge.sendStdioCommand(["op": "theme", "theme_id": id.rawValue])
-        scheduleMultiRepoRippleRecompute()
     }
 
     public func navigate(to target: StudioScreen) {
@@ -1543,7 +1548,7 @@ public final class StudioStore {
     }
 
     public func setPalette(_ id: ThemePaletteID) {
-        guard id != paletteID else { return }
+        guard id != paletteID || followsSharedAppearance else { return }
         recordSnapshot()
         applyPaletteSilently(id)
         log("theme", "Switched palette to \(id.rawValue)")
@@ -3028,7 +3033,8 @@ public final class StudioStore {
             }
             didChange = true
         }
-        if diskSettings.paletteID != paletteID {
+        if diskSettings.paletteID != paletteID || diskSettings.followsSharedAppearance != followsSharedAppearance {
+            followsSharedAppearance = diskSettings.followsSharedAppearance
             paletteID = diskSettings.paletteID
             didChange = true
         }
@@ -3387,7 +3393,7 @@ public final class StudioStore {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let slug = PathValidator.slugify(trimmed)
         guard !slug.isEmpty else { return }
-        let ds = DesignSystemModel.blank(id: slug, name: trimmed, paletteID: palette ?? paletteID)
+        let ds = DesignSystemModel.blank(id: slug, name: trimmed, paletteID: palette ?? .ferro)
         designSystems.append(ds)
         activeDesignSystemID = slug
         _ = try? persistence.saveDesignSystem(ds)
@@ -4052,7 +4058,7 @@ public final class StudioStore {
 
     public func exportActiveDesignSystem(target: String, to url: URL) throws {
         guard let ds = activeDesignSystem else { return }
-        let content = ds.exportTarget(target)
+        let content = ds.exportSnapshot(for: designSystemPreviewVariant).exportTarget(target)
         try Data(content.utf8).write(to: url, options: .atomic)
         lastExportStatus = "Exported \(target) → \(url.lastPathComponent)"
         log("export", lastExportStatus)
