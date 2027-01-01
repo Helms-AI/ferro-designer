@@ -371,10 +371,43 @@ public enum PageStageScripts {
         """
     }
 
-    static func press(_ key: String) -> String {
+    /// Presses a key on the element, or on the one that has focus. A browser ignores the default action
+    /// of a key that a script sends, so this does it for sliders, choices, buttons and links.
+    static func press(_ key: String, on selector: String?) -> String {
         """
-        const target = document.activeElement || document.body;
-        for (const type of ['keydown', 'keyup']) target.dispatchEvent(new KeyboardEvent(type, { key: \(quoted(key)), bubbles: true, cancelable: true }));
+        const selector = \(selector.map(quoted) ?? "null"), name = \(quoted(key));
+        if (selector) {
+          const e = document.querySelector(selector);
+          if (!e) throw new Error('no element matches the selector');
+          e.focus();
+          if (document.activeElement !== e) throw new Error('the element cannot take focus, so it gets no keys');
+        }
+        const target = document.activeElement || document.body, key = name === 'Space' ? ' ' : name;
+        const send = type => target.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+        const tell = e => { for (const type of ['input', 'change']) e.dispatchEvent(new Event(type, { bubbles: true })); };
+        const act = () => {
+          const kind = target instanceof HTMLInputElement ? target.type : '';
+          const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[key];
+          if (kind === 'range') {
+            const before = target.value, tenth = (Number(target.max || 100) - Number(target.min || 0)) / 10;
+            if (step > 0) target.stepUp(); else if (step < 0) target.stepDown();
+            else if (key === 'Home') target.value = target.min || 0;
+            else if (key === 'End') target.value = target.max || 100;
+            else if (key === 'PageUp') target.value = Number(before) + tenth;
+            else if (key === 'PageDown') target.value = Number(before) - tenth;
+            if (target.value !== before) tell(target);
+          } else if (kind === 'radio' && step) {
+            const all = [...document.querySelectorAll('input[type=radio]')].filter(e => e.name === target.name && e.form === target.form && !e.disabled);
+            const forward = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1;
+            const next = all[(all.indexOf(target) + forward + all.length) % all.length];
+            if (next && next !== target) { next.focus(); next.click(); }
+          } else if (target.matches('button, summary, input[type=button], input[type=submit], input[type=reset]')) {
+            if (key === 'Enter' || key === ' ') target.click();
+          } else if (key === 'Enter' && target.matches('a[href]')) target.click();
+          else if (key === ' ' && (kind === 'checkbox' || kind === 'radio')) target.click();
+        };
+        if (send('keydown')) act();
+        send('keyup');
         return 'ok';
         """
     }

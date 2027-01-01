@@ -64,12 +64,17 @@ public extension StudioStore {
 
     /// Looks at the page and returns one image: a single view, or a sheet of frames.
     func capturePage(_ page: String?, _ request: PageCaptureRequest) async throws -> ToolValue {
+        try await reading(page, size: request.size, reload: request.reload, calm: request.calm) { _ in try await captureStage(request) }
+    }
+
+    /// Opens the page and reads it. A page that loads again meanwhile, as a development server makes it do, is read once more.
+    private func reading(
+        _ page: String?, size: CGSize, reload: Bool, calm: Bool, _ read: @MainActor (any PageStaging) async throws -> ToolValue
+    ) async throws -> ToolValue {
         do {
-            _ = try await stage(page, size: request.size, reload: request.reload, calm: request.calm)
-            return try await captureStage(request)
+            return try await read(try await stage(page, size: size, reload: reload, calm: calm))
         } catch is PageReloadedError {
-            _ = try await stage(page, size: request.size, reload: true, calm: request.calm)
-            return try await captureStage(request)
+            return try await read(try await stage(page, size: size, reload: true, calm: calm))
         }
     }
 
@@ -145,7 +150,7 @@ public extension StudioStore {
             let from = try await visiblePoint(start, on: stage, size: size)
             try await stage.drag(from: from, to: try await visiblePoint(end, on: stage, size: size))
         case .type(let text, let selector): _ = try await stage.evaluate(PageStageScripts.type(text, into: selector))
-        case .press(let key): _ = try await stage.evaluate(PageStageScripts.press(key))
+        case .press(let key, let selector): _ = try await stage.evaluate(PageStageScripts.press(key, on: selector))
         }
     }
 
@@ -165,20 +170,22 @@ public extension StudioStore {
 
     /// Errors, speed and weight of the page since it was loaded.
     func diagnosePage(_ page: String?, size: CGSize, reload: Bool, calm: Bool = false) async throws -> ToolValue {
-        let stage = try await stage(page, size: size, reload: reload, calm: calm)
-        guard let report = ToolValue(json: try await stage.evaluate(PageStageScripts.diagnostics)), case .object = report else {
-            throw StudioToolError.failed("the page returned an unreadable report")
+        try await reading(page, size: size, reload: reload, calm: calm) { stage in
+            guard let report = ToolValue(json: try await stage.evaluate(PageStageScripts.diagnostics)), case .object = report else {
+                throw StudioToolError.failed("the page returned an unreadable report")
+            }
+            return report
         }
-        return report
     }
 
     /// Contrast, names, sizes and structure, for WCAG AA and AAA.
     func auditPage(_ page: String?, size: CGSize, reload: Bool, calm: Bool = false) async throws -> ToolValue {
-        let stage = try await stage(page, size: size, reload: reload, calm: calm)
-        guard let report = ToolValue(json: try await stage.evaluate(PageStageScripts.accessibility)), case .object(let fields) = report else {
-            throw StudioToolError.failed("the page returned an unreadable report")
+        try await reading(page, size: size, reload: reload, calm: calm) { stage in
+            guard let report = ToolValue(json: try await stage.evaluate(PageStageScripts.accessibility)), case .object(let fields) = report else {
+                throw StudioToolError.failed("the page returned an unreadable report")
+            }
+            return .object(try await measureTextOverPictures(fields, on: stage, width: Int(size.width)))
         }
-        return .object(try await measureTextOverPictures(fields, on: stage, width: Int(size.width)))
     }
 
     /// Hides the words, looks at what is behind them, and works out the lowest contrast.
@@ -230,5 +237,5 @@ public enum PageAction: Equatable, Sendable {
     case pointer(PagePointerAction, Target)
     case drag(from: Target, to: Target)
     case type(String, selector: String)
-    case press(String)
+    case press(String, selector: String?)
 }

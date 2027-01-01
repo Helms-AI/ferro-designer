@@ -64,7 +64,7 @@ public enum PageStageTools: StudioToolModule {
             "to_x": ToolInput.number("For drag: where to let go, with to_y, instead of to_selector"),
             "to_y": ToolInput.number("Pixels from the top"),
             "text": ToolInput.text("Text for type. It replaces what the field holds"),
-            "key": ToolInput.text("Key name for press, such as Enter, Escape or ArrowDown"),
+            "key": ToolInput.text("Key name for press, such as Enter, Space, Escape, End or ArrowDown. It goes to the selector, or to the element with focus. Sliders, choices, buttons and links react as they do in a browser"),
             "page": pageInput,
             "frames": ToolInput.integer("Pictures of the result over time, 1 to 12 (default: 1)"),
             "seconds": ToolInput.number("Time the pictures cover, 0.1 to 20 (default: 1)"),
@@ -79,7 +79,7 @@ public enum PageStageTools: StudioToolModule {
             case .type:
                 guard let text = arguments["text"]?.textValue else { throw StudioToolError.missingArgument("text") }
                 action = .type(text, selector: try arguments.requiredText("selector"))
-            case .press: action = .press(try arguments.requiredText("key"))
+            case .press: action = .press(try arguments.requiredText("key"), selector: arguments.text("selector"))
             }
             var request = PageCaptureRequest()
             request.size = try size(arguments)

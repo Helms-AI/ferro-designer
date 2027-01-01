@@ -22,8 +22,11 @@ final class FakeStage: PageStaging {
         self.url = url
         shown.append((url, size, reload))
     }
+    /// How many more reads the page loses by loading again.
+    var reloads = 0
     func evaluate(_ body: String) async throws -> String {
         scripts.append(body)
+        if reloads > 0 { reloads -= 1; throw PageReloadedError() }
         if body.contains("aaa_issues") { return answer }
         if body.contains("getBoundingClientRect") && body.contains("x:") { return #"{"x":40,"y":50}"# }
         if body.contains("problems") { return #"{"problems":[{"kind":"gpu","text":"bad shader","count":1}],"fps":60}"# }
@@ -273,6 +276,58 @@ final class PageStageTests: XCTestCase {
         h.store.liveRepoURL = URL(string: "http://localhost:4000/")
         _ = await h.call(.appCapture, ["wait": 0])
         XCTAssertEqual(stage.shown.last?.url.absoluteString, "http://localhost:4000/", "another site starts at its own front page")
+    }
+
+    func testAPageThatReloadsIsReadAgain() async throws {
+        for tool in [StudioCapabilityID.appDiagnostics, .appAccessibility] {
+            stage.reloads = 1
+            let r = await h.call(tool, [:])
+            XCTAssertFalse(r.isError, r.body.jsonString)
+        }
+        stage.reloads = 9
+        let r = await h.call(.appDiagnostics, [:])
+        XCTAssertTrue(r.isError, "a page that never stops loading is still an error")
+    }
+
+    /// A browser ignores the default action of a key that a script sends, so the tool has to do it.
+    func testKeysWorkTheControlsOfARealPage() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Keys</title></head><body><input id="pull" type="range" min="0" max="100" value="38">
+        <input type="range" id="held" min="0" max="100" value="38"><input type="radio" name="a" id="one" checked><input type="radio" name="a" id="two" disabled>
+        <input type="radio" name="a" id="three"><input type="checkbox" id="tick"><button id="go">Go</button><script>
+        window.seen = { input: 0, change: 0, go: 0 };
+        pull.addEventListener('input', () => seen.input++); document.body.addEventListener('change', () => seen.change++);
+        go.addEventListener('click', () => seen.go++); held.addEventListener('keydown', e => e.preventDefault());</script></body></html>
+        """)
+        defer { server.stop() }
+        let page = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = page
+        func press(_ selector: String, _ key: String) async -> Bool {
+            await h.call(.appInteract, ["action": "press", "selector": .string(selector), "key": .string(key), "wait": 0]).isError
+        }
+        func read(_ script: String) async throws -> String { try await real.evaluate("return String(\(script))") }
+        _ = await press("#pull", "ArrowRight")
+        let stepped = try await read("pull.value + ' ' + seen.input + ' ' + seen.change")
+        XCTAssertEqual(stepped, "39 1 1")
+        _ = await press("#pull", "End")
+        let end = try await read("pull.value")
+        XCTAssertEqual(end, "100")
+        _ = await press("#held", "End")
+        let held = try await read("held.value")
+        XCTAssertEqual(held, "38", "the page took the key for itself")
+        _ = await press("#one", "ArrowDown")
+        let chosen = try await read("three.checked && document.activeElement === three")
+        XCTAssertEqual(chosen, "true", "a disabled choice is passed over")
+        _ = await press("#tick", "Space")
+        _ = await press("#go", "Enter")
+        let used = try await read("tick.checked + ' ' + seen.go")
+        XCTAssertEqual(used, "true 1")
+        let lost = await press("#nothing", "Enter")
+        XCTAssertTrue(lost, "a selector that finds nothing must not press the key somewhere else")
     }
 
     func testStartingAnotherSiteClosesThePage() throws {

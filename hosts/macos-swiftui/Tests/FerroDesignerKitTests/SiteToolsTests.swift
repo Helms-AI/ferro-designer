@@ -176,6 +176,7 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertTrue(try text("docs-pages.ts").contains("export function writeDocs"))
         XCTAssertTrue(try text("vite.config.ts").contains("writeDocs(root, site)"))
         XCTAssertTrue(try text("src/docs.css").contains("--color-text-primary"))
+        XCTAssertTrue(try text("src/docs.css").contains("main :is(td, li) > a:only-child { display: inline-flex; align-items: center; min-height: 44px"), "a link that stands alone is easy to hit")
         XCTAssertTrue(try text("index.html").contains("name=\"application-name\" content=\"Anvil\""))
         XCTAssertNotNil(ToolValue(json: try text("package.json"))?["devDependencies"]?["marked"])
     }

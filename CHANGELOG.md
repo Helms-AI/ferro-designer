@@ -5,8 +5,11 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_interact` can press a key on a `selector`, and sliders, choices, checkboxes, buttons and links react as they do in a browser. Before, the key was sent but nothing moved.
+- `app_diagnostics` and `app_accessibility` read the page again when it reloads itself. Before, they failed.
+- Three design lessons: compare one picture in two states, say when a promise doesn't hold, and take screenshots with sample data.
 - `app_capture`, `app_interact`, `app_diagnostics` and `app_accessibility` stay on the page that is open when you leave out `page`. Before, they went back to the front page.
-- Links that stand alone in a table of a new site's documentation are 44 pixels high.
+- Links that stand alone in a list or table of a new site's documentation are 44 pixels high.
 - `app_accessibility` reads the color of a section that is painted by a `::before` or `::after` layer. Before, it compared the text with the page behind it.
 - The 3D starter draws the scene in the right place with reduced motion. Before, it stayed one scroll step behind.
 - `app_capture` and `app_interact` always give the page its `wait`. Before, they skipped it unless the page scrolled or reloaded.
