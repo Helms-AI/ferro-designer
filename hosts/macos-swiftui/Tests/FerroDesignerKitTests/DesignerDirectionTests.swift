@@ -97,6 +97,9 @@ extension DesignerDirectionTests {
             XCTAssertTrue(html.contains("Atlas symbol"))
             XCTAssertTrue(html.contains("data:image/svg+xml;base64,"))
             XCTAssertTrue(html.contains("prefers-reduced-motion"))
+            // A background WebKit page can remain at the first animation frame.
+            XCTAssertFalse(html.contains("from{opacity:0}"), "The first frame must keep the headline and action visible.")
+            XCTAssertTrue(html.contains("min-height:100vh"), "The preview background must fill its frame.")
             XCTAssertTrue(html.contains("&lt;script&gt;"))
             XCTAssertFalse(html.contains("<script>"))
             XCTAssertFalse(html.contains("A background"))

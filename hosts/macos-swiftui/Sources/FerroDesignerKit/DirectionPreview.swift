@@ -46,7 +46,7 @@ enum DirectionPreview {
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
         <title>\(brand)</title><style>
         :root{color-scheme:\(ground.rawValue);--accent:\(color);--background:\(ground == .light ? "#faf9f6" : "#101419");--ink:\(ground == .light ? "#202025" : "#f8f9fc")}
-        *{box-sizing:border-box}body{background:var(--background);color:var(--ink);font:16px/1.55 system-ui;margin:auto;max-width:\(maxWidth);container-type:inline-size;overflow-wrap:anywhere}
+        *{box-sizing:border-box}body{min-height:100vh;background:var(--background);color:var(--ink);font:16px/1.55 system-ui;margin:auto;max-width:\(maxWidth);container-type:inline-size;overflow-wrap:anywhere}
         a,summary{cursor:pointer;color:inherit;text-underline-offset:.35em}a:focus-visible,summary:focus-visible{outline:3px solid currentColor;outline-offset:5px}
         header,nav,.brand{display:flex;align-items:center;flex-wrap:wrap;gap:1em}header{justify-content:space-between;margin:0 6cqw;padding:1.5em 0;border-bottom:1px solid color-mix(in srgb,currentColor 26%,transparent)}
         .brand{font-weight:700;gap:.6em}img{display:block;max-width:min(40cqw,150px);height:2em;object-fit:contain}
@@ -64,7 +64,7 @@ enum DirectionPreview {
         [data-image=editorial]{font:italic 600 clamp(2rem,7cqw,8rem)/1 Georgia,serif;text-align:center;padding:4cqw;aspect-ratio:auto!important;min-height:22cqw;overflow:visible}
         [data-image=gallery]{background:repeating-radial-gradient(circle at 37% 62%,currentColor 0 3%,transparent 3.6% 8%)}
         [data-motion=editorial] article{animation:fade .32s ease-out}[data-motion=gallery] figure{animation:slide .4s ease-out}
-        @keyframes fade{from{opacity:0}}@keyframes slide{from{transform:translateY(16px)}}
+        @keyframes fade{from{opacity:.86}}@keyframes slide{from{transform:translateY(16px)}}
         @media(prefers-reduced-motion:reduce){*{animation:none!important}}
         @container(max-width:680px){main{grid-template-columns:minmax(0,1fr)}figure{aspect-ratio:2.5}header{align-items:flex-start}}
         </style></head><body>
