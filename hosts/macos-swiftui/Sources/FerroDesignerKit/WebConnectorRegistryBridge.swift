@@ -124,6 +124,8 @@ public struct WebConnectorRegistryBridge: Sendable {
             let status: String
             let connected: Bool
             let state: ConnectorState
+            // The account the screen names beside "Connected". An account nobody named adds nothing.
+            var signedInAs: String?
             if spec.blockedByPolicy {
                 status = "Policy Locked"
                 connected = false
@@ -137,6 +139,7 @@ public struct WebConnectorRegistryBridge: Sendable {
                 status = (acct.label == "default") ? "Connected · Keychain" : "Connected · \(acct.label)"
                 connected = true
                 state = .connected
+                signedInAs = acct.label == "default" ? nil : acct.label
             } else if hasLegacyKeychain {
                 status = "Connected · Keychain"
                 connected = true
@@ -146,6 +149,7 @@ public struct WebConnectorRegistryBridge: Sendable {
                 status = "Connected · \(label)"
                 connected = true
                 state = .connected
+                signedInAs = label
             } else if matchedMCP != nil {
                 status = "Connected · MCP"
                 connected = true
@@ -191,7 +195,8 @@ public struct WebConnectorRegistryBridge: Sendable {
                 accounts: accountSummaries,
                 defaultAccountLabel: defaultAccount?.label,
                 state: state,
-                signIn: Self.signInOffer(for: spec)
+                signIn: Self.signInOffer(for: spec),
+                signedInAs: signedInAs
             )
         }
     }

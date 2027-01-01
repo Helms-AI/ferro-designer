@@ -1680,6 +1680,9 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     /// A sign-in that is open right now is not part of it. `ConnectorListEntry` adds that.
     public var state: ConnectorState
     public var signIn: ConnectorSignInOffer
+    /// The account the Connectors screen names beside "Connected". Nil when there is no name worth showing.
+    /// It stays on this Mac's screen: no tool returns it.
+    public var signedInAs: String?
 
     public init(
         id: String,
@@ -1700,10 +1703,12 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         accounts: [ConnectorAccountSummary] = [],
         defaultAccountLabel: String? = nil,
         state: ConnectorState? = nil,
-        signIn: ConnectorSignInOffer = .oneClick
+        signIn: ConnectorSignInOffer = .oneClick,
+        signedInAs: String? = nil
     ) {
         self.state = state ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
         self.signIn = signIn
+        self.signedInAs = signedInAs
         self.id = id
         self.name = name
         self.authLabel = authLabel
@@ -1726,7 +1731,7 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, authLabel, status, isConnected, resourcesSummary, mcpSource
         case category, categoryDisplayName, portalURL, issuerURL, authorizeURL, tokenURL
-        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel, state, signIn
+        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel, state, signIn, signedInAs
     }
 
     /// The state of a record that was made without one.
@@ -1757,6 +1762,7 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         self.state = (try? c.decodeIfPresent(ConnectorState.self, forKey: .state))
             ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
         self.signIn = (try? c.decodeIfPresent(ConnectorSignInOffer.self, forKey: .signIn)) ?? .oneClick
+        self.signedInAs = try? c.decodeIfPresent(String.self, forKey: .signedInAs)
     }
 }
 
@@ -2566,6 +2572,9 @@ public struct ProcessPolicy: Codable, Equatable, Sendable {
         self.allowLocal3dTools = try c.decodeIfPresent(Bool.self, forKey: .allowLocal3dTools) ?? false
         self.pauseExternalMcpWrites = try c.decodeIfPresent(Bool.self, forKey: .pauseExternalMcpWrites) ?? false
     }
+
+    /// True when a person may start a browser sign-in to a service: Connector Network is on.
+    public var allowsConnectorSignIn: Bool { !readOnlyDefault && allowConnectorNetwork }
 }
 
 public struct MultiRepoRippleSummary: Equatable, Sendable {

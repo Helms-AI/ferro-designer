@@ -433,6 +433,46 @@ final class StudioToolsTests: XCTestCase {
         XCTAssertNil(mobbin?["reason"], "a sign-in the person cancelled leaves no reason behind")
     }
 
+    func testTheConnectorsScreenRowsSayTheSameAsTheList() async throws {
+        let h = try ServiceHarness(access: StubConnectorAccess(answers: ["linear": .waitsForThePerson]))
+        defer { h.cleanUp() }
+        func row(_ id: String) throws -> ConnectorRow { try XCTUnwrap(h.store.connectorRows().first { $0.id == id }) }
+        XCTAssertEqual(h.store.connectorRows().map(\.id), h.store.connectors.map(\.id))
+
+        // Connector Network is off until the person turns it on. The button says what to change.
+        XCTAssertFalse(h.store.policy.allowsConnectorSignIn)
+        XCTAssertEqual(try row("linear").action, .connect)
+        XCTAssertTrue(try row("linear").actionIsBlocked)
+        XCTAssertEqual(try row("linear").status, "Turn on Connector Network in Settings")
+
+        h.store.policy.readOnlyDefault = false
+        h.store.policy.allowConnectorNetwork = true
+        XCTAssertTrue(h.store.policy.allowsConnectorSignIn)
+        XCTAssertFalse(try row("linear").actionIsBlocked)
+        XCTAssertEqual(try row("linear").status, "Not connected")
+
+        // The sign-in page is open: the row waits with the person and offers Cancel.
+        h.store.connectConnector(id: "linear")
+        XCTAssertEqual(try row("linear").state, .connecting)
+        XCTAssertEqual(try row("linear").action, .cancel)
+        h.store.cancelConnectorAuth()
+        XCTAssertEqual(try row("linear").action, .connect)
+
+        // A saved sign-in names its account, unless nobody named it.
+        try h.signIn(to: "notion", label: "work")
+        try h.signIn(to: "mobbin")
+        await h.store.refreshConnectorsAndStorageAsync()
+        XCTAssertEqual(try row("notion").status, "Connected · work")
+        XCTAssertEqual(try row("notion").menuTitle, "Account")
+        XCTAssertEqual(try row("mobbin").status, "Connected")
+        XCTAssertEqual(h.store.connectorRows().filter { $0.state == .connected }.map(\.id).sorted(), ["mobbin", "notion"])
+
+        // A token an older version left can be removed from the row's menu.
+        XCTAssertTrue(h.secrets.save(account: "connector.figma", secret: "old-token"))
+        XCTAssertTrue(try row("figma").menu.contains(.removeOldSignIn))
+        XCTAssertFalse(try row("linear").menu.contains(.removeOldSignIn))
+    }
+
     func testConnectorListShowsASavedSignInAndAnExpiredOne() async throws {
         let h = try ServiceHarness()
         defer { h.cleanUp() }

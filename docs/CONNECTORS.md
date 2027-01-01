@@ -11,20 +11,42 @@ External design and reference platforms plug into Ferro Designer through the typ
 
 ## 2. One-Click Sign-In
 
-Under **Settings -> Connectors**, press **Sign in** on a service and finish in the browser. The sign-in is saved to Keychain. You type no client ID and no secret.
+Under **Settings -> Connectors**, press **Connect** on a service and finish in the browser. The sign-in is saved to Keychain. You type no client ID and no secret.
+
+Connector Network must be on first: the `allow_connector_network` switch under **Settings -> CLI/MCP**. It is off in a new install. While it is off, every sign-in button is disabled, and a notice at the top of the screen has an **Open Settings** button that leads to the switch.
+
+### What a row shows
+
+Each row has one status, at most one button, and one menu.
+
+| Status | Button | Menu |
+| :--- | :--- | :--- |
+| Not connected | **Connect** | **More**: Open Website |
+| Finish signing in in your browser | **Cancel** | None |
+| Connected, with the account name when it has one | None | **Account**: choose the default account, Open Website, Sign Out |
+| Sign-in expired | **Reconnect** | **Account**: Open Website, Sign Out |
+| Sign-in failed. The reason is under the service name | **Try again** | **More** |
+| Not available. The reason this build cannot sign in is under the service name | None | **More** |
+| Not offered | None | **More** |
+| Uses access keys (S3-Compatible) | None. There is no form for access keys yet | **More** |
+| Needs your OAuth client ID (a service you added) | **Edit…** | **More**: Remove Service |
+| Turn on Connector Network in Settings | The row's sign-in button, disabled | Unchanged |
+| Locked by your organization | None | None |
+
+A token that an older version left for a service you are not signed in to can be removed with **More -> Remove Old Saved Sign-In**.
 
 The sign-in engine is `Helms-AI/ferro-web`. Its catalog says how each built-in service signs in:
 
 | How the service signs in | Services | Works in a development build |
 | :--- | :--- | :--- |
 | The service's MCP server describes its sign-in and registers the app itself | Mobbin, Linear, Notion, Jira | Yes |
-| A Ferro app registered with the service ahead of time | Google Drive, Dropbox, OneDrive, GitHub, Figma, Canva | No. The row says the sign-in is not set up in this build yet |
+| A Ferro app registered with the service ahead of time | Google Drive, Dropbox, OneDrive, GitHub, Figma, Canva | No. After you press **Connect**, the row says the sign-in is not set up in this build yet |
 | The Claude command line tool runs the sign-in | Claude Design | Yes, when the tool is installed |
 | Access keys, not a browser | S3-Compatible | No browser sign-in |
 
 ### Services you add yourself
 
-A service added with **Add Custom Service** has no app registered ahead of time. It needs your own public OAuth client ID: press **Configure** on its row, or use `connector_configure`. Only these services show **Configure**. A client ID saved for a built-in service by an older version is ignored, and an added service cannot take the ID of a built-in one.
+A service added with **Add Custom Service** has no app registered ahead of time. It needs your own public OAuth client ID: press **Edit…** on its row, or use `connector_configure`. Only these services show **Edit…**. A client ID saved for a built-in service by an older version is ignored, and an added service cannot take the ID of a built-in one.
 
 ### Sign-ins from older versions
 
@@ -40,7 +62,7 @@ Mobbin search (the reference browser and `mobbin_search`) runs as the Mobbin acc
 
 ### MCP servers of your assistant tools
 
-When one of your assistant tools already has an MCP server for a service (e.g., Figma MCP), the row shows `Connected · MCP`. The assistant can use that server. Ferro Designer does not call it itself, so Mobbin search still needs its own sign-in. `connector_list` therefore lists such a service as `not_connected` and names the server in `assistant_mcp_server`.
+When one of your assistant tools already has an MCP server for a service (e.g., Figma MCP), the row names that server under the service name. Its status stays **Not connected**, and the count of connected services does not include it. The assistant can use that server. Ferro Designer does not call it itself, so Mobbin search still needs its own sign-in. `connector_list` therefore lists such a service as `not_connected` and names the server in `assistant_mcp_server`.
 
 ## 3. Built-In v0.1 Connectors
 

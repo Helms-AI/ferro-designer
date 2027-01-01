@@ -143,7 +143,7 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
     }
 
     public func beginPKCEAuth(connectorId: String, policy: ProcessPolicy) -> Result<PKCEChallenge, ConnectorError> {
-        guard !policy.readOnlyDefault && policy.allowConnectorNetwork else {
+        guard policy.allowsConnectorSignIn else {
             return .failure(.policyDenied("Enable Connector Network in Settings → CLI / MCP & Audit to start OAuth PKCE."))
         }
         do {
@@ -161,7 +161,7 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
         secretStore: any SecretStoring,
         urlOpener: any URLOpening
     ) async -> Result<ConnectorAuthOutcome, ConnectorError> {
-        guard !policy.readOnlyDefault && policy.allowConnectorNetwork else {
+        guard policy.allowsConnectorSignIn else {
             return .failure(.policyDenied("Enable Connector Network in Settings → CLI / MCP & Audit to start browser sign-in."))
         }
 

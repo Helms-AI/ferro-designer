@@ -310,6 +310,7 @@ final class UIToolCoverageTests: XCTestCase {
 
         // Connectors
         "refreshConnectorsAndStorageAsync()": .tool(.connectorList),
+        "connectorRows()": .tool(.connectorList),
         "connectConnector()": .tool(.connectorConnect),
         "cancelConnectorAuth()": .tool(.connectorConnect),
         "configureConnector()": .tool(.connectorConfigure),
@@ -322,7 +323,6 @@ final class UIToolCoverageTests: XCTestCase {
         "searchMobbinReferences()": .tool(.mobbinSearch),
         "openConnectorPortal()": .excluded(opensBrowser),
         "configuringConnectorID =": .excluded(presentation),
-        "secretStore.hasSecret()": .excluded(readHelper),
 
         // Storage
         "syncStorageProvider()": .tool(.storageSync),
