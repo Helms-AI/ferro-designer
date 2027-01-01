@@ -114,6 +114,9 @@ final class SiteToolsTests: XCTestCase {
         // A section can take the other color mode with data-theme.
         XCTAssertTrue(try text("src/tokens.css").contains("\n[data-theme=\"dark\"] {") || text("src/tokens.css").contains("\n[data-theme=\"light\"] {"))
         XCTAssertTrue(try text("src/stage.ts").contains("WebGPURenderer"))
+        // three.js refreshes the camera only inside its own loop. A frame drawn outside it shows the previous position.
+        XCTAssertFalse(try text("src/stage.ts").contains("frame(0)"), "draws outside the renderer's loop")
+        XCTAssertTrue(try text("src/stage.ts").contains("else if (due > 0)"), "draws only after a change with reduced motion")
         // Only the repository that carries the product's name is its source.
         XCTAssertTrue(try text("SITE.md").contains("acme/anvil"))
         XCTAssertFalse(try text("SITE.md").contains("acme/remote"))

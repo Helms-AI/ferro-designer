@@ -5,6 +5,8 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_accessibility` reads the color of a section that is painted by a `::before` or `::after` layer. Before, it compared the text with the page behind it.
+- The 3D starter draws the scene in the right place with reduced motion. Before, it stayed one scroll step behind.
 - `app_capture` and `app_interact` always give the page its `wait`. Before, they skipped it unless the page scrolled or reloaded.
 - `app_accessibility` tries each hover style, and lists labels that become hard to read under the pointer.
 - A new site names only its own product's repository as a source, and asks for a check at 1024 by 768.

@@ -188,6 +188,21 @@ final class PageStageTests: XCTestCase {
         XCTAssertFalse(rules(good, "aa_issues").contains("text contrast under the pointer"), good.jsonString)
     }
 
+    /// A section may paint its color with a layer from ::before, so that a canvas can sit between the two.
+    func testAuditReadsTheColorOfALayerDrawnBeforeTheContent() async throws {
+        func page(_ ink: String, _ extra: String = "") -> String {
+            hoverPage("section{position:relative;padding:40px}section::before{content:'';position:absolute;inset:0;background:#f1f5f9}p{position:relative;color:\(ink)}\(extra)", "<section><p>On a layer</p></section>")
+        }
+        let good = try await audit(page("#0f172a"))
+        XCTAssertFalse(rules(good, "aa_issues").contains("text contrast"), good.jsonString)
+        let bad = try await audit(page("#cbd5e1"))
+        let found = bad["aa_issues"]?.arrayValue?.filter { $0["rule"] == "text contrast" } ?? []
+        XCTAssertEqual(found.map { $0["text"]?.textValue }, ["On a layer"], bad.jsonString)
+        // A small mark before the words is not their background.
+        let mark = try await audit(page("#f1f5f9", "section::before{inset:0 auto auto 0;width:8px;height:8px}"))
+        XCTAssertFalse(rules(mark, "aa_issues").contains("text contrast"), mark.jsonString)
+    }
+
     func testAuditFollowsHoverToTheLabelBesideARadio() async throws {
         let r = try await audit(hoverPage("label{position:relative}input{position:absolute;inset:0;opacity:0}:checked+span{background:#f1f5f9;color:#0f172a}@media (min-width:1px){input:hover + span{background:#131720}}",
                                           "<label><input type=radio name=a checked><span>Ferro</span></label><label><input type=radio name=a><span>Paper</span></label>"))

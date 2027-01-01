@@ -38,16 +38,27 @@ extension PageStageScripts {
       const r = e.getBoundingClientRect(), s = getComputedStyle(e);
       return r.width > 1 && r.height > 1 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && s.clipPath !== 'inset(50%)';
     };
-    // The solid color behind an element, and the ancestor that paints it. A picture on the way means nobody can compute it.
+    // The styles of the ::before and ::after layers that cover an element from edge to edge.
+    const layersOf = at => ['::before', '::after'].map(part => getComputedStyle(at, part)).filter(s => s.content !== 'none' && /absolute|fixed/.test(s.position) && s.display !== 'none'
+      && parseFloat(s.width) >= at.clientWidth - 1 && parseFloat(s.height) >= at.clientHeight - 1);
+    // The solid color behind an element, the ancestor that paints it, and the part of the page whose pictures can come between. A picture on the way means nobody can compute it.
     const behind = e => {
       const layers = []; let picture = false;
+      const solid = (by, within) => ({ color: layers.reverse().reduce((under, c) => over(c, under)), by, within, picture });
       for (let at = e; at; at = at.parentElement) {
+        for (const s of layersOf(at)) {
+          if (at === e && !(Number(s.zIndex) < 0)) continue;
+          const c = color(s.backgroundColor), alpha = c[3] * Number(s.opacity);
+          if (s.backgroundImage !== 'none') picture = true;
+          if (alpha > 0) layers.push([c[0], c[1], c[2], alpha]);
+          if (alpha === 1) return solid(at, at.parentElement || at);
+        }
         const s = getComputedStyle(at), c = color(s.backgroundColor);
         if (s.backgroundImage !== 'none') picture = true;
         if (c[3] > 0) layers.push(c);
-        if (c[3] === 1) return { color: layers.reverse().reduce((under, c) => over(c, under)), by: at, picture };
+        if (c[3] === 1) return solid(at, at);
       }
-      return { color: layers.reverse().reduce((under, c) => over(c, under), [255, 255, 255, 1]), by: document.documentElement, picture };
+      return { color: layers.reverse().reduce((under, c) => over(c, under), [255, 255, 255, 1]), by: document.documentElement, within: document.documentElement, picture };
     };
     const pictures = [...document.querySelectorAll('img, video, canvas, picture')].filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
       .map(e => ({ e, r: e.getBoundingClientRect() })).filter(p => p.r.width > 40 && p.r.height > 40);
@@ -57,7 +68,7 @@ extension PageStageScripts {
     // The contrast of an element's own words, or `picture` when only a capture can tell.
     const measure = e => {
       const s = getComputedStyle(e), ground = behind(e), range = document.createRange(); range.selectNodeContents(e);
-      if (ground.picture || fixedOver(e, range.getBoundingClientRect(), ground.by)) return { picture: true };
+      if (ground.picture || fixedOver(e, range.getBoundingClientRect(), ground.within)) return { picture: true };
       let ink = color(s.color), alpha = ink[3];
       if (alpha === 0) return null;
       for (let at = e; at && at !== ground.by; at = at.parentElement) alpha *= Number(getComputedStyle(at).opacity);

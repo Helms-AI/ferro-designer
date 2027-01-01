@@ -303,15 +303,22 @@ public struct SiteStarter: Sendable {
         camera.aspect = innerWidth / innerHeight;
         camera.updateProjectionMatrix();
       };
-      const frame = (time: number): void => { draw(time / 1000); renderer.render(scene, camera); };
-      // With reduced motion the scene stands still and is drawn again only after a change of size.
+      const render = (time: number): void => { draw(time / 1000); renderer.render(scene, camera); };
+      // Frames still to draw with reduced motion. The scene then moves only when the reader scrolls.
+      let due = 3;
+      const wake = (): void => { due = 3; };
+      // The renderer updates its camera only inside its own loop, so the loop also runs with reduced motion.
       const run = (): void => {
-        void renderer.setAnimationLoop(reducedMotion.matches || document.hidden ? null : frame);
-        if (reducedMotion.matches) frame(0);
+        wake();
+        void renderer.setAnimationLoop(document.hidden ? null : (time: number) => {
+          if (!reducedMotion.matches) render(time);
+          else if (due > 0) { due--; render(0); }
+        });
       };
 
       resize();
-      addEventListener('resize', () => { resize(); if (reducedMotion.matches) frame(0); });
+      addEventListener('resize', () => { resize(); wake(); });
+      addEventListener('scroll', wake, { passive: true });
       document.addEventListener('visibilitychange', run);
       reducedMotion.addEventListener('change', run);
       run();
