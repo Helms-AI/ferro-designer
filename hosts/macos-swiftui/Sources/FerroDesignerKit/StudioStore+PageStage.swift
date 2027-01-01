@@ -67,6 +67,32 @@ public extension StudioStore {
         try await reading(page, size: request.size, reload: request.reload, calm: request.calm) { _ in try await captureStage(request) }
     }
 
+    /// The same place at several window sizes, on one sheet.
+    func capturePage(_ page: String?, sizes: [CGSize], _ request: PageCaptureRequest) async throws -> ToolValue {
+        var frames: [CaptureFrame] = []
+        for (index, size) in sizes.enumerated() {
+            // Landscape windows share a width and portrait ones a height, so that words stay readable.
+            let scale = size.width > size.height ? min(1, 900 / Double(size.width)) : min(1, 760 / Double(size.height))
+            var taken: CaptureFrame?
+            _ = try await reading(page, size: size, reload: request.reload && index == 0, calm: request.calm) { stage in
+                let report = try Self.decodePageReply(PageScrollReport.self, try await stage.evaluate(PageStageScripts.scroll(to: request.position ?? .pixels(0))))
+                if request.wait > 0 { _ = try await stage.evaluate(PageStageScripts.draw(for: request.wait)) }
+                taken = CaptureFrame(
+                    image: try await stage.capture(width: Int(Double(size.width) * scale)),
+                    label: "\(Int(size.width))x\(Int(size.height))  y \(report.y)")
+                return .null
+            }
+            if let taken { frames.append(taken) }
+        }
+        guard let sheet = CaptureSheet.compose(frames) else { throw StudioToolError.failed("the page could not be captured") }
+        let file = try ToolImages.save(sheet)
+        return [
+            "images": [["path": .string(file.path), "width": .int(sheet.width), "height": .int(sheet.height)]],
+            "url": .text(appDesigner.stage.url?.absoluteString),
+            "frames": .strings(frames.map(\.label))
+        ]
+    }
+
     /// Opens the page and reads it. A page that loads again meanwhile, as a development server makes it do, is read once more.
     private func reading(
         _ page: String?, size: CGSize, reload: Bool, calm: Bool, _ read: @MainActor (any PageStaging) async throws -> ToolValue

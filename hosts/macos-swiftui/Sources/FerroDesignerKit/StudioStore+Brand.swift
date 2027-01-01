@@ -39,7 +39,7 @@ extension StudioStore {
         return Self.draw(CGSize(width: size.width.rounded(), height: size.height)) { image.draw(in: CGRect(origin: .zero, size: $0)) }
     }
 
-    private static func draw(_ size: CGSize, _ body: (CGSize) -> Void) -> CGImage? {
+    nonisolated static func draw(_ size: CGSize, _ body: (CGSize) -> Void) -> CGImage? {
         guard let context = CGContext(data: nil, width: max(1, Int(size.width)), height: max(1, Int(size.height)), bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .high

@@ -86,6 +86,30 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(r.body["frames"]?.arrayValue?.count, 5)
     }
 
+    func testSeveralSizesComeBackOnOneSheet() async throws {
+        let r = await h.call(.appCapture, ["sizes": .strings(["1440x900", "820x1180", "390x844"]), "selector": "#install", "reload": true, "wait": 0])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(stage.shown.map(\.size), [CGSize(width: 1440, height: 900), CGSize(width: 820, height: 1180), CGSize(width: 390, height: 844)])
+        XCTAssertEqual(stage.shown.map(\.reload), [true, false, false], "the page loads once")
+        XCTAssertEqual(stage.captures, 3)
+        let labels = r.body["frames"]?.arrayValue?.compactMap(\.textValue) ?? []
+        XCTAssertEqual(labels.map { $0.components(separatedBy: "  ").first }, ["1440x900", "820x1180", "390x844"])
+        XCTAssertEqual(ToolImages.attachments(in: r.body.jsonString).count, 1)
+        for wrong in [["1440"], ["100x900"], ["1440x900", "9000x900"]] {
+            let bad = await h.call(.appCapture, ["sizes": .strings(wrong)])
+            XCTAssertTrue(bad.isError, wrong.joined())
+        }
+        let both = await h.call(.appCapture, ["sizes": .strings(["390x844"]), "frames": 4])
+        XCTAssertTrue(both.isError)
+    }
+
+    func testFramesOfDifferentSizesKeepTheirShapeAndNeverOverlap() throws {
+        let sizes = [CGSize(width: 900, height: 562), CGSize(width: 900, height: 506), CGSize(width: 389, height: 560)]
+        let places = CaptureSheet.places(for: sizes)
+        XCTAssertEqual(places.map(\.size), sizes)
+        for (i, a) in places.enumerated() { for b in places[(i + 1)...] { XCTAssertFalse(a.intersects(b)) } }
+    }
+
     func testACaptureOfASlowPageSaysThatItMayBeBehind() async throws {
         let fine = await h.call(.appCapture, ["frames": 2, "wait": 0.5])
         XCTAssertNil(fine.body["warning"]?.textValue)

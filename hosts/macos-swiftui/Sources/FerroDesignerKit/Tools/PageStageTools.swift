@@ -25,6 +25,7 @@ public enum PageStageTools: StudioToolModule {
             "page": pageInput,
             "scroll": ToolInput.text("top, bottom, a percentage such as 50%, or pixels. Without it the page stays where it is"),
             "selector": ToolInput.text("CSS selector to bring to the middle of the picture, instead of scroll"),
+            "sizes": ToolInput.list("Window sizes to put side by side on one sheet, such as 1440x900 and 390x844. Up to 8, instead of width, height and frames"),
             "frames": ToolInput.integer("Pictures on the sheet, 1 to 12 (default: 1)"),
             "across": ToolInput.text("scroll for frames from top to bottom (default), or time for frames of the same place"),
             "seconds": ToolInput.number("Length of a time sheet, 0.1 to 20 (default: 2)"),
@@ -53,6 +54,10 @@ public enum PageStageTools: StudioToolModule {
             request.duration = try arguments.double("seconds", in: 0.1...20) ?? 2
             request.wait = try arguments.double("wait", in: 0...10) ?? 0.6
             request.reload = try arguments.bool("reload") ?? false
+            if let names = arguments.textList("sizes"), !names.isEmpty {
+                guard request.frames == 1 else { throw StudioToolError.invalidArgument(name: "sizes", reason: "pass sizes or frames, not both") }
+                return output(try await ctx.store.capturePage(arguments.text("page"), sizes: try windowSizes(names), request))
+            }
             return output(try await ctx.store.capturePage(arguments.text("page"), request))
         },
         tool(.appInteract, "interact", "Use the running page: click, hover, drag, type or press a key, then see the result as a picture", inputs: [
@@ -118,6 +123,18 @@ public enum PageStageTools: StudioToolModule {
     ]
 
     private static func calm(_ arguments: StudioToolArguments) throws -> Bool { try arguments.choice("motion", Motion.self) == .reduced }
+
+    private static func windowSizes(_ names: [String]) throws -> [CGSize] {
+        let sizes = names.compactMap { name -> CGSize? in
+            let sides = name.lowercased().split(separator: "x").compactMap { Int($0) }
+            guard sides.count == 2, sides.allSatisfy((320...2560).contains) else { return nil }
+            return CGSize(width: sides[0], height: sides[1])
+        }
+        guard sizes.count == names.count, sizes.count <= 8 else {
+            throw StudioToolError.invalidArgument(name: "sizes", reason: "use up to 8 sizes such as 1440x900, each side from 320 to 2560")
+        }
+        return sizes
+    }
 
     /// Without a size, the page keeps the one it has.
     @MainActor

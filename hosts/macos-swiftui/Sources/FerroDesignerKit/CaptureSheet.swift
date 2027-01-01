@@ -33,6 +33,7 @@ public enum CaptureSheet {
     public static func compose(_ frames: [CaptureFrame]) -> CGImage? {
         guard let first = frames.first?.image else { return nil }
         guard frames.count > 1 else { return first }
+        if frames.contains(where: { $0.image.width != first.width || $0.image.height != first.height }) { return composeMixed(frames) }
         let columns = columns(count: frames.count, frame: CGSize(width: first.width, height: first.height))
         let rows = (frames.count + columns - 1) / columns
         let cell = CGSize(width: first.width + gap, height: first.height + gap + labelHeight)
@@ -56,6 +57,44 @@ public enum CaptureSheet {
                 x: x, y: top - Double(labelHeight + first.height), width: Double(first.width), height: Double(first.height)))
         }
         return context.makeImage()
+    }
+}
+
+extension CaptureSheet {
+    static let mixedWidth = 1824
+
+    /// Where pictures of different sizes go: in rows from the left, each with its label above. Counted from the top.
+    static func places(for sizes: [CGSize]) -> [CGRect] {
+        var x = Double(gap), y = Double(gap), row = 0.0
+        return sizes.map { size in
+            if x > Double(gap), x + Double(size.width) + Double(gap) > Double(mixedWidth) {
+                x = Double(gap)
+                y += row
+                row = 0
+            }
+            defer {
+                x += Double(size.width) + Double(gap)
+                row = max(row, Double(size.height) + Double(gap + labelHeight))
+            }
+            return CGRect(x: x, y: y + Double(labelHeight), width: Double(size.width), height: Double(size.height))
+        }
+    }
+
+    private static func composeMixed(_ frames: [CaptureFrame]) -> CGImage? {
+        let places = places(for: frames.map { CGSize(width: $0.image.width, height: $0.image.height) })
+        let width = Int(places.map(\.maxX).max() ?? 0) + gap, height = Int(places.map(\.maxY).max() ?? 0) + gap
+        return StudioStore.draw(CGSize(width: width, height: height)) { _ in
+            guard let canvas = NSGraphicsContext.current?.cgContext else { return }
+            canvas.setFillColor(CGColor(gray: 0.13, alpha: 1))
+            canvas.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            for (frame, place) in zip(frames, places) {
+                let bottom = Double(height) - Double(place.maxY)
+                canvas.draw(frame.image, in: CGRect(x: Double(place.minX), y: bottom, width: Double(place.width), height: Double(place.height)))
+                (frame.label as NSString).draw(at: NSPoint(x: Double(place.minX), y: bottom + Double(place.height) + 5), withAttributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.white
+                ])
+            }
+        }
     }
 }
 
