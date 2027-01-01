@@ -2431,6 +2431,9 @@ public struct AssistantThread: Identifiable, Codable, Equatable, Sendable {
     public let createdAt: String
     public var updatedAt: String
     public var messages: [AssistantMessage]
+    /// Additional information keyed by immutable message ID. Legacy messages need no metadata.
+    var designerMetadata: [String: DesignerMessageMetadata]?
+    var clearedCursor: Int?
 
     public init(
         id: String = UUID().uuidString,
@@ -2453,6 +2456,8 @@ public struct AssistantScopeArchive: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var activeThreadID: String?
     public var threads: [AssistantThread]
+    /// Retain only opaque request keys so retries cannot resurrect deleted material.
+    var retiredRequests: Set<String>?
 
     public init(schemaVersion: Int = 1, activeThreadID: String? = nil, threads: [AssistantThread] = []) {
         self.schemaVersion = schemaVersion
@@ -2461,14 +2466,15 @@ public struct AssistantScopeArchive: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, activeThreadID, threads
+        case schemaVersion, activeThreadID, threads, retiredRequests
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
         self.activeThreadID = try? c.decodeIfPresent(String.self, forKey: .activeThreadID)
-        self.threads = (try? c.decodeIfPresent([AssistantThread].self, forKey: .threads)) ?? []
+        self.threads = try c.decode([AssistantThread].self, forKey: .threads)
+        self.retiredRequests = try c.decodeIfPresent(Set<String>.self, forKey: .retiredRequests)
     }
 }
 

@@ -240,6 +240,7 @@ public struct StudioToolContext {
     public let store: StudioStore
     public let arguments: StudioToolArguments
     public let origin: StudioToolOrigin
+    public var clientName: String = "Assistant"
     /// False when no app window is running and the store was loaded only for this call.
     public let isLiveApp: Bool
     /// The saved policy, widened by the flags of an external caller.
@@ -318,6 +319,7 @@ public protocol StudioToolModule {
 public enum StudioToolRegistry {
     public static let modules: [any StudioToolModule.Type] = [
         RepairedTools.self,
+        DesignerConversationTools.self,
         ProjectTools.self,
         DesignSystemTools.self,
         AppDesignerTools.self,
