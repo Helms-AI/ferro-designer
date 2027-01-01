@@ -1,0 +1,84 @@
+// Project the document's semantic colours onto the pinned theme provider.
+namespace designer;
+
+pub struct BundlePalette {
+    pub palette: ThemeTokens,
+    pub valid: bool,
+}
+
+impl ThemeProvider for BundlePalette {
+    fn theme_id(self) -> str { self.palette.id }
+    fn tokens(self) -> ThemeTokens { self.palette }
+}
+
+@noinline
+priv fn document_color(entries: Vec<DesignToken>, raw: str) -> Option<Rgb> {
+    let value: str = raw.trim()
+    let depth: u64 = 0u64
+    while depth < 32u64 {
+        if value.len() < 3u64 || value.byte(0u64) != 123u8 {
+            return rgb_from_hex6(value)
+        }
+        let j: u64 = 0u64
+        let found: bool = false
+        while j < entries.len() {
+            let entry: DesignToken = entries[j]
+            if entry.dtcg_type == "color" && value == "{${entry.name}}" {
+                value = entry.value.trim()
+                found = true
+                break
+            }
+            j = j + 1u64
+        }
+        if !found { return Option<Rgb>.None }
+        depth = depth + 1u64
+    }
+    Option<Rgb>.None
+}
+
+@noinline
+pub fn resolve_bundle_palette(b: DesignSystemBundle) -> BundlePalette {
+    let p: ThemeTokens = resolve_palette(b.default_theme)
+    let valid: bool = true
+    let i: u64 = 0u64
+    while i < b.tokens.len() {
+        let entry: DesignToken = b.tokens[i]
+        if entry.dtcg_type == "color" && token_tier_name(entry.tier) == "semantic" {
+            let key: str = entry.name
+            match document_color(b.tokens, entry.value) {
+                .Some(c) => {
+                    if key == "color.canvas" || key == "bg_canvas" { p.bg_canvas = c }
+                    else if key == "color.rail" || key == "bg_rail" { p.bg_rail = c }
+                    else if key == "color.surface" || key == "bg_surface" { p.bg_surface = c }
+                    else if key == "color.elevated" || key == "bg_elevated" { p.bg_elevated = c }
+                    else if key == "color.border" || key == "border_row" { p.border_row = c }
+                    else if key == "color.border.subtle" || key == "border_subtle" { p.border_subtle = c }
+                    else if key == "color.border.strong" || key == "border_strong" { p.border_strong = c }
+                    else if key == "color.text.primary" || key == "text_primary" { p.text_primary = c }
+                    else if key == "color.text.secondary" || key == "text_secondary" { p.text_secondary = c }
+                    else if key == "color.text.muted" || key == "text_muted" { p.text_muted = c }
+                    else if key == "color.accent" || key == "accent" { p.accent = c }
+                    else if key == "color.on.accent" || key == "accent_fg" { p.accent_fg = c }
+                    else if key == "color.accent.soft" || key == "accent_soft" { p.accent_soft = c }
+                    else if key == "color.success" || key == "success" { p.success = c }
+                    else if key == "color.success.soft" || key == "success_soft" { p.success_soft = c }
+                    else if key == "color.danger" || key == "danger" { p.danger = c }
+                    else if key == "color.danger.soft" || key == "danger_soft" { p.danger_soft = c }
+                    else if key == "color.info" || key == "info" { p.info = c }
+                    else if key == "color.info.soft" || key == "info_soft" { p.info_soft = c }
+                    else if key == "color.warning" || key == "warning" { p.warning = c }
+                    else if key == "color.warning.soft" || key == "warning_soft" { p.warning_soft = c }
+                    else if key == "color.reason" || key == "reason" { p.reason = c }
+                    else if key == "color.reason.soft" || key == "reason_soft" { p.reason_soft = c }
+                    else if key == "color.signal" || key == "signal" { p.signal = c }
+                    else if key == "color.signal.node" || key == "signal_node" { p.signal_node = c }
+                    else if key == "color.signal.soft" || key == "signal_soft" { p.signal_soft = c }
+                    else if key == "color.focus.ring" || key == "focus_ring" { p.focus_ring = c }
+                },
+                .None => { valid = false },
+            }
+        }
+        i = i + 1u64
+    }
+    BundlePalette { palette: p, valid: valid }
+}

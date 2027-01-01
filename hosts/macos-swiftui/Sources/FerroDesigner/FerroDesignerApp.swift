@@ -65,12 +65,21 @@ struct FerroDesignerApp: App {
         BrandAssets.registerFonts()
     }
 
+    private func refreshAppearance() {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        store.sharedPalette = try? SharedThemeHome.configured?.palette(systemDark: dark)
+    }
+
     var body: some Scene {
         WindowGroup("Ferro Designer") {
             StudioShellView(store: store)
                 .frame(minWidth: WorkspaceLayoutState.minWindowWidth, minHeight: WorkspaceLayoutState.minWindowHeight)
                 .preferredColorScheme(store.activePalette.isDark ? .dark : .light)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    refreshAppearance()
+                }
                 .onAppear {
+                    refreshAppearance()
                     let capturedStore = store
                     appDelegate.onWillTerminate = { [weak capturedStore] in
                         capturedStore?.stopWorkspaceWatcher()

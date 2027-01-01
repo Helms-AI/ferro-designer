@@ -140,6 +140,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
     public var activeScreen: StudioScreen = .assetForge
     public var paletteID: ThemePaletteID = .ferro
+    public var followsSharedAppearance: Bool = true
     public var activeProjectID: String?
     public var activeDesignSystemID: String?
     public var selectedModelID: String?
@@ -160,6 +161,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         schemaVersion: Int = 1,
         activeScreen: StudioScreen = .assetForge,
         paletteID: ThemePaletteID = .ferro,
+        followsSharedAppearance: Bool = true,
         activeProjectID: String? = nil,
         activeDesignSystemID: String? = nil,
         selectedModelID: String? = nil,
@@ -179,6 +181,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.schemaVersion = schemaVersion
         self.activeScreen = activeScreen
         self.paletteID = paletteID
+        self.followsSharedAppearance = followsSharedAppearance
         self.activeProjectID = activeProjectID
         self.activeDesignSystemID = activeDesignSystemID
         self.selectedModelID = selectedModelID
@@ -200,6 +203,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
         self.activeScreen = (try? c.decodeIfPresent(StudioScreen.self, forKey: .activeScreen)) ?? .assetForge
+        self.followsSharedAppearance = (try? c.decodeIfPresent(Bool.self, forKey: .followsSharedAppearance)) ?? true
         self.paletteID = (try? c.decodeIfPresent(ThemePaletteID.self, forKey: .paletteID)) ?? .ferro
         self.activeProjectID = try? c.decodeIfPresent(String.self, forKey: .activeProjectID)
         self.activeDesignSystemID = try? c.decodeIfPresent(String.self, forKey: .activeDesignSystemID)

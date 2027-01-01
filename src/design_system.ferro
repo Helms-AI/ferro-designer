@@ -253,7 +253,47 @@ pub fn design_system_meta_json(b: DesignSystemBundle) -> str {
 
 @noinline
 pub fn compile_dtcg_json(b: DesignSystemBundle) -> str {
-    export_theme_dtcg_json(resolve_theme_by_id(b.default_theme))
+    let base: ThemeTokens = resolve_palette(b.default_theme)
+    let out: str = "{\"schema_version\":1,\"contract_id\":\""
+    out.push(theme_contract_id())
+    out.push("\",\"id\":\"")
+    push_json_esc(mut out, b.id)
+    out.push("\",\"mode\":\"")
+    out.push(if base.id == "high-contrast" { "high-contrast" } else if base.is_dark { "dark" } else { "light" })
+    out.push("\"")
+    append_dtcg_tier(mut out, b.tokens, "primitive")
+    append_dtcg_tier(mut out, b.tokens, "semantic")
+    append_dtcg_tier(mut out, b.tokens, "component")
+    out.push("}\n")
+    out
+}
+
+priv fn append_dtcg_tier(mut out: str, tokens: Vec<DesignToken>, tier: str) {
+    out.push(",\"")
+    out.push(tier)
+    out.push("\":{")
+    let first: bool = true
+    let i: u64 = 0u64
+    while i < tokens.len() {
+        let entry: DesignToken = tokens[i]
+        if token_tier_name(entry.tier) == tier {
+            if !first { out.push(",") }
+            first = false
+            out.push("\"")
+            push_json_esc(mut out, entry.name)
+            out.push("\":{\"")
+            out.push_byte(36u8)
+            out.push("type\":\"")
+            push_json_esc(mut out, entry.dtcg_type)
+            out.push("\",\"")
+            out.push_byte(36u8)
+            out.push("value\":\"")
+            push_json_esc(mut out, entry.value)
+            out.push("\"}")
+        }
+        i = i + 1u64
+    }
+    out.push("}")
 }
 
 @noinline
@@ -284,10 +324,50 @@ pub fn compile_ferro_theme_source(t: ThemeTokens) -> str {
     out.push_u64(t.dur_med_ms.to_u64())
     out.push(" · dur_slow_ms: ")
     out.push_u64(t.dur_slow_ms.to_u64())
-    out.push("\n    resolve_theme_by_id(\"")
+    out.push("\n    let t: ThemeTokens = resolve_theme_by_id(\"")
     out.push(t.id)
-    out.push("\")\n}\n")
+    out.push("\")\n")
+    append_rgb_assignment(mut out, "bg_canvas", t.bg_canvas)
+    append_rgb_assignment(mut out, "bg_rail", t.bg_rail)
+    append_rgb_assignment(mut out, "bg_surface", t.bg_surface)
+    append_rgb_assignment(mut out, "bg_elevated", t.bg_elevated)
+    append_rgb_assignment(mut out, "border_row", t.border_row)
+    append_rgb_assignment(mut out, "border_subtle", t.border_subtle)
+    append_rgb_assignment(mut out, "border_strong", t.border_strong)
+    append_rgb_assignment(mut out, "text_primary", t.text_primary)
+    append_rgb_assignment(mut out, "text_secondary", t.text_secondary)
+    append_rgb_assignment(mut out, "text_muted", t.text_muted)
+    append_rgb_assignment(mut out, "accent", t.accent)
+    append_rgb_assignment(mut out, "accent_fg", t.accent_fg)
+    append_rgb_assignment(mut out, "accent_soft", t.accent_soft)
+    append_rgb_assignment(mut out, "success", t.success)
+    append_rgb_assignment(mut out, "success_soft", t.success_soft)
+    append_rgb_assignment(mut out, "danger", t.danger)
+    append_rgb_assignment(mut out, "danger_soft", t.danger_soft)
+    append_rgb_assignment(mut out, "info", t.info)
+    append_rgb_assignment(mut out, "info_soft", t.info_soft)
+    append_rgb_assignment(mut out, "warning", t.warning)
+    append_rgb_assignment(mut out, "warning_soft", t.warning_soft)
+    append_rgb_assignment(mut out, "reason", t.reason)
+    append_rgb_assignment(mut out, "reason_soft", t.reason_soft)
+    append_rgb_assignment(mut out, "signal", t.signal)
+    append_rgb_assignment(mut out, "signal_node", t.signal_node)
+    append_rgb_assignment(mut out, "signal_soft", t.signal_soft)
+    append_rgb_assignment(mut out, "focus_ring", t.focus_ring)
+    out.push("    t\n}\n")
     out
+}
+
+priv fn append_rgb_assignment(mut out: str, field: str, color: Rgb) {
+    out.push("    t.")
+    out.push(field)
+    out.push(" = Rgb { r: ")
+    out.push_u64(color.r.to_u64())
+    out.push("u8, g: ")
+    out.push_u64(color.g.to_u64())
+    out.push("u8, b: ")
+    out.push_u64(color.b.to_u64())
+    out.push("u8 }\n")
 }
 
 @noinline
@@ -382,6 +462,13 @@ pub fn default_data_dir() -> str {
 
 @noinline
 pub fn load_bundle_from_dir(data_dir: str, sys_id: str) -> Result<DesignSystemBundle, str> {
+    load_bundle_variant(data_dir, sys_id, "")
+}
+
+pub fn load_bundle_variant(data_dir: str, sys_id: str, mode: str) -> Result<DesignSystemBundle, str> {
+    if sys_id.len() == 0u64 || sys_id.contains("/") || sys_id.contains("\\") || sys_id.contains("..") {
+        return Result<DesignSystemBundle, str>.Err("invalid design system id")
+    }
     let path: str = "${data_dir}/systems/${sys_id}.ferro-ds/design-system.json"
     if !std.sys.Fs.exists(path) {
         return Result<DesignSystemBundle, str>.Err("design system not found: ${sys_id}")
@@ -390,15 +477,5 @@ pub fn load_bundle_from_dir(data_dir: str, sys_id: str) -> Result<DesignSystemBu
     if txt.len() == 0u64 {
         return Result<DesignSystemBundle, str>.Err("empty design-system.json for ${sys_id}")
     }
-    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
-    let pid: str = json_extract_str(txt, "id")
-    if pid.len() > 0u64 { b.id = pid } else { b.id = sys_id }
-    let pname: str = json_extract_str(txt, "name")
-    if pname.len() > 0u64 { b.name = pname }
-    let pver: str = json_extract_str(txt, "version")
-    if pver.len() > 0u64 { b.version = pver }
-    let pth: str = json_extract_str(txt, "defaultTheme")
-    if pth.len() == 0u64 { pth = json_extract_str(txt, "default_theme") }
-    if pth.len() > 0u64 { b.default_theme = pth }
-    Result<DesignSystemBundle, str>.Ok(b)
+    read_design_bundle(txt, sys_id, mode)
 }

@@ -618,7 +618,7 @@ impl DesignExporter for TargetBundleExporter {
 
     @noinline
     fn export_target(self, bdl: DesignSystemBundle, target_id: str) -> Result<ExportArtifact, str> {
-        let p: ThemeTokens = resolve_theme_by_id(bdl.default_theme)
+        let p: ThemeTokens = resolve_bundle_palette(bdl).palette
         if target_id == "ferro-ui" {
             return Result<ExportArtifact, str>.Ok(mk_artifact(target_id, "themes/${p.id}.ferro", compile_ferro_theme_source(p)))
         }
@@ -735,18 +735,25 @@ pub fn WcagContrastGate.new() -> WcagContrastGate { WcagContrastGate { tag: 2u8 
 impl DesignGate for WcagContrastGate {
     fn gate_id(self) -> str { "wcag-contrast" }
     @noinline
-    fn evaluate_bundle(self, _bdl: DesignSystemBundle) -> GateReport {
+    fn evaluate_bundle(self, bdl: DesignSystemBundle) -> GateReport {
         let rep: GateReport = GateReport { gate_id: "wcag-contrast", ok: true, findings: Vec.new() }
-        let reports: Vec<ThemeTckReport> = run_official_theme_tcks()
+        let provider: BundlePalette = resolve_bundle_palette(bdl)
+        if !provider.valid {
+            rep.ok = false
+            rep.findings.push(GateFinding { rule: "DS002", severity: "error", message: "Invalid theme colour or reference" })
+            return rep
+        }
+        let aaa: bool = bdl.default_theme == "high-contrast"
+        let tr: ThemeTckReport = if aaa { run_theme_tck_aaa(provider) } else { run_theme_tck(provider) }
         let i: u64 = 0u64
-        while i < reports.len() {
-            let tr: ThemeTckReport = reports[i]
-            if !tr.ok {
+        while i < tr.checks.len() {
+            let check: ThemeTckCheck = tr.checks[i]
+            if !check.passed {
                 rep.ok = false
                 rep.findings.push(GateFinding {
-                    rule: "WCAG-AA",
+                    rule: if aaa { "WCAG-AAA" } else { "WCAG-AA" },
                     severity: "error",
-                    message: "ferro-theme TCK failed for ${tr.theme_id}",
+                    message: check.name,
                 })
             }
             i = i + 1u64
@@ -769,15 +776,39 @@ pub fn PublishGatePolicy.evaluate_publish(report: GateReport, override_reason: s
     Result<bool, str>.Ok(true)
 }
 
+pub fn bundle_contrast_json(report: GateReport) -> str {
+    let out: str = "{\"schema_version\":1,\"all_passed\":"
+    out.push(if report.ok { "true" } else { "false" })
+    out.push(",\"themes_checked\":1,\"findings\":[")
+    let i: u64 = 0u64
+    while i < report.findings.len() {
+        let finding: GateFinding = report.findings[i]
+        if i > 0u64 { out.push(",") }
+        out.push("{\"rule\":\"")
+        push_json_esc(mut out, finding.rule)
+        out.push("\",\"message\":\"")
+        push_json_esc(mut out, finding.message)
+        out.push("\"}")
+        i = i + 1u64
+    }
+    out.push("]}\n")
+    out
+}
+
 @noinline
 pub fn gate_audit_all_palettes_json() -> str {
-    let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
-    let rep: GateReport = WcagContrastGate.new().evaluate_bundle(bdl)
+    let reports: Vec<ThemeTckReport> = run_official_theme_tcks()
+    let passed: bool = true
+    let j: u64 = 0u64
+    while j < reports.len() {
+        if !reports[j].ok { passed = false }
+        j = j + 1u64
+    }
     let ids: Vec<str> = list_official_theme_ids()
     let out: str = "{\"schema_version\":1,\"contract_id\":\""
     out.push(theme_contract_id())
     out.push("\",\"all_passed\":")
-    out.push(if rep.ok { "true" } else { "false" })
+    out.push(if passed { "true" } else { "false" })
     out.push(",\"themes_checked\":")
     out.push_u64(ids.len())
     out.push(",\"palettes\":[")

@@ -80,6 +80,9 @@ struct ContainedCommandLine {
         environment["FERRO_DESIGNER_SECRETS"] = "memory"
         environment["FERRO_DESIGNER_DATA_DIR"] = home.appendingPathComponent("data").path
         environment["FERRO_WEB_CONNECTORS_DIR"] = home.appendingPathComponent("connectors").path
+        environment["FERRO_THEME_HOME"] = home.appendingPathComponent("theme").path
+        environment["FERRO_THEME_REGISTRY_URL"] = nil
+        environment["FERRO_THEME_REGISTRY_TOKEN"] = nil
         environment["PATH"] = "\(tools.path):/usr/bin:/bin"
         for secret in ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"] {
             environment[secret] = nil

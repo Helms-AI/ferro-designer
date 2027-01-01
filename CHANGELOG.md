@@ -5,6 +5,9 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Create and review portable themes from selected design system variants in the macOS app. Save a local file or confirm the contents and license before submitting to a configured registry.
+- Designer can follow shared appearance preferences. Editor palette changes leave the design system untouched.
+- Export and contrast checks read saved token values and selected variants. The CLI and MCP expose portable JSON through `export_bundle`.
 - A preview that a tool started keeps running when you open another tab. Before, a glance at another tab ended the work of an agent.
 - `FERRO_DESIGNER_BACKGROUND=1` opens the app behind your other windows, for a copy that only an agent uses.
 - Two design lessons: let a character stand on the live part of the page, and give every possible answer its own picture of one scene.
