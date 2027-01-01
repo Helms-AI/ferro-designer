@@ -92,16 +92,17 @@ App Designer opens on the project's first cloned repository and remembers the so
 
 ## 5. 1:1 CLI == stdio MCP Surface
 
-| Tool | Side Effects | Description |
+| Tool | Asks first | Description |
 | :--- | :--- | :--- |
-| `github_auth_status` | `read_only` | Signed-in user & accessible org count (never returns tokens) |
-| `github_orgs_list` | `network_read` | List organizations and `can_create_repo` flags |
-| `github_repos_list` | `network_read` | List accessible repos across orgs |
-| `github_repo_create` | `network_write` | Create a new repo in an allowed org/account |
-| `github_repo_clone_and_link` | `local_write` | Clone an uncloned GitHub repo to chosen path and link to a Project |
-| `project_list` | `read_only` | List local/synced Projects and bound design systems |
-| `project_create` | `local_write` | Create a new Project bound to a Design System |
-| `project_add_repo` | `local_write` | Attach a GitHub repo and platform target to a Project |
-| `project_sync_design` | `network_write` | Open design-sync PRs across linked repos |
-| `project_component_source` | `read_only` | List the files the components become in a repository, and what changes |
-| `project_sync_components` | `network_write` | Open a PR with the components as code in the repository's stack |
+| `github_auth_status` | No | The signed-in GitHub account and the other available accounts. Never returns a token |
+| `github_repos_list` | No | List the repositories the signed-in account can use. `owner` keeps one user or organization |
+| `github_repo_create` | Yes | Create a repository, link it to a project and optionally clone it |
+| `repo_clone` | No | Clone a repository into a new folder and link it, or link a folder that is already cloned. Never overwrites a folder |
+| `project_list` | No | List the projects and their design systems |
+| `project_create` | No | Create a project bound to a design system |
+| `project_link_repos` | No | Link one or more repositories to a project |
+| `project_sync_design` | Yes | Open design-sync pull requests in the linked repositories |
+| `project_component_source` | No | List the files the components become in a repository, and what changes |
+| `project_sync_components` | Yes | Open a pull request with the components as code in the repository's stack |
+
+No tool lists the organizations of an account. `AI_AND_MCP.md` lists every tool and says which steps ask first.
