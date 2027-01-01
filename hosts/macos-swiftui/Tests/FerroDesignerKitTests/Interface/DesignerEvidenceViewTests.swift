@@ -99,11 +99,25 @@ final class DesignerEvidenceViewTests: XCTestCase {
             <style>body{background:white;color:black;font:16px system-ui}</style><h1>Meet the team</h1>
             """)
         h.store.liveRepoURL = try await server.start()
+        var baseline: ToolValue?
         for revision in ["Reduced motion", "A", "B", "Other thread"] {
             let result = await h.call(.designerReview, ["project": "demo", "revision": .string(revision), "widths": [390],
                 "motion": revision == "Reduced motion" ? "reduced" : "full",
                 "thread_id": revision == "Other thread" ? "elsewhere" : thread, "artifact_id": "Home"], origin: .mcp)
             XCTAssertEqual(result.body["status"], "completed", result.body.jsonString)
+            if revision == "A" { baseline = result.body["review_id"] }
+            if revision == "B" {
+                let url = URL(fileURLWithPath: try XCTUnwrap(result.body["report_path"]?.textValue))
+                var saved = try JSONDecoder().decode([String: ToolValue].self, from: Data(contentsOf: url))
+                guard case .object(var item) = saved["cases"]?.arrayValue?.first else {
+                    return XCTFail("Missing saved screen")
+                }
+                item["comparison"] = ["provider": "Ferro Capture", "passed": true, "diff_percent": 0,
+                                      "changed_pixels": 0, "regions": []]
+                saved["cases"] = [.object(item)]
+                saved["baseline"] = try XCTUnwrap(baseline)
+                try JSONEncoder().encode(saved).write(to: url, options: .atomic)
+            }
         }
         server.stop()
 
@@ -119,8 +133,12 @@ final class DesignerEvidenceViewTests: XCTestCase {
         XCTAssertFalse(sheet.shows("Compare captures"))
         try sheet.press("Review Home · B")
         await sheet.expect("Compare captures")
+        await sheet.expect("Change from the original baseline")
         try sheet.press("Compare captures")
         await sheet.expect("No pixels changed")
+        XCTAssertFalse(sheet.shows("Change from the original baseline"))
+        try sheet.press("Show one")
+        await sheet.expect("Change from the original baseline")
         try sheet.press("Draft Home · B")
         await sheet.expect("ThemeSwitch")
         await sheet.expect("Switch persists on reload")

@@ -162,6 +162,10 @@ Each theme selection is checked again after reload. Steps can inspect, click or 
 
 Check each case's `findings`, `steps` and `image_path`. A completed review may still contain problems. The report measures visible interactions, heading overlap, horizontal overflow, runtime errors and automated accessibility checks. Run `app_accessibility` separately for image contrast sampling. This avoids scrolling the page between an action and its screenshot.
 
+For `expect_focus`, Designer waits up to five seconds for the destination to settle in view. If it stays offscreen, the step reports that the destination did not settle. Verify navigation before drawing conclusions about overlap. Designer also allows up to two seconds for visible images to decode. An `image_unavailable` finding identifies an image that was missing or still loading.
+
+Include the current `thread_id` and the same `artifact_id` on both reviews. Open **Design brief → Review evidence** and select the newer review. Use **Compare captures** to see matching screens together. **Show one** restores the saved result. A new comparison uses the displayed files and can differ from a comparison with another baseline.
+
 For comparisons, set `baseline` to a previous `review_id` with the same project, URL, sizes, motion, themes and input sequence. The default `max_diff_percent` is zero. Ferro Capture 0.4.1 supplies a verdict, regions and heatmap when available. Designer computes a local pixel difference when Capture is missing. Inspect `comparison.passed` for the actual verdict.
 
 For a native observation, pass a single `pid` and `window_id` from Ferro Desktop 0.220.0. The app saves the selected window and a local accessibility tree with bounds in image pixels. An unavailable or incomplete observation cannot establish a pass. Repeat after the action to verify the outcome.

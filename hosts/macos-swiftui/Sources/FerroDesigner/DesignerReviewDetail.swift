@@ -77,6 +77,10 @@ private struct CaptureComparison: View {
         matches.first { $0.id == (baselineID ?? review.baselineID) } ?? matches.first
     }
     private var selected: DesignerEvidenceReview? { comparing ? baseline : nil }
+    private var savedDifference: Double? {
+        if pictures?.difference != nil, let selected, selected.id == review.baselineID { return nil }
+        return capture.savedDifference
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -116,7 +120,7 @@ private struct CaptureComparison: View {
             } else {
                 ProgressView("Reading capture…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if !capture.findings.isEmpty || capture.manualChecks > 0 || capture.savedDifference != nil {
+            if !capture.findings.isEmpty || capture.manualChecks > 0 || savedDifference != nil {
                 Divider()
                 ScrollView {
                     findings.frame(maxWidth: .infinity, alignment: .leading)
@@ -150,8 +154,9 @@ private struct CaptureComparison: View {
 
     private var findings: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let change = capture.savedDifference {
-                Text("Change from the original baseline · \(change.formatted())%").foregroundStyle(secondary)
+            if let change = savedDifference {
+                let percent = change.formatted(.number.precision(.fractionLength(0...2)))
+                Text("Change from the original baseline · \(percent)%").foregroundStyle(secondary)
             }
             ForEach(Array(capture.findings.enumerated()), id: \.offset) { _, finding in
                 VStack(alignment: .leading, spacing: 3) {
