@@ -8,6 +8,8 @@ struct ComponentInspectorList: View {
     let palette: ThemePalette
 
     @State private var position: ComponentPlacementPosition = .after
+    /// False places a component on the page on show only.
+    @State private var onEveryPage = false
     /// Why the last Place or Remove did not work.
     @State private var problem: String? = nil
     /// The component being placed, so that a second press does not place it twice.
@@ -17,7 +19,7 @@ struct ComponentInspectorList: View {
         let model = store.componentInspector
         let p = palette
         VStack(alignment: .leading, spacing: 16) {
-            if model.placeable.isEmpty && model.placed.isEmpty {
+            if model.placeable.isEmpty && model.placed.isEmpty && model.elsewhere.isEmpty {
                 Text("A component with markup can go next to any element of the running page. After shows it. The repository does not change.")
                     .font(.system(size: 12))
                     .foregroundStyle(Color(rgb: p.textMuted))
@@ -29,6 +31,9 @@ struct ComponentInspectorList: View {
             }
             if !model.placed.isEmpty {
                 placedSection(model, palette: p)
+            }
+            if !model.elsewhere.isEmpty {
+                elsewhereSection(model, palette: p)
             }
             if let problem {
                 Text(problem)
@@ -64,6 +69,17 @@ struct ComponentInspectorList: View {
                         .foregroundStyle(Color(rgb: p.textSecondary))
                     StudioMenuPicker(
                         selection: $position, options: ComponentPlacementPosition.allCases, label: { $0.label }, palette: p)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Show on")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                    Picker("Show on", selection: $onEveryPage) {
+                        Text("This page").tag(false)
+                        Text("Every page").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
             } else if let hint = model.placingHint {
                 Text(hint)
@@ -109,12 +125,42 @@ struct ComponentInspectorList: View {
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .help(item.place)
+                    if item.isOnEveryPage {
+                        Text("On every page")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    }
                     if let problem = item.problem {
                         Text(problem)
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color(rgb: p.warning))
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                } action: {
+                    FerroSecondaryButton(title: "Remove", palette: p) { remove(item.id) }
+                }
+            }
+        }
+    }
+
+    // MARK: - On other pages
+
+    private func elsewhereSection(_ model: ComponentInspectorModel, palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionLabel("ON OTHER PAGES", palette: p)
+            ForEach(model.elsewhere) { item in
+                row(palette: p) {
+                    Text(item.component)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(item.page)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(item.page)
                 } action: {
                     FerroSecondaryButton(title: "Remove", palette: p) { remove(item.id) }
                 }
@@ -129,7 +175,9 @@ struct ComponentInspectorList: View {
         problem = nil
         Task {
             do {
-                try await store.placeComponentAtPickedElement(named: name, position: position)
+                try await store.placeComponentAtPickedElement(named: name, position: position, onEveryPage: onEveryPage)
+                // Every page is the exception, so the next component is for this page again.
+                onEveryPage = false
             } catch {
                 problem = error.localizedDescription
             }

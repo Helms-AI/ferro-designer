@@ -35,6 +35,8 @@ public struct DesignPreviewPlacement: Identifiable, Codable, Equatable, Sendable
         case invalidAnchor = "selector"
         case noMarkup = "empty"
         case noComponent = "component"
+        /// It belongs to another page of the site.
+        case otherPage = "page"
     }
 
     public let id: String
@@ -42,13 +44,18 @@ public struct DesignPreviewPlacement: Identifiable, Codable, Equatable, Sendable
     public let anchor: String
     public let position: ComponentPlacementPosition
     public let outcome: Outcome
+    /// The page it belongs to. Nil when it is for every page.
+    public let page: String?
 
-    public init(id: String, component: String, anchor: String, position: ComponentPlacementPosition, outcome: Outcome) {
+    public init(
+        id: String, component: String, anchor: String, position: ComponentPlacementPosition, outcome: Outcome, page: String? = nil
+    ) {
         self.id = id
         self.component = component
         self.anchor = anchor
         self.position = position
         self.outcome = outcome
+        self.page = page
     }
 
     public var isPlaced: Bool { outcome == .placed }
@@ -62,13 +69,15 @@ public struct DesignPreviewPlacement: Identifiable, Codable, Equatable, Sendable
             return side == .after ? "\(component) is on the page, \(place)" : "After shows \(component) \(place)"
         case .anchorMissing, .invalidAnchor: return "\(problem ?? ""), so \(component) is not shown"
         case .noMarkup, .noComponent: return problem ?? ""
+        case .otherPage: return "\(component) is placed on \(page ?? "another page"), not on this page"
         }
     }
 
-    /// Why the page does not show it. Nil when it has a place.
+    /// Why the page does not show it. Nil when it has a place, and when it belongs to another
+    /// page, which is no fault of this one.
     public var problem: String? {
         switch outcome {
-        case .placed: return nil
+        case .placed, .otherPage: return nil
         case .anchorMissing: return "Nothing on this page matches \(anchor)"
         case .invalidAnchor: return "\(anchor) is not a CSS selector"
         case .noMarkup: return "\(component) has no markup to show"
@@ -85,12 +94,15 @@ public struct DesignPreviewComponents: Equatable, Sendable {
         public let position: ComponentPlacementPosition
         /// The component's markup with its properties filled in.
         public let html: String
+        /// The page it belongs to. Nil when it is for every page.
+        public let page: String?
 
-        public init(id: String, anchor: String, position: ComponentPlacementPosition, html: String) {
+        public init(id: String, anchor: String, position: ComponentPlacementPosition, html: String, page: String? = nil) {
             self.id = id
             self.anchor = anchor
             self.position = position
             self.html = html
+            self.page = page
         }
     }
 
@@ -127,6 +139,8 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
     public let skippedPropertyNames: [String]
     /// The components placed in this repository, each with what the page made of it.
     public let placements: [DesignPreviewPlacement]
+    /// The page the site showed, such as "/pricing". Nil when the page did not say.
+    public let page: String?
 
     public init(
         side: DesignPreviewSide,
@@ -136,7 +150,8 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
         propertyCount: Int,
         changes: [DesignPreviewChange],
         skippedPropertyNames: [String],
-        placements: [DesignPreviewPlacement] = []
+        placements: [DesignPreviewPlacement] = [],
+        page: String? = nil
     ) {
         self.side = side
         self.systemName = systemName
@@ -146,7 +161,12 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
         self.changes = changes
         self.skippedPropertyNames = skippedPropertyNames
         self.placements = placements
+        self.page = page
     }
+
+    /// The components that belong on the page on show: the ones placed on it, and the ones
+    /// placed on every page.
+    public var placementsHere: [DesignPreviewPlacement] { placements.filter { $0.outcome != .otherPage } }
 
     /// Changes to properties the site defines itself. These are the ones a person can see.
     public var visibleChanges: [DesignPreviewChange] { changes.filter { !$0.before.isEmpty } }
@@ -159,10 +179,11 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
 
     /// "adds 2 components", or "adds 1 of 2 components" when the page has no place for some.
     private var componentEffect: String? {
-        guard !placements.isEmpty else { return nil }
-        let shown = placements.filter(\.isPlaced).count
-        let noun = placements.count == 1 ? "component" : "components"
-        return shown == placements.count ? "adds \(shown) \(noun)" : "adds \(shown) of \(placements.count) \(noun)"
+        let here = placementsHere
+        guard !here.isEmpty else { return nil }
+        let shown = here.filter(\.isPlaced).count
+        let noun = here.count == 1 ? "component" : "components"
+        return shown == here.count ? "adds \(shown) \(noun)" : "adds \(shown) of \(here.count) \(noun)"
     }
 
     public var summary: String {
@@ -184,11 +205,12 @@ public struct DesignPreviewReport: Codable, Equatable, Sendable {
 
     /// The same fact for a bar too narrow for `summary`.
     public var shortSummary: String {
-        guard siteUsesTheSystem || !placements.isEmpty else { return "Not used" }
+        let here = placementsHere
+        guard siteUsesTheSystem || !here.isEmpty else { return "Not used" }
         let count = siteUsesTheSystem ? visibleChanges.count : 0
         let parts = [
             count == 0 ? nil : "\(count) changed",
-            placements.isEmpty ? nil : "\(placements.filter(\.isPlaced).count) added"
+            here.isEmpty ? nil : "\(here.filter(\.isPlaced).count) added"
         ].compactMap { $0 }
         return parts.isEmpty ? "No changes" : parts.joined(separator: ", ")
     }
@@ -316,14 +338,32 @@ public enum DesignPreviewBridge {
         public let changes: [DesignPreviewChange]
         /// One entry per component sent. Before places nothing and reports what After would place.
         public let placements: [Placed]
+        /// The page the site shows, as `pageNameFunction` names it.
+        public let page: String?
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             light = try c.decode(Bool.self, forKey: .light)
             changes = try c.decode([DesignPreviewChange].self, forKey: .changes)
             placements = (try? c.decodeIfPresent([Placed].self, forKey: .placements)) ?? []
+            page = (try? c.decodeIfPresent(String.self, forKey: .page)) ?? nil
         }
     }
+
+    /// `pageName()` gives the page a site shows: its path without `index.html` or a slash at
+    /// the end, and the hash when the site keeps its pages there (`#/pricing`). The first page
+    /// of such a site has one name, with or without `#/`.
+    public static let pageNameFunction = """
+    function pageName() {
+      var where = window.location || {};
+      var path = String(where.pathname || "/").replace(/\\/index\\.html?$/i, "/");
+      if (path.length > 1) path = path.replace(/\\/+$/, "") || "/";
+      var route = String(where.hash || "").match(/^(#!?)(\\/[^?]*)/);
+      if (!route) return path;
+      var inside = route[2].replace(/\\/+$/, "");
+      return inside ? path + route[1] + inside : path;
+    }
+    """
 
     /// Adds the stylesheet, compares each property with the site's own value, and takes the
     /// stylesheet away again for Before. The page does not paint in between. Returns `Reply` as JSON.
@@ -335,20 +375,24 @@ public enum DesignPreviewBridge {
     ///
     /// After also adds the components' styles and puts each placed component at its anchor.
     /// Each call takes the earlier ones away first, so Before shows the page untouched, and
-    /// finds every anchor on the site's own page before it puts the first component in. A site
-    /// can draw its page again and drop a placed component, or draw the element an anchor
-    /// waits for; a second watcher then posts `components-changed`, at most 20 times a minute.
+    /// finds every anchor on the site's own page before it puts the first component in. A
+    /// component with a page goes in only when the site shows that page. A site can draw its
+    /// page again and drop a placed component, draw the element an anchor waits for, or show
+    /// another page without loading one; a second watcher then posts `components-changed`, at
+    /// most 20 times a minute.
     public static func showScript(
         _ sheet: DesignPreviewStylesheet, side: DesignPreviewSide, components: DesignPreviewComponents = .none
     ) -> String {
         let text = LiveInspectBridge.jsString
         let names = "[" + sheet.propertyNames.map(text).joined(separator: ",") + "]"
         let placed = "[" + components.placed.map {
-            "{id: \(text($0.id)), anchor: \(text($0.anchor)), position: \(text($0.position.rawValue)), html: \(text($0.html))}"
+            "{id: \(text($0.id)), anchor: \(text($0.anchor)), position: \(text($0.position.rawValue)), "
+                + "html: \(text($0.html)), page: \($0.page.map(text) ?? "null")}"
         }.joined(separator: ",") + "]"
         return """
         (function() {
-          var id = \(text(styleElementID)), side = \(text(side.rawValue)), names = \(names);
+          \(pageNameFunction)
+          var id = \(text(styleElementID)), side = \(text(side.rawValue)), names = \(names), here = pageName();
           var handler = \(text(messageHandlerName));
           var css = {dark: \(text(sheet.css(pageIsLight: false))), light: \(text(sheet.css(pageIsLight: true)))};
           var componentCss = \(text(components.css)), placed = \(placed);
@@ -399,12 +443,14 @@ public enum DesignPreviewBridge {
               node.removeAttribute("data-ferro-replaced");
             });
             // An anchor names an element of the site's own page, so every anchor is found
-            // before the first component goes in.
+            // before the first component goes in. A component of another page is not looked for.
             var targets = placed.map(function(item) {
+              if (item.page !== null && item.page !== here) return {elsewhere: true};
               try { return {node: document.querySelector(item.anchor)}; } catch (e) { return {isSelector: false}; }
             });
             placed.forEach(function(item, at) {
               function answer(reason) { placements.push({id: item.id, placed: !reason, reason: reason}); }
+              if (targets[at].elsewhere) return answer("page");
               if (targets[at].isSelector === false) return answer("selector");
               var target = targets[at].node;
               var inside = item.position === "first" || item.position === "last";
@@ -426,12 +472,15 @@ public enum DesignPreviewBridge {
             });
           }
           // What the watcher below compares the page with: which components are on it, and
-          // whether the anchor of each other one finds anything now that they are.
+          // whether the anchor of each other one finds anything now that they are. A component
+          // of another page is not waited for.
           window.__ferroPlaced = side === "after" ? placed.map(function(item, at) {
             var shown = !!placements[at] && placements[at].placed, seen = shown;
-            if (!shown) { try { seen = !!document.querySelector(item.anchor); } catch (e) { seen = false; } }
+            if (!shown && placements[at] && placements[at].reason === "page") seen = true;
+            else if (!shown) { try { seen = !!document.querySelector(item.anchor); } catch (e) { seen = false; } }
             return {id: item.id, anchor: item.anchor, shown: shown, seen: seen};
           }) : [];
+          window.__ferroShownPage = here;
           if (side === "before") sheet.remove();
           if (!window.__ferroDesignPreviewWatch && typeof MutationObserver !== "undefined") {
             window.__ferroDesignPreviewWatch = true;
@@ -471,10 +520,11 @@ public enum DesignPreviewBridge {
             watcher.observe(root, theme);
             if (document.head) watcher.observe(document.head, {childList: true, subtree: true, characterData: true});
             if (document.body) watcher.observe(document.body, theme);
-            // The page asks to be shown again when a placed component is no longer there, and
-            // when an anchor that found nothing starts to find an element.
+            // The page asks to be shown again when a placed component is no longer there, when
+            // an anchor that found nothing starts to find an element, and when the site shows
+            // another page without loading one.
             var asks = [], waiting = 0;
-            var placedWatcher = new MutationObserver(function() {
+            var look = function() {
               if (waiting) clearTimeout(waiting);
               waiting = setTimeout(function() {
                 waiting = 0;
@@ -484,17 +534,23 @@ public enum DesignPreviewBridge {
                     return !item.seen && !!document.querySelector(item.anchor);
                   } catch (e) { return false; }
                 });
+                var moved = window.__ferroShownPage !== pageName();
                 var now = Date.now();
                 asks = asks.filter(function(time) { return now - time < 60000; });
-                if (!gone || asks.length >= 20) return;
+                if (!(gone || moved) || asks.length >= 20) return;
                 asks.push(now);
                 var port = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[handler];
                 if (port) port.postMessage("components-changed");
               }, 200);
-            });
+            };
+            var placedWatcher = new MutationObserver(look);
             if (document.body) placedWatcher.observe(document.body, {childList: true, subtree: true});
+            if (window.addEventListener) {
+              window.addEventListener("popstate", look);
+              window.addEventListener("hashchange", look);
+            }
           }
-          return JSON.stringify({light: light, changes: changes, placements: placements});
+          return JSON.stringify({light: light, changes: changes, placements: placements, page: here});
         })();
         """
     }

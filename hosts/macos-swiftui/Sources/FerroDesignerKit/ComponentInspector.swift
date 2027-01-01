@@ -27,19 +27,44 @@ public struct ComponentInspectorModel: Equatable, Sendable {
         public let place: String
         /// Why this page does not show it. Nil when it does.
         public let problem: String?
+        /// True when it is not tied to one page of the site.
+        public let isOnEveryPage: Bool
 
-        public init(id: String, component: String, place: String, problem: String?) {
+        public init(id: String, component: String, place: String, problem: String?, isOnEveryPage: Bool = false) {
             self.id = id
             self.component = component
             self.place = place
             self.problem = problem
+            self.isOnEveryPage = isOnEveryPage
+        }
+    }
+
+    /// A component placed on another page of the site.
+    public struct Elsewhere: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let component: String
+        public let page: String
+
+        public init(id: String, component: String, page: String) {
+            self.id = id
+            self.component = component
+            self.page = page
         }
     }
 
     /// One line under the tabs.
     public let status: String
     public let placeable: [Placeable]
+    /// The components that belong on the page on show.
     public let placed: [Placed]
+    /// The components placed on other pages of the site.
+    public let elsewhere: [Elsewhere]
+    /// What Remove All takes off besides this page's components. Nil when there is nothing else.
+    public var removeAllNote: String? {
+        guard !elsewhere.isEmpty else { return nil }
+        if placed.isEmpty { return elsewhere.count == 1 ? "It is on another page." : "They are on other pages." }
+        return elsewhere.count == 1 ? "1 of them is on another page." : "\(elsewhere.count) of them are on other pages."
+    }
     /// What the person does before a component can be placed. Nil when a place is picked, and
     /// when there is nothing to place.
     public let placingHint: String?
@@ -68,7 +93,7 @@ public extension StudioStore {
     var componentInspector: ComponentInspectorModel {
         guard let system = projectDesignSystem else {
             return ComponentInspectorModel(
-                status: ComponentInspectorModel.noDesignSystem, placeable: [], placed: [], placingHint: nil, target: nil)
+                status: ComponentInspectorModel.noDesignSystem, placeable: [], placed: [], elsewhere: [], placingHint: nil, target: nil)
         }
         let placeable = system.components.compactMap { spec -> ComponentInspectorModel.Placeable? in
             guard let definition = spec.definition else { return nil }
@@ -77,12 +102,19 @@ public extension StudioStore {
             return ComponentInspectorModel.Placeable(name: spec.name, tier: spec.tierLabel.capitalized, detail: detail)
         }
         let report = appDesigner.previewReport
-        let placed = componentPlacements.map { placement -> ComponentInspectorModel.Placed in
+        var placed: [ComponentInspectorModel.Placed] = []
+        var elsewhere: [ComponentInspectorModel.Elsewhere] = []
+        for placement in componentPlacements {
             let shown = report?.placements.first { $0.id == placement.id }
-            return ComponentInspectorModel.Placed(
-                id: placement.id, component: placement.component,
-                place: placement.position.phrase(anchor: placement.anchor),
-                problem: shown.map(\.problem) ?? ComponentInspectorModel.notChecked)
+            if let page = placement.page, shown?.outcome == .otherPage {
+                elsewhere.append(ComponentInspectorModel.Elsewhere(id: placement.id, component: placement.component, page: page))
+            } else {
+                placed.append(ComponentInspectorModel.Placed(
+                    id: placement.id, component: placement.component,
+                    place: placement.position.phrase(anchor: placement.anchor),
+                    problem: shown.map(\.problem) ?? ComponentInspectorModel.notChecked,
+                    isOnEveryPage: placement.page == nil))
+            }
         }
 
         var parts: [String] = []
@@ -109,17 +141,19 @@ public extension StudioStore {
         }
         return ComponentInspectorModel(
             status: parts.isEmpty ? ComponentInspectorModel.nothingToPlace : parts.joined(separator: " · "),
-            placeable: placeable, placed: placed, placingHint: hint, target: target)
+            placeable: placeable, placed: placed, elsewhere: elsewhere, placingHint: hint, target: target)
     }
 
-    /// Places a component next to the element the person picked with Inspect.
+    /// Places a component next to the element the person picked with Inspect. It belongs to
+    /// the page on show, unless `onEveryPage` is set.
     @discardableResult
     func placeComponentAtPickedElement(
-        named name: String, position: ComponentPlacementPosition
+        named name: String, position: ComponentPlacementPosition, onEveryPage: Bool = false
     ) async throws -> ComponentPlacementResult {
         guard inspectedElement != nil else { throw StudioToolError.failed(ComponentInspectorModel.pickFirst) }
         guard let anchor = pickedElementAnchor else { throw StudioToolError.failed(ComponentInspectorModel.pickOnThePage) }
         return try await placeComponent(
-            named: name, anchor: anchor, position: position, whenNothingMatches: ComponentInspectorModel.pickAgain)
+            named: name, anchor: anchor, position: position, onEveryPage: onEveryPage,
+            whenNothingMatches: ComponentInspectorModel.pickAgain)
     }
 }
