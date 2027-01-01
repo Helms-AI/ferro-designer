@@ -72,7 +72,8 @@ enum AssistantToolPrompt {
             ? "Unrestricted mode is active: run the tool calls you need directly, and do not ask for permission or confirmation in text. "
                 + "Never stop to ask whether to run tools; run them and report the results. "
                 + "The app asks the person before a pull request, a sync or a deletion. "
-                + "Do not do such a step another way, such as git or gh in a shell. * marks a required argument."
+                + "Do not do such a step another way, such as git or gh in a shell. "
+                + "The shell refuses a push and a pull request; the tools ask the person for you. * marks a required argument."
             : "The person approves changes in the app, so do not ask for permission in text. * marks a required argument."
         var text = """
         You control this studio with the tools below. To use them, reply with ONLY one JSON object:

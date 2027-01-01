@@ -13,7 +13,7 @@ final class ScriptedGitRunner: ProcessRunning, @unchecked Sendable {
 
     func resolveExecutable(_ name: String) -> String? { name == "git" ? "/usr/bin/git" : nil }
 
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         lock.withLock {
             seen.append(args)
             return ProcessResult(exitCode: 0, stdout: outputs.isEmpty ? "" : outputs.removeFirst(), stderr: "")

@@ -43,7 +43,7 @@ private struct MockAssistantEngine: AssistantServing {
 
 private struct EmptyProcessRunner: ProcessRunning {
     func resolveExecutable(_ name: String) -> String? { nil }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         ProcessResult(exitCode: 127, stdout: "", stderr: "not installed")
     }
 }
@@ -51,7 +51,7 @@ private struct EmptyProcessRunner: ProcessRunning {
 private struct FakeGitHubProcessRunner: ProcessRunning {
     let responses: [String: ProcessResult]
     func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         let key = args.prefix(2).joined(separator: " ")
         return responses[key] ?? ProcessResult(exitCode: 0, stdout: "[]", stderr: "")
     }
@@ -79,7 +79,7 @@ private struct MockClaudeAuthProcessRunner: ProcessRunning {
     let loginExitCode: Int32
     let loginOutput: String
     func resolveExecutable(_ name: String) -> String? { name == "claude" ? "/usr/local/bin/claude" : nil }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         if args == ["auth", "status"] {
             return ProcessResult(exitCode: 0, stdout: statusJSON, stderr: "")
         }
@@ -4851,7 +4851,7 @@ private final class CapturedProcessBox: @unchecked Sendable {
 private struct CapturingProcessRunner: ProcessRunning {
     let handler: @Sendable (String, [String], Data?, URL?) -> ProcessResult
     func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         handler(executable, args, stdinData, cwd)
     }
 }
@@ -4871,7 +4871,7 @@ private struct MockFailingAssistant: AssistantServing, Sendable {
 private struct MultiArgMockProcessRunner: ProcessRunning {
     let handler: @Sendable (String, [String]) -> ProcessResult
     func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         handler(executable, args)
     }
 }
