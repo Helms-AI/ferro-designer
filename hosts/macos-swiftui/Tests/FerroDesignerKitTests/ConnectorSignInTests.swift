@@ -12,9 +12,12 @@ struct ConnectorFixture {
     let secrets = InMemorySecretStore()
     let registry: WebConnectorRegistryBridge
 
-    init(vault: any SecretVault = InMemorySecretVault()) {
+    /// `registeredApps` is what the build names for its registered OAuth apps. A test build names none.
+    init(vault: any SecretVault = InMemorySecretVault(), registeredApps: RegisteredAppSettings? = nil) {
         self.vault = vault
-        registry = WebConnectorRegistryBridge(configDirectory: root, mdmPolicyURL: nil, vault: vault)
+        registry = WebConnectorRegistryBridge(
+            configDirectory: root, mdmPolicyURL: nil, vault: vault, registeredApps: registeredApps
+        )
     }
 
     func cleanUp() { try? FileManager.default.removeItem(at: root) }

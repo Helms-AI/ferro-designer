@@ -23,6 +23,8 @@ public struct WebConnectorRegistryBridge: Sendable {
     public let mdmPolicyURL: URL?
     public let projectRootURL: URL?
     public let vault: any SecretVault
+    /// Where this build gets its registered OAuth apps. Nil when the build names none.
+    public let registeredAppSettings: RegisteredAppSettings?
     public let discoveryClient: FerroWebConnectorsOAuth.OAuthDiscoveryClient
 
     public init(
@@ -30,12 +32,14 @@ public struct WebConnectorRegistryBridge: Sendable {
         mdmPolicyURL: URL? = URL(fileURLWithPath: "/Library/Managed Preferences/ai.ferro.web.connectors.json"),
         projectRootURL: URL? = nil,
         vault: any SecretVault = SecretStorage.process.vault,
+        registeredApps: RegisteredAppSettings? = .process,
         discoveryClient: FerroWebConnectorsOAuth.OAuthDiscoveryClient = FerroWebConnectorsOAuth.OAuthDiscoveryClient()
     ) {
         self.configDirectory = configDirectory
         self.mdmPolicyURL = mdmPolicyURL
         self.projectRootURL = projectRootURL
         self.vault = vault
+        registeredAppSettings = registeredApps
         self.discoveryClient = discoveryClient
     }
 
