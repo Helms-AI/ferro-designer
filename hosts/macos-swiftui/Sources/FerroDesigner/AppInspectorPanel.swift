@@ -64,7 +64,8 @@ struct AppInspectorPanel: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The page goes back to the site's own content. The repository does not change.")
+            let elsewhere = store.componentInspector.removeAllNote.map { "\($0) " } ?? ""
+            Text("\(elsewhere)The page goes back to the site's own content. The repository does not change.")
         }
     }
 

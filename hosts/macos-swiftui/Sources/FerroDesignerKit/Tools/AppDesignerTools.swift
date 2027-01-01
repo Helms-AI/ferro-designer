@@ -215,18 +215,21 @@ public enum AppDesignerTools: StudioToolModule {
             try await ctx.store.setDesignPreviewSide(side)
             return status(ctx.store)
         },
-        tool(.appComponentPlace, "place-component", "Put a component of the project's design system on the running page, next to the element a CSS selector finds. The After side shows it; the repository does not change", changes: true, inputs: [
+        tool(.appComponentPlace, "place-component", "Put a component of the project's design system on the running page, next to the element a CSS selector finds. It belongs to the page on show. The After side shows it; the repository does not change", changes: true, inputs: [
             "component": ToolInput.text("Name of a component that has markup"),
             "anchor": ToolInput.text("CSS selector of an element on the page; the first match is used. app_dom_probe lists selectors"),
             "position": ToolInput.text("before, after (default), first (first child), last (last child) or replace (hides the element and shows the component in its place)"),
-            "values": ToolInput.object("Text for the component's properties, such as {\"title\": \"Team\"}. A property left out shows its example")
+            "values": ToolInput.object("Text for the component's properties, such as {\"title\": \"Team\"}. A property left out shows its example"),
+            "every_page": ToolInput.flag("True to show it on every page of the site where the anchor finds an element")
         ], required: ["component", "anchor"]) { ctx in
             let position = try ctx.arguments.choice("position", ComponentPlacementPosition.self) ?? .after
             let values = try ctx.arguments.decode("values", as: [String: String].self) ?? [:]
             let result = try await ctx.store.placeComponent(
-                named: ctx.arguments.requiredText("component"), anchor: ctx.arguments.requiredText("anchor"), position: position, values: values)
+                named: ctx.arguments.requiredText("component"), anchor: ctx.arguments.requiredText("anchor"), position: position, values: values,
+                onEveryPage: try ctx.arguments.bool("every_page") == true)
             return [
                 "placement": try ToolValue(encoding: result.placement),
+                "page": .text(result.placement.page),
                 "placed": .bool(result.shown.isPlaced),
                 "note": .string(result.shown.note(on: .after)),
                 "anchor_matches": .int(result.anchorMatches),
@@ -243,13 +246,16 @@ public enum AppDesignerTools: StudioToolModule {
             let removed = try await ctx.store.removeComponentPlacements(all ? nil : id.map { [$0] })
             return ["removed": .strings(removed), "design_preview": designPreview(ctx.store)]
         },
-        tool(.appComponentPlacements, "placements", "List the components placed on this repository's pages, and the components that can be placed") { ctx in
+        tool(.appComponentPlacements, "placements", "List the components placed on this repository's pages, each with its page, and the components that can be placed") { ctx in
             let store = ctx.store
             let report = store.appDesigner.previewReport
             let shown = report?.placements ?? []
             let placements = try store.componentPlacements.map { placement -> ToolValue in
                 guard case .object(var row) = try ToolValue(encoding: placement) else { return .null }
                 let state = shown.first { $0.id == placement.id }
+                // Null means every page.
+                row["page"] = .text(placement.page)
+                row["on_this_page"] = state.map { .bool($0.outcome != .otherPage) } ?? .null
                 row["placed"] = state.map { .bool($0.isPlaced) } ?? .null
                 row["note"] = .text(state?.note(on: report?.side ?? .after))
                 return .object(row)
@@ -258,7 +264,7 @@ public enum AppDesignerTools: StudioToolModule {
                 guard let definition = spec.definition else { return nil }
                 return ["name": .string(spec.name), "tier": .string(spec.tierLabel), "properties": .strings(definition.properties.map(\.name))]
             }
-            return ["placements": .array(placements), "components": .array(components)]
+            return ["page": .text(report?.page), "placements": .array(placements), "components": .array(components)]
         }
     ]
 
@@ -304,6 +310,7 @@ public enum AppDesignerTools: StudioToolModule {
         if let report = view.previewReport {
             body["system"] = .string(report.systemName)
             body["version"] = .string(report.systemVersion)
+            body["page"] = .text(report.page)
             body["page_mode"] = .string(report.pageIsLight ? "light" : "dark")
             body["properties"] = .int(report.propertyCount)
             body["summary"] = .string(report.summary)
