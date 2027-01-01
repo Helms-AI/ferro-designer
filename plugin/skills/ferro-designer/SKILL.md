@@ -18,16 +18,25 @@ Use the `ferro-designer` MCP server, or the matching CLI verbs, to do anything t
 - **Design System:** `ds_*`, `component_scaffold`, `pattern_*`, `release_*`
 - **App Designer:** `app_*`. Ferro Designer must be open.
 - **Asset Forge:** `forge_*`
+- **Brand:** `brand_*`
+- **Design knowledge:** `knowledge_*`
 - **Studio:** `studio_*`, `router_*`, `wizard_*`, `connector_*`, `storage_*`
 
 ## Build a website from repositories
 1. Link each repository with `repo_clone`, then call `repo_brief`. Write copy only from its statements, and keep the source of each claim.
-2. Choose one idea that comes from the product itself. Set colors and type in the design system before you write a page.
+2. Call `knowledge_search` for the surface, and `brand_get` for the marks and voice. Choose one idea that comes from the product itself. Set colors and type in the design system before you write a page.
 3. Call `site_create`: `story` for scroll-driven HTML and CSS, `scene` to add WebGPU 3D. Read its `SITE.md`, then edit the files with your own tools.
 4. Call `app_preview_start`, then `app_preview_status` until it has a URL.
 5. Look at the page with `app_capture`: `frames=6` for the whole page, `across=time` for animation, `width=390` for phones. Use controls with `app_interact`.
 6. Fix what looks weak, and repeat until `app_diagnostics` shows no problems. Look again after every change; do not judge a page from its code.
 7. Look at the real Ferro Designer window too, with Ferro Desktop (`desktop_screenshot` with the app and window ID) when it is installed. `app_capture` shows the page off screen, and the person sees the window.
+
+8. Save what you learned with `knowledge_save`.
+
+## Make pictures and marks
+- `forge_image_models` lists the picture models on this computer. `forge_image_generate` makes a picture, and `forge_asset_refine` changes one while it keeps the camera and light. Open each result before you use it.
+- `brand_mark_save` keeps an SVG mark, `brand_board` shows marks at each size on light and dark, and `brand_export` writes icon files.
+- `studio_navigate` moves the window: `screen` for the area, `item` for one asset, mark or lesson. Move there, then look with Ferro Desktop.
 
 ## Safety defaults
 Storage sync, connector network calls and local asset generation are off. The person turns them on in Settings > CLI/MCP, or starts the server with `--allow-storage-sync`, `--allow-connector-network` or `--allow-local-3d-tools`. Pull requests and repository creation need the Storage Sync setting itself.

@@ -65,11 +65,16 @@ public extension StudioStore {
         let width = min(Int(request.size.width), request.frames == 1 ? 1568 : request.frames <= 4 ? 900 : 620)
         var frames: [CaptureFrame] = []
         var pageHeight = 0
+        var moves = 0, late = 0
 
         func move(to position: PageScrollPosition) async throws -> PageScrollReport {
             let report = try Self.decodePageReply(PageScrollReport.self, try await stage.evaluate(PageStageScripts.scroll(to: position)))
             pageHeight = report.height
-            try await Task.sleep(nanoseconds: UInt64(request.wait * 1_000_000_000))
+            if request.wait > 0 {
+                let drawn = Int(try await stage.evaluate(PageStageScripts.draw(for: request.wait))) ?? 0
+                moves += 1
+                if drawn < PageStageScripts.neededFrames(request.wait) { late += 1 }
+            }
             return report
         }
 
@@ -104,7 +109,8 @@ public extension StudioStore {
             "url": .text(stage.url?.absoluteString),
             "viewport": ["width": .int(Int(request.size.width)), "height": .int(Int(request.size.height))],
             "page_height": .int(pageHeight),
-            "frames": .strings(frames.map(\.label))
+            "frames": .strings(frames.map(\.label)),
+            "warning": late == 0 ? .null : .string("the page drew too few frames after \(late) of \(moves) moves, so animation may be behind; capture again when the computer is less busy")
         ]
     }
 

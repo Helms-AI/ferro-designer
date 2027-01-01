@@ -45,6 +45,10 @@ public final class WebPageStage: NSObject, PageStaging {
         }
         guard reload || self.url != url else { return }
         self.url = nil
+        // The request's cache policy covers the page only, so its pictures and scripts would come from the cache.
+        await web.configuration.websiteDataStore.removeData(
+            ofTypes: [WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache], modifiedSince: .distantPast)
+        guard loading == nil else { throw StudioToolError.failed("the page is still loading for another call") }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             loading = continuation
             loadTimeout = Task { [weak self, timeout] in
@@ -215,6 +219,26 @@ public enum PageStageScripts {
     """
 
     /// Returns {"y", "height", "visible"} after the move.
+    /// Frames a page must draw in `seconds` for its animation to have caught up. Two thirds of a 60 Hz screen.
+    static func neededFrames(_ seconds: TimeInterval) -> Int { Int((seconds * 40).rounded(.up)) }
+
+    /// Waits for `seconds` and for enough drawn frames, for 5 seconds longer at most. Returns the number of frames.
+    static func draw(for seconds: TimeInterval) -> String {
+        """
+        const needed = \(neededFrames(seconds)), least = \(seconds * 1000), start = performance.now();
+        let drawn = 0;
+        await new Promise((done) => {
+          const limit = setTimeout(done, least + 5000);
+          const step = () => {
+            drawn += 1;
+            if (drawn >= needed && performance.now() - start >= least) { clearTimeout(limit); done(); } else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
+        return String(drawn);
+        """
+    }
+
     static func scroll(to position: PageScrollPosition) -> String {
         let top: String
         switch position {

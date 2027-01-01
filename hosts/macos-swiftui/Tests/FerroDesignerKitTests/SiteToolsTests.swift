@@ -113,6 +113,14 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertEqual(try h.store.persistence.loadProjects().first?.repos.last?.fullName, "local/anvil-co")
     }
 
+    /// A tiny transition on everything can leave inherited colours behind in Chrome, such as black text on black.
+    func testReducedMotionSwitchesTransitionsOff() throws {
+        let starter = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/FerroDesignerKit/SiteStarter.swift").standardizedFileURL, encoding: .utf8)
+        XCTAssertTrue(starter.contains("transition: none !important"))
+        XCTAssertFalse(starter.contains("transition-duration: 0.01ms"))
+    }
+
     func testNewSiteNeverReplacesAnything() async throws {
         let parent = h.root.appendingPathComponent("mine", isDirectory: true)
         let taken = parent.appendingPathComponent("anvil", isDirectory: true)

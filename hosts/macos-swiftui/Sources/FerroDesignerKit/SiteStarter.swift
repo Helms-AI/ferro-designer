@@ -158,7 +158,7 @@ public struct SiteStarter: Sendable {
     #stage { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; }
     [data-pin] { position: sticky; top: 0; height: 100vh; height: 100svh; }
     @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+      *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
     }
 
     """

@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import Network
 @testable import FerroDesignerKit
 
 /// A page that is never really opened.
@@ -11,6 +12,8 @@ final class FakeStage: PageStaging {
     private(set) var points: [(PagePointerAction, CGPoint)] = []
     private(set) var captures = 0
     private(set) var closed = false
+    /// Frames the page draws while a capture waits.
+    var drawn = 1000
 
     func show(_ url: URL, size: CGSize, reload: Bool) async throws {
         self.url = url
@@ -20,6 +23,7 @@ final class FakeStage: PageStaging {
         scripts.append(body)
         if body.contains("getBoundingClientRect") && body.contains("x:") { return #"{"x":40,"y":50}"# }
         if body.contains("problems") { return #"{"problems":[{"kind":"gpu","text":"bad shader","count":1}],"fps":60}"# }
+        if body.contains("const needed") { return String(drawn) }
         if body.contains("visible:") { return #"{"y":120,"height":4000,"visible":900}"# }
         return "ok"
     }
@@ -69,6 +73,14 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(stage.captures, 5)
         for part in ["max * 0.0", "max * 0.25", "max * 1.0"] { XCTAssertTrue(stage.scripts.contains { $0.contains(part) }, part) }
         XCTAssertEqual(r.body["frames"]?.arrayValue?.count, 5)
+    }
+
+    func testACaptureOfASlowPageSaysThatItMayBeBehind() async throws {
+        let fine = await h.call(.appCapture, ["frames": 2, "wait": 0.5])
+        XCTAssertNil(fine.body["warning"]?.textValue)
+        stage.drawn = 3
+        let slow = await h.call(.appCapture, ["frames": 2, "wait": 0.5])
+        XCTAssertTrue(slow.body["warning"]?.textValue?.contains("2 of 2") ?? false, slow.body.jsonString)
     }
 
     func testATimeSheetKeepsItsPlace() async throws {
@@ -141,6 +153,24 @@ final class PageStageTests: XCTestCase {
         XCTAssertGreaterThan(CaptureSheet.compose(frames)!.width, 100)
     }
 
+    /// Browsers keep pictures for a while. A reload must still show the file as it is now.
+    func testAReloadShowsChangedPictures() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer()
+        defer { server.stop() }
+        let page = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        let width = "return String(document.images[0].naturalWidth)"
+        try await real.show(page, size: CGSize(width: 400, height: 300), reload: true)
+        let before = try await real.evaluate(width)
+        XCTAssertEqual(before, "10")
+        server.pictureWidth = 20
+        try await real.show(page, size: CGSize(width: 400, height: 300), reload: true)
+        let after = try await real.evaluate(width)
+        XCTAssertEqual(after, "20")
+    }
+
     /// Opens a real page: scripts run, problems are recorded, a click arrives, and the picture is not blank.
     func testARealPageRunsOffScreen() async throws {
         _ = NSApplication.shared
@@ -165,4 +195,45 @@ final class PageStageTests: XCTestCase {
         XCTAssertGreaterThan(color?.greenComponent ?? 0, 0.8)
         XCTAssertLessThan(color?.redComponent ?? 1, 0.5)
     }
+}
+
+/// Serves one page with one picture, and lets the browser keep the picture for an hour.
+private final class CachingPictureServer: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "picture-server")
+    private let lock = NSLock()
+    private var width = 10
+    var pictureWidth: Int {
+        get { lock.withLock { width } }
+        set { lock.withLock { width = newValue } }
+    }
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+    }
+
+    func start() async throws -> URL {
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self else { return }
+            connection.start(queue: self.queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
+                let isPicture = String(decoding: data ?? Data(), as: UTF8.self).hasPrefix("GET /a.svg")
+                let body = isPicture
+                    ? "<svg xmlns='http://www.w3.org/2000/svg' width='\(self.pictureWidth)' height='10'></svg>"
+                    : "<!doctype html><link rel=preload as=image href=/a.svg><img src=/a.svg>"
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: \(isPicture ? "image/svg+xml" : "text/html")\r\nCache-Control: max-age=3600\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data((head + body).utf8), completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        listener.start(queue: queue)
+        for _ in 0..<100 {
+            if let port = listener.port, port.rawValue != 0 { return URL(string: "http://127.0.0.1:\(port.rawValue)/")! }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        throw URLError(.cannotConnectToHost)
+    }
+
+    func stop() { listener.cancel() }
 }
