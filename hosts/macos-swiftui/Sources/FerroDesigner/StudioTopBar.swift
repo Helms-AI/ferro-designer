@@ -240,14 +240,15 @@ struct StudioTopBar: View {
 
     // MARK: - GitHub Account And Settings
 
+    /// The GitHub sign-in, in the words of `GitHubSignIn`. The menu says what is true and what to do next.
     private func accountMenu(_ density: TopBarDensity, palette p: ThemePalette) -> some View {
-        let signedOut = store.githubUser.isEmpty
-        let account = signedOut ? "GitHub: signed out" : "@\(store.githubUser)"
+        let signIn = store.githubSignIn
+        let title = signIn.login == nil ? signIn.label : "GitHub: \(signIn.label)"
         return Menu {
-            if signedOut {
-                Text("Not signed in to GitHub")
-            } else {
-                Text("Signed in as @\(store.githubUser)")
+            Text(signIn.statement)
+            if let nextStep = signIn.nextStep {
+                // A menu cannot change the font, so the words to type come without their marks.
+                Text(InlineCode.plain(nextStep))
             }
             if store.githubAccounts.count > 1 {
                 Menu("Switch Account") {
@@ -255,7 +256,7 @@ struct StudioTopBar: View {
                         Button {
                             Task { await store.switchGitHubAccount(login: acct.login) }
                         } label: {
-                            if acct.login.lowercased() == store.githubUser.lowercased() {
+                            if acct.login.lowercased() == signIn.login?.lowercased() {
                                 Label("@\(acct.login)", systemImage: "checkmark")
                             } else {
                                 Text("@\(acct.login)")
@@ -268,16 +269,13 @@ struct StudioTopBar: View {
             Button("Refresh GitHub") {
                 Task { await store.refreshGitHub() }
             }
-            Button("Open Projects") {
-                store.navigate(to: .projects)
-            }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: signedOut ? "person.crop.circle.badge.exclamationmark" : "person.crop.circle.fill")
+                Image(systemName: signIn.needsAttention ? "person.crop.circle.badge.exclamationmark" : "person.crop.circle.fill")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(Color(rgb: signedOut ? p.warning : p.textSecondary))
+                    .foregroundStyle(Color(rgb: signIn.needsAttention ? p.warning : p.textSecondary))
                 if density.showsAccountName {
-                    Text(account)
+                    Text(signIn.label)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                         .lineLimit(1)
@@ -286,8 +284,8 @@ struct StudioTopBar: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help(signedOut ? account : "GitHub: \(account)")
-        .accessibilityLabel(signedOut ? account : "GitHub: \(account)")
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     private func settingsMenu(palette p: ThemePalette) -> some View {

@@ -287,7 +287,7 @@ private extension StudioTools {
         // Replaces the disk version, which could not see a sign-in that is open in the app.
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorList, cliVerb: "connector", cliSubverb: "list", category: "connectors",
-            summary: "List every service with its state (not_connected, connecting, connected, needs_sign_in, unavailable or locked), how it signs in (one_click, access_key or not_offered), the reason when there is one, and its accounts; never a token",
+            summary: "List every service with its state (not_connected, connecting, connected, needs_sign_in, unavailable or locked), how it signs in (one_click, access_key, command_line or not_offered), the reason when there is one, and its accounts; never a token",
             mutatesDisk: false,
             inputProperties: ["connectors_dir": ToolInput.text("Optional connector registry directory override")]
         )) { context in
@@ -301,6 +301,11 @@ private extension StudioTools {
                 return try output(ConnectorListResult(
                     connectorsDir: other.path, providers: saved.map { ConnectorListEntry(record: $0) }
                 ))
+            }
+            // The GitHub service follows `gh`. When nobody asked it yet, ask now, the way
+            // `github_auth_status` does, so the two tools cannot disagree.
+            if store.githubSignIn == .checking, !store.isRefreshingGitHub {
+                _ = await store.refreshGitHubIdentity()
             }
             // Only the open app asks the Claude command line tool whether it is signed in.
             if context.isLiveApp {
@@ -534,6 +539,7 @@ private extension StudioTools {
         switch connector.signIn {
         case .oneClick: return "\(connector.id) signs in with one click; use connector_connect"
         case .accessKey: return "\(connector.id) uses access keys; it has no OAuth settings"
+        case .commandLine: return "\(connector.id) signs in through its command line tool; it has no OAuth settings"
         case .notOffered: return "\(connector.id) has no sign-in from Ferro Designer, so it has no OAuth settings"
         }
     }

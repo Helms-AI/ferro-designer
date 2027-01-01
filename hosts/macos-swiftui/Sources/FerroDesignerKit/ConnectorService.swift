@@ -161,14 +161,22 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
         secretStore: any SecretStoring,
         urlOpener: any URLOpening
     ) async -> Result<ConnectorAuthOutcome, ConnectorError> {
-        guard policy.allowsConnectorSignIn else {
+        let spec = registry.providerSpec(for: connectorId)
+        let route = Self.signInRoute(for: spec, config: config)
+        // The policy is about opening a sign-in page. A service that has none answers without it,
+        // so nobody turns Connector Network on for nothing.
+        guard route == .ownCommandLineTool || policy.allowsConnectorSignIn else {
             return .failure(.policyDenied("Enable Connector Network in Settings → CLI / MCP & Audit to start browser sign-in."))
         }
 
-        let spec = registry.providerSpec(for: connectorId)
-        switch Self.signInRoute(for: spec, config: config) {
+        switch route {
         case .claudeCommandLine:
             return await authenticateClaudeDesign(urlOpener: urlOpener)
+        case .ownCommandLineTool:
+            return .failure(.signInFailed(
+                code: SignInFailure.notOffered.code,
+                message: GitHubSignIn.connectRefusal(service: spec?.displayName ?? connectorId)
+            ))
         case .catalog:
             return await signInThroughCatalog(connectorId: connectorId, spec: spec)
         case .ownClient(let clientID):
@@ -184,6 +192,8 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
     enum SignInRoute: Equatable {
         /// The Claude command line tool runs the sign-in.
         case claudeCommandLine
+        /// The person signs in with the service's own command line tool in Terminal. No code here starts it.
+        case ownCommandLineTool
         /// ferro-web's sign-in engine. Nobody types a client ID.
         case catalog
         /// The app's own sign-in code, with the client ID a person typed.
@@ -203,6 +213,7 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
             return .needsOwnClient
         }
         // A client ID typed for an official service in an older version is not used.
+        if let spec, WebConnectorRegistryBridge.signInOffer(for: spec) == .commandLine { return .ownCommandLineTool }
         if case .delegatedCLI? = spec?.signIn { return .claudeCommandLine }
         return .catalog
     }

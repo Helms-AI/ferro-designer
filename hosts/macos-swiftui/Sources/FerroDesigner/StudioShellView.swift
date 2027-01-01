@@ -800,12 +800,15 @@ private struct LinkGitHubRepoSheet: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if matches.isEmpty {
-                        Text(store.githubUser.isEmpty
-                             ? "Sign in with `gh auth login` to browse all accessible repositories."
-                             : "No repositories match the selected owner and filter.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color(rgb: p.textMuted))
-                            .padding(14)
+                        if store.githubSignIn.needsAttention {
+                            GitHubSignInNotice(signIn: store.githubSignIn, palette: p)
+                                .padding(10)
+                        } else {
+                            Text("No repositories match the selected owner and filter.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color(rgb: p.textMuted))
+                                .padding(14)
+                        }
                     } else {
                         ForEach(matches.prefix(200)) { repo in
                             let isSelected = repoFullName.lowercased() == repo.nameWithOwner.lowercased()

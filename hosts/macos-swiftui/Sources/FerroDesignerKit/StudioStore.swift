@@ -16,8 +16,13 @@ public final class StudioStore {
     // Projects & GitHub (populated dynamically via bootstrap & GitHubService)
     public var githubUser: String = ""
     public var githubAccounts: [GitHubAuthAccount] = []
+    /// A GitHub call that failed for a reason other than the sign-in. The sign-in itself is `githubSignIn`.
     public var githubError: String? = nil
     public var isRefreshingGitHub: Bool = false
+    /// False until `gh` was asked once who is signed in.
+    var hasReadGitHubSignIn: Bool = false
+    /// Why the last read of `gh` named no account. Nil after a read that named one.
+    var githubSignInFailure: GitHubServiceError? = nil
     public var isLoadingRepos: Bool = false
     public var availableRepos: [GitHubRepoSummary] = []
     public var orgs: [GitHubOrg] = []
@@ -358,7 +363,7 @@ public final class StudioStore {
             secretStore: secretStore,
             configuredMcpServers: [],
             claudeAuth: nil
-        )
+        ).map { $0.followingGitHub(.checking) }
         self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
     }
 
@@ -517,20 +522,31 @@ public final class StudioStore {
     }
 
     public func refreshConnectorsAndStorage() {
+        let signIn = githubSignIn
         self.connectors = connectorService.probeConnectors(
             secretStore: secretStore,
             configuredMcpServers: configuredMcpServerNames
-        )
+        ).map { $0.followingGitHub(signIn) }
         self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
     }
 
     public func refreshConnectorsAndStorageAsync() async {
-        self.connectors = await connectorService.probeConnectorsAsync(
+        let probed = await connectorService.probeConnectorsAsync(
             secretStore: secretStore,
             configuredMcpServers: configuredMcpServerNames,
             configs: connectorConfigs
         )
+        // Read after the probe, so a GitHub read that finished meanwhile is not lost.
+        let signIn = githubSignIn
+        self.connectors = probed.map { $0.followingGitHub(signIn) }
         self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
+    }
+
+    /// Puts what `gh` says now on the row of the service that follows it.
+    func showGitHubSignInOnConnectors() {
+        let signIn = githubSignIn
+        let updated = connectors.map { $0.followingGitHub(signIn) }
+        if updated != connectors { connectors = updated }
     }
 
     public func setRouteOverride(specialty: String, providerId: String) {
@@ -1018,12 +1034,15 @@ public final class StudioStore {
         isRefreshingGitHub = true
         isLoadingRepos = true
         githubError = nil
+        showGitHubSignInOnConnectors()
         async let accountsTask = githubService.listAuthAccounts()
         let userRes = await githubService.currentUser()
         self.githubAccounts = await accountsTask
+        hasReadGitHubSignIn = true
         switch userRes {
         case .success(let login):
             self.githubUser = login
+            self.githubSignInFailure = nil
             async let orgsTask = githubService.listOrgs()
             async let reposTask = githubService.listRepos(owner: nil)
             let orgsRes = await orgsTask
@@ -1045,13 +1064,15 @@ public final class StudioStore {
             log("github", "Authenticated as @\(login) (\(availableRepos.count) repos across \(availableRepoOwners.count) owners)")
             scheduleRepoRecommendationsRefresh()
         case .failure(let err):
+            // `githubSignIn` says this once. It is not repeated as an error.
             self.githubUser = ""
+            self.githubSignInFailure = err
             self.orgs = []
             self.availableRepos = []
-            self.githubError = err.errorDescription
         }
         isLoadingRepos = false
         isRefreshingGitHub = false
+        showGitHubSignInOnConnectors()
     }
 
     public func switchGitHubAccount(login: String) async {

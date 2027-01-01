@@ -272,9 +272,9 @@ struct ConnectorsView: View {
                     .foregroundStyle(Color(rgb: p.textSecondary))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                // Why the last sign-in did not work. A sentence wraps here; it would not fit a tag.
+                // Why the service stands as it does. A sentence wraps here; it would not fit a tag.
                 if let note = row.note {
-                    Text(note)
+                    Text(inlineCode: note)
                         .font(.system(size: 12))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                         .fixedSize(horizontal: false, vertical: true)

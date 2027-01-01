@@ -29,6 +29,7 @@ Each row has one status, at most one button, and one menu.
 | Not available. The reason this build cannot sign in is under the service name | None | **More** |
 | Not offered | None | **More** |
 | Uses access keys (S3-Compatible) | None. There is no form for access keys yet | **More** |
+| Not connected, with what to run under the service name (GitHub) | None. You sign in with `gh` in Terminal | **More**: Open Website |
 | Needs your OAuth client ID (a service you added) | **Edit…** | **More**: Remove Service |
 | Turn on Connector Network in Settings | The row's sign-in button, disabled | Unchanged |
 | Locked by your organization | None | None |
@@ -40,13 +41,25 @@ The sign-in engine is `Helms-AI/ferro-web`. Its catalog says how each built-in s
 | How the service signs in | Services | Works in a development build |
 | :--- | :--- | :--- |
 | The service's MCP server describes its sign-in and registers the app itself | Mobbin, Linear, Notion, Jira | Yes |
-| A Ferro app registered with the service ahead of time | Google Drive, Dropbox, OneDrive, GitHub, Figma, Canva | No. After you press **Connect**, the row says the sign-in is not set up in this build yet |
+| A Ferro app registered with the service ahead of time | Google Drive, Dropbox, OneDrive, Figma, Canva | No. After you press **Connect**, the row says the sign-in is not set up in this build yet |
 | The Claude command line tool runs the sign-in | Claude Design | Yes, when the tool is installed |
+| You sign in with the GitHub command line tool (`gh`) in Terminal | GitHub | Yes, when the tool is installed |
 | Access keys, not a browser | S3-Compatible | No browser sign-in |
+
+### GitHub follows the `gh` tool
+
+Ferro Designer reaches GitHub only through the GitHub command line tool, `gh`: repositories, clones and pull requests. So the app has one GitHub sign-in, the one `gh` holds, and every screen reads it from the same place.
+
+- The top bar names the account, or says `GitHub: signed out`, `GitHub: gh missing` or `GitHub: no answer`. Its menu says what to do next and has **Refresh GitHub**.
+- **Projects** shows one notice with the next step while the sign-in needs you.
+- The **GitHub** row under **Settings -> Connectors** says `Connected · @account` or `Not connected`. It has no **Connect** button. To sign in, run `gh auth login` in Terminal, then choose **Refresh GitHub**.
+- `connector_list` reports the same state with `sign_in: command_line`, and `github_auth_status` names the account. `connector_connect` on `github` answers `not_offered`.
+
+The sign-in engine's catalog also describes a browser sign-in for GitHub. Ferro Designer does not use it, because nothing in the app would use the token it saves. An entry with the ID `github` that a project adds in `.ferro/connectors.json` keeps the sign-in it names.
 
 ### Registered apps are a build setting
 
-Google Drive, Dropbox, OneDrive, GitHub, Figma and Canva sign in through an app that is registered with the service ahead of time. A build says where the signed list of its registered apps is with two `Info.plist` keys:
+Google Drive, Dropbox, OneDrive, Figma and Canva sign in through an app that is registered with the service ahead of time. A build says where the signed list of its registered apps is with two `Info.plist` keys:
 
 | Key | Value |
 | :--- | :--- |
@@ -56,7 +69,7 @@ Google Drive, Dropbox, OneDrive, GitHub, Figma and Canva sign in through an app 
 - The list holds public values only: the client ID of each service, and the address of the token broker for a service that demands a client secret. Neither the app nor the list holds a secret.
 - The app uses a list only when one of the named keys signed it. A list it has just fetched must also be unexpired.
 - The app keeps the last verified list beside the accounts (`oauth-apps.json`), so a sign-in also works offline.
-- A build that lacks one of the keys, names an address that is not `https`, or names one invalid key uses no list at all. These six services then say that their sign-in is not set up in this build. They open no page and contact no server.
+- A build that lacks one of the keys, names an address that is not `https`, or names one invalid key uses no list at all. These five services then say that their sign-in is not set up in this build. They open no page and contact no server.
 - A development build (`swift run`) has no `Info.plist`, so it names no list.
 
 ### Services you add yourself
@@ -137,9 +150,12 @@ Each entry has a `state`, a `sign_in` and, when there is something to explain, a
 | :--- | :--- |
 | `one_click` | A browser sign-in, started with `connector_connect` |
 | `access_key` | Access keys, not a browser sign-in |
+| `command_line` | The person signs in with the service's command line tool in Terminal. Ferro Designer reads that sign-in. Only GitHub, through `gh` |
 | `not_offered` | Ferro Designer has no sign-in for the service |
 
 `connected` is only about Ferro Designer's own sign-in. An MCP server of an assistant tool does not count. Its name is in `assistant_mcp_server`, and the state stays `not_connected`.
+
+A `command_line` service is `connected` when its tool is signed in, and nothing saved in Ferro Designer changes that. When it is `not_connected`, `reason` says what the tool answered and what to run. `connector_list` asks the tool itself when nothing has asked it yet, so it agrees with `github_auth_status`.
 
 A service that needs a registered Ferro app (see section 2) lists as `not_connected` until a sign-in is tried. After the engine answers that the sign-in is not set up in this build, the service lists as `unavailable` with that reason. The next sign-in attempt or an app restart clears it.
 

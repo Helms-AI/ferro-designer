@@ -130,10 +130,16 @@ public struct WebConnectorRegistryBridge: Sendable {
             let state: ConnectorState
             // The account the screen names beside "Connected". An account nobody named adds nothing.
             var signedInAs: String?
+            let offer = Self.signInOffer(for: spec)
             if spec.blockedByPolicy {
                 status = "Policy Locked"
                 connected = false
                 state = .locked
+            } else if offer == .commandLine {
+                // Nothing saved here decides this row. The store fills in what the command line tool says.
+                status = "Not connected"
+                connected = false
+                state = .notConnected
             } else if let acct = defaultAccount, acct.status == .needsReauth {
                 // The service turned the saved sign-in down. Its item is still in the vault, but it no longer works.
                 status = acct.status.displayName
@@ -199,14 +205,21 @@ public struct WebConnectorRegistryBridge: Sendable {
                 accounts: accountSummaries,
                 defaultAccountLabel: defaultAccount?.label,
                 state: state,
-                signIn: Self.signInOffer(for: spec),
+                signIn: offer,
                 signedInAs: signedInAs
             )
         }
     }
 
+    /// The built-in GitHub service. Ferro Designer reaches GitHub only through the `gh` command
+    /// line tool, so this service follows that tool's sign-in and has no sign-in of its own.
+    static let gitHubServiceID = "github"
+
     /// How a person signs in to the service of `spec`.
     static func signInOffer(for spec: ProviderSpec) -> ConnectorSignInOffer {
+        // A project's or a person's own entry with the same ID keeps the sign-in it names.
+        let isBuiltIn = spec.sourceLayer == .signedOfficialCatalog || spec.sourceLayer == .enterpriseMDM
+        if isBuiltIn, spec.id == gitHubServiceID { return .commandLine }
         switch spec.signIn {
         case .accessKey?:
             return .accessKey
