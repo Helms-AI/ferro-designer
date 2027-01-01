@@ -145,6 +145,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appCapture = "app_capture"
     case appInteract = "app_interact"
     case appDiagnostics = "app_diagnostics"
+    case repoBrief = "repo_brief"
+    case siteCreate = "site_create"
 
     // Asset Forge
     case forgeAssetList = "forge_asset_list"

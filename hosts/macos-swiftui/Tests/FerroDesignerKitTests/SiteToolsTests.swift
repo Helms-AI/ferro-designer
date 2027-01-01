@@ -1,0 +1,129 @@
+import XCTest
+@testable import FerroDesignerKit
+
+@MainActor
+final class SiteToolsTests: XCTestCase {
+    private var h: ToolHarness!
+    private var clone: URL!
+
+    override func setUp() async throws {
+        h = try ToolHarness()
+        clone = h.root.appendingPathComponent("clone", isDirectory: true)
+        try write("README.md", """
+        # Anvil
+
+        [![ci](https://x.test/b.svg)](https://x.test)
+
+        Anvil is a **build tool** for [Ferro](https://x.test).
+
+        ## Features
+        - Builds in 40 ms with a warm cache
+          on every platform
+        - Short
+        - [Technical architecture of this project](docs/guide.md)
+        - Has a stable plugin interface for teams
+
+        ## Install
+        ```sh
+        brew install anvil
+        # a comment
+        ```
+        Token: ghp_abcdefghijklmnopqrstuvwxyz123456
+        """)
+        try write("package.json", "{\n  \"version\": \"2.1.0\",\n  \"description\": \"Fast builds\"\n}")
+        try write("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n- not yet\n\n## [2.1.0]\n### Added\n- Remote cache for teams\n\n## [2.0.0]\n- Old news here")
+        try write("docs/guide.md", "# Guide\n\nHow to begin.")
+        try write("AGENTS.md", "# Rules\n\nFor agents.")
+        try write("node_modules/x/README.md", "# Not ours")
+        try write("src/app.css", "a { color: #3366ff; font-family: Inter, sans-serif; }")
+        try write("src/main.ts", "export {}")
+        h.store.projects[0].repos = [
+            LinkedRepo(fullName: "acme/anvil", platformTarget: "web-react", syncPath: "", localPath: clone.path),
+            LinkedRepo(fullName: "acme/remote", platformTarget: "web-react", syncPath: "")
+        ]
+    }
+
+    override func tearDown() async throws { h.cleanUp() }
+
+    private func write(_ path: String, _ text: String) throws {
+        let file = clone.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+    }
+
+    func testBriefGivesEachStatementItsSource() async throws {
+        let r = await h.call(.repoBrief)
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        let brief = try XCTUnwrap(r.body["briefs"]?.arrayValue?.first).decode(RepoBrief.self)
+        XCTAssertEqual(brief.title, "Anvil")
+        XCTAssertEqual(brief.version, "2.1.0")
+        XCTAssertEqual(brief.summaries, [
+            RepoFact(text: "Anvil is a build tool for Ferro.", source: "README.md:5"), RepoFact(text: "Fast builds", source: "package.json:3")
+        ])
+        XCTAssertEqual(brief.highlights.first, RepoFact(text: "Builds in 40 ms with a warm cache on every platform", source: "README.md:8"))
+        XCTAssertEqual(brief.numbers.map(\.source), ["README.md:8"])
+        XCTAssertEqual(brief.commands, [RepoFact(text: "brew install anvil", source: "README.md:16")])
+        XCTAssertEqual(brief.recentChanges.map(\.text), ["Remote cache for teams"])
+        XCTAssertEqual(brief.documents.map(\.path), ["docs/guide.md"])
+        XCTAssertEqual(brief.colors.first?.hex.lowercased(), "#3366ff")
+        XCTAssertEqual(brief.languages["TypeScript"], 1)
+        XCTAssertFalse(r.body.jsonString.contains("ghp_"))
+        XCTAssertEqual(r.body["not_cloned"], ["acme/remote"])
+    }
+
+    func testBriefKeepsALongClaimWholeAndSkipsLinkLists() async throws {
+        let claim = "Packs whole cards into the token budget, " + String(repeating: "never cutting one in half, ", count: 14) + "in 10 ms"
+        try write("README.md", "# Anvil\n\n## Features\n- \(claim)\n- [Technical architecture of this project](docs/guide.md)")
+        let r = await h.call(.repoBrief, ["repos": ["acme/anvil"]])
+        let brief = try XCTUnwrap(r.body["briefs"]?.arrayValue?.first).decode(RepoBrief.self)
+        XCTAssertEqual(brief.highlights.map(\.text), [claim])
+    }
+
+    func testBriefNamesARepositoryItCannotRead() async {
+        let unknown = await h.call(.repoBrief, ["repos": ["acme/none"]])
+        XCTAssertTrue(unknown.isError)
+        let remote = await h.call(.repoBrief, ["repos": ["acme/remote"]])
+        XCTAssertTrue(remote.body["error"]?.textValue?.contains("repo_clone") == true)
+    }
+
+    func testBriefDoesNotFollowLinksOutOfTheCheckout() async throws {
+        let secret = h.root.appendingPathComponent("secret.md")
+        try Data("# Secret\n\nprivate words".utf8).write(to: secret)
+        try FileManager.default.removeItem(at: clone.appendingPathComponent("README.md"))
+        try FileManager.default.createSymbolicLink(at: clone.appendingPathComponent("README.md"), withDestinationURL: secret)
+        let r = await h.call(.repoBrief, ["repos": ["acme/anvil"]])
+        XCTAssertFalse(r.body.jsonString.contains("private words"))
+    }
+
+    func testNewSiteCarriesTheBrandAndCanRun() async throws {
+        let r = await h.call(.siteCreate, ["name": "Anvil & Co", "starter": "scene"])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(r.body["repo"], "local/anvil-co")
+        let folder = URL(fileURLWithPath: try XCTUnwrap(r.body["folder"]?.textValue))
+        func text(_ path: String) throws -> String { try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8) }
+        XCTAssertTrue(try text("index.html").contains("<h1>Anvil &amp; Co</h1>"))
+        XCTAssertTrue(try text("src/tokens.css").contains("--color-accent:"))
+        // A section can take the other color mode with data-theme.
+        XCTAssertTrue(try text("src/tokens.css").contains("\n[data-theme=\"dark\"] {") || text("src/tokens.css").contains("\n[data-theme=\"light\"] {"))
+        XCTAssertTrue(try text("src/stage.ts").contains("WebGPURenderer"))
+        XCTAssertTrue(try text("SITE.md").contains("acme/anvil, acme/remote"))
+        XCTAssertNotNil(ToolValue(json: try text("package.json"))?["dependencies"]?["three"])
+        let site = try XCTUnwrap(h.store.projects[0].repos.last)
+        XCTAssertEqual(h.store.runPlan(for: site)?.kind, .webDevServer)
+        XCTAssertEqual(try h.store.persistence.loadProjects().first?.repos.last?.fullName, "local/anvil-co")
+    }
+
+    func testNewSiteNeverReplacesAnything() async throws {
+        let parent = h.root.appendingPathComponent("mine", isDirectory: true)
+        let taken = parent.appendingPathComponent("anvil", isDirectory: true)
+        try FileManager.default.createDirectory(at: taken, withIntermediateDirectories: true)
+        let r = await h.call(.siteCreate, ["name": "Anvil", "parent_dir": .string(parent.path)])
+        XCTAssertTrue(r.isError)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: taken.path), [])
+        XCTAssertEqual(h.store.projects[0].repos.count, 2)
+        for name in ["../..", "!!!"] {
+            let bad = await h.call(.siteCreate, ["name": .string(name)])
+            XCTAssertTrue(bad.isError, name)
+        }
+    }
+}

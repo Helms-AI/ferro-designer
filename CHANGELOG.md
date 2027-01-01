@@ -2,6 +2,12 @@
 
 All notable changes to `ferro-designer` are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Site from repositories:** `repo_brief` reads cloned repositories and returns what a website can say about them, with the file and line of each statement. `site_create` makes a local website with the design system's values, a scroll engine and an optional WebGPU stage.
+- **Tools that see:** `app_capture` returns pictures of the running page at any size, scroll position or moment. `app_interact` clicks, hovers, types and presses keys. `app_diagnostics` reports errors, frame rate and weight. MCP clients receive real images.
+
 ## [0.3.0] — 2026-12-31
 
 ### Added
