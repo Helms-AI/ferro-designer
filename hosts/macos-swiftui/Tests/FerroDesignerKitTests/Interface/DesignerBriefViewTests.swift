@@ -69,6 +69,7 @@ final class DesignerBriefViewTests: XCTestCase {
         let sheet = try await host.sheet()
         await sheet.expect("Preserve the switch")
         await sheet.expect("Studio terminal")
+        await sheet.expect("Explore directions")
         await sheet.expect("Which navigation works best?")
         try sheet.press("Homepage · B")
         try sheet.type("Keep this header", into: "Feedback")

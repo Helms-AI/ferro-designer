@@ -177,6 +177,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case forgeImageGenerate = "forge_image_generate"
     case forgeImageModels = "forge_image_models"
     case brandGet = "brand_get"
+    case designerExplore = "designer_explore"
+    case designerBoard = "designer_board"
     case brandUpdate = "brand_update"
     case brandMarkSave = "brand_mark_save"
     case brandMarkDelete = "brand_mark_delete"

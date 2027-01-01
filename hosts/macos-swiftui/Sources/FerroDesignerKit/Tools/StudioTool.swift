@@ -335,6 +335,7 @@ public enum StudioToolRegistry {
         AssetForgeTools.self,
         DesignerJobTools.self,
         BrandTools.self,
+        DesignerDirectionTools.self,
         KnowledgeTools.self,
         TrialTools.self,
         StudioTools.self

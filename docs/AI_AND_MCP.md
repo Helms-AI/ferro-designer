@@ -45,9 +45,18 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **Asset Forge** | `forge_object_3d`, `forge_asset_list`, `forge_asset_get`, `forge_asset_select`, `forge_viewport_set`, `forge_asset_refine`, `forge_refinements_list`, `forge_status`, `forge_cancel`, `forge_asset_attach`, `forge_asset_export_repo`, `forge_asset_export`, `forge_asset_compare`, `forge_image_generate`, `forge_image_models` |
 | **Brand** | `brand_get`, `brand_update`, `brand_mark_save`, `brand_mark_delete`, `brand_character_save`, `brand_character_delete`, `brand_board`, `brand_export` |
 | **Design knowledge** | `knowledge_search`, `knowledge_save`, `knowledge_delete`, `trial_suggest`, `trial_save`, `trial_list`, `trial_delete` |
+| **Direction boards** | `designer_explore`, `designer_board` |
 | **Wizard** | `wizard_start`, `wizard_get`, `wizard_step`, `wizard_control_set`, `wizard_back`, `wizard_apply` |
 | **App Designer** | `designer_review`, `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
 | **Storage** | `storage_list_providers`, `storage_configure`, `storage_sync`, `storage_dlq_retry` |
+
+### Compare creative directions
+
+Call `designer_explore` with a project, thread ID, brief revision, unique request ID, brief, headline, body and action label. Designer prepares two or three alternatives locally, using identical copy. The completed receipt includes a `board_id`. Reusing the request ID for identical inputs reopens that comparison. The optional `--lesson-ids` and `--trial-ids` CLI flags link existing records. Reference links and rights statements are retained for review. Designer does not fetch them or purchase assets.
+
+Use `designer_board` with the project and board ID to read the alternatives, regional decisions and source warnings. Request `preview=true` for responsive HTML. Specify `direction_id` for an original alternative or omit it for the saved mix. Set `width` to a target listed on the board to cap the preview width. A changed logo is withheld until a new comparison is made.
+
+Select or reject a region in Designer and record why. Decisions stay on the project board across model changes. Replacing a choice retains the earlier reason. Forgetting a region removes its decision history and keeps the alternatives. These actions leave project files, shared design lessons and other brands unchanged.
 
 ### Where a tool runs
 

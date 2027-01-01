@@ -9,6 +9,7 @@ struct DesignerBriefView: View {
     @State private var selection: DesignerThreadEvent?
     @State private var errorMessage: String?
     @State private var saved = false
+    @State private var showingDirections = false
 
     private var palette: ThemePalette { store.activePalette }
     private var events: [DesignerThreadEvent] { store.activeDesignerEvents }
@@ -22,6 +23,14 @@ struct DesignerBriefView: View {
     private var empty: Bool { feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        if showingDirections, let brief = store.activeDesignerBrief {
+            DesignerDirectionsView(store: store, brief: brief) { showingDirections = false }
+        } else {
+            briefContent
+        }
+    }
+
+    private var briefContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 BezierBrandMark(palette: palette).frame(width: 30, height: 30)
@@ -43,6 +52,7 @@ struct DesignerBriefView: View {
                     VStack(alignment: .leading, spacing: 17) {
                         DesignerJobList(store: store, brief: brief)
                         lines("Goals", brief.outcomes)
+                        FerroSecondaryButton(title: "Explore directions", palette: palette) { showingDirections = true }
                         lines("Keep in the design", brief.constraints)
                         lines("References", brief.references)
                         lines("Participants", store.activeDesignerParticipants)
