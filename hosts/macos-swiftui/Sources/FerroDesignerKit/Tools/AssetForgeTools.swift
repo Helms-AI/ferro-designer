@@ -2,7 +2,7 @@ import Foundation
 
 /// Asset Forge generation, history and export.
 public enum AssetForgeTools: StudioToolModule {
-    public static let tools: [StudioTool] = [list, get, select, refine, refinements, status, cancel, attach, exportRepo, export]
+    public static let tools: [StudioTool] = [list, get, select, viewport, refine, refinements, status, cancel, attach, exportRepo, export]
 
     private static let assetInput = ToolInput.text("Asset ID from forge_asset_list (default: the current asset)")
 
@@ -70,6 +70,33 @@ public enum AssetForgeTools: StudioToolModule {
         let found = try asset(context)
         if found.id != context.store.currentForgeAsset?.id { context.store.selectForgeHistoryItem(found) }
         return ["asset": summary(found)]
+    }
+
+    private static let viewport = StudioTool(describe(
+        .forgeViewportSet, verb: "viewport",
+        "Set how the 3D viewport shows the asset on screen: view mode, camera side and turntable. Changes no asset; with no input it reports the viewport",
+        inputs: [
+            "view_mode": ToolInput.text("pbr, wireframe, clay or normals"),
+            "camera": ToolInput.text("iso, front or top"),
+            "turntable": ToolInput.flag("True to turn the asset, false to stop it")
+        ], live: true
+    )) { context in
+        let store = context.store
+        guard store.shownForgeScene != nil else {
+            throw StudioToolError.failed("the asset on screen is not a 3D asset; show one with forge_asset_select")
+        }
+        // Read every input before the first change, so a wrong name changes nothing.
+        let viewMode = try context.arguments.choice("view_mode", ForgeViewMode.self)
+        let camera = try context.arguments.choice("camera", ForgeCameraPreset.self)
+        let turntable = try context.arguments.bool("turntable")
+        if let viewMode { store.forgeViewport.viewMode = viewMode }
+        if let camera { store.chooseForgeCamera(camera) }
+        if let turntable { store.forgeViewport.turntable = turntable }
+        return [
+            "view_mode": .string(store.forgeViewport.viewMode.rawValue),
+            "camera": .text(store.forgeViewport.camera?.rawValue),
+            "turntable": .bool(store.forgeViewport.turntable)
+        ]
     }
 
     private static let refine = StudioTool(describe(
