@@ -2,7 +2,7 @@ import Foundation
 
 /// Only these document fields can cross the portable boundary.
 enum ThemeField: Equatable {
-    case color, radius, space, duration, font
+    case color, integer, font
 
     static let sources: [String: [String]] = [
         "bg_canvas": ["color.canvas"],
@@ -47,37 +47,34 @@ enum ThemeField: Equatable {
     ]
 
     static func kind(_ key: String) throws -> ThemeField {
-        guard sources[key] != nil else { throw ThemeIssue("Unknown theme field.") }
-        if key.hasPrefix("space_") { return .space }
-        if key.hasPrefix("dur_") { return .duration }
-        if key.hasPrefix("font_") { return .font }
-        return key == "radius_sm" ? .radius : .color
+        guard let rule = ThemeSchema.fields[key] else { throw ThemeIssue("Unknown theme field.") }
+        return rule.kind
     }
 
     static func parse(_ key: String, _ raw: String) throws -> ThemeScalar {
-        let kind = try kind(key)
-        if raw.hasPrefix("{"), raw.hasSuffix("}") { return .text(raw) }
-        switch kind {
-        case .color:
-            if raw.wholeMatch(of: /#[a-fA-F0-9]{6}/) != nil { return .text(raw.lowercased()) }
-        case .font:
-            if raw.wholeMatch(of: /[A-Za-z][A-Za-z0-9 -]{0,63}/) != nil, !raw.hasSuffix(" ") { return .text(raw) }
-        case .radius, .space, .duration:
-            let suffix = kind == .duration ? "ms" : "px"
+        guard let rule = ThemeSchema.fields[key] else { throw ThemeIssue("Unknown theme field.") }
+        if rule.aliases.contains(raw) { return .text(raw) }
+        switch rule.kind {
+        case .color, .font:
+            if rule.accepts(raw) { return .text(rule.kind == .color ? raw.lowercased() : raw) }
+        case .integer:
+            let suffix = key.hasPrefix("dur_") ? "ms" : "px"
             let digits = raw.hasSuffix(suffix) ? String(raw.dropLast(2)) : raw
-            let limit = kind == .duration ? 5000 : (kind == .radius ? 24 : 128)
-            if let number = Int(digits), String(number) == digits, (0...limit).contains(number) { return .integer(number) }
+            if let number = Int(digits), String(number) == digits, rule.range?.contains(number) == true {
+                return .integer(number)
+            }
         }
-        throw ThemeIssue("Check the value for \(key).")
+        throw ThemeIssue("Check \(key). \(rule.hint)")
     }
 
-    func accepts(_ type: String) -> Bool {
+    func accepts(_ type: String, for key: String) -> Bool {
         switch self {
-        case .color: type == "color"
-        case .font: ["fontFamily", "font", "string"].contains(type)
-        case .radius: ["dimension", "number", "radius"].contains(type)
-        case .space: ["dimension", "number", "spacing"].contains(type)
-        case .duration: ["duration", "number"].contains(type)
+        case .color: return type == "color"
+        case .font: return ["fontFamily", "font", "string"].contains(type)
+        case .integer:
+            if type == "number" { return true }
+            if key.hasPrefix("dur_") { return type == "duration" }
+            return type == "dimension" || type == (key.hasPrefix("space_") ? "spacing" : "radius")
         }
     }
 }
@@ -93,7 +90,8 @@ extension DesignSystemModel {
         var result: [String: ThemeScalar] = [:]
         for key in PortableTheme.editableKeys where edits[key] == nil {
             let kind = try ThemeField.kind(key)
-            let candidates = (ThemeField.sources[key] ?? []) + [key]
+            let dotted = key.replacingOccurrences(of: "_", with: ".")
+            let candidates = (ThemeField.sources[key] ?? []) + [key, dotted, "color." + dotted]
             guard var source = candidates.first(where: { raw($0) != nil }) else {
                 if kind == .font, let family = fontFamilies[String(key.dropFirst(5))] {
                     result[key] = try ThemeField.parse(key, family)
@@ -103,7 +101,7 @@ extension DesignSystemModel {
             var seen = Set<String>()
             while true {
                 guard seen.count < 64, seen.insert(source).inserted, let value = raw(source),
-                      entries[source].map({ $0.count == 1 && kind.accepts($0[0].dtcgType) }) ?? true
+                      entries[source].map({ $0.count == 1 && kind.accepts($0[0].dtcgType, for: key) }) ?? true
                 else { throw ThemeIssue("Check the \(mode.label) source for \(key).") }
                 if value.hasPrefix("{"), value.hasSuffix("}") {
                     source = String(value.dropFirst().dropLast())

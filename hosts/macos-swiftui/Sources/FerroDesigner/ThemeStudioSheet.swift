@@ -97,8 +97,13 @@ struct ThemeStudioSheet: View {
         return VStack(alignment: .leading, spacing: 12) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("From \(system.name). Draft edits stay here. Only the selected theme values leave this design system.")
-                        .font(.callout).foregroundStyle(Color(rgb: palette.textSecondary))
+                    HStack {
+                        Text(draft.isImported ? "Editing a local theme. Empty fields inherit the selected base."
+                             : "From \(system.name). Draft edits stay here. Only selected theme values leave this system.")
+                            .font(.callout).foregroundStyle(Color(rgb: palette.textSecondary))
+                        Spacer()
+                        FerroSecondaryButton(title: "Open theme…", palette: palette) { openTheme() }
+                    }
                     HStack(spacing: 14) {
                         entry("Theme name", "Midnight", $draft.name)
                         entry("Theme ID", "midnight", $draft.id)
@@ -106,7 +111,7 @@ struct ThemeStudioSheet: View {
                     }
                     Divider()
                     Text("Variants and base themes").font(.headline)
-                    ForEach(system.themeVariants) { mode in
+                    ForEach(draft.availableModes(for: system)) { mode in
                         variantRow(mode)
                     }
                     if !draft.bases.isEmpty { editValue }
@@ -151,7 +156,7 @@ struct ThemeStudioSheet: View {
             Toggle(mode.label, isOn: Binding(get: { draft.bases[mode] != nil }, set: { selected in
                 draft.bases[mode] = selected ? mode.defaultBase(for: system) : nil
                 if selected { editMode = mode }
-                else if editMode == mode, let next = system.themeVariants.first(where: { draft.bases[$0] != nil }) {
+                else if editMode == mode, let next = draft.availableModes(for: system).first(where: { draft.bases[$0] != nil }) {
                     editMode = next
                 }
             })).toggleStyle(.checkbox)
@@ -175,7 +180,7 @@ struct ThemeStudioSheet: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Variant").font(.callout)
                     Picker("Variant", selection: $editMode) {
-                        ForEach(system.themeVariants.filter { draft.bases[$0] != nil }) { mode in Text(mode.label).tag(mode) }
+                        ForEach(draft.availableModes(for: system).filter { draft.bases[$0] != nil }) { mode in Text(mode.label).tag(mode) }
                     }.labelsHidden()
                 }.frame(width: 138)
                 VStack(alignment: .leading, spacing: 5) {
@@ -183,10 +188,10 @@ struct ThemeStudioSheet: View {
                     Picker("Token", selection: $field) {
                         ForEach(PortableTheme.editableKeys, id: \.self) { key in Text(key).tag(key) }
                     }.labelsHidden()
-                }.frame(width: 165)
+                }.frame(width: 198)
                 entry("Value", "Inherit", binding)
             }
-            Text("Use a six-digit hex color, a whole number or a font family. Clear the value to inherit.")
+            Text("\(PortableTheme.hint(for: field)) Use {token} for an alias. Clear to inherit.")
                 .font(.caption).foregroundStyle(Color(rgb: palette.textSecondary))
         }
     }
@@ -251,6 +256,28 @@ struct ThemeStudioSheet: View {
                     FerroPrimaryButton(title: "Save file…", palette: palette) { save(frozen.package) }
                 }
             }
+        }
+    }
+
+    private func openTheme() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Open a .ferro-theme.json file to replace this draft."
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        do {
+            let next = ThemeDraft(importing: try PortableTheme(file: file))
+            guard let first = ThemeVariant.allCases.first(where: { next.bases[$0] != nil }) else { return }
+            draft = next
+            editMode = first
+            field = "accent"
+            submitting = false
+            summary = ""
+            license = nil
+            consent = nil
+            notice = ""
+        } catch {
+            notice = (error as? ThemeIssue)?.localizedDescription ?? "Could not read a portable theme from this file."
         }
     }
 

@@ -21,17 +21,15 @@ public struct ThemeReview: Sendable, Equatable {
 
 public struct ReviewReceipt: Codable, Equatable, Sendable {
     public enum Status: String, Codable, Sendable {
-        case pending, approved, rejected, published, accepted
-        case changesRequested = "changes_requested"
+        case pending, validated, publishing, approved, rejected
 
         public var label: String {
             switch self {
             case .pending: "Pending review"
             case .approved: "Approved"
-            case .accepted: "Accepted"
-            case .published: "Published"
+            case .validated: "Validated"
+            case .publishing: "Publishing"
             case .rejected: "Rejected"
-            case .changesRequested: "Changes requested"
             }
         }
     }
@@ -116,6 +114,32 @@ public struct ThemeRegistry: Sendable {
         id.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil
     }
 
+    /// A receipt contains only string members. Decode the flat object strictly,
+    /// including duplicate members that Codable would otherwise discard.
+    private static func decode(_ data: Data) -> ReviewReceipt? {
+        guard let fields = try? JSONDecoder().decode([String: String].self, from: data),
+              fields.keys.allSatisfy({ ["id", "status", "feedback"].contains($0) }),
+              let id = fields["id"], valid(id),
+              let status = fields["status"].flatMap(ReviewReceipt.Status.init(rawValue:)) else { return nil }
+        var quoted = false
+        var escaped = false
+        var members = 0
+        var separators = 0
+        for byte in data {
+            if escaped { escaped = false }
+            else if quoted && byte == 92 { escaped = true }
+            else if byte == 34 { quoted.toggle() }
+            else if !quoted && byte == 58 { members += 1 }
+            else if !quoted && byte == 44 { separators += 1 }
+        }
+        guard members == fields.count, separators == members - 1 else { return nil }
+        if let feedback = fields["feedback"] {
+            let invalid = CharacterSet.controlCharacters.subtracting(.newlines)
+            guard feedback.utf8.count <= 4096, feedback.rangeOfCharacter(from: invalid) == nil else { return nil }
+        }
+        return ReviewReceipt(id: id, status: status, feedback: fields["feedback"])
+    }
+
     private func request(id: String?, body: Data?) async throws -> ReviewReceipt {
         guard let access = authorization(), !access.isEmpty, access.utf8.allSatisfy({ (33...126).contains($0) }) else {
             throw ThemeIssue("Configure registry authorization outside Designer first.")
@@ -130,10 +154,8 @@ public struct ThemeRegistry: Sendable {
         }
         // Never surface transport errors, headers or response bodies in the workspace.
         guard let data = try? await transport.send(request), data.count <= 16_384,
-              let receipt = try? JSONDecoder().decode(ReviewReceipt.self, from: data),
-              Self.valid(receipt.id), id == nil || id == receipt.id,
-              !receipt.id.contains(access), !(receipt.feedback ?? "").contains(access),
-              (receipt.feedback?.utf8.count ?? 0) <= 4096 else {
+              let receipt = Self.decode(data), id == nil || id == receipt.id,
+              !receipt.id.contains(access), !(receipt.feedback ?? "").contains(access) else {
             throw ThemeIssue("Could not verify the registry response. Check the review status before retrying.")
         }
         return receipt

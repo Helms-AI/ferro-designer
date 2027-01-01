@@ -6,7 +6,10 @@ final class ThemeTransferTests: XCTestCase {
         var ds = DesignSystemModel.blank(id: "private", name: "Private project")
         ds.tokens.append(DesignToken(tier: .primitive, name: "palette.private", dtcgType: "color", value: "#1D4ED8"))
         ds.darkTokenOverrides["color.accent"] = "{palette.private}"
-        ds.lightTokenOverrides["color.accent"] = "#001122"
+        ds.lightTokenOverrides = ["color.accent": "#001122", "color.canvas": "#ffffff",
+                                  "color.surface": "#ffffff", "color.text.primary": "#000000"]
+        ds.highContrastTokenOverrides = ["color.canvas": "#000000", "color.surface": "#000000",
+                                         "color.text.primary": "#ffffff"]
         ds.highContrastTokenOverrides["color.accent"] = "#ffee00"
         ds.fontFamilies["sans"] = "Public Sans"
         var draft = ThemeDraft.fixture
@@ -30,6 +33,9 @@ final class ThemeTransferTests: XCTestCase {
         let file = dir.appendingPathComponent(package.filename)
         try package.write(to: file)
         XCTAssertEqual(try Data(contentsOf: file), package.data)
+        XCTAssertEqual(try PortableTheme(file: file), package)
+        try package.data.write(to: dir.appendingPathComponent("project.json"))
+        XCTAssertThrowsError(try PortableTheme(file: dir.appendingPathComponent("project.json")))
         XCTAssertThrowsError(try package.write(to: dir.appendingPathComponent("project.json")))
     }
 

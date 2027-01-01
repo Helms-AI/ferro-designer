@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "contract_id": "@ferro/theme-schema@1",
+  "id": "high-contrast",
+  "name": "High Contrast",
+  "version": "1.0.0",
+  "variants": [
+    { "mode": "high-contrast", "base": "high-contrast", "tokens": {} }
+  ]
+}

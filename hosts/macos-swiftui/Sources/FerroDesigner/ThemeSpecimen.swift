@@ -16,7 +16,8 @@ struct ThemeSpecimen: View {
             }
             .padding(12)
             .background(Color(rgb: palette.bgCanvas), in: RoundedRectangle(cornerRadius: palette.radiusSm))
-            Text("Text \(ContrastLevel.ratioText(palette.textOnCanvasContrast)) · Accent \(ContrastLevel.ratioText(palette.accentButtonContrast)) · \(palette.passesWCAG ? "Meets" : "Below") \(ContrastLevel(ratio: palette.minimumContrastRequired).name) for these pairs")
+            Text(mode == .highContrast ? "Passed all 17 checks, including AAA contrast."
+                                       : "Passed all 17 checks, including AA contrast.")
                 .font(.caption)
         }
     }

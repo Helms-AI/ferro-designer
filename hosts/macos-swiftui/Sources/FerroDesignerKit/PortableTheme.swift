@@ -8,16 +8,12 @@ public struct ThemeIssue: LocalizedError, Sendable {
 
 public extension ThemeVariant {
     var themeBases: [ThemePaletteID] {
-        switch self {
-        case .dark: [.ferro, .obsidian, .cobalt]
-        case .light: [.ferroLight, .paper, .cobaltLight]
-        case .highContrast: [.highContrast]
-        }
+        ThemeSchema.bases[self] ?? []
     }
 
     func defaultBase(for system: DesignSystemModel) -> ThemePaletteID {
         if let base = ThemePaletteID(rawValue: system.defaultTheme), themeBases.contains(base) { return base }
-        return themeBases[0]
+        return themeBases.first ?? .ferro
     }
 }
 
@@ -29,14 +25,32 @@ public struct ThemeDraft: Equatable, Sendable {
     public var bases: [ThemeVariant: ThemePaletteID] = [:]
     public var edits: [ThemeVariant: [String: String]] = [:]
 
+    public private(set) var isImported = false
+
     public init() {}
+
+    /// Imported overrides are self-contained. Never fill absent fields from an open project.
+    public init(importing package: PortableTheme) {
+        isImported = true
+        id = package.payload.id
+        name = package.payload.name
+        version = package.payload.version
+        for variant in package.payload.variants {
+            bases[variant.mode] = variant.base
+            edits[variant.mode] = variant.tokens.mapValues(\.string)
+        }
+    }
+
+    public func availableModes(for system: DesignSystemModel) -> [ThemeVariant] {
+        isImported ? ThemeVariant.allCases : system.themeVariants
+    }
 
     public func package(from system: DesignSystemModel) throws -> PortableTheme {
         guard !bases.isEmpty else { throw ThemeIssue("Select at least one variant.") }
         let variants = try ThemeVariant.allCases.compactMap { mode -> PortableVariant? in
             guard let base = bases[mode] else { return nil }
-            guard system.themeVariants.contains(mode) else { throw ThemeIssue("This system has no \(mode.label) variant.") }
-            var values = try system.portableValues(for: mode, replacing: edits[mode] ?? [:])
+            guard availableModes(for: system).contains(mode) else { throw ThemeIssue("This system has no \(mode.label) variant.") }
+            var values = isImported ? [:] : try system.portableValues(for: mode, replacing: edits[mode] ?? [:])
             for (key, raw) in edits[mode] ?? [:] {
                 values[key] = try ThemeField.parse(key, raw)
             }
@@ -90,7 +104,8 @@ struct PortableVariant: Codable, Equatable, Sendable {
                 else { throw ThemeIssue("Check the reference for \(key).") }
                 value = target
             }
-            guard try ThemeField.parse(key, value.string) == value else { throw ThemeIssue("Invalid value for \(key).") }
+            let parsed = try ThemeField.parse(key, value.string)
+            guard parsed == value || field == .color else { throw ThemeIssue("Invalid value for \(key).") }
             result[key] = value
         }
         return result
@@ -108,7 +123,8 @@ struct ThemePayload: Codable, Equatable, Sendable {
 
 public struct PortableTheme: Equatable, Sendable {
     public static let byteLimit = 262_144
-    public static var editableKeys: [String] { ThemeField.sources.keys.sorted() }
+    public static let editableKeys: [String] = ThemeSchema.fields.keys.sorted()
+    public static func hint(for key: String) -> String { ThemeSchema.fields[key]?.hint ?? "" }
     let payload: ThemePayload
     public let data: Data
     public var filename: String { "\(payload.id).ferro-theme.json" }
@@ -133,6 +149,7 @@ public struct PortableTheme: Equatable, Sendable {
         }
         let encoded = try Self.encode(payload)
         guard encoded.count <= Self.byteLimit else { throw ThemeIssue("The theme exceeds 256 KB.") }
+        try ThemeEngine.validate(encoded)
         self.payload = payload
         data = encoded
     }
