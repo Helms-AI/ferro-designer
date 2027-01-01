@@ -4,6 +4,23 @@ import AppKit
 import Network
 @testable import FerroDesignerKit
 
+/// The real stage, which also counts the photographs it takes.
+@MainActor
+final class CountingStage: PageStaging {
+    private let real = WebPageStage()
+    private(set) var captures = 0
+
+    var reducesMotion: Bool { get { real.reducesMotion } set { real.reducesMotion = newValue } }
+    var url: URL? { real.url }
+    var size: CGSize? { real.size }
+    func show(_ url: URL, size: CGSize, reload: Bool) async throws { try await real.show(url, size: size, reload: reload) }
+    func evaluate(_ body: String) async throws -> String { try await real.evaluate(body) }
+    func capture(width: Int) async throws -> CGImage { captures += 1; return try await real.capture(width: width) }
+    func point(_ action: PagePointerAction, at point: CGPoint) async throws { try await real.point(action, at: point) }
+    func drag(from start: CGPoint, to end: CGPoint) async throws { try await real.drag(from: start, to: end) }
+    func close() { real.close() }
+}
+
 /// A page that is never really opened.
 @MainActor
 final class FakeStage: PageStaging {
@@ -800,6 +817,26 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.first?["found"], "21.00:1", r.body.jsonString)
         XCTAssertEqual(r.body["aa"], false)
         XCTAssertEqual(r.body["aa_issues"]?.arrayValue?.map { $0["text"]?.textValue }, ["Too faint"], r.body.jsonString)
+    }
+
+    /// A wall of labels over a picture took a photograph for each label, and a large page took minutes.
+    func testWordsInTheSameViewShareOnePhotograph() async throws {
+        _ = NSApplication.shared
+        let labels = (1...50).map { "<b class=\"l\($0)\" style=\"flex:0 0 150px;height:40px\">Label \($0)</b>" }.joined()
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Wall</title></head><body style="margin:0"><main>
+        <div style="display:flex;flex-wrap:wrap;color:#fff;background-image:linear-gradient(#000,#000)">\(labels)</div>
+        <p class="far" style="margin:900px 0 0;color:#fff;background-image:linear-gradient(#ccc,#ccc)">Far down</p></main></body></html>
+        """)
+        defer { server.stop() }
+        let stage = CountingStage()
+        defer { stage.close() }
+        h.store.appDesigner.stage = stage
+        h.store.liveRepoURL = try await server.start()
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600])
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.map { $0["found"] }, Array(repeating: "21.00:1", count: 50) + ["1.60:1"], r.body.jsonString)
+        XCTAssertEqual(r.body["check_by_eye"]?.arrayValue?.count, 0, r.body.jsonString)
+        XCTAssertEqual(stage.captures, 2, "one photograph for the labels in view, and one for the words further down")
     }
 
     /// Showing hidden words again must not start the page's own fade, or the next words are read while see-through.
