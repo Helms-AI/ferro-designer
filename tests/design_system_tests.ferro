@@ -206,7 +206,7 @@ test "ds_07_gate_rejects_edited_low_contrast_and_broken_references" {
 }
 
 test "ds_08_saved_document_uses_real_tokens_not_template" {
-    match load_bundle_from_dir("tests/fixtures", "ink") {
+    match load_bundle_from_dir("fixtures", "ink") {
         .Ok(b) => {
             assert b.name == "Ink"
             assert b.tokens.len() == 3u64
@@ -218,7 +218,7 @@ test "ds_08_saved_document_uses_real_tokens_not_template" {
 }
 
 test "ds_09_named_variant_changes_exported_provider_and_dtcg" {
-    match load_bundle_variant("tests/fixtures", "ink", "light") {
+    match load_bundle_variant("fixtures", "ink", "light") {
         .Ok(b) => {
             assert compile_dtcg_json(b).contains("#223344")
             match TargetBundleExporter.new().export_target(b, "ferro-ui") {
@@ -228,11 +228,11 @@ test "ds_09_named_variant_changes_exported_provider_and_dtcg" {
         },
         .Err(_) => { assert false },
     }
-    match load_bundle_variant("tests/fixtures", "ink", "high-contrast") {
+    match load_bundle_variant("fixtures", "ink", "high-contrast") {
         .Ok(_) => { assert false },
         .Err(msg) => { assert msg.contains("high-contrast") },
     }
-    match load_bundle_variant("tests/fixtures", "../ink", "light") {
+    match load_bundle_variant("fixtures", "../ink", "light") {
         .Ok(_) => { assert false },
         .Err(msg) => { assert msg.contains("invalid") },
     }
