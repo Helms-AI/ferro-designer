@@ -1,7 +1,10 @@
 import Foundation
 import Security
+import FerroWebConnectorsAgent
+import FerroWebConnectorsKit
+import FerroWebConnectorsOAuth
 
-// MARK: - Live Connectors (Keychain / MCP / Claude Auth Probing, Browser PKCE S256 & Local Bundle Import)
+// MARK: - Live Connectors (Keychain / MCP / Claude Auth Probing, Browser Sign-In & Local Bundle Import)
 
 public struct ClaudeAuthStatus: Equatable, Sendable {
     public let loggedIn: Bool
@@ -43,6 +46,8 @@ public enum ConnectorError: Error, LocalizedError, Equatable, Sendable {
     case missingClientConfiguration(String)
     case authFailed(String)
     case importFailed(String)
+    /// A one-click sign-in did not finish. `code` is the stable code of ferro-web's sign-in engine.
+    case signInFailed(code: String, message: String)
 
     public var errorDescription: String? {
         switch self {
@@ -51,6 +56,7 @@ public enum ConnectorError: Error, LocalizedError, Equatable, Sendable {
         case .missingClientConfiguration(let id): return "Configure OAuth Client ID and endpoints for \(id) to launch browser PKCE."
         case .authFailed(let msg): return msg
         case .importFailed(let msg): return msg
+        case .signInFailed(_, let message): return message
         }
     }
 }
@@ -79,15 +85,21 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
     public let processRunner: any ProcessRunning
     public let tokenExchanger: any OAuthTokenExchanging
     public let registry: WebConnectorRegistryBridge
+    /// Signs in to the services of the official catalog. No client ID is typed for these.
+    public let access: any ConnectorAccess
 
+    /// `urlOpener` opens the sign-in page when no `access` is given.
     public init(
         processRunner: any ProcessRunning = LiveProcessRunner(),
         tokenExchanger: any OAuthTokenExchanging = LiveOAuthTokenExchanger(),
-        registry: WebConnectorRegistryBridge = WebConnectorRegistryBridge()
+        registry: WebConnectorRegistryBridge = WebConnectorRegistryBridge(),
+        urlOpener: any URLOpening = WorkspaceURLOpener(),
+        access: (any ConnectorAccess)? = nil
     ) {
         self.processRunner = processRunner
         self.tokenExchanger = tokenExchanger
         self.registry = registry
+        self.access = access ?? registry.inAppConnectorAccess(urlOpener: urlOpener)
     }
 
     public func portalURL(for connectorId: String) -> URL? {
@@ -150,17 +162,97 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
             return .failure(.policyDenied("Enable Connector Network in Settings → CLI / MCP & Audit to start browser sign-in."))
         }
 
-        let customClientId = config?.clientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-        // Claude Design uses Claude CLI browser OAuth (claude.ai) when no custom OAuth Client ID is supplied.
-        if connectorId == "claude-design" && customClientId.isEmpty {
+        let spec = registry.providerSpec(for: connectorId)
+        switch Self.signInRoute(for: spec, config: config) {
+        case .claudeCommandLine:
             return await authenticateClaudeDesign(urlOpener: urlOpener)
+        case .catalog:
+            return await signInThroughCatalog(connectorId: connectorId, spec: spec)
+        case .ownClient(let clientID):
+            return await authenticateWithOwnClient(
+                connectorId: connectorId, clientID: clientID, spec: spec, config: config, urlOpener: urlOpener
+            )
+        case .needsOwnClient:
+            return .failure(.missingClientConfiguration(connectorId))
         }
+    }
 
-        // Standard RFC 7636 PKCE loopback + browser flow for Figma, Mobbin, or custom OAuth configs.
+    /// Which code signs a person in to a service.
+    enum SignInRoute: Equatable {
+        /// The Claude command line tool runs the sign-in.
+        case claudeCommandLine
+        /// ferro-web's sign-in engine. Nobody types a client ID.
+        case catalog
+        /// The app's own sign-in code, with the client ID a person typed.
+        case ownClient(clientID: String)
+        /// A service a person added, before they typed its client ID.
+        case needsOwnClient
+    }
+
+    static func signInRoute(for spec: ProviderSpec?, config: ConnectorOAuthConfig?) -> SignInRoute {
+        let isOfficial = spec?.sourceLayer == .signedOfficialCatalog || spec?.sourceLayer == .enterpriseMDM
+        guard isOfficial else {
+            // A service the person or the project added. No app is registered for it ahead of time,
+            // so it needs the person's own client ID, unless the service registers the app itself.
+            let typedClientID = config?.clientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !typedClientID.isEmpty { return .ownClient(clientID: typedClientID) }
+            if case .mcpAuthorization? = spec?.signIn { return .catalog }
+            return .needsOwnClient
+        }
+        // A client ID typed for an official service in an older version is not used.
+        if case .delegatedCLI? = spec?.signIn { return .claudeCommandLine }
+        return .catalog
+    }
+
+    private func signInThroughCatalog(
+        connectorId: String,
+        spec: ProviderSpec?
+    ) async -> Result<ConnectorAuthOutcome, ConnectorError> {
+        do {
+            _ = try await access.connect(provider: connectorId)
+            return .success(ConnectorAuthOutcome(
+                connectorId: connectorId,
+                summary: "Connected \(spec?.displayName ?? connectorId). The sign-in is saved in Keychain."
+            ))
+        } catch let failure as ConnectorAccessFailure {
+            return .failure(Self.signInError(failure, spec: spec))
+        } catch is CancellationError {
+            return .failure(Self.signInError(ConnectorAccessFailure(.cancelled), spec: spec))
+        } catch {
+            return .failure(.authFailed(SecretRedactor.redact(error.localizedDescription)))
+        }
+    }
+
+    /// Keeps the engine's code and message, except where the app knows a plainer reason.
+    static func signInError(_ failure: ConnectorAccessFailure, spec: ProviderSpec?) -> ConnectorError {
+        let name = spec?.displayName ?? "this service"
+        switch (failure.code, spec?.signIn) {
+        case ("registration_refused", .publicClient?), ("registration_refused", .brokeredClient?):
+            // These services need an app registered ahead of time. This build carries none for them.
+            return .signInFailed(
+                code: "setup_unavailable",
+                message: "Sign-in for \(name) is not set up in this build of Ferro Designer yet."
+            )
+        case ("not_offered", .accessKey?):
+            return .signInFailed(code: failure.code, message: "\(name) has no browser sign-in. It uses access keys.")
+        default:
+            return .signInFailed(
+                code: failure.code,
+                message: failure.errorDescription ?? "Sign-in did not finish. Try again."
+            )
+        }
+    }
+
+    /// RFC 7636 PKCE through a loopback address, for a service a person added with their own client ID.
+    private func authenticateWithOwnClient(
+        connectorId: String,
+        clientID customClientId: String,
+        spec: ProviderSpec?,
+        config: ConnectorOAuthConfig?,
+        urlOpener: any URLOpening
+    ) async -> Result<ConnectorAuthOutcome, ConnectorError> {
         let endpoints = resolveOAuthEndpoints(connectorId: connectorId, config: config)
-        guard !customClientId.isEmpty,
-              let authorizeURL = endpoints.authorizeURL,
+        guard let authorizeURL = endpoints.authorizeURL,
               let tokenURL = endpoints.tokenURL,
               authorizeURL.scheme == "https",
               tokenURL.scheme == "https" else {
@@ -230,14 +322,23 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
             case .failure(let err):
                 return .failure(err)
             case .success(let accessToken):
-                _ = secretStore.save(account: "connector.\(connectorId)", secret: accessToken)
-                if let acct = try? registry.linkAccount(
-                    providerID: connectorId,
-                    label: "default",
-                    authSource: "oauth_pkce",
-                    makeDefault: true
-                ) {
-                    _ = registry.storeAccessToken(for: acct.accountHandleID, accessToken: accessToken)
+                // One item in the vault is the whole sign-in. No second copy is kept outside it.
+                do {
+                    try registry.save(
+                        TokenOnlySignIn(
+                            providerID: connectorId,
+                            label: "default",
+                            authSource: "oauth_pkce",
+                            accessToken: accessToken,
+                            clientID: customClientId,
+                            issuer: spec?.issuer ?? "",
+                            scope: endpoints.scopes,
+                            tokenEndpoint: tokenURL
+                        ),
+                        replacingExisting: true
+                    )
+                } catch {
+                    return .failure(Self.signInError(ConnectorAccessFailure(.couldNotSave), spec: spec))
                 }
                 return .success(ConnectorAuthOutcome(
                     connectorId: connectorId,

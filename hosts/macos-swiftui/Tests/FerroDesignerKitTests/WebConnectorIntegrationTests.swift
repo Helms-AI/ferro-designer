@@ -104,7 +104,15 @@ final class WebConnectorIntegrationTests: XCTestCase {
 
         let work = try registry.linkAccount(providerID: "mobbin", label: "work", authSource: "oauth_pkce", makeDefault: true)
         let personal = try registry.linkAccount(providerID: "mobbin", label: "personal", authSource: "oauth_pkce", makeDefault: false)
-        XCTAssertTrue(registry.storeAccessToken(for: work.accountHandleID, accessToken: "tok_opaque_value_1"))
+        try registry.grantVault.storeGrant(
+            StoredGrant(
+                accessToken: ZeroizingBuffer(utf8String: "tok_opaque_value_1"),
+                refreshToken: nil, expiresAt: nil, scope: nil, issuer: "https://mobbin.com", clientID: "registered-1",
+                clientAuth: .none, resource: nil,
+                tokenEndpoint: try XCTUnwrap(URL(string: "https://auth.example.com/token")), revocationEndpoint: nil
+            ),
+            for: try AccountHandleID(value: work.accountHandleID)
+        )
 
         let accountsFile = tmp.appendingPathComponent("accounts.json")
         let raw = try String(contentsOf: accountsFile, encoding: .utf8)

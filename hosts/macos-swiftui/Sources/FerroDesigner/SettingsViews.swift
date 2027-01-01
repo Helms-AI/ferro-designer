@@ -245,7 +245,11 @@ struct ConnectorsView: View {
     @ViewBuilder
     private func connectorRow(_ conn: ConnectorRecord, palette p: ThemePalette) -> some View {
         let isAuthenticating = store.authenticatingConnectorID == conn.id
-        let hasKeychain = store.secretStore.hasSecret(account: "connector.\(conn.id)")
+        // A sign-in is saved as an account. Older versions saved a bare Keychain item instead.
+        let hasSavedSignIn = (conn.isConnected && !conn.accounts.isEmpty)
+            || store.secretStore.hasSecret(account: LegacyConnectorTokenMigration.legacyAccount(for: conn.id))
+        // Only a service that a person or the project added takes a typed client ID.
+        let takesOwnClientID = conn.sourceLayer == "user_custom" || conn.sourceLayer == "project_override"
         let hasPortal = conn.portalURL != nil && !(conn.portalURL?.isEmpty ?? true)
 
         HStack(spacing: 12) {
@@ -266,7 +270,8 @@ struct ConnectorsView: View {
             }
             Spacer(minLength: 8)
 
-            if !conn.accounts.isEmpty {
+            // With one account, the row's own Disconnect button is the only control it needs.
+            if conn.accounts.count > 1 {
                 StudioActionMenu(title: conn.defaultAccountLabel ?? "Account", palette: p) {
                     ForEach(conn.accounts) { account in
                         Button {
@@ -299,8 +304,10 @@ struct ConnectorsView: View {
                     store.openConnectorPortal(id: conn.id)
                 }
             }
-            FerroSecondaryButton(title: "Configure", palette: p) {
-                store.configuringConnectorID = conn.id
+            if takesOwnClientID {
+                FerroSecondaryButton(title: "Configure", palette: p) {
+                    store.configuringConnectorID = conn.id
+                }
             }
             if conn.blockedByPolicy {
                 // Policy-locked services do not expose sign-in actions.
@@ -310,7 +317,7 @@ struct ConnectorsView: View {
                 FerroSecondaryButton(title: "Cancel", palette: p) {
                     store.cancelConnectorAuth()
                 }
-            } else if hasKeychain {
+            } else if hasSavedSignIn {
                 FerroSecondaryButton(title: "Disconnect", palette: p) {
                     store.disconnectConnector(id: conn.id)
                 }
