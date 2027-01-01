@@ -213,6 +213,39 @@ final class PageStageTests: XCTestCase {
         XCTAssertTrue(rules(report, "aaa_issues").isSuperset(of: ["text contrast", "small target"]), report.jsonString)
     }
 
+    /// WCAG 2.2.2: motion that starts by itself and lasts over five seconds needs a way to stop it.
+    func testLastingMotionNeedsAPauseButton() async throws {
+        func page(_ style: String, _ body: String) -> String {
+            """
+            <!doctype html><html lang="en"><head><title>Motion</title><style>@keyframes slide { to { transform: translateX(40px) } } .box { width: 50px; height: 50px; background: #123; \(style) }</style></head>
+            <body style="margin:0;background:#fff;color:#111"><main><h1>Hello</h1><div class="box"></div>\(body)</main></body></html>
+            """
+        }
+        let pause = #"<button style="width:120px;height:48px;color:#111;background:#eee">Pause motion</button>"#
+        let endless = try await audit(page("animation: slide 2s infinite", ""))
+        XCTAssertTrue(rules(endless, "aa_issues").contains("motion without a pause"), endless.jsonString)
+        let long = try await audit(page("animation: slide 2s 4", ""))
+        XCTAssertTrue(rules(long, "aa_issues").contains("motion without a pause"), long.jsonString)
+        let short = try await audit(page("animation: slide 2s 2", ""))
+        XCTAssertFalse(rules(short, "aa_issues").contains("motion without a pause"), short.jsonString)
+        let stoppable = try await audit(page("animation: slide 2s infinite", pause))
+        XCTAssertFalse(rules(stoppable, "aa_issues").contains("motion without a pause"), stoppable.jsonString)
+    }
+
+    func testAMovingCanvasIsReported() async throws {
+        func page(_ script: String) -> String {
+            """
+            <!doctype html><html lang="en"><head><title>Canvas</title></head><body style="margin:0;background:#fff;color:#111"><main><h1>Hello</h1>
+            <canvas aria-hidden="true" width="100" height="100"></canvas></main>
+            <script>const pen = document.querySelector('canvas').getContext('2d'); let n = 0; \(script)</script></body></html>
+            """
+        }
+        let moving = try await audit(page("setInterval(() => { pen.fillStyle = n++ % 2 ? '#000' : '#f00'; pen.fillRect(0, 0, 100, 100) }, 130)"))
+        XCTAssertTrue(rules(moving, "check_by_eye").contains("moving picture"), moving.jsonString)
+        let still = try await audit(page("pen.fillRect(0, 0, 100, 100)"))
+        XCTAssertFalse(rules(still, "check_by_eye").contains("moving picture"), still.jsonString)
+    }
+
     /// Contrast on a photograph cannot be read from the styles, so it is measured from the pixels behind the words.
     func testTextOverAPictureIsMeasured() async throws {
         _ = NSApplication.shared

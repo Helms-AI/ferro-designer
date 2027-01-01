@@ -107,7 +107,28 @@ extension PageStageScripts {
     if (root.scrollWidth > innerWidth + 1) add(issues.aa, 'sideways scrolling', null, root.scrollWidth + ' px', innerWidth + ' px');
     for (const e of document.querySelectorAll('img:not([alt])')) add(issues.aa, 'picture without alt', e, 'none', 'alt text, or alt="" for decoration');
     for (const e of document.querySelectorAll('canvas, svg[role="img"]')) if (!e.closest('[aria-hidden="true"]') && !nameOf(e)) add(issues.aa, 'graphic without a name', e, 'none', 'aria-label, or aria-hidden="true"');
-    for (const e of document.querySelectorAll('video[autoplay]:not([controls])')) add(eye, 'moving picture', e, 'plays by itself', 'a way to pause it after 5 seconds');
+    // WCAG 2.2.2: motion that starts by itself and lasts over five seconds needs a way to stop it.
+    if (![...document.querySelectorAll('button, [role="button"], [role="switch"], input[type="checkbox"]')].some(e => shown(e) && /\b(pause|stop|freeze)\b/i.test(nameOf(e)))) {
+      for (const e of document.querySelectorAll('video[autoplay]:not([controls])')) add(issues.aa, 'motion without a pause', e, 'plays by itself', 'a pause button');
+      for (const a of document.getAnimations()) {
+        const e = a.effect && a.effect.target, time = a.effect && a.effect.getComputedTiming();
+        // A scroll or view timeline moves only when the visitor does.
+        if (!e || a.timeline !== document.timeline || a.playState !== 'running' || a instanceof CSSTransition || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        if (time.endTime - time.delay > 5000) add(issues.aa, 'motion without a pause', e, time.iterations === Infinity ? 'never ends' : Math.round((time.endTime - time.delay) / 1000) + ' seconds', 'a pause button, or 5 seconds at most');
+      }
+      const tiny = Object.assign(document.createElement('canvas'), { width: 24, height: 24 }).getContext('2d', { willReadFrequently: true });
+      const read = e => { try { tiny.clearRect(0, 0, 24, 24); tiny.drawImage(e, 0, 0, 24, 24); return tiny.getImageData(0, 0, 24, 24).data.join(); } catch { return ''; } };
+      // A 3D canvas is readable only in the frame that drew it. A page that is not being drawn gets no frames, so do not wait for one.
+      const look = e => new Promise(done => { requestAnimationFrame(() => done(read(e))); setTimeout(() => done(read(e)), 120); });
+      for (const e of document.querySelectorAll('canvas')) {
+        if (!e.width || !e.height || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        const first = await look(e);
+        for (let i = 0; i < 4; i++) {
+          await new Promise(done => setTimeout(done, 170));
+          if (await look(e) !== first) { add(eye, 'moving picture', e, 'moves by itself', 'a pause button, if it lasts over 5 seconds'); break; }
+        }
+      }
+    }
     const heads = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')].filter(e => e.checkVisibility());
     const firsts = heads.filter(e => e.localName === 'h1').length;
     if (firsts !== 1) add(issues.aa, 'main heading', null, firsts + ' h1', '1 h1');
