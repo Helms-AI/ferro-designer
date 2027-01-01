@@ -16,7 +16,7 @@ extension StudioStore {
         }
         let brief = try designerJobThreads.brief(store: self, project: request.project, thread: request.thread)
         guard brief.revision == request.revision else { throw StudioToolError.failed("Read the current brief before delegating.") }
-        let specialty = CapabilityDispatchResolver.classify(prompt: request.task, screen: .designSystem).first ?? .uiDesignEye
+        let specialty = request.specialist?.route ?? CapabilityDispatchResolver.classify(prompt: request.task, screen: .designSystem).first ?? .uiDesignEye
         guard let target = assistantTargets(for: [specialty]).first, let run = target.modelRun else {
             throw StudioToolError.failed("Connect a supported model in Designer before delegating.")
         }
@@ -25,6 +25,7 @@ extension StudioStore {
             designSystem: system, routes: routes, routedSpecialty: target.specialty, accessMode: .readOnly,
             timeoutSeconds: TimeInterval(request.timeout))
         context.modelRun = run
+        try request.review?.validate(lead: run, groups: providerGroups, director: executionMode == .director)
         guard request.maxSpendUSD == nil || run.harness == .claude else {
             throw StudioToolError.failed("Choose Claude for a model request with a dollar limit.")
         }
@@ -34,6 +35,7 @@ extension StudioStore {
             model: run.modelID, harness: run.harness.rawValue, directorReview: executionMode == .director)
         let prompt = """
         \(brief.instructions)
+        \(request.specialist?.focus ?? "")
         Write a single design draft in plain text. Do not invoke tools, apply changes or issue actions.
         Task
         \(request.task)
@@ -96,8 +98,9 @@ extension StudioStore {
             try self?.expireDesignerDraft(id)
         }
         defer { deadline.cancel() }
-        let answer = await assistantEngine.respond(
+        let initial = await assistantEngine.respond(
             prompt: plan.prompt, modelID: plan.target.modelID, modelLabel: plan.target.modelLabel, context: plan.context)
+        let answer = try await reviewDesignerDraft(job, plan: plan, initial: initial)
         let updated = try changeDesignerJob(id) { job in
             guard !job.state.isTerminal else { return }
             if let started = job.startedAt, Date().timeIntervalSince(started) >= Double(job.request.timeout) {

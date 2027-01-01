@@ -66,6 +66,8 @@ struct DesignerJobRequest: Codable, Equatable, Sendable {
     let requiresApproval: Bool
     let timeout: Int
     let maxSpendUSD: Double?
+    var specialist: DesignerSpecialist? = nil
+    var review: DesignerReviewLimits? = nil
 }
 
 struct DesignerDraftBudget: Sendable {
@@ -108,6 +110,7 @@ public struct DesignerJob: Identifiable, Codable, Equatable, Sendable {
     public var message: String { checkpoints.last?.message ?? "" }
     public internal(set) var checkpoints: [DesignerJobCheckpoint] = []
     public internal(set) var result: String?
+    public internal(set) var comparison: DesignerComparison?
     public internal(set) var pendingApproval: DesignerJobApproval?
     var approved: DesignerJobApproval?
     var startedAt: Date?
@@ -141,9 +144,12 @@ extension DesignerJob {
             return
         }
         let cap = request.maxSpendUSD.map { " Spending limit of $\($0)." } ?? ""
+        let summary = request.review.map { review in
+            "Local draft by \(scope.model). Review by \(review.reviewers.joined(separator: " and ")). Up to \(review.passes) revisions, \(review.calls) calls and \(request.timeout) seconds total."
+        } ?? "Send this brief and task to \(scope.model) for one read-only draft, up to \(request.timeout) seconds." + cap
         pendingApproval = DesignerJobApproval(
             id: UUID().uuidString, jobID: id,
-            summary: "Send this brief and task to \(scope.model) for one read-only draft, up to \(request.timeout) seconds." + cap,
+            summary: summary,
             expiresAt: Date().addingTimeInterval(15 * 60), scope: scope, request: request)
         record(.waitingForApproval, "Review the model request in Designer.")
     }

@@ -1865,6 +1865,7 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
     public let defaultEffort: String?
     /// Short names the harness also accepts for this model, such as `opus`.
     public let aliases: [String]
+    public let localCompletion: Bool?
 
     public init(
         id: String,
@@ -1874,7 +1875,8 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         resolvedId: String? = nil,
         effortValues: [String] = [],
         defaultEffort: String? = nil,
-        aliases: [String] = []
+        aliases: [String] = [],
+        localCompletion: Bool? = nil
     ) {
         self.id = id
         self.label = label
@@ -1884,6 +1886,7 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         self.effortValues = effortValues
         self.defaultEffort = defaultEffort
         self.aliases = aliases
+        self.localCompletion = localCompletion
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1896,6 +1899,7 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         effortValues = try values.decodeIfPresent([String].self, forKey: .effortValues) ?? []
         defaultEffort = try values.decodeIfPresent(String.self, forKey: .defaultEffort)
         aliases = try values.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        localCompletion = try values.decodeIfPresent(Bool.self, forKey: .localCompletion)
     }
 
     /// True when `name` is this model's id or one of its short names.

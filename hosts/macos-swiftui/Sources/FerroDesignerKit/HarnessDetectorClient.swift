@@ -113,7 +113,11 @@ public struct LiveHarnessDiscoveryService: HarnessDiscovering, Sendable {
     }
 
     private struct ModelQuery: Encodable { let model: String }
-    private struct ModelProfile: Decodable { let capabilities: [String]? }
+    private struct ModelProfile: Decodable {
+        let capabilities: [String]?
+        let remote_host: String?
+        let remote_model: String?
+    }
 
     private static func fetchModelData(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -161,7 +165,10 @@ public struct LiveHarnessDiscoveryService: HarnessDiscovering, Sendable {
         } else {
             tag = "Unverified"
         }
-        return DetectedModel(id: name, label: name, tag: tag, harnessId: "ollama", resolvedId: name)
+        let local = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(ollamaBaseURL.host ?? "")
+            && profile.capabilities?.contains("completion") == true && profile.remote_host == nil
+            && profile.remote_model == nil && !name.lowercased().contains("cloud")
+        return DetectedModel(id: name, label: name, tag: tag, harnessId: "ollama", resolvedId: name, localCompletion: local)
     }
 }
 
@@ -405,7 +412,7 @@ public enum HarnessDetectorClient {
                 resolvedId: first.resolvedId,
                 effortValues: first.effortValues,
                 defaultEffort: first.defaultEffort,
-                aliases: first.aliases + added
+                aliases: first.aliases + added, localCompletion: first.localCompletion
             )
         }
         return order.compactMap { kept[$0] }

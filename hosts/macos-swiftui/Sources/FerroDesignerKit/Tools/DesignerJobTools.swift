@@ -15,7 +15,10 @@ public enum DesignerJobTools: StudioToolModule {
             "task": ToolInput.text("Design task to answer in text"),
             "acceptance_tests": ToolInput.list("Criteria to check in the answer"),
             "allowed_effects": ToolInput.list("Only draft is supported"),
-            "max_calls": ToolInput.integer("One model request, with no retries"),
+            "specialist": ToolInput.text("direction, brand, interface, usability, illustration, motion, accessibility, implementation or review"),
+            "review_models": ToolInput.list("One or two distinct local reviewers. Requires approval in Designer."),
+            "refinement_passes": ToolInput.integer("Maximum revisions after independent review, 0 to 2"),
+            "max_calls": ToolInput.integer("One by default. A local review needs a total call limit up to 9."),
             "max_spend_usd": ToolInput.number("Optional Claude budget in USD. Other models refuse a dollar cap."),
             "max_tool_calls": ToolInput.integer("Zero. Drafts have no access to tools."),
             "timeout_seconds": ToolInput.integer("Maximum model time from 1 to 300 seconds, default 60"),
@@ -33,7 +36,7 @@ public enum DesignerJobTools: StudioToolModule {
         if args["allowed_effects"] != nil, args.textList("allowed_effects") != ["draft"] {
             throw StudioToolError.invalidArgument(name: "allowed_effects", reason: "only draft is supported")
         }
-        _ = try args.int("max_calls", in: 1...1)
+        let review = try DesignerReviewLimits(args)
         _ = try args.int("max_tool_calls", in: 0...0)
         let task = try args.requiredText("task")
         let acceptance = args.textList("acceptance_tests") ?? []
@@ -44,9 +47,10 @@ public enum DesignerJobTools: StudioToolModule {
         let request = try DesignerJobRequest(
             project: args.requiredText("project"), thread: args.requiredText("thread_id"), caller: caller(context),
             requestID: requestID(args), task: task, revision: revision, acceptance: acceptance,
-            requiresApproval: args.bool("require_approval") ?? false,
+            requiresApproval: review != nil || args.bool("require_approval") == true,
             timeout: args.int("timeout_seconds", in: 1...300) ?? 60,
-            maxSpendUSD: args.double("max_spend_usd", in: 0.01...100))
+            maxSpendUSD: args.double("max_spend_usd", in: 0.01...100),
+            specialist: args.choice("specialist", DesignerSpecialist.self), review: review)
         return try receipt(context.store.delegateDesignerJob(request))
     }
 
@@ -94,6 +98,7 @@ public enum DesignerJobTools: StudioToolModule {
             "state": .string(job.state.rawValue), "message": .string(job.message),
             "events": try ToolValue(encoding: Array(events)), "next_cursor": .int(cursor),
             "has_more": .bool(cursor < job.checkpoints.count), "result": .text(job.result),
+            "comparison": try ToolValue(encoding: job.comparison),
             "pending_approval": .text(job.pendingApproval?.summary)
         ]
     }
