@@ -23,7 +23,8 @@ public enum CaptureSheet {
             func stretch(_ columns: Int) -> Double {
                 let rows = (count + columns - 1) / columns
                 let empty = Double(columns * rows - count) / Double(count)
-                return abs(log(Double(columns) * frame.width / (Double(rows) * frame.height))) + empty
+                let shape: Double = Double(columns) * Double(frame.width) / (Double(rows) * Double(frame.height))
+                return abs(Foundation.log(shape)) + empty
             }
             return stretch(first) < stretch(second)
         } ?? 1
@@ -35,7 +36,7 @@ public enum CaptureSheet {
         let columns = columns(count: frames.count, frame: CGSize(width: first.width, height: first.height))
         let rows = (frames.count + columns - 1) / columns
         let cell = CGSize(width: first.width + gap, height: first.height + gap + labelHeight)
-        let size = CGSize(width: cell.width * Double(columns) + Double(gap), height: cell.height * Double(rows) + Double(gap))
+        let size = CGSize(width: Int(cell.width) * columns + gap, height: Int(cell.height) * rows + gap)
         guard let context = CGContext(
             data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -48,8 +49,8 @@ public enum CaptureSheet {
             .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.white
         ]
         for (index, frame) in frames.enumerated() {
-            let x = Double(gap) + Double(index % columns) * cell.width
-            let top = size.height - Double(gap) - Double(index / columns) * cell.height
+            let x = Double(gap + (index % columns) * Int(cell.width))
+            let top = Double(Int(size.height) - gap - (index / columns) * Int(cell.height))
             (frame.label as NSString).draw(at: NSPoint(x: x, y: top - Double(labelHeight) + 5), withAttributes: style)
             context.draw(frame.image, in: CGRect(
                 x: x, y: top - Double(labelHeight + first.height), width: Double(first.width), height: Double(first.height)))

@@ -182,13 +182,15 @@ struct StudioMenuPicker<T: Hashable>: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color(rgb: palette.textPrimary))
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(.middle)
                 .padding(.leading, 10)
                 .padding(.trailing, 24)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .menuStyle(.borderlessButton)
+        // The plain button style lays the label out in the given width, so a long name is shortened before the arrow.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .background(Color(rgb: palette.bgElevated))
         .overlay(alignment: .trailing) {
