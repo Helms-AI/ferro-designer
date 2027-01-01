@@ -661,12 +661,7 @@ struct AssistantDockView: View {
     }
 
     private func selectModelOption(_ opt: FerroComposerOption) {
-        for group in store.providerGroups {
-            if let model = group.models.first(where: { $0.id == opt.id }) {
-                store.selectModel(model)
-                return
-            }
-        }
+        store.chooseModelMenuEntry(id: opt.id)
     }
 
     private func selectModeOption(_ opt: FerroComposerOption) {

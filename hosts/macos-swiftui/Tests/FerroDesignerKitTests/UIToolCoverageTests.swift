@@ -137,7 +137,8 @@ final class UIToolCoverageTests: XCTestCase {
         "toggleMcpStreamPinned()": .tool(.layoutPanelSet),
 
         // Models and routing
-        "selectModel()": .tool(.modelSelect),
+        "chooseModelMenuEntry()": .tool(.modelSelect),
+        "letRouterPickModel()": .tool(.modelSelect),
         "setModelEffort()": .tool(.modelSelect),
         "setRouteOverride()": .tool(.routerSetOverride),
         "setExecutionMode()": .tool(.routerSetMode),

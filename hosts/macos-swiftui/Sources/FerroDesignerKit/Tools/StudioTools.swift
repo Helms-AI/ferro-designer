@@ -27,7 +27,7 @@ private extension StudioTools {
                 "system": .text(store.activeDesignSystem?.id),
                 "preview_repo": .text(store.selectedPreviewRepoFullName),
                 "forge_asset": .text(store.currentForgeAsset?.id),
-                "model": .text(store.selectedModelID.isEmpty ? nil : store.selectedModelID),
+                "model": .text(store.assistantModelMenu.first { $0.isChosen }?.id ?? (store.routerPicksModel ? nil : store.selectedModelID)),
                 "effort": .text(store.aiEffort.isEmpty ? nil : store.aiEffort),
                 "execution_mode": .string(store.executionMode.rawValue),
                 "assistant_access_mode": .string(store.assistantConfig.accessMode.rawValue),
@@ -131,10 +131,11 @@ private extension StudioTools {
     static let routing: [StudioTool] = [
         StudioTool(StudioCapabilityDescriptor(
             id: .modelSelect, cliVerb: "model", cliSubverb: "select", category: "router",
-            summary: "Choose the assistant's model, its effort, or both", mutatesDisk: true,
+            summary: "Choose the model that answers every prompt, or auto to let the Router pick; set the chosen model's effort",
+            mutatesDisk: true,
             inputProperties: [
-                "model": ToolInput.text("Model ID from router_get (default: the current model)"),
-                "effort": ToolInput.text("Effort level the model supports")
+                "model": ToolInput.text("Model ID from router_get, or auto (default: the current choice)"),
+                "effort": ToolInput.text("Effort level the chosen model supports. Auto has none.")
             ]
         )) { context in
             let store = context.store
@@ -142,6 +143,14 @@ private extension StudioTools {
             let requested = context.arguments.text("model")
             let effort = context.arguments.text("effort")
             guard requested != nil || effort != nil else { throw StudioToolError.missingArgument("model or effort") }
+            if requested == AssistantModelMenu.autoID || (requested == nil && store.routerPicksModel) {
+                guard effort == nil else {
+                    throw StudioToolError.invalidArgument(name: "effort", reason: "Auto has no effort level: choose a model to set one")
+                }
+                store.letRouterPickModel()
+                try requireSaved(store, \.selectedModelID, nil)
+                return ["model": .string(AssistantModelMenu.autoID), "label": .string(AssistantModelMenu.autoLabel), "effort": .null]
+            }
             let modelID = requested ?? store.selectedModelID
             guard let model = store.providerGroups.model(named: modelID) else {
                 throw StudioToolError.notFound(kind: "model", id: modelID)

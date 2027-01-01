@@ -104,7 +104,9 @@ struct AssetForgeView: View {
                 HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
-                    Text(store.isForging ? "Generating with \(store.selectedModelDisplay)…" : "Making \(store.forgeImagesInProgress == 1 ? "a picture" : "\(store.forgeImagesInProgress) pictures")…")
+                    Text(store.isForging
+                         ? (store.activeForgeModelLabel.isEmpty ? "Generating…" : "Generating with \(store.activeForgeModelLabel)…")
+                         : "Making \(store.forgeImagesInProgress == 1 ? "a picture" : "\(store.forgeImagesInProgress) pictures")…")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textPrimary))
                     if store.isForging {

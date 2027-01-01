@@ -5,8 +5,17 @@ Ferro Designer transparently orchestrates whichever AI harnesses, models, and MC
 ## 1. Discovery & Transport Stack
 
 - **Discovery (`Helms-AI/ferro-harness-detection`, `@ferro/harness-discovery@1`):** Reads live installed harnesses, CLIs, desktop apps, MCP server names, and local models from `~/.config/harness-detection/` and live system scans. **Security boundary:** Never reads API keys, auth tokens, `.env` files, or MCP `env` maps.
-- **Global Bottom AI Assistant & Model Ordering:** One persistent, expandable bottom dock (matching Workshop's composer/drawer UX) stays available across **every** studio surface. Its harness/model picker is populated live from `harness-detection`, **alphabetized strictly by provider** (`Anthropic`, `Google`, `Local (Ollama)`, `OpenAI`) with **latest model versions listed first** inside each provider.
+- **The Assistant's model menu:** The Assistant dock is available on every screen. Its model menu lists **Auto** first, then the models that each installed harness reports. The models stand under their provider's name (`Anthropic`, `Local (Ollama)`, `OpenAI`), providers in alphabetical order and the newest model first. A provider whose models the Assistant cannot run, such as Google, is not listed.
 - **Transport (`Helms-AI/ferro-acp`, `@ferro/acp-transport@1`):** Dispatches typed tasks over ACP JSON-RPC 2.0 NDJSON stdio, streaming CLI adapters (`claude`, `codex`), registered MCP tools (e.g., Nano Banana / image generation, Mobbin MCP), or local Ollama `/api/chat`.
+
+### Who answers a prompt: Auto, or the model you choose
+
+- **Auto:** the Router picks. It reads the prompt, decides the kind of work and sends the prompt to the provider that the matrix below names for that kind. In Auto-Parallel mode, a prompt that names several kinds of work gets one reply for each kind. A model the Router picks runs at its harness's default effort. A new install starts on Auto.
+- **A model you choose:** that model answers every prompt, once, whatever the kind of work, at the effort you set.
+- Each reply names the model that answered.
+- Work that has its own kind, such as Asset Forge generation and Visual Critique, stays with the Router's provider for that kind. When the model you chose belongs to that provider, this work uses it too.
+- A chosen model that its harness no longer reports gives way to Auto.
+- `model_select` takes `model=auto` or a model ID. `studio_state_get` reports `auto` or the chosen model.
 
 ## 2. Default Capability Routing Matrix
 
