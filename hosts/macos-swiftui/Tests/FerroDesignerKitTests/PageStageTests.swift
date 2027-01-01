@@ -441,6 +441,28 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(found.first?["own_size"]?.textValue, "200 x 100")
     }
 
+    /// A field that the bottom of the first screen cuts in two looks broken before anyone scrolls.
+    func testDiagnosticsNameControlsThatTheFirstScreenCuts() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>First screen</title><style>body { margin:0 } main { position:relative; height:2000px }
+        main > * { position:absolute; margin:0; box-sizing:border-box } .bar { position:fixed; top:0 }</style></head><body><button class="bar">Menu</button><main><h1 style="top:40px">Title</h1>
+        <button id="whole" style="top:200px;height:44px">Push</button><textarea id="file" aria-label="Your file" style="top:500px;height:200px"></textarea>
+        <button id="split" style="top:580px;left:300px;height:44px">Try it</button><button id="below" style="top:900px">Later</button></main></body></html>
+        """)
+        defer { server.stop() }
+        h.store.liveRepoURL = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        _ = await h.call(.appCapture, ["width": 800, "height": 600, "scroll": "300", "wait": 0.1])
+        let r = await h.call(.appDiagnostics, ["width": 800, "height": 600])
+        let found = r.body["cut_by_first_screen"]?.arrayValue ?? []
+        XCTAssertEqual(found.compactMap { $0["where"]?.textValue }, ["textarea#file", "button#split"], r.body.jsonString)
+        XCTAssertEqual(found.first?["hidden_pixels"], 100)
+        XCTAssertEqual(found.last?["text"], "Try it")
+    }
+
     /// `overflow: clip` hides the scroll bar that used to give a page that is too wide away.
     func testDiagnosticsFindsWordsThatAreCutOff() async throws {
         _ = NSApplication.shared

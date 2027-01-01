@@ -480,6 +480,12 @@ public enum PageStageScripts {
       const cut = lines.find(r => r.right > left + 2 && r.left < right - 2 && (r.right > right + 2 || r.left < left - 2));
       if (cut) cutOff.push({ where: nameOf(e), text: own.map(n => n.data).join(' ').trim().replace(/\\s+/g, ' ').slice(0, 61), hidden_pixels: Math.round(Math.max(cut.right - right, left - cut.left)) });
     }
+    // Controls and headings that the bottom of the first screen cuts in two, wherever the page is scrolled to now.
+    const split = [...document.querySelectorAll('h1, button, input:not([type="hidden"]), select, textarea, [role="button"]')].filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map(e => {
+      for (let at = e; at; at = at.parentElement) if (getComputedStyle(at).position === 'fixed') return null;
+      const r = e.getBoundingClientRect(), top = r.top + root.scrollTop, hidden = Math.round(r.bottom + root.scrollTop - innerHeight);
+      return r.width > 1 && top < innerHeight - 2 && hidden > 2 ? { where: nameOf(e), text: (e.getAttribute('aria-label') || e.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 61), hidden_pixels: hidden } : null;
+    }).filter(Boolean).slice(0, 20);
     const stretched = [...document.images].filter(img => {
       if (!img.naturalWidth || !img.naturalHeight || img.clientWidth < 8 || img.clientHeight < 8) return false;
       if (getComputedStyle(img).objectFit !== 'fill') return false;
@@ -509,6 +515,7 @@ public enum PageStageScripts {
       images_without_alt: document.querySelectorAll('img:not([alt])').length,
       stretched_images: stretched,
       cut_off_words: cutOff,
+      cut_by_first_screen: split,
       h1_count: document.querySelectorAll('h1').length,
       title: document.title
     });
