@@ -1657,7 +1657,7 @@ final class FerroDesignerKitTests: XCTestCase {
     }
 
     @MainActor
-    func testStudioStoreRouterDispatchAutoParallelAndDirectorGating() async {
+    func testStudioStoreRouterDispatchAutoParallelAndDirectorGating() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-router-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
 
@@ -1684,7 +1684,7 @@ final class FerroDesignerKitTests: XCTestCase {
                 }
                 // Reverse delay so we verify deterministic ordering on merge
                 if context.routedSpecialty == .tokenArchitecture {
-                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    try? await Task.sleep(nanoseconds: 240_000_000)
                 } else {
                     try? await Task.sleep(nanoseconds: 10_000_000)
                 }
@@ -1746,10 +1746,18 @@ final class FerroDesignerKitTests: XCTestCase {
         // Forge routing honors 3D vs 2D overrides
         store.navigate(to: .assetForge)
         store.generateForgeAsset(prompt: "Create a 3D chrome torus")
-        try? await Task.sleep(nanoseconds: 80_000_000)
+        _ = try await XCTUnwrap(store.forgeTask).value.get()
         store.generateForgeAsset(prompt: "Design a 2D SVG emblem icon")
-        try? await Task.sleep(nanoseconds: 80_000_000)
+        _ = try await XCTUnwrap(store.forgeTask).value.get()
         XCTAssertEqual(forge.recordedModelIDs, ["gpt-6-astra", "qwen3:8b"])
+
+        func waitForAssistant() async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while store.isAssisting && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(store.isAssisting, "The router did not finish the assistant turn")
+        }
 
         // Auto-Parallel fans out concurrently across multiple capabilities with deterministic order
         store.assistantConfig.accessMode = .workspace
@@ -1757,13 +1765,14 @@ final class FerroDesignerKitTests: XCTestCase {
         store.executionMode = .autoParallel
         store.aiInput = "Update color token and design a 3D chrome torus"
         store.submitAssistantPrompt()
-        try? await Task.sleep(nanoseconds: 180_000_000)
+        try await waitForAssistant()
 
         let parallelReplies = store.messages.filter { !$0.isUser && $0.proposal != nil }
         XCTAssertEqual(parallelReplies.count, 2)
         // Deterministic order: token_architecture before model_3d_spatial even though token took longer
-        XCTAssertEqual(parallelReplies[0].proposal?.capabilityTag, CapabilitySpecialty.tokenArchitecture.title)
-        XCTAssertEqual(parallelReplies[1].proposal?.capabilityTag, CapabilitySpecialty.model3dSpatial.title)
+        XCTAssertEqual(parallelReplies.map { $0.proposal?.capabilityTag }, [
+            CapabilitySpecialty.tokenArchitecture.title, CapabilitySpecialty.model3dSpatial.title
+        ])
         XCTAssertEqual(store.paletteID, .ferro) // Not auto-mutated!
 
         // Director mode routes to single coordinating call and never auto-mutates before Apply
@@ -1771,7 +1780,7 @@ final class FerroDesignerKitTests: XCTestCase {
         store.executionMode = .director
         store.aiInput = "Update color token and design a 3D chrome torus"
         store.submitAssistantPrompt()
-        try? await Task.sleep(nanoseconds: 120_000_000)
+        try await waitForAssistant()
         XCTAssertEqual(assistant.calls.count - callsBeforeDirector, 1)
         XCTAssertEqual(assistant.calls.last?.mode, .director)
         XCTAssertEqual(store.paletteID, .ferro)
