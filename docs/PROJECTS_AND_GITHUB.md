@@ -58,6 +58,11 @@ A component of the design system is HTML, CSS and properties (see Component Defi
 | Anything else | `name.html` with the markup and its `{{name}}` properties; `components.css` |
 
 - **Where the files go:** `design-system` inside the first of `src/components`, `components` and `src` that the app has, or at the root. The app's folder is the one its run setting names.
+- **A site that uses atomic design gets each component in the folder of its tier.** The app looks for folders named `atoms`, `molecules`, `organisms`, `templates` and `pages` in `src/components`, `src`, `app`, `components` and similar places. A site with two of `atoms`, `molecules` and `organisms` uses atomic design; a `pages` folder alone does not count. Then:
+  - An atom goes in the site's `atoms` folder, a molecule in `molecules`, and so on. A tier the site has no folder for yet gets one next to the others.
+  - `components.css` and `index.ts` go in `design-system` next to the tier folders. Each component file loads the styles from there, and `index.ts` exports every component.
+  - **A file the site wrote itself is never replaced.** When the site has its own `SiteHeader` among its organisms, the design system's `SiteHeader` goes in `design-system`, and the review says so. The same holds for a component whose tier is not one of the five.
+  - `project_site_components` lists the components the site already has, by tier, and says which of them the app wrote.
 - **The markup keeps its meaning.** Attributes get the names React uses (`className`, `htmlFor`, `strokeWidth`), a space between two parts of a line of text is kept, and an example that is a link which runs code becomes `#`. A component file loads `components.css` itself. The styles use the design system's custom properties, so sync the tokens too.
 - **`DESIGN_PLACEMENTS.md`** is written at the repository's root when components are placed on the site's pages. It lists each placement by page: the component, the element's CSS selector, the position and the code that uses the component. It is for the person or the coding agent who puts the components into the site's own code. The pull request itself changes no page.
 - **Review first.** The sheet lists every file as `New file`, `Changes` or `No change` and shows its content or its diff. **`Open PR`** writes the files that change on a new branch, `design-components/<system>-<digest>`, and opens the pull request. The same files give the same branch. The rules of a sync apply: the working tree must be clean, the base branch must hold the same copy of each file, a failed attempt is undone, and the checkout stays on the new branch.
@@ -116,5 +121,6 @@ App Designer opens on the project's first cloned repository and remembers the so
 | `project_sync_design` | Yes | Open design-sync pull requests in the linked repositories |
 | `project_component_source` | No | List the files the components become in a repository, and what changes |
 | `project_sync_components` | Yes | Open a pull request with the components as code in the repository's stack |
+| `project_site_components` | No | List the components a repository already has, by tier of atomic design |
 
 No tool lists the organizations of an account. `AI_AND_MCP.md` lists every tool and says which steps ask first.

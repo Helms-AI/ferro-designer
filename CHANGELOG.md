@@ -12,6 +12,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - `FERRO_DESIGNER_BACKGROUND=1` opens the app behind your other windows, for a copy that only an agent uses.
 - Two design lessons: let a character stand on the live part of the page, and give every possible answer its own picture of one scene.
 - App Designer makes a component from an element of the running page. Pick the element with Inspect and give it a name in the Components tab, or call `app_component_from_element`. The component keeps the site's markup and styles, takes each colour from a token, and takes the element's place in After. The repository does not change.
+- A site that uses atomic design gets each component in the folder of its tier: an atom in `atoms`, a molecule in `molecules`, and so on. A file the site wrote itself is never replaced. `project_site_components` lists the components a site already has, by tier.
 
 ### Fixed
 - `app_accessibility` measures all words over pictures. Before, it stopped after 16 lines and could pass a page with unreadable text further down. Lines in the same view now share one photograph, so a page with many labels takes seconds, not minutes.

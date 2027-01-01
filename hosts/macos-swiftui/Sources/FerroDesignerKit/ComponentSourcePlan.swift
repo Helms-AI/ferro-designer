@@ -4,12 +4,17 @@ import Foundation
 /// What a repository's components are written in, and the folder they go in.
 public struct ComponentSourceTarget: Equatable, Sendable {
     public let dialect: ComponentSourceDialect
-    /// The folder the files go in, from the repository's root.
+    /// The folder of the styles and of the list of all components, from the repository's root.
+    /// Without tier folders, every component's own file goes here too.
     public let folder: String
+    /// The site's tier folders, when it uses atomic design. Each component then goes in the
+    /// folder of its tier.
+    public let layout: AtomicLayout?
 
-    public init(dialect: ComponentSourceDialect, folder: String) {
+    public init(dialect: ComponentSourceDialect, folder: String, layout: AtomicLayout? = nil) {
         self.dialect = dialect
         self.folder = folder
+        self.layout = layout
     }
 }
 
@@ -46,6 +51,9 @@ public struct ComponentSourcePlan: Equatable, Sendable {
     public let components: [String]
     /// Every file, sorted by path.
     public let files: [ComponentSourceFile]
+    /// Each component that is not in the folder of its tier, and why. Empty for a site without
+    /// tier folders.
+    public let notes: [String]
     /// The branch the pull request opens from. The same files give the same branch.
     public let branch: String
     public let title: String
@@ -61,6 +69,14 @@ public struct ComponentSourcePlan: Equatable, Sendable {
         if added > 0 { parts.append("\(added) new file\(added == 1 ? "" : "s")") }
         if changed > 0 { parts.append(changed == 1 ? "1 file changes" : "\(changed) files change") }
         return parts.isEmpty ? "The repository already has these files." : parts.joined(separator: ", ")
+    }
+
+    /// What a review says about the folders of a site that uses atomic design: where the
+    /// components go, and each one that goes elsewhere. Nil for a site without tier folders.
+    public var tierNote: String? {
+        guard let layout = target.layout else { return nil }
+        let place = layout.parent.isEmpty ? "the repository's tier folders" : "the tier folders of \(layout.parent)"
+        return (["This site uses atomic design. Each component goes in \(place), in the folder of its tier."] + notes).joined(separator: " ")
     }
 
     var changeSet: RepoChangeSet {
@@ -89,14 +105,17 @@ public extension ComponentSource {
         let manifest = (try? Data(contentsOf: app.appendingPathComponent("package.json")))
             .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
         let packages = Set([manifest?.dependencies, manifest?.devDependencies, manifest?.peerDependencies].compactMap { $0 }.flatMap(\.keys))
+        // The styles of a site with tier folders go next to those folders, whatever it is written in.
+        let layout = AtomicLayout.detect(in: checkout, appFolder: appFolder)
+        let besideTiers = layout.map { $0.parent.isEmpty ? "design-system" : "\($0.parent)/design-system" }
         guard packages.contains("react") else {
-            return ComponentSourceTarget(dialect: .html, folder: inRepository("design-system"))
+            return ComponentSourceTarget(dialect: .html, folder: besideTiers ?? inRepository("design-system"), layout: layout)
         }
         let typed = packages.contains("typescript") || has("tsconfig.json")
         let parent = ["src/components", "components", "src"].first(where: has)
         return ComponentSourceTarget(
             dialect: typed ? .reactTypeScript : .reactJavaScript,
-            folder: inRepository(parent.map { "\($0)/design-system" } ?? "design-system"))
+            folder: besideTiers ?? inRepository(parent.map { "\($0)/design-system" } ?? "design-system"), layout: layout)
     }
 
     /// A page for the person or coding agent who puts the components into the site's own code:
@@ -114,8 +133,16 @@ public extension ComponentSource {
         guard !known.isEmpty else {
             return (lines + ["No component is placed.", ""]).joined(separator: "\n")
         }
+        var place = "in `\(target.folder)`, written for \(target.dialect.label)."
+        if let layout = target.layout {
+            let tiers = layout.parent.isEmpty ? "the repository's tier folders" : "the tier folders of `\(layout.parent)`"
+            place = "in \(tiers), each in the folder of its tier, written for \(target.dialect.label)."
+            place += target.dialect == .html
+                ? " `\(target.folder)` has their styles."
+                : " `\(target.folder)/index.\(target.dialect == .reactTypeScript ? "ts" : "js")` exports them all."
+        }
         lines += [
-            "The components of the \(commentText(system.name)) design system are in `\(target.folder)`, written for \(target.dialect.label). "
+            "The components of the \(commentText(system.name)) design system are \(place) "
                 + "Each entry names a component, an element of the running page and where the component goes. "
                 + "The element is the first one its CSS selector finds on that page.",
             ""
@@ -163,7 +190,8 @@ public extension StudioStore {
 
         let checkout = URL(fileURLWithPath: localPath, isDirectory: true)
         let target = ComponentSource.target(in: checkout, appFolder: runPlan(for: repo)?.setting.folder ?? "")
-        var contents = ComponentSource.files(for: system, dialect: target.dialect, folder: target.folder)
+        var contents = ComponentSource.files(for: system, dialect: target.dialect, folder: target.folder, layout: target.layout)
+        let notes = ComponentSource.homes(for: components, folder: target.folder, layout: target.layout).compactMap(\.reason)
         let componentPaths = Set(contents.keys.filter { path in
             !["/\(ComponentSource.stylesheetName)", "/index.ts", "/index.js"].contains { path.hasSuffix($0) }
         })
@@ -196,11 +224,12 @@ public extension StudioStore {
         let brief = contents[ComponentSource.placementsFileName] == nil
             ? "This pull request does not change a page."
             : "`\(ComponentSource.placementsFileName)` says where each component goes on the site's pages. This pull request does not change a page."
+        let kept = notes.isEmpty ? "" : "\n\n" + notes.map { "- \($0)" }.joined(separator: "\n")
         return ComponentSourcePlan(
             repoFullName: repo.fullName, systemName: system.name, target: target,
-            components: ComponentSource.codeNames(for: components), files: files,
+            components: ComponentSource.codeNames(for: components), files: files, notes: notes,
             branch: "design-components/\(PathValidator.slugify(system.id))-\(digest)", title: title,
-            body: "Components of the design system, written by Ferro Designer (`\(system.id)@\(system.version)`) for \(target.dialect.label).\n\n\(listed)\n\n\(brief)")
+            body: "Components of the design system, written by Ferro Designer (`\(system.id)@\(system.version)`) for \(target.dialect.label).\n\n\(listed)\(kept)\n\n\(brief)")
     }
 
     /// Opens a pull request with the files of the plan that change, and nothing else.

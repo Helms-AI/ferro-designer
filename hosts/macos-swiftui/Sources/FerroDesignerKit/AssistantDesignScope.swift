@@ -40,7 +40,10 @@ public struct AssistantDesignScope: Equatable, Sendable {
             "A placed component shows on the After side only. The repository does not change.",
             "It belongs to the page on show when it is placed. Pass every_page=true to show it on every page of the site.",
             "The repository gets the components through a pull request: project_sync_components writes them as code in its own stack, "
-                + "once the person agrees. project_component_source shows what it would write."
+                + "once the person agrees. project_component_source shows what it would write.",
+            "Give each component its tier of atomic design: atom, molecule, organism, template or page. "
+                + "In a site that has a folder for each tier, the component's code goes in the folder of its tier. "
+                + "project_site_components lists what the site already has."
         ]
         lines.append(pageLine)
         lines += Self.orderOfWork
