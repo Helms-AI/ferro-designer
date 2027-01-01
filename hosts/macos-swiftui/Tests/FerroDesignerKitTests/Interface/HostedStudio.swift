@@ -70,6 +70,19 @@ struct ScreenSurface {
         return unsafeBitCast(control.node.method(for: selector), to: Flag.self)(control.node, selector)
     }
 
+    /// Where the control with this label is and how large, in the window: zero is its bottom left corner.
+    /// For what the words do not tell: whether a control is cut, squeezed or wrapped.
+    func frame(of label: String, after anchor: String? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
+        let control = try control(label, after: anchor, file: file, line: line)
+        let selector = NSSelectorFromString("accessibilityFrame")
+        guard control.node.responds(to: selector), let window = root.window else {
+            throw Self.missing("The place of \"\(label)\"", file: file, line: line)
+        }
+        typealias Place = @convention(c) (AnyObject, Selector) -> CGRect
+        let onScreen = unsafeBitCast(control.node.method(for: selector), to: Place.self)(control.node, selector)
+        return onScreen.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
+    }
+
     /// Waits until some line contains `text`. Fails the test, with what the surface shows, when none does.
     func expect(_ text: String, timeout: Duration = .seconds(3), file: StaticString = #filePath, line: UInt = #line) async {
         guard await wait(timeout: timeout, until: { shows(text) }) else {
