@@ -114,7 +114,8 @@ extension AssistantMessage {
             id: id,
             role: isUser ? .user : .assistant,
             author: header,
-            timestamp: timestamp ?? "",
+            // The saved time is UTC. The conversation shows it in the person's own time.
+            timestamp: MessageTimeLabel().text(for: timestamp),
             bodyMarkdown: text,
             modelLabel: modelLabel,
             streamState: mappedStreamState,
