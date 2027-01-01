@@ -33,6 +33,8 @@ public struct AssistantContext: Sendable {
     public var modelRun: AssistantModelRun?
     public var designerBrief: DesignerBrief?
     public var designerFeedback: String?
+    /// Delegated drafts use a single turn with no local tools or configured integrations.
+    var draftBudget: DesignerDraftBudget?
 
     public init(
         screen: StudioScreen,

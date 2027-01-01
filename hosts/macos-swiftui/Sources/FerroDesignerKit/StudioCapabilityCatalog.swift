@@ -45,6 +45,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case designerConsult = "designer_consult"
     case designerConverse = "designer_converse"
     case designerProgress = "designer_progress"
+    case designerDelegate = "designer_delegate"
+    case designerControl = "designer_control"
     case designExtractReferenceDNA = "design_extract_reference_dna"
     case releaseCut = "release_cut"
     case repoHealDrift = "repo_heal_drift"

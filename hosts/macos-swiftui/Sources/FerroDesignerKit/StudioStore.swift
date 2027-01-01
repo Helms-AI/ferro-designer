@@ -27,6 +27,9 @@ public final class StudioStore {
     public var availableRepos: [GitHubRepoSummary] = []
     public var orgs: [GitHubOrg] = []
     public var projects: [GitHubProject] = []
+    public internal(set) var designerJobs: [DesignerJob] = []
+    @ObservationIgnored var designerJobThreads: any DesignerJobThreads = LiveDesignerJobThreads()
+    @ObservationIgnored var designerJobWorkers: [String: Task<Void, Never>] = [:]
     public var activeProjectID: String = ""
     public var lastSyncMessage: String = ""
     public var repoRecommendationsByProject: [String: RepoRecommendationResult] = [:]
@@ -494,6 +497,7 @@ public final class StudioStore {
         self.forgeHistory = persistence.loadForgeHistory()
         self.wizardSessions = persistence.loadWizardSessions()
         self.stagedRepoPatches = persistence.loadStagedPatches()
+        self.designerJobs = (try? designerJobLedger.read()) ?? []
         showForgeAssetAsItAsks(forgeHistory.first)
 
         // Settings without a model mean that the Router picks.
@@ -507,6 +511,10 @@ public final class StudioStore {
         migrateLegacyConnectorTokens()
         if servingTools { startToolBridge() }
         await refreshHarnesses()
+        if servingTools {
+            do { try reconcileDesignerJobs() }
+            catch { log("designer", "Unable to recover Designer jobs. Check local storage.") }
+        }
         await refreshConnectorsAndStorageAsync()
         refreshDiscoveredClaudeSystems()
         await refreshGitHub()

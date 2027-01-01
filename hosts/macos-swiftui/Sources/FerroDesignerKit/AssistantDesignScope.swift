@@ -103,6 +103,11 @@ struct AssistantHarnessLaunch: Equatable, Sendable {
 /// The permission arguments of each harness for an access mode and a design scope.
 enum AssistantHarnessAccess {
     static func claude(for context: AssistantContext) -> AssistantHarnessLaunch {
+        if let budget = context.draftBudget {
+            var flags = ["--tools", "", "--strict-mcp-config"]
+            if let cap = budget.maxSpendUSD { flags += ["--max-budget-usd", String(cap)] }
+            return AssistantHarnessLaunch(arguments: flags, workingDirectory: nil)
+        }
         switch context.accessMode {
         case .unrestricted:
             return AssistantHarnessLaunch(arguments: ["--dangerously-skip-permissions"] + claudeEditBan(context), workingDirectory: context.workingDirectory)
@@ -118,6 +123,12 @@ enum AssistantHarnessAccess {
     }
 
     static func codex(for context: AssistantContext) -> AssistantHarnessLaunch {
+        if context.draftBudget != nil {
+            let tools = ["shell_tool", "apps", "plugins", "computer_use", "image_generation"]
+            let flags = ["-s", "read-only", "--ignore-user-config", "--no-subagents", "--web-search", "disabled"]
+            return AssistantHarnessLaunch(
+                arguments: flags + tools.flatMap { ["--disable", $0] }, workingDirectory: nil)
+        }
         // In a design scope the model reads the repository and changes nothing in it.
         if context.designScope?.repositoryPath != nil, context.accessMode != .readOnly {
             return AssistantHarnessLaunch(arguments: ["-s", "read-only"], workingDirectory: context.workingDirectory)
