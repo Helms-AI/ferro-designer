@@ -27,6 +27,12 @@ struct DesignerJobLedger {
         var jobs: [DesignerJob]
         var rollouts: [String: DesignerProjectRollout]?
 
+        func resolvingApprovals(at date: Date) -> Records {
+            var snapshot = self
+            snapshot.jobs = jobs.map { $0.resolvingApproval(at: date) }
+            return snapshot
+        }
+
         func rollout(_ project: String) -> DesignerProjectRollout {
             rollouts?[project] ?? DesignerProjectRollout()
         }
@@ -45,7 +51,18 @@ struct DesignerJobLedger {
         try records().jobs
     }
 
+    /// Polling is read-only. Recovery and the next write commit the same expiry under the journal lock.
     func records() throws -> Records {
+        try storedRecords().resolvingApprovals(at: Date())
+    }
+
+    func recoverApprovals() throws -> [DesignerJob] {
+        let saved = try storedRecords()
+        guard saved.jobs.contains(where: { $0.pendingApproval != nil }) else { return saved.jobs }
+        return try update { _ in }
+    }
+
+    private func storedRecords() throws -> Records {
         guard FileManager.default.fileExists(atPath: index.path) else { return Records(schemaVersion: 1, jobs: []) }
         let records = try JSONDecoder().decode(Records.self, from: Data(contentsOf: index))
         guard records.schemaVersion == 1 else { throw StudioToolError.failed("Unsupported Designer job version.") }
@@ -68,8 +85,8 @@ struct DesignerJobLedger {
             throw StudioToolError.failed("Another Designer job is saving. Retry with the same request ID.")
         }
         defer { withExtendedLifetime(lock) {} }
-        let previous = try records()
-        var records = previous
+        let previous = try storedRecords()
+        var records = previous.resolvingApprovals(at: Date())
         try change(&records)
         if previous != records {
             let data = try JSONEncoder().encode(records)

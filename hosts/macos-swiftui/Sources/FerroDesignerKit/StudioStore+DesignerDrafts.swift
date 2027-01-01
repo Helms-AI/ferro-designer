@@ -172,7 +172,7 @@ extension StudioStore {
     }
 
     func reconcileDesignerJobs() throws {
-        designerJobs = try designerJobLedger.read()
+        designerJobs = try designerJobLedger.recoverApprovals()
         for snapshot in designerJobs {
             if snapshot.publicationPending {
                 try deliverDesignerDraft(snapshot)

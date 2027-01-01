@@ -10,6 +10,15 @@ struct DesignerJobList: View {
     }
 
     var body: some View {
+        let now = Date()
+        let deadlines = jobs.compactMap { $0.pendingApproval?.expiresAt }.filter { $0 > now }.sorted()
+        TimelineView(.explicit([now] + deadlines)) { clock in
+            rows(jobs.map { $0.resolvingApproval(at: clock.date) })
+        }
+    }
+
+    @ViewBuilder
+    private func rows(_ jobs: [DesignerJob]) -> some View {
         let current = jobs.filter { !$0.state.isTerminal }
         let finished = jobs.filter { $0.state.isTerminal }
         if !jobs.isEmpty {
@@ -45,20 +54,11 @@ private struct DesignerJobRow: View {
             }
             if let approval = job.pendingApproval {
                 Text(approval.summary).fixedSize(horizontal: false, vertical: true)
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    let expired = approval.expiresAt <= clock.date
-                    HStack {
-                        if expired {
-                            Text("Expired. Request a new draft.")
-                        } else {
-                            Text("Expires at \(approval.expiresAt, style: .time)")
-                        }
-                        Spacer()
-                        FerroSecondaryButton(title: "Decline", palette: palette) { decide(approval, approve: false) }
-                        if !expired {
-                            FerroSecondaryButton(title: "Approve once", palette: palette) { decide(approval, approve: true) }
-                        }
-                    }
+                HStack {
+                    Text("Expires at \(approval.expiresAt, style: .time)")
+                    Spacer()
+                    FerroSecondaryButton(title: "Decline", palette: palette) { decide(approval, approve: false) }
+                    FerroSecondaryButton(title: "Approve once", palette: palette) { decide(approval, approve: true) }
                 }
             } else {
                 if !comparing {

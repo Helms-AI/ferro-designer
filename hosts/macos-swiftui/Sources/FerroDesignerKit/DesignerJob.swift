@@ -119,9 +119,20 @@ public struct DesignerJob: Identifiable, Codable, Equatable, Sendable {
     var controls: [DesignerJobControl] = []
     var publicationPending = false
 
-    mutating func record(_ state: DesignerJobState, _ message: String) {
+    /// A reader and the next journal writer must agree on the event and its cursor.
+    public func resolvingApproval(at date: Date) -> DesignerJob {
+        guard state == .waitingForApproval, let approval = pendingApproval, approval.expiresAt <= date else {
+            return self
+        }
+        var job = self
+        job.approved = nil
+        job.end(.interrupted, "Approval expired. Request a new draft.", at: approval.expiresAt)
+        return job
+    }
+
+    mutating func record(_ state: DesignerJobState, _ message: String, at date: Date = Date()) {
         checkpoints.append(DesignerJobCheckpoint(
-            cursor: checkpoints.count + 1, state: state, message: message, timestamp: Date()))
+            cursor: checkpoints.count + 1, state: state, message: message, timestamp: date))
     }
 }
 
@@ -156,9 +167,9 @@ extension DesignerJob {
         record(.waitingForApproval, "Review the model request in Designer.")
     }
 
-    mutating func end(_ state: DesignerJobState, _ message: String) {
+    mutating func end(_ state: DesignerJobState, _ message: String, at date: Date = Date()) {
         pendingApproval = nil
         draft = nil
-        record(state, message)
+        record(state, message, at: date)
     }
 }

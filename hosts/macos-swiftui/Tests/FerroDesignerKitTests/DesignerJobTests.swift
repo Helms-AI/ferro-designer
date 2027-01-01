@@ -574,3 +574,74 @@ extension DesignerJobRuntimeTests {
         XCTAssertEqual(status["metrics"]?["pilot_samples"], 0)
     }
 }
+
+extension DesignerJobRuntimeTests {
+    private func expiredRequest() async throws -> (id: String, receipt: ToolValue, expiry: Date) {
+        let original = try await start("expiry", approval: true)
+        let id = try XCTUnwrap(original["job_id"]?.textValue)
+        let live = try XCTUnwrap(h.store.designerJobs.first { $0.id == id })
+        let approval = try XCTUnwrap(live.pendingApproval)
+        let deadline = try XCTUnwrap(live.checkpoints.last?.timestamp)
+        try h.store.changeDesignerJob(id) { job in
+            job.pendingApproval = DesignerJobApproval(id: approval.id, jobID: id, summary: approval.summary,
+                                                       expiresAt: deadline, scope: approval.scope, request: approval.request)
+        }
+        return (id, original, deadline)
+    }
+
+    func testExpiredApprovalProgressIsReadOnlyStableAndCannotDispatch() async throws {
+        let (id, original, _) = try await expiredRequest()
+        let file = h.root.appendingPathComponent("designer-jobs/index.json")
+        let bytes = try Data(contentsOf: file)
+        let args: [String: ToolValue] = ["project":"demo", "job_id":.string(id), "cursor":1]
+        let result = await h.call(.designerProgress, args, origin: .cli, live: false).body
+        XCTAssertEqual(result["state"], "interrupted")
+        XCTAssertTrue(result["message"]?.textValue?.contains("expired") == true)
+        XCTAssertEqual(result["pending_approval"], .null)
+        XCTAssertEqual(result["events"]?.arrayValue?.count, 1)
+        XCTAssertEqual(result["next_cursor"], 2)
+        let same = await h.call(.designerProgress, args, origin: .mcp).body
+        XCTAssertEqual(result, same)
+        let resumed = await h.call(.designerProgress, args.merging(["cursor":2]) { _, new in new }, origin: .cli).body
+        XCTAssertEqual(resumed["events"], [])
+        XCTAssertEqual(try Data(contentsOf: file), bytes, "Progress is a read-only tool")
+        XCTAssertThrowsError(try h.store.controlDesignerJob(id: id, command: .pause))
+        let replay = try await start("expiry", approval: true)
+        XCTAssertEqual(replay, original)
+        let saved = try JSONDecoder().decode(DesignerJobLedger.Records.self, from: Data(contentsOf: file))
+        XCTAssertEqual(saved.jobs.first?.state, .interrupted)
+        XCTAssertEqual(saved.jobs.first?.checkpoints.count, 2)
+        let after = await h.call(.designerProgress, args, origin: .mcp).body
+        XCTAssertEqual(after, result)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testExpiredApprovalOnReloadLeavesOtherApprovalsAlone() async throws {
+        _ = try await start("other", approval: true)
+        let (id, _, deadline) = try await expiredRequest()
+        let displayed = try XCTUnwrap(h.store.designerJobs.first { $0.id == id })
+        XCTAssertEqual(displayed.resolvingApproval(at: deadline.addingTimeInterval(-1)).state, .waitingForApproval)
+        let expired = displayed.resolvingApproval(at: deadline)
+        XCTAssertEqual(expired.state, .interrupted)
+        XCTAssertNil(expired.pendingApproval)
+        XCTAssertEqual(expired.checkpoints.last?.timestamp, deadline)
+        XCTAssertEqual(expired.resolvingApproval(at: deadline.addingTimeInterval(1)), expired)
+        let restarted = StudioStore.isolated(persistence: h.store.persistence)
+        restarted.loadPersistedState()
+        prepare(restarted)
+        let restored = try XCTUnwrap(restarted.designerJobs.first { $0.id == id })
+        XCTAssertEqual(restored.state, .interrupted)
+        XCTAssertNil(restored.pendingApproval)
+        XCTAssertTrue(restored.message.contains("expired"))
+        XCTAssertEqual(restarted.designerJobs.compactMap(\.pendingApproval).count, 1)
+        try restarted.reconcileDesignerJobs()
+        try restarted.reconcileDesignerJobs()
+        let saved = try JSONDecoder().decode(DesignerJobLedger.Records.self,
+                                             from: Data(contentsOf: h.root.appendingPathComponent("designer-jobs/index.json")))
+        XCTAssertEqual(saved.jobs.first { $0.id == id }, restored)
+        XCTAssertEqual(saved.jobs.compactMap(\.pendingApproval).count, 1)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 0)
+    }
+}
