@@ -17,6 +17,7 @@ struct AppInspectorPanel: View {
     @State private var driftPatchRepo: LinkedRepo? = nil
     @State private var critiquePatchTarget: CritiquePatchTarget? = nil
     @State private var asksToRemoveAllPlacements = false
+    @State private var reviewsComponentSource = false
 
     private var report: RepoAdherenceReport? { store.adherenceReportsByRepo[repo.fullName] }
 
@@ -54,6 +55,9 @@ struct AppInspectorPanel: View {
                 titlePrefix: "Auto-Fix Visual Critique"
             )
         }
+        .sheet(isPresented: $reviewsComponentSource) {
+            ComponentSourceSheet(store: store, repo: repo)
+        }
         .confirmationDialog(
             "Remove every placed component from \(repo.fullName)?",
             isPresented: $asksToRemoveAllPlacements
@@ -64,7 +68,8 @@ struct AppInspectorPanel: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The page goes back to the site's own content. The repository does not change.")
+            let elsewhere = store.componentInspector.removeAllNote.map { "\($0) " } ?? ""
+            Text("\(elsewhere)The page goes back to the site's own content. The repository does not change.")
         }
     }
 
@@ -433,6 +438,14 @@ struct AppInspectorPanel: View {
                     isDisabled: store.componentPlacements.isEmpty
                 ) {
                     asksToRemoveAllPlacements = true
+                }
+                // Opens a review. Nothing is written before the person presses Open PR there.
+                FerroPrimaryButton(
+                    title: "Write to Repo…",
+                    palette: p,
+                    isDisabled: store.componentInspector.placeable.isEmpty
+                ) {
+                    reviewsComponentSource = true
                 }
             }
             Spacer(minLength: 0)

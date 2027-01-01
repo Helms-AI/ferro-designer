@@ -68,6 +68,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case projectAudit = "project_audit"
     case projectHealDrift = "project_heal_drift"
     case projectSyncDesign = "project_sync_design"
+    case projectComponentSource = "project_component_source"
+    case projectSyncComponents = "project_sync_components"
     case repoStatus = "repo_status"
     case repoDiffPreview = "repo_diff_preview"
     case repoClone = "repo_clone"

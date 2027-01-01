@@ -283,6 +283,8 @@ final class UIToolCoverageTests: XCTestCase {
         "showDesignPreviewSide()": .tool(.appDesignPreviewSet),
         "placeComponentAtPickedElement()": .tool(.appComponentPlace),
         "removeComponentPlacements()": .tool(.appComponentRemove),
+        "componentSourcePlan()": .tool(.projectComponentSource),
+        "openComponentSourcePR()": .tool(.projectSyncComponents),
         "syncDesignPreview()": .excluded("Puts the chosen side back on the page after it loads or the design system changes"),
 
         // Asset Forge

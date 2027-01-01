@@ -51,7 +51,8 @@ public extension StudioStore {
                     outcome = .anchorMissing
                 }
                 return DesignPreviewPlacement(
-                    id: placement.id, component: placement.component, anchor: placement.anchor, position: placement.position, outcome: outcome)
+                    id: placement.id, component: placement.component, anchor: placement.anchor, position: placement.position,
+                    outcome: outcome, page: placement.page)
             }
             let report = DesignPreviewReport(
                 side: side,
@@ -61,7 +62,13 @@ public extension StudioStore {
                 propertyCount: sheet.propertyNames.count,
                 changes: reply.changes,
                 skippedPropertyNames: sheet.skippedPropertyNames,
-                placements: placements)
+                placements: placements,
+                page: reply.page)
+            // A pick names an element of the page that was on show. On another page its path
+            // could find a different element, so the pick does not carry over.
+            if let last = appDesigner.previewReport?.page, let now = reply.page, last != now {
+                inspectedElement = nil
+            }
             appDesigner.previewReport = report
             appDesigner.previewError = nil
             return report

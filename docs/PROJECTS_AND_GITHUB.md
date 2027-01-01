@@ -47,6 +47,23 @@
 - **A failed sync leaves the checkout as it was:** If the commit or the push fails, the written files, the new branch and the branch switch are undone. A sync does not start when the working tree has uncommitted changes, or when the base branch holds another version of the token file.
 - **Deleting a project asks first.** The question says what is kept: the repositories, their local checkouts and the design system.
 
+### Components as code
+
+A component of the design system is HTML, CSS and properties (see Component Definitions in `DESIGN_SYSTEM_SPEC.md`). **`Write to Repo…`** in App Designer's `Components` tab writes every component that has markup into the repository, in the repository's own stack:
+
+| The repository | What is written |
+| :--- | :--- |
+| Has `react` in its `package.json`, and TypeScript | `Name.tsx` for each component, with its properties as typed props and each example as the default; `index.ts`; `components.css` |
+| Has `react`, without TypeScript | `Name.jsx`, `index.js`, `components.css` |
+| Anything else | `name.html` with the markup and its `{{name}}` properties; `components.css` |
+
+- **Where the files go:** `design-system` inside the first of `src/components`, `components` and `src` that the app has, or at the root. The app's folder is the one its run setting names.
+- **The markup keeps its meaning.** Attributes get the names React uses (`className`, `htmlFor`, `strokeWidth`), a space between two parts of a line of text is kept, and an example that is a link which runs code becomes `#`. A component file loads `components.css` itself. The styles use the design system's custom properties, so sync the tokens too.
+- **`DESIGN_PLACEMENTS.md`** is written at the repository's root when components are placed on the site's pages. It lists each placement by page: the component, the element's CSS selector, the position and the code that uses the component. It is for the person or the coding agent who puts the components into the site's own code. The pull request itself changes no page.
+- **Review first.** The sheet lists every file as `New file`, `Changes` or `No change` and shows its content or its diff. **`Open PR`** writes the files that change on a new branch, `design-components/<system>-<digest>`, and opens the pull request. The same files give the same branch. The rules of a sync apply: the working tree must be clean, the base branch must hold the same copy of each file, a failed attempt is undone, and the checkout stays on the new branch.
+- **The files are written, never read back.** A change made by hand in one of them shows as `Changes` in the next review and is replaced by the next pull request. Change the component in the design system. A component removed from the design system leaves its file in the repository.
+- **Tools:** `project_component_source` lists the files and what changes, and gives one file's content with `file`. `project_sync_components` opens the pull request and needs a confirmation.
+
 ## 4. App Designer Runs a Linked Repository
 
 App Designer opens on the project's first cloned repository and remembers the source you choose. **`Run`** starts the app and shows it in the tab.
@@ -64,9 +81,11 @@ App Designer opens on the project's first cloned repository and remembers the so
 - **Placing a component by hand.** The inspector's `Components` tab lists the components that can be placed and the ones that are placed. To place one:
   1. Turn on `Inspect` and click an element of the page. The tab stays in front and shows the element and its path.
   2. Choose a `Position`: before it, after it, inside at the start, inside at the end, or in its place.
-  3. Press `Place` on a component.
+  3. Choose where it shows: `This page` or `Every page`.
+  4. Press `Place` on a component.
 
-  `Remove` takes one placement off. `Remove All…` asks first. A path counts only the site's own elements, so a placed component does not shift the path of an element beside it, and a placed component is not a place for another one. A placement has no page of its own yet: it shows on each page of the site where its anchor matches. `app_inspector_set` with `tab=components` opens the tab, and `app_preview_status` gives the picked element's path as `inspector.picked`.
+  `Remove` takes one placement off. `Remove All…` asks first, and says how many of the components are on other pages. `Write to Repo…` opens the review of the components as code (see Components as code). A path counts only the site's own elements, so a placed component does not shift the path of an element beside it, and a placed component is not a place for another one. `app_inspector_set` with `tab=components` opens the tab, and `app_preview_status` gives the picked element's path as `inspector.picked`.
+- **A placed component belongs to a page.** A component shows on the page it was placed on, and not on other pages of the site where its anchor also finds an element. The page has the site's own name: its path, such as `/pricing`, and the route after `#` when the site keeps its pages there, such as `/#/pricing`. When the site shows another page, with or without a load, the app shows that page's components, and a picked element is dropped, because its path could find a different element there. The `Components` tab lists the components of other pages apart, each with its page, so you can remove them from any page. `Every page`, or `every_page=true` on `app_component_place`, shows a component on each page where its anchor finds an element; on a page where it finds none, the tab says so. A placement stored before pages existed counts as every page. `app_component_placements` gives the page on show and each placement's `page` and `on_this_page`.
 - **Picking an element does not change the page.** `Inspect` fills the live override with the element's variable and value. The page changes when you edit the value, and `Commit to Design System` saves it as a token.
 - **Apps with their own window** (Swift, Xcode, Ferro) start and stop from the tab. Showing their window inside the tab is not built yet.
 
@@ -83,3 +102,5 @@ App Designer opens on the project's first cloned repository and remembers the so
 | `project_create` | `local_write` | Create a new Project bound to a Design System |
 | `project_add_repo` | `local_write` | Attach a GitHub repo and platform target to a Project |
 | `project_sync_design` | `network_write` | Open design-sync PRs across linked repos |
+| `project_component_source` | `read_only` | List the files the components become in a repository, and what changes |
+| `project_sync_components` | `network_write` | Open a PR with the components as code in the repository's stack |

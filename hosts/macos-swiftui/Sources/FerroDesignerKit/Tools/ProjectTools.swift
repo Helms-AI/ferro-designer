@@ -95,6 +95,37 @@ public enum ProjectTools: StudioToolModule {
             if succeeded == 0 { output.fields["error"] = "no pull request was opened; see repos for each reason" }
             return output
         },
+        tool(.projectComponentSource, "project", "component-source",
+             "List the files the design system's components become in a cloned repository, in the repository's own stack, and what changes in each. Writes nothing",
+             inputs: [
+                "project": ToolInput.project, "repo": ToolInput.repo,
+                "file": ToolInput.text("Path of one listed file, to get its content and its diff")
+             ], required: ["repo"]) { ctx in
+            let plan = try ctx.store.componentSourcePlan(for: ctx.linkedRepo().fullName, projectID: ctx.project().id)
+            var output = componentSource(plan)
+            if let path = ctx.arguments.text("file") {
+                guard let file = plan.files.first(where: { $0.path == path }) else {
+                    throw StudioToolError.notFound(kind: "file", id: path)
+                }
+                output.fields["file"] = [
+                    "path": .string(file.path), "change": .string(file.change.rawValue), "content": .string(file.content), "diff": .string(file.diff)
+                ]
+            }
+            return output
+        },
+        tool(.projectSyncComponents, "project", "sync-components",
+             "Commit the design system's components to a branch of a cloned repository, as code in its own stack, and open a GitHub pull request. "
+                + "Also writes DESIGN_PLACEMENTS.md, which says where each placed component goes. Does not change a page",
+             writes: true, confirm: true, inputs: ["project": ToolInput.project, "repo": ToolInput.repo], required: ["repo"]) { ctx in
+            let project = try ctx.project()
+            let repo = try ctx.linkedRepo()
+            let plan = try ctx.store.componentSourcePlan(for: repo.fullName, projectID: project.id)
+            let pr = try await ctx.store.openComponentSourcePR(for: repo.fullName, projectID: project.id).get()
+            var output = componentSource(plan)
+            output.fields["pr_url"] = .string(pr.url)
+            output.fields["pr_number"] = pr.number > 0 ? .int(pr.number) : .null
+            return output
+        },
         tool(.dsAdoptFromRepo, "project", "adopt-system",
              "Create a design system from a cloned repository's existing styles and optionally bind it to the project", writes: true,
              inputs: [
@@ -375,6 +406,16 @@ public enum ProjectTools: StudioToolModule {
             defer { if !ctx.isLiveApp { ctx.store.stopWorkspaceWatcher() } }
             return try await handler(ctx)
         }
+    }
+
+    private static func componentSource(_ plan: ComponentSourcePlan) -> StudioToolOutput {
+        [
+            "repo": .string(plan.repoFullName), "design_system": .string(plan.systemName),
+            "stack": .string(plan.target.dialect.label), "folder": .string(plan.target.folder),
+            "components": .strings(plan.components), "summary": .string(plan.summary),
+            "files": .array(plan.files.map { ["path": .string($0.path), "change": .string($0.change.rawValue)] }),
+            "pull_request": ["branch": .string(plan.branch), "title": .string(plan.title)]
+        ]
     }
 
     @MainActor

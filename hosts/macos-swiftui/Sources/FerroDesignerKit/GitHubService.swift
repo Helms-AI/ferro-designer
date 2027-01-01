@@ -115,6 +115,22 @@ public extension DesignSystemModel {
     }
 }
 
+/// Files for a new branch of a repository, and the pull request that carries them.
+public struct RepoChangeSet: Equatable, Sendable {
+    public let branch: String
+    public let title: String
+    public let body: String
+    /// Each file's path from the repository's root, and its whole new content.
+    public let files: [String: String]
+
+    public init(branch: String, title: String, body: String, files: [String: String]) {
+        self.branch = branch
+        self.title = title
+        self.body = body
+        self.files = files
+    }
+}
+
 /// A file every sync pull request writes for coding agents that work in the repository.
 enum SyncCompanionFile: String, CaseIterable {
     case designAgent = "DESIGN_AGENT.md"
@@ -218,6 +234,13 @@ public protocol GitHubServing: Sendable {
         designSystem: DesignSystemModel,
         policy: ProcessPolicy
     ) async -> Result<GitHubPRSummary, GitHubServiceError>
+    /// Writes the change set's files on its branch and opens a pull request. The files must be
+    /// the same in the checkout and on the base branch, so the pull request shows what was reviewed.
+    func createChangeSetPR(
+        repo: LinkedRepo,
+        changeSet: RepoChangeSet,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError>
 }
 
 public extension GitHubServing {
@@ -228,6 +251,14 @@ public extension GitHubServing {
         policy: ProcessPolicy
     ) async -> Result<GitHubPRSummary, GitHubServiceError> {
         .failure(.commandFailed("This GitHub service can't open patch pull requests."))
+    }
+
+    func createChangeSetPR(
+        repo: LinkedRepo,
+        changeSet: RepoChangeSet,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        .failure(.commandFailed("This GitHub service can't open pull requests for a set of files."))
     }
 }
 
@@ -794,6 +825,32 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             title: "fix(design): align with \(designSystem.name) v\(designSystem.version)",
             body: "Targeted design fixes from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`).\n\n\(paths)",
             builtFromCheckout: Set(patch.fileReplacements.keys)
+        )
+    }
+
+    public func createChangeSetPR(
+        repo: LinkedRepo,
+        changeSet: RepoChangeSet,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        guard !policy.readOnlyDefault && policy.allowStorageSync else {
+            return .failure(.policyDenied("Pull requests require enabling Storage Sync in Settings → CLI / MCP & Audit."))
+        }
+        guard let localPath = repo.localPath, !localPath.isEmpty else {
+            return .failure(.invalidInput("Repository \(repo.fullName) is not cloned locally."))
+        }
+        guard !changeSet.files.isEmpty else {
+            return .failure(.invalidInput("The change set for \(repo.fullName) has no files."))
+        }
+        return await publish(
+            files: changeSet.files,
+            to: repo,
+            localPath: localPath,
+            branch: changeSet.branch,
+            title: changeSet.title,
+            body: changeSet.body,
+            // The person reviewed each file against the checkout's copy.
+            builtFromCheckout: Set(changeSet.files.keys)
         )
     }
 

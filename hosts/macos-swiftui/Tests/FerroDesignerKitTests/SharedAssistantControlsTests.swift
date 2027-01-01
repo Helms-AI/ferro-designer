@@ -393,7 +393,10 @@ final class SharedAssistantControlsTests: XCTestCase {
         }
         streamer.enqueue("Smooth streaming delivery works cleanly.")
         XCTAssertEqual(emitted, "")
-        try await Task.sleep(nanoseconds: 25_000_000)
+        // A fixed wait is too short on a busy machine. Wait for the first chunk, two seconds at most.
+        for _ in 0..<400 where emitted.isEmpty {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
         XCTAssertFalse(emitted.isEmpty)
         streamer.flush()
         XCTAssertEqual(emitted, "Smooth streaming delivery works cleanly.")

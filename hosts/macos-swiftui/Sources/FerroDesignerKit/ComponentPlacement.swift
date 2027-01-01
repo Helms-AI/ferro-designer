@@ -39,13 +39,20 @@ public struct ComponentPlacement: Identifiable, Codable, Equatable, Sendable {
     public var position: ComponentPlacementPosition
     /// Text for the component's properties. A property without one shows its example.
     public var values: [String: String]
+    /// The page it belongs to, as the site names it, such as "/pricing". Nil shows it on every
+    /// page where its anchor finds an element.
+    public var page: String?
 
-    public init(id: String, component: String, anchor: String, position: ComponentPlacementPosition, values: [String: String] = [:]) {
+    public init(
+        id: String, component: String, anchor: String, position: ComponentPlacementPosition, values: [String: String] = [:],
+        page: String? = nil
+    ) {
         self.id = id
         self.component = component
         self.anchor = anchor
         self.position = position
         self.values = values
+        self.page = page
     }
 }
 
@@ -74,6 +81,8 @@ public enum ComponentPlacementBridge {
     struct AnchorReply: Decodable {
         /// -1 when the text is not a selector.
         let matches: Int
+        /// The page the site shows, as `DesignPreviewBridge.pageNameFunction` names it.
+        let page: String?
     }
 
     /// Returns `AnchorReply` as JSON.
@@ -84,6 +93,7 @@ public enum ComponentPlacementBridge {
     static func anchorCheckScript(_ anchor: String) -> String {
         """
         (function() {
+          \(DesignPreviewBridge.pageNameFunction)
           var \(anchorCheckMarker) = \(LiveInspectBridge.jsString(anchor));
           function sitePage() {
             if (!document.querySelector("[data-ferro-placement]")) return document;
@@ -97,7 +107,7 @@ public enum ComponentPlacementBridge {
           }
           var page;
           try { page = sitePage(); } catch (e) { page = document; }
-          try { return JSON.stringify({matches: page.querySelectorAll(\(anchorCheckMarker)).length}); }
+          try { return JSON.stringify({matches: page.querySelectorAll(\(anchorCheckMarker)).length, page: pageName()}); }
           catch (e) { return JSON.stringify({matches: -1}); }
         })();
         """
@@ -115,19 +125,21 @@ public extension StudioStore {
         let placed = componentPlacements.compactMap { placement -> DesignPreviewComponents.Placed? in
             guard let spec = system.components.first(where: { $0.name == placement.component }),
                   let html = ComponentRendering.html(of: spec, values: placement.values) else { return nil }
-            return DesignPreviewComponents.Placed(id: placement.id, anchor: placement.anchor, position: placement.position, html: html)
+            return DesignPreviewComponents.Placed(
+                id: placement.id, anchor: placement.anchor, position: placement.position, html: html, page: placement.page)
         }
         return DesignPreviewComponents(styles: ComponentRendering.stylesheet(for: system), placed: placed)
     }
 
     /// Puts a component of the project's design system on the running page and remembers it
     /// with the repository. Refuses when the component has no markup, a value names no property,
-    /// or the anchor finds nothing on the page. `whenNothingMatches` replaces the last message
-    /// for a caller whose anchor did not come from a tool.
+    /// or the anchor finds nothing on the page. The placement belongs to the page on show,
+    /// unless `onEveryPage` is set. `whenNothingMatches` replaces the last message for a caller
+    /// whose anchor did not come from a tool.
     @discardableResult
     func placeComponent(
         named name: String, anchor: String, position: ComponentPlacementPosition = .after, values: [String: String] = [:],
-        whenNothingMatches: String? = nil
+        onEveryPage: Bool = false, whenNothingMatches: String? = nil
     ) async throws -> ComponentPlacementResult {
         guard let system = projectDesignSystem else { throw DesignPreviewProblem.noDesignSystem }
         guard let spec = system.components.first(where: { $0.name.lowercased() == name.lowercased() }) else {
@@ -162,15 +174,19 @@ public extension StudioStore {
         let taken = Set(repo.placements.map(\.id))
         let slug = ComponentNaming.kebabCase(spec.name)
         let number = (1...).first { !taken.contains("\(slug)-\($0)") } ?? taken.count + 1
-        let placement = ComponentPlacement(id: "\(slug)-\(number)", component: spec.name, anchor: anchor, position: position, values: values)
+        let placement = ComponentPlacement(
+            id: "\(slug)-\(number)", component: spec.name, anchor: anchor, position: position, values: values,
+            page: onEveryPage ? nil : reply.page)
         projects[project].repos[index].placements.append(placement)
         try? persistence.saveProjects(projects)
-        log("app_designer", "Placed \(spec.name) \(position.phrase(anchor: anchor)) in \(repo.fullName)")
+        let scope = placement.page.map { "on \($0)" } ?? "on every page"
+        log("app_designer", "Placed \(spec.name) \(position.phrase(anchor: anchor)) \(scope) in \(repo.fullName)")
 
         appDesigner.previewSide = .after
         let report = try await showDesignPreview(on: surface)
         let shown = report.placements.first { $0.id == placement.id }
-            ?? DesignPreviewPlacement(id: placement.id, component: spec.name, anchor: anchor, position: position, outcome: .anchorMissing)
+            ?? DesignPreviewPlacement(
+                id: placement.id, component: spec.name, anchor: anchor, position: position, outcome: .anchorMissing, page: placement.page)
         return ComponentPlacementResult(placement: placement, shown: shown, anchorMatches: reply.matches)
     }
 

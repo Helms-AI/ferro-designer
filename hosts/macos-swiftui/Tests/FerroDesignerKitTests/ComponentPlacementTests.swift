@@ -49,12 +49,15 @@ final class ComponentPlacementTests: XCTestCase {
     }
 
     /// A page that finds one element for every anchor and places everything it is sent.
-    private func agreeablePage(matches: Int = 1, placed: [(String, Bool, String)] = []) -> FakePreviewSurface {
+    /// `path` is the page it says it shows. Without one it answers as a page did before
+    /// placements had pages.
+    private func agreeablePage(matches: Int = 1, placed: [(String, Bool, String)] = [], path: String? = nil) -> FakePreviewSurface {
         let surface = FakePreviewSurface()
         let rows = placed.map { #"{"id":"\#($0.0)","placed":\#($0.1),"reason":"\#($0.2)"}"# }.joined(separator: ",")
+        let page = path.map { #","page":"\#($0)""# } ?? ""
         surface.replies = [
-            anchorCheck: #"{"matches":\#(matches)}"#,
-            DesignPreviewBridge.styleElementID: #"{"light":false,"changes":[],"placements":[\#(rows)]}"#
+            anchorCheck: #"{"matches":\#(matches)\#(page)}"#,
+            DesignPreviewBridge.styleElementID: #"{"light":false,"changes":[],"placements":[\#(rows)]\#(page)}"#
         ]
         return surface
     }
@@ -116,7 +119,10 @@ final class ComponentPlacementTests: XCTestCase {
         function setTimeout(callback) { timers.push(callback); return timers.length; }
         function clearTimeout(handle) { if (handle) timers[handle - 1] = null; }
         function runTimers() { var due = timers; timers = []; due.forEach(function(t) { if (t) t(); }); }
+        var listeners = {};
         var window = {
+          location: {pathname: "/", hash: ""},
+          addEventListener: function(name, callback) { listeners[name] = callback; },
           matchMedia: function() { return {matches: false}; },
           webkit: {messageHandlers: {\(DesignPreviewBridge.messageHandlerName): {postMessage: function(m) { posted.push(m); }}}}
         };
@@ -181,8 +187,10 @@ final class ComponentPlacementTests: XCTestCase {
         return try JSONDecoder().decode(DesignPreviewBridge.Reply.self, from: Data(raw.utf8))
     }
 
-    private func placed(_ id: String, _ anchor: String, _ position: ComponentPlacementPosition, html: String = "<i>x</i>") -> DesignPreviewComponents.Placed {
-        DesignPreviewComponents.Placed(id: id, anchor: anchor, position: position, html: html)
+    private func placed(
+        _ id: String, _ anchor: String, _ position: ComponentPlacementPosition, html: String = "<i>x</i>", page: String? = nil
+    ) -> DesignPreviewComponents.Placed {
+        DesignPreviewComponents.Placed(id: id, anchor: anchor, position: position, html: html, page: page)
     }
 
     func testAfterPutsEachComponentAtItsAnchor() throws {
@@ -334,6 +342,122 @@ final class ComponentPlacementTests: XCTestCase {
         _ = try run(.after, DesignPreviewComponents(styles: "", placed: [placed("a", "#hero", .after)]), on: context)
         context.evaluateScript("hero.nextSibling.remove(); for (var i = 0; i < 30; i++) { observers[1].callback([]); runTimers(); }")
         XCTAssertEqual(context.evaluateScript("posted.length")?.toInt32(), 20)
+    }
+
+    // MARK: - Pages
+
+    /// A placement belongs to the page it was made on. Another page of the site does not show
+    /// it, even when its anchor finds an element there.
+    func testAComponentShowsOnlyOnItsPage() throws {
+        let context = try page()
+        let components = DesignPreviewComponents(styles: "", placed: [
+            placed("home", "#hero", .after, page: "/"),
+            placed("pricing", "#hero", .before, page: "/pricing"),
+            placed("everywhere", "#footer", .before)
+        ])
+        var answer = try run(.after, components, on: context)
+        XCTAssertEqual(answer.page, "/")
+        XCTAssertEqual(answer.placements.map(\.reason), ["", "page", ""])
+        XCTAssertEqual(tree(context), "body[main#main[section#hero,placed{home},section#features],placed{everywhere},footer#footer]")
+
+        context.evaluateScript(#"window.location.pathname = "/pricing/""#)
+        answer = try run(.after, components, on: context)
+        XCTAssertEqual(answer.page, "/pricing", "a slash at the end is the same page")
+        XCTAssertEqual(answer.placements.map(\.reason), ["page", "", ""])
+        XCTAssertEqual(tree(context), "body[main#main[placed{pricing},section#hero,section#features],placed{everywhere},footer#footer]")
+
+        answer = try run(.before, components, on: context)
+        XCTAssertEqual(answer.placements.map(\.reason), ["page", "", ""], "Before says what After would place on this page")
+    }
+
+    func testAPageIsNamedByItsPathAndItsHashRoute() throws {
+        let context = try page()
+        let text = LiveInspectBridge.jsString
+        func name(_ path: String, _ hash: String = "") -> String {
+            context.evaluateScript("""
+            window.location = {pathname: \(text(path)), hash: \(text(hash))};
+            (function() { \(DesignPreviewBridge.pageNameFunction) return pageName(); })()
+            """)?.toString() ?? ""
+        }
+        XCTAssertEqual(name("/"), "/")
+        XCTAssertEqual(name("/index.html"), "/")
+        XCTAssertEqual(name("/docs/index.html"), "/docs")
+        XCTAssertEqual(name("/docs/"), "/docs")
+        XCTAssertEqual(name("/docs", "#install"), "/docs", "a link to a heading stays on the page")
+        XCTAssertEqual(name("/", "#/pricing?plan=team"), "/#/pricing", "a site that keeps its pages in the hash")
+        XCTAssertEqual(name("/app/", "#!/settings"), "/app#!/settings")
+        XCTAssertEqual(name("/", "#/"), "/", "the first page has one name, with or without the hash")
+        XCTAssertEqual(name("/", "#/pricing/"), "/#/pricing")
+        XCTAssertNil(context.exception)
+    }
+
+    /// A site can show another page without loading one. The page then asks to be shown again.
+    func testThePageAsksWhenTheSiteShowsAnotherPage() throws {
+        let context = try page()
+        let components = DesignPreviewComponents(styles: "", placed: [
+            placed("home", "#hero", .after, page: "/"), placed("pricing", "#hero", .before, page: "/pricing")
+        ])
+        _ = try run(.after, components, on: context)
+        func ask() -> Int32 { context.evaluateScript("observers[1].callback([]); runTimers(); posted.length")?.toInt32() ?? -1 }
+
+        XCTAssertEqual(ask(), 0, "a component of another page is not waited for here")
+        context.evaluateScript(#"window.location.pathname = "/pricing""#)
+        XCTAssertEqual(ask(), 1)
+        XCTAssertEqual(context.evaluateScript("posted[0]")?.toString(), "components-changed")
+
+        _ = try run(.after, components, on: context)
+        XCTAssertEqual(tree(context), "body[main#main[placed{pricing},section#hero,section#features],footer#footer]")
+        XCTAssertEqual(ask(), 1, "the page on show is the page that was reported")
+
+        _ = try run(.before, components, on: context)
+        context.evaluateScript(#"window.location.pathname = "/""#)
+        XCTAssertEqual(context.evaluateScript("listeners.popstate(); runTimers(); posted.length")?.toInt32(), 2, "Before follows the page too")
+        XCTAssertNotNil(context.evaluateScript("listeners.hashchange")?.toObject())
+    }
+
+    func testAPlacementIsStoredWithThePageItWasMadeOn() async throws {
+        let surface = agreeablePage(placed: [("pricing-card-1", true, "")], path: "/pricing")
+        showPage(surface)
+        await h.call(.dsUpsertComponent, cardArguments)
+
+        let here = await h.call(.appComponentPlace, ["component": "PricingCard", "anchor": "#hero"])
+        XCTAssertFalse(here.isError, "\(here.body)")
+        XCTAssertEqual(h.store.componentPlacements.first?.page, "/pricing")
+        XCTAssertEqual(here.body["page"], "/pricing")
+        XCTAssertTrue(surface.scripts.last?.contains(#"page: "/pricing""#) ?? false, surface.scripts.last ?? "")
+        XCTAssertEqual(h.store.appDesigner.previewReport?.page, "/pricing")
+
+        let everywhere = await h.call(.appComponentPlace, ["component": "PricingCard", "anchor": "#footer", "every_page": true])
+        XCTAssertFalse(everywhere.isError, "\(everywhere.body)")
+        XCTAssertNil(h.store.componentPlacements.last?.page)
+        XCTAssertEqual(everywhere.body["page"], .null)
+        XCTAssertTrue(surface.scripts.last?.contains("page: null") ?? false, surface.scripts.last ?? "")
+        XCTAssertEqual(h.store.persistence.loadProjects().first?.repos.first?.placements.map(\.page), ["/pricing", nil])
+    }
+
+    func testTheReportCountsTheComponentsOfThisPage() async throws {
+        let surface = agreeablePage(placed: [("pricing-card-1", true, ""), ("pricing-card-2", false, "page")], path: "/")
+        showPage(surface)
+        await h.call(.dsUpsertComponent, cardArguments)
+        await h.call(.appComponentPlace, ["component": "PricingCard", "anchor": "#hero"])
+        await h.call(.appComponentPlace, ["component": "PricingCard", "anchor": "#footer"])
+        h.store.projects[0].repos[0].placements[1].page = "/pricing"
+
+        let synced = await h.store.syncDesignPreview()
+        let report = try XCTUnwrap(synced)
+        XCTAssertEqual(report.placements.map(\.outcome), [.placed, .otherPage])
+        XCTAssertEqual(report.placementsHere.map(\.id), ["pricing-card-1"])
+        XCTAssertTrue(report.summary.hasSuffix("adds 1 component"), report.summary)
+        XCTAssertEqual(report.shortSummary.components(separatedBy: ", ").last, "1 added")
+        XCTAssertEqual(report.placements[1].note(on: .after), "PricingCard is placed on /pricing, not on this page")
+        XCTAssertNil(report.placements[1].problem, "a component of another page is not a fault of this one")
+
+        let list = await h.call(.appComponentPlacements)
+        XCTAssertEqual(list.body["page"], "/")
+        let rows = list.body["placements"]?.arrayValue ?? []
+        XCTAssertEqual(rows.map { $0["page"] }, ["/", "/pricing"])
+        XCTAssertEqual(rows.map { $0["on_this_page"] }, [true, false])
+        XCTAssertEqual(rows.last?["note"], "PricingCard is placed on /pricing, not on this page")
     }
 
     // MARK: - Placing
@@ -528,6 +652,8 @@ final class ComponentPlacementTests: XCTestCase {
             "To add something to the page, save it as a component with ds_upsert_component (markup, styles, properties), then put it on the page with app_component_place."), scope.instruction)
         XCTAssertTrue(scope.instruction.contains("A placed component shows on the After side only. The repository does not change."), scope.instruction)
         XCTAssertTrue(scope.instruction.contains(
+            "It belongs to the page on show when it is placed. Pass every_page=true to show it on every page of the site."), scope.instruction)
+        XCTAssertTrue(scope.instruction.contains(
             "A component's root element has the class fd- plus its name in kebab-case (QuoteBand gives fd-quote-band), and every selector in its styles starts with that class."), scope.instruction)
         XCTAssertTrue(scope.instruction.contains(
             "Text that differs from one use to the next is a property: {{name}} in the markup, listed in properties with an example."), scope.instruction)
@@ -544,5 +670,16 @@ final class ComponentPlacementTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(LinkedRepo.self, from: JSONEncoder().encode(repo)).placements, repo.placements)
         repo.placements = []
         XCTAssertNil(repo.componentPlacements, "a repository without placements is stored as before")
+    }
+
+    func testAPlacementSavedBeforePagesShowsOnEveryPage() throws {
+        let old = ##"{"id":"card-1","component":"Card","anchor":"#hero","position":"after","values":{}}"##
+        let loaded = try JSONDecoder().decode(ComponentPlacement.self, from: Data(old.utf8))
+        XCTAssertNil(loaded.page)
+        let stored = String(decoding: try JSONEncoder().encode(loaded), as: UTF8.self)
+        XCTAssertFalse(stored.contains("page"), "a placement for every page is stored as before: \(stored)")
+        var here = loaded
+        here.page = "/pricing"
+        XCTAssertEqual(try JSONDecoder().decode(ComponentPlacement.self, from: JSONEncoder().encode(here)), here)
     }
 }

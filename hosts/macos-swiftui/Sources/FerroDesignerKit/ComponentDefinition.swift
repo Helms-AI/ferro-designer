@@ -109,11 +109,15 @@ public enum ComponentRendering {
         }.joined()
     }
 
-    private static func escaped(_ value: String) -> String {
+    /// The value, or `#` when it is a link that runs code.
+    static func withoutCodeLink(_ value: String) -> String {
         let compact = value.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }
         let scheme = String(String.UnicodeScalarView(compact)).lowercased()
-        if ["javascript:", "vbscript:", "data:text/html"].contains(where: scheme.hasPrefix) { return "#" }
-        return value
+        return ["javascript:", "vbscript:", "data:text/html"].contains(where: scheme.hasPrefix) ? "#" : value
+    }
+
+    private static func escaped(_ value: String) -> String {
+        withoutCodeLink(value)
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")

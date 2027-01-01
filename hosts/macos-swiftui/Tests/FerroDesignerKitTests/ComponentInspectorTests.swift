@@ -32,12 +32,14 @@ final class ComponentInspectorTests: XCTestCase {
         h.cleanUp()
     }
 
-    private func showPage(placed: [(String, Bool, String)] = []) {
+    /// `path` is the page the site says it shows.
+    private func showPage(placed: [(String, Bool, String)] = [], path: String? = "/") {
         let surface = FakePreviewSurface()
         let rows = placed.map { #"{"id":"\#($0.0)","placed":\#($0.1),"reason":"\#($0.2)"}"# }.joined(separator: ",")
+        let page = path.map { #","page":"\#($0)""# } ?? ""
         surface.replies = [
-            ComponentPlacementBridge.anchorCheckMarker: #"{"matches":1}"#,
-            DesignPreviewBridge.styleElementID: #"{"light":false,"changes":[],"placements":[\#(rows)]}"#
+            ComponentPlacementBridge.anchorCheckMarker: #"{"matches":1\#(page)}"#,
+            DesignPreviewBridge.styleElementID: #"{"light":false,"changes":[],"placements":[\#(rows)]\#(page)}"#
         ]
         shownPage = surface
         h.store.navigate(to: .appDesigner)
@@ -196,7 +198,9 @@ final class ComponentInspectorTests: XCTestCase {
         XCTAssertEqual(h.store.componentPlacements, [])
         try pick(path: "#lead")
         let result = try await h.store.placeComponentAtPickedElement(named: "PricingCard", position: .before)
-        XCTAssertEqual(result.placement, ComponentPlacement(id: "pricing-card-1", component: "PricingCard", anchor: "#lead", position: .before))
+        XCTAssertEqual(
+            result.placement,
+            ComponentPlacement(id: "pricing-card-1", component: "PricingCard", anchor: "#lead", position: .before, page: "/"))
         XCTAssertEqual(h.store.componentPlacements.map(\.anchor), ["#lead"])
     }
 
@@ -283,6 +287,63 @@ final class ComponentInspectorTests: XCTestCase {
         try await h.store.setDesignPreviewSide(.before)
         XCTAssertEqual(h.store.componentInspector.status, "After shows 1 · 1 can be placed")
         XCTAssertNil(h.store.componentInspector.placed.first?.problem)
+    }
+
+    // MARK: - Pages
+
+    /// The tab is about the page on show. A component of another page is listed apart, with
+    /// its page, so it can still be removed from here.
+    func testTheTabKeepsTheComponentsOfOtherPagesApart() async throws {
+        showPage(placed: [("pricing-card-1", true, ""), ("pricing-card-2", false, "page"), ("pricing-card-3", true, "")], path: "/")
+        await h.call(.dsUpsertComponent, cardArguments)
+        await h.call(.appComponentPlace, ["component": "PricingCard", "anchor": "#hero"])
+        await h.call(.appComponentPlace, ["component": "PricingCard", "anchor": "#plans"])
+        await h.call(.appComponentPlace, ["component": "PricingCard", "anchor": "#footer", "every_page": true])
+        h.store.projects[0].repos[0].placements[1].page = "/pricing"
+        await h.store.syncDesignPreview()
+
+        let model = h.store.componentInspector
+        XCTAssertEqual(model.status, "2 on this page · 1 can be placed")
+        XCTAssertEqual(model.placed, [
+            ComponentInspectorModel.Placed(id: "pricing-card-1", component: "PricingCard", place: "after #hero", problem: nil),
+            ComponentInspectorModel.Placed(
+                id: "pricing-card-3", component: "PricingCard", place: "after #footer", problem: nil, isOnEveryPage: true)
+        ])
+        XCTAssertEqual(model.elsewhere, [
+            ComponentInspectorModel.Elsewhere(id: "pricing-card-2", component: "PricingCard", page: "/pricing")
+        ])
+        XCTAssertEqual(model.removeAllNote, "1 of them is on another page.")
+
+        await h.call(.appComponentRemove, ["placement": "pricing-card-2"])
+        XCTAssertEqual(h.store.componentInspector.elsewhere, [])
+        XCTAssertNil(h.store.componentInspector.removeAllNote)
+    }
+
+    /// A pick names an element of the page that was on show. Another page has other elements,
+    /// and a path could find the wrong one there.
+    func testAnotherPageDropsThePick() async throws {
+        showPage(path: "/")
+        await h.call(.dsUpsertComponent, cardArguments)
+        await h.store.syncDesignPreview()
+        try pick(path: "#lead")
+        await h.store.syncDesignPreview()
+        XCTAssertEqual(h.store.componentInspector.target, "#lead", "the same page keeps the pick")
+
+        shownPage?.replies[DesignPreviewBridge.styleElementID] = #"{"light":false,"changes":[],"placements":[],"page":"/pricing"}"#
+        await h.store.syncDesignPreview()
+        XCTAssertNil(h.store.inspectedElement)
+        XCTAssertNil(h.store.componentInspector.target)
+    }
+
+    func testPlacingByHandIsForThisPageUnlessEveryPageIsChosen() async throws {
+        showPage(placed: [("pricing-card-1", true, ""), ("pricing-card-2", true, "")], path: "/docs")
+        await h.call(.dsUpsertComponent, cardArguments)
+        try pick(path: "#lead")
+        let here = try await h.store.placeComponentAtPickedElement(named: "PricingCard", position: .after)
+        XCTAssertEqual(here.placement.page, "/docs")
+        let everywhere = try await h.store.placeComponentAtPickedElement(named: "PricingCard", position: .after, onEveryPage: true)
+        XCTAssertNil(everywhere.placement.page)
+        XCTAssertEqual(h.store.componentInspector.placed.map(\.isOnEveryPage), [false, true])
     }
 
     func testAPlacementWaitsForThePageBeforeItCountsAsShown() async throws {
