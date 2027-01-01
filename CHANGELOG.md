@@ -2,6 +2,11 @@
 
 All notable changes to `ferro-designer` are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Shared Ferro top bar:** the window header now matches FerroCapture and the other Ferro apps. It is 50 points high, with the window buttons centered in it, the app icon and wordmark, the tabs in the middle of the window, and a gear for Settings. A narrow window shortens the project and design system names before it drops the wordmark.
+
 ## [0.3.0] — 2026-12-31
 
 ### Added

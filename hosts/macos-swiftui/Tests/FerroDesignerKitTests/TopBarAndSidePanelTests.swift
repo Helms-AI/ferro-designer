@@ -1,4 +1,7 @@
+import AppKit
+import SwiftUI
 import XCTest
+@testable import FerroDesigner
 @testable import FerroDesignerKit
 
 /// The top bar and the panels beside the page: what fits in a small window, and the one button
@@ -174,15 +177,15 @@ final class TopBarAndSidePanelTests: XCTestCase {
     }
 
     func testEachDenserTopBarShowsLess() {
-        XCTAssertEqual(TopBarDensity.allCases, [.regular, .compact, .narrow, .tight])
-        // The project and design system names get shorter step by step, and never longer.
-        XCTAssertEqual(TopBarDensity.allCases.map(\.nameLimit), [28, 18, 12, 12])
+        XCTAssertEqual(TopBarDensity.allCases, [.regular, .compact, .narrow, .tight, .minimal])
+        // The project and design system names get shorter first, and never longer.
+        XCTAssertEqual(TopBarDensity.allCases.map(\.nameLimit), [28, 18, 12, 12, 12])
 
-        // The brand word goes first: it is the one thing in the bar that nobody has to read.
-        XCTAssertEqual(TopBarDensity.allCases.map(\.showsBrandName), [true, false, false, false])
-        // Labels that explain an icon go last, after the names are as short as they get.
-        XCTAssertEqual(TopBarDensity.allCases.map(\.showsAccountName), [true, true, true, false])
-        XCTAssertEqual(TopBarDensity.allCases.map(\.showsStreamTitle), [true, true, true, false])
+        // Every Ferro app carries its wordmark, so it stays until the names are as short as they get.
+        XCTAssertEqual(TopBarDensity.allCases.map(\.showsBrandName), [true, true, true, false, false])
+        // Labels that explain an icon go last.
+        XCTAssertEqual(TopBarDensity.allCases.map(\.showsAccountName), [true, true, true, true, false])
+        XCTAssertEqual(TopBarDensity.allCases.map(\.showsStreamTitle), [true, true, true, true, false])
 
         // Every step shows less than the one before it, so the bar never skips a step that fits.
         for (wider, denser) in zip(TopBarDensity.allCases, TopBarDensity.allCases.dropFirst()) {
@@ -194,6 +197,40 @@ final class TopBarAndSidePanelTests: XCTestCase {
         }
 
         XCTAssertEqual(TopBarDensity.compact.name("ferro-website-redesign-2027"), "ferro-web…ign-2027")
+    }
+
+    // MARK: - The frame every Ferro app shares
+
+    func testTheTabsSitInTheMiddleOfTheWindowWhateverIsBesideThem() {
+        let bar = TopBarGeometry(leading: 300, center: 400, trailing: 120, gap: 12)
+        // Room for the wider side on both sides, so the tabs can be centered.
+        XCTAssertEqual(bar.idealWidth, 400 + 2 * (300 + 12))
+        XCTAssertEqual(bar.centerOrigin(in: 1360), 480)
+        XCTAssertEqual(bar.centerOrigin(in: bar.idealWidth), 312)
+    }
+
+    func testTheTabsMoveOffCenterBeforeTheyCoverTheirNeighbor() {
+        let wideStart = TopBarGeometry(leading: 300, center: 400, trailing: 120, gap: 12)
+        XCTAssertEqual(wideStart.centerOrigin(in: 900), 312)
+        let wideEnd = TopBarGeometry(leading: 120, center: 400, trailing: 300, gap: 12)
+        XCTAssertEqual(wideEnd.centerOrigin(in: 900), 900 - 300 - 12 - 400)
+    }
+
+    @MainActor
+    func testTheBarIsFiftyPointsHighAtEveryWidth() throws {
+        let harness = try ToolHarness()
+        defer { harness.cleanUp() }
+        for width in [WorkspaceLayoutState.minWindowWidth, 1360, 1800] {
+            let host = NSHostingView(rootView: StudioTopBar(store: harness.store).frame(width: width))
+            XCTAssertEqual(host.fittingSize.height, 50, "at \(width) points")
+        }
+    }
+
+    @MainActor
+    func testTheWordmarkHasItsFontAndItsIcon() {
+        BrandAssets.registerFonts()
+        XCTAssertNotNil(NSFont(name: BrandAssets.wordmarkFont, size: 13.5))
+        XCTAssertNotNil(BrandAssets.appIcon)
     }
 
     // MARK: - What the shell does with them

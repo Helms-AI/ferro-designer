@@ -39,7 +39,7 @@
 
 ## 5. Typography
 
-The brand's fonts. A new design system names `Syne` and `IBM Plex Mono` in its type styles. The repository ships no font files, so a font shows only where it is installed:
+The brand's fonts. A new design system names `Syne` and `IBM Plex Mono` in its type styles. The app ships `Syne` Bold (SIL Open Font License) for the wordmark in its top bar. It ships no other font, so `IBM Plex Mono` shows only where it is installed:
 
 | Role | Font Family | Usage |
 | :--- | :--- | :--- |
