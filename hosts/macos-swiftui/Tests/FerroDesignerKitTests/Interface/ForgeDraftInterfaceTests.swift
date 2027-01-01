@@ -299,15 +299,21 @@ final class ForgeDraftInterfaceTests: XCTestCase {
 
     // MARK: - The pictures of the strip
 
-    /// How many pixels inside the picture of a pass's cell are the matte grey of a part with no surface of its own.
-    private func greyPixels(ofPictureIn label: String) throws -> Int {
+    /// The share of the picture of a pass's cell that is the matte grey of a part with no surface of its own: 0 to 1.
+    /// A share, not a count of pixels: a display with one pixel to the point draws the same picture with a quarter of the pixels.
+    private func greyShare(ofPictureIn label: String) throws -> Double {
         var picture = try screen.frame(of: label)
         picture.size.width = min(picture.width, 64)
         // Inside the border, which changes its colour with the chosen pass.
-        return studio.colours(in: picture.insetBy(dx: 4, dy: 4)).filter {
+        let colours = studio.colours(in: picture.insetBy(dx: 4, dy: 4))
+        let grey = colours.filter {
             abs($0.red - $0.green) < 24 && abs($0.green - $0.blue) < 24 && (70...235).contains($0.green)
-        }.count
+        }
+        return colours.isEmpty ? 0 : Double(grey.count) / Double(colours.count)
     }
+
+    /// A picture of the small lamp covers more of its cell than this. An empty cell covers none.
+    private static let leastShareOfAPicture = 0.01
 
     func testAPassGetsItsPictureOnceItsStageIsComplete() async throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("This machine has no graphics device to draw with") }
@@ -315,20 +321,21 @@ final class ForgeDraftInterfaceTests: XCTestCase {
         forge.send(upToScaffold + base + shade)
         _ = await screen.wait { self.passesOnScreen == Self.passes }
         try? await Task.sleep(for: .milliseconds(300))
-        let empty = try Self.passes.map { try greyPixels(ofPictureIn: $0) }
+        let empty = try Self.passes.map { try greyShare(ofPictureIn: $0) }
+        let drawn = Self.leastShareOfAPicture
 
         forge.send(geometry)
 
-        _ = await screen.wait(timeout: .seconds(5)) { ((try? self.greyPixels(ofPictureIn: "v1 Spatial Scaffold")) ?? 0) > empty[0] + 60 }
+        _ = await screen.wait(timeout: .seconds(5)) { ((try? self.greyShare(ofPictureIn: "v1 Spatial Scaffold")) ?? 0) > empty[0] + drawn }
         XCTAssertGreaterThan(
-            try greyPixels(ofPictureIn: "v1 Spatial Scaffold"), empty[0] + 60, "the scaffold is complete: its cell shows it in matte grey"
+            try greyShare(ofPictureIn: "v1 Spatial Scaffold"), empty[0] + drawn, "the scaffold is complete: its cell shows it in matte grey"
         )
-        XCTAssertEqual(try greyPixels(ofPictureIn: "v2 Live Geometry"), empty[1], "the geometry still arrives: no picture of it yet")
+        XCTAssertEqual(try greyShare(ofPictureIn: "v2 Live Geometry"), empty[1], "the geometry still arrives: no picture of it yet")
 
         forge.send(baseSurface)
 
-        _ = await screen.wait(timeout: .seconds(5)) { ((try? self.greyPixels(ofPictureIn: "v2 Live Geometry")) ?? 0) > empty[1] + 60 }
-        XCTAssertGreaterThan(try greyPixels(ofPictureIn: "v2 Live Geometry"), empty[1] + 60, "the geometry is complete")
-        XCTAssertEqual(try greyPixels(ofPictureIn: "v4 Parametric Binding"), empty[3], "the last pass comes with the finished asset")
+        _ = await screen.wait(timeout: .seconds(5)) { ((try? self.greyShare(ofPictureIn: "v2 Live Geometry")) ?? 0) > empty[1] + drawn }
+        XCTAssertGreaterThan(try greyShare(ofPictureIn: "v2 Live Geometry"), empty[1] + drawn, "the geometry is complete")
+        XCTAssertEqual(try greyShare(ofPictureIn: "v4 Parametric Binding"), empty[3], "the last pass comes with the finished asset")
     }
 }
