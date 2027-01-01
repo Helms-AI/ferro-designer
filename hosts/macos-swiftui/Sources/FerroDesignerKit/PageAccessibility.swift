@@ -33,7 +33,10 @@ extension PageStageScripts {
     const over = (top, under) => [0, 1, 2].map(i => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
     const light = c => { const [r, g, b] = c.map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
     const contrast = (a, b) => { const x = light(a), y = light(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-    const shown = e => {
+    // An open modal dialog makes the rest of the page inert.
+    const modal = [...document.querySelectorAll('dialog:modal')].pop();
+    const shown = e => (!modal || modal.contains(e)) && present(e);
+    const present = e => {
       if (e.closest('[aria-hidden="true"], [inert]') || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
       const r = e.getBoundingClientRect(), s = getComputedStyle(e);
       return r.width > 1 && r.height > 1 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && s.clipPath !== 'inset(50%)';
@@ -160,7 +163,7 @@ extension PageStageScripts {
     for (const e of document.querySelectorAll('img:not([alt])')) add(issues.aa, 'picture without alt', e, 'none', 'alt text, or alt="" for decoration');
     for (const e of document.querySelectorAll('canvas, svg[role="img"]')) if (!e.closest('[aria-hidden="true"]') && !nameOf(e)) add(issues.aa, 'graphic without a name', e, 'none', 'aria-label, or aria-hidden="true"');
     // WCAG 2.2.2: motion that starts by itself and lasts over five seconds needs a way to stop it.
-    if (![...document.querySelectorAll('button, [role="button"], [role="switch"], input[type="checkbox"]')].some(e => shown(e) && /\b(pause|stop|freeze)\b/i.test(nameOf(e)))) {
+    if (![...document.querySelectorAll('button, [role="button"], [role="switch"], input[type="checkbox"]')].some(e => present(e) && /\b(pause|stop|freeze)\b/i.test(nameOf(e)))) {
       for (const e of document.querySelectorAll('video[autoplay]:not([controls])')) add(issues.aa, 'motion without a pause', e, 'plays by itself', 'a pause button');
       for (const a of document.getAnimations()) {
         const e = a.effect && a.effect.target, time = a.effect && a.effect.getComputedTiming();

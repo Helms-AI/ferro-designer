@@ -206,6 +206,21 @@ final class PageStageTests: XCTestCase {
         XCTAssertFalse(rules(mark, "aa_issues").contains("text contrast"), mark.jsonString)
     }
 
+    /// Nobody can read or press what lies behind an open modal dialog, so only the dialog counts.
+    func testAuditLooksOnlyAtAnOpenModalDialog() async throws {
+        let page = { (ink: String, open: String) in
+            "<!doctype html><html lang=en><head><title>Dialog</title><style>body{background:#0b0d12;color:#f1f5f9;font:18px sans-serif}.low{color:#333}dialog{background:#fff;color:\(ink)}</style></head><body><main><h1>Behind</h1><p class=low>Hard to read</p></main><dialog id=d><p>In the dialog</p></dialog><script>\(open)</script></body></html>"
+        }
+        let good = try await audit(page("#000", "d.showModal()"))
+        XCTAssertEqual(good["aaa"], true, good.jsonString)
+        let bad = try await audit(page("#ccc", "d.showModal()"))
+        XCTAssertEqual(bad["aa_issues"]?.arrayValue?.compactMap { $0["text"]?.textValue }, ["In the dialog"], bad.jsonString)
+        let closed = try await audit(page("#000", ""))
+        XCTAssertEqual(closed["aa_issues"]?.arrayValue?.compactMap { $0["text"]?.textValue }, ["Hard to read"], closed.jsonString)
+        let plain = try await audit(page("#000", "d.show()"))
+        XCTAssertEqual(plain["aa"], false, "a dialog that isn't modal leaves the page in use")
+    }
+
     func testAuditFollowsHoverToTheLabelBesideARadio() async throws {
         let r = try await audit(hoverPage("label{position:relative}input{position:absolute;inset:0;opacity:0}:checked+span{background:#f1f5f9;color:#0f172a}@media (min-width:1px){input:hover + span{background:#131720}}",
                                           "<label><input type=radio name=a checked><span>Ferro</span></label><label><input type=radio name=a><span>Paper</span></label>"))

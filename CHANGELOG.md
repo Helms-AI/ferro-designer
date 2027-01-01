@@ -5,6 +5,7 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_accessibility` checks only the dialog when a modal dialog is open. Before, it reported the dimmed page behind it.
 - Hover in `app_interact` reaches the page without a click first, so lamps, menus and tooltips that follow the pointer can be seen. Before, the page received nothing.
 - Three design lessons: give the pointer a job, let an empty place show what is missing, and let visitors see their own data.
 - `forge_asset_export` can keep one part of a picture (`crop`), so versions of one scene line up on a page.
