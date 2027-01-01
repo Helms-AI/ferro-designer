@@ -87,7 +87,7 @@ enum FerroDesignerCLI {
             if let templateName { coreArgs.append(contentsOf: ["--template", templateName]) }
             return emitCore(bridge, args: coreArgs)
         case "ds-export":
-            if ["web-css", "dtcg-2025", "llms-txt", "design-agent-md"].contains(target) {
+            if templateName == nil || systemID != nil {
                 var execArgs: [String: String] = ["target": target]
                 if let dataDir { execArgs["data_dir"] = dataDir }
                 if let systemID { execArgs["system"] = systemID }

@@ -1060,6 +1060,12 @@ public extension DesignSystemModel {
         }
     }
 
+    /// The formats that `export_bundle` offers.
+    static let exportFormats = [
+        "ferro-ui", "dtcg-json", "dtcg-2025", "web-css", "llms-txt", "design-agent-md", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf",
+        "widget-catalog"
+    ]
+
     func exportTarget(_ target: String) -> String {
         let canvas = resolvedColorHex(named: "color.canvas", fallback: "#0b0d12")
         let surface = resolvedColorHex(named: "color.surface", fallback: "#131720")
