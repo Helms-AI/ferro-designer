@@ -101,6 +101,7 @@ final class FakeGitHub: GitHubServing, @unchecked Sendable {
     private var _synced: [String] = []
     private var _syncedContent: [String: String] = [:]
     private var _patched: [String] = []
+    private var _changeSets: [RepoChangeSet] = []
     private var _compared: [String: String] = [:]
     private var _failing: Set<String> = []
     private var _cloneFails = false
@@ -111,6 +112,8 @@ final class FakeGitHub: GitHubServing, @unchecked Sendable {
     var syncedContent: [String: String] { lock.withLock { _syncedContent } }
     /// Patch pull requests as "repository:design system".
     var patched: [String] { lock.withLock { _patched } }
+    /// The pull requests opened for a set of files.
+    var changeSets: [RepoChangeSet] { lock.withLock { _changeSets } }
     /// The last content each repository was compared with.
     var compared: [String: String] { lock.withLock { _compared } }
     func failSync(_ names: Set<String>) { lock.withLock { _failing = names } }
@@ -167,6 +170,11 @@ final class FakeGitHub: GitHubServing, @unchecked Sendable {
     func createPatchPR(repo: LinkedRepo, patch: RepoDriftPatch, designSystem: DesignSystemModel, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> {
         lock.withLock { _patched.append("\(repo.fullName):\(designSystem.id)") }
         return .success(GitHubPRSummary(number: 43, title: "Patch", url: "https://example.test/43"))
+    }
+    func createChangeSetPR(repo: LinkedRepo, changeSet: RepoChangeSet, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        guard policy.allowStorageSync else { return .failure(.policyDenied("Storage Sync is off")) }
+        lock.withLock { _changeSets.append(changeSet) }
+        return .success(GitHubPRSummary(number: 44, title: changeSet.title, url: "https://example.test/44"))
     }
 }
 

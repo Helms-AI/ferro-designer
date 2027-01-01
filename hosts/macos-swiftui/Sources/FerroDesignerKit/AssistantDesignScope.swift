@@ -26,7 +26,9 @@ public struct AssistantDesignScope: Equatable, Sendable {
             "A component's root element has the class fd- plus its name in kebab-case (QuoteBand gives fd-quote-band), and every selector in its styles starts with that class.",
             "Text that differs from one use to the next is a property: {{name}} in the markup, listed in properties with an example.",
             "A placed component shows on the After side only. The repository does not change.",
-            "It belongs to the page on show when it is placed. Pass every_page=true to show it on every page of the site."
+            "It belongs to the page on show when it is placed. Pass every_page=true to show it on every page of the site.",
+            "The repository gets the components through a pull request: project_sync_components writes them as code in its own stack, "
+                + "once the person agrees. project_component_source shows what it would write."
         ]
         if let repositoryPath {
             lines.append("Do not create, edit or delete files in \(repositoryPath). Read them when you need to.")

@@ -49,9 +49,9 @@ final class ProjectToolsTests: XCTestCase {
     }
 
     func testAllProjectToolsAreRegisteredWithConfirmation() {
-        XCTAssertEqual(ProjectTools.tools.count, 19)
+        XCTAssertEqual(ProjectTools.tools.count, 21)
         let confirmed = Set(ProjectTools.tools.filter(\.descriptor.requiresConfirmation).map(\.descriptor.id))
-        XCTAssertEqual(confirmed, [.projectSyncDesign, .githubRepoCreate, .githubAccountSwitch, .projectDelete, .repoUnlink])
+        XCTAssertEqual(confirmed, [.projectSyncDesign, .projectSyncComponents, .githubRepoCreate, .githubAccountSwitch, .projectDelete, .repoUnlink])
     }
 
     func testSelectBindAndDelete() async throws {
