@@ -153,22 +153,21 @@ extension StudioStore {
         StudioStore.assistantSlashCommands.map { FerroSlashCommand(id: $0.id, command: $0.command, description: $0.summary) }
     }
 
+    /// Auto first, then each provider's models under the provider's name.
     var composerModelOptions: [FerroComposerOption] {
-        providerGroups.flatMap { group in
-            group.models.map { model in
-                FerroComposerOption(
-                    id: model.id,
-                    label: model.label,
-                    detail: model.tag,
-                    tag: model.tag,
-                    group: group.provider,
-                    isActive: model.answers(to: selectedModelID)
-                )
-            }
+        assistantModelMenu.map { entry in
+            FerroComposerOption(
+                id: entry.id,
+                label: entry.label,
+                detail: entry.detail,
+                tag: entry.detail,
+                group: entry.provider,
+                isActive: entry.isChosen
+            )
         }
     }
 
-    /// The effort levels the chosen model lists. A model that lists none shows no effort menu.
+    /// The effort levels the chosen model lists. Auto, and a model that lists none, show no effort menu.
     var composerEffortOptions: [FerroComposerOption] {
         selectedModelEffortOptions.map { eff in
             FerroComposerOption(

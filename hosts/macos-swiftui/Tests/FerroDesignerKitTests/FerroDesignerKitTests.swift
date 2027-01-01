@@ -361,8 +361,11 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertTrue(store.projects.isEmpty)
         XCTAssertTrue(store.designSystems.isEmpty)
         XCTAssertNil(store.currentForgeAsset)
-        XCTAssertEqual(store.selectedModelID, "claude-opus-5-6")
-        XCTAssertEqual(store.aiEffort, "high")
+        // A clean install chooses no model for the person: the menu says Auto and the Router picks.
+        XCTAssertEqual(store.selectedModelID, "")
+        XCTAssertEqual(store.selectedModelDisplay, "Auto")
+        XCTAssertEqual(store.aiEffort, "")
+        XCTAssertEqual(store.resolvedDispatchTarget(for: .tokenArchitecture).modelID, "claude-opus-5-6")
         // Only the providers the app has code for. The five it could never sign in to are not offered.
         XCTAssertEqual(
             store.storageProviders.map(\.id),

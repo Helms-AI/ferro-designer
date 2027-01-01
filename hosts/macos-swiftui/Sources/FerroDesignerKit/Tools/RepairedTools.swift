@@ -177,7 +177,7 @@ public enum RepairedTools: StudioToolModule {
 
     private static let askAssistant = StudioTool(StudioCapabilityDescriptor(
         id: .assistantAsk, cliVerb: "assistant", cliSubverb: "ask", category: "assistant",
-        summary: "Ask the routed design assistant. It can read the studio but not change it; suggested changes come back as a proposal",
+        summary: "Ask the design assistant: the chosen model answers, or the Router's pick while the choice is auto. It can read the studio but not change it; suggested changes come back as a proposal",
         mutatesDisk: false,
         inputProperties: [
             "prompt": ToolInput.text("Design question or instruction"),
@@ -199,7 +199,7 @@ public enum RepairedTools: StudioToolModule {
         )
         await context.ensureHarnesses()
         let specialty = CapabilityDispatchResolver.classify(prompt: prompt, screen: .designSystem).first ?? .uiDesignEye
-        let target = store.resolvedDispatchTarget(for: specialty)
+        let target = store.assistantTargets(for: [specialty]).first ?? store.resolvedDispatchTarget(for: specialty)
 
         var archive = store.conversationStore.loadArchive(for: scope)
         let threadID = ConversationPersistenceStore.ensureActiveThread(in: &archive, scope: scope).id
