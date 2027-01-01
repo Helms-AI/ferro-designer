@@ -24,8 +24,9 @@ public struct LiveMobbinTransport: MobbinTransporting, Sendable {
                   baseURL.scheme == "https" else {
                 throw MobbinClientError.transportError("Mobbin OAuth API endpoint not configured. Connect Mobbin via MCP or configure FERRO_MOBBIN_API_BASE.")
             }
-            guard let tokenBuf = registry.vault.loadSecret(accountHandle: accountHandle) else {
-                throw MobbinClientError.transportError("No Mobbin OAuth token found in Keychain for this account. Sign in from Settings → Connectors.")
+            // The vault item is the whole sign-in, refresh token included. Only its access token goes on a request.
+            guard let tokenBuf = registry.savedAccessToken(for: accountHandle) else {
+                throw MobbinClientError.transportError("No Mobbin sign-in found in Keychain for this account. Sign in from Settings → Connectors.")
             }
             let tokenString = tokenBuf.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
             guard var comps = URLComponents(url: baseURL.appendingPathComponent("screens/search"), resolvingAgainstBaseURL: false) else {

@@ -42,7 +42,10 @@ private struct ServiceHarness {
     let storage: FakeStorageSync
     let registry: WebConnectorRegistryBridge
 
-    init(assistant: any AssistantServing = ScriptedAssistant([])) throws {
+    /// `access` answers sign-ins, so no test opens a browser or reaches a service.
+    init(
+        assistant: any AssistantServing = ScriptedAssistant([]), access: StubConnectorAccess = StubConnectorAccess()
+    ) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-services-\(UUID().uuidString)", isDirectory: true)
         let persistence = DiskPersistenceStore(rootURL: root)
         _ = try persistence.saveDesignSystem(.ferroCoreDefault())
@@ -63,6 +66,7 @@ private struct ServiceHarness {
             harnessDiscovery: OfflineHarnessDiscovery(),
             assistantEngine: assistant,
             githubService: LiveGitHubService(processRunner: OfflineProcessRunner()),
+            connectorService: LiveConnectorService(processRunner: OfflineProcessRunner(), registry: registry, access: access),
             webConnectorRegistry: registry,
             storageSyncService: storage,
             urlOpener: opener,
@@ -277,34 +281,46 @@ final class StudioToolsTests: XCTestCase {
     }
 
     func testConnectorConnectStartsARealSignIn() async throws {
-        let h = try ServiceHarness()
+        let access = StubConnectorAccess(answers: [
+            "mobbin": .waitsForThePerson,
+            "figma": .fails(.signIn(
+                code: "registration_refused",
+                message: "The service did not accept this app. An administrator may need to allow it."
+            )),
+        ])
+        let h = try ServiceHarness(access: access)
         defer { h.cleanUp() }
         var res = await h.call(.connectorConnect, ["connector": "figma"], origin: .mcp)
         XCTAssertEqual(res.body["policy_denied"], true)
         let allowed = StudioToolAllowances(connectorNetwork: true)
         res = await h.call(.connectorConnect, ["connector": "nope"], origin: .mcp, allowances: allowed)
         XCTAssertTrue(res.isError)
-        res = await h.call(.connectorConnect, ["connector": "figma"], origin: .mcp, allowances: allowed)
-        XCTAssertTrue(res.isError, "no client ID yet, so nothing started")
+        XCTAssertTrue(access.requested.isEmpty, "nothing started yet")
 
-        await h.call(.connectorConfigure, [
-            "connector": "figma", "client_id": "public-id",
-            "authorize_url": "https://example.com/authorize", "token_url": "https://example.com/token"
-        ])
-        res = await h.call(.connectorConnect, ["connector": "figma"], origin: .mcp, allowances: allowed)
+        // Mobbin needs no setup: one call, and the person finishes in the browser.
+        res = await h.call(.connectorConnect, ["connector": "mobbin"], origin: .mcp, allowances: allowed)
         XCTAssertFalse(res.isError, "\(res.body)")
         XCTAssertEqual(res.body["status"], "waiting_for_person")
-        XCTAssertEqual(h.opener.opened.first?.host, "example.com")
-        XCTAssertEqual(h.store.authenticatingConnectorID, "figma")
+        XCTAssertEqual(access.requested, ["mobbin"])
+        XCTAssertEqual(h.store.authenticatingConnectorID, "mobbin")
         XCTAssertFalse(h.store.policy.allowConnectorNetwork, "a one-call allowance must not change the saved policy")
 
-        res = await h.call(.connectorConnect, ["connector": "mobbin"], origin: .mcp, allowances: allowed)
+        res = await h.call(.connectorConnect, ["connector": "figma"], origin: .mcp, allowances: allowed)
         XCTAssertTrue(res.isError, "another sign-in is open")
-        res = await h.call(.connectorConnect, ["connector": "figma", "cancel": true], origin: .mcp, allowances: allowed)
+        res = await h.call(.connectorConnect, ["connector": "mobbin", "cancel": true], origin: .mcp, allowances: allowed)
         XCTAssertFalse(res.isError)
         XCTAssertNil(h.store.authenticatingConnectorID)
-        res = await h.call(.connectorConnect, ["connector": "figma", "cancel": true], origin: .mcp, allowances: allowed)
+        res = await h.call(.connectorConnect, ["connector": "mobbin", "cancel": true], origin: .mcp, allowances: allowed)
         XCTAssertTrue(res.isError)
+
+        // A service whose sign-in is not set up yet says so, and never asks for a client ID.
+        res = await h.call(.connectorConnect, ["connector": "figma"], origin: .mcp, allowances: allowed)
+        XCTAssertTrue(res.isError)
+        let answer = "\(res.body)".lowercased()
+        XCTAssertTrue(answer.contains("not set up"), answer)
+        for unwanted in ["client id", "client_id", "connector_configure"] {
+            XCTAssertFalse(answer.contains(unwanted), answer)
+        }
     }
 
     func testNetworkToolsCarryTheirPolicyGate() {

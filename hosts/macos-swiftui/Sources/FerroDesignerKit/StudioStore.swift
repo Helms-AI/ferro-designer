@@ -341,7 +341,8 @@ public final class StudioStore {
         self.githubService = githubService
         self.repoRecommender = repoRecommender
         self.webConnectorRegistry = webConnectorRegistry
-        self.connectorService = connectorService ?? LiveConnectorService(processRunner: processRunner, registry: webConnectorRegistry)
+        self.connectorService = connectorService
+            ?? LiveConnectorService(processRunner: processRunner, registry: webConnectorRegistry, urlOpener: urlOpener)
         self.mobbinBridge = mobbinBridge ?? MobbinBridgeService(registry: webConnectorRegistry)
         self.designMarkdownLibrary = designMarkdownLibrary
         self.connectorWatcher = webConnectorRegistry.makeWatcher()
@@ -470,6 +471,7 @@ public final class StudioStore {
     /// `servingTools` answers CLI and MCP calls as soon as saved data is loaded, before the slow probes.
     public func bootstrap(servingTools: Bool = false) async {
         loadPersistedState()
+        migrateLegacyConnectorTokens()
         if servingTools { startToolBridge() }
         await refreshHarnesses()
         await refreshConnectorsAndStorageAsync()
@@ -657,6 +659,22 @@ public final class StudioStore {
         } catch {
             log("design_system", "Could not add asset '\(url.lastPathComponent)': \(error.localizedDescription)")
         }
+    }
+
+    /// Moves sign-ins that older versions saved into the shared vault. It reads and writes Keychain,
+    /// so only the app calls it, not the command line.
+    @discardableResult
+    public func migrateLegacyConnectorTokens() -> LegacyConnectorTokenMigration.Outcome {
+        let outcome = LegacyConnectorTokenMigration(registry: webConnectorRegistry, secretStore: secretStore)
+            .run(configs: connectorConfigs)
+        // The log names the services. It never holds a token.
+        if !outcome.migrated.isEmpty {
+            log("connector", "Moved saved sign-ins into the shared Keychain vault: \(outcome.migrated.joined(separator: ", ")).")
+        }
+        if !outcome.kept.isEmpty {
+            log("connector", "Left older saved sign-ins where they are: \(outcome.kept.joined(separator: ", ")). Sign in again to replace them.")
+        }
+        return outcome
     }
 
     public func configureConnector(id: String, config: ConnectorOAuthConfig) {

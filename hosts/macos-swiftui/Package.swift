@@ -27,6 +27,7 @@ let package = Package(
             dependencies: [
                 .product(name: "FerroWebConnectorsKit", package: "swift"),
                 .product(name: "FerroWebConnectorsOAuth", package: "swift"),
+                .product(name: "FerroWebConnectorsAgent", package: "swift"),
                 .product(name: "FerroWebConnectorsMobbin", package: "swift"),
                 .product(name: "FerroUIKit", package: "swift-ferro-ui"),
             ]
@@ -53,6 +54,7 @@ let package = Package(
                 "FerroDesignerKit",
                 .product(name: "FerroWebConnectorsKit", package: "swift"),
                 .product(name: "FerroWebConnectorsOAuth", package: "swift"),
+                .product(name: "FerroWebConnectorsAgent", package: "swift"),
                 .product(name: "FerroWebConnectorsMobbin", package: "swift"),
                 .product(name: "FerroUIKit", package: "swift-ferro-ui"),
                 .product(name: "FerroUIAssistant", package: "swift-ferro-ui"),
