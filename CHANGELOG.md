@@ -4,8 +4,73 @@ All notable changes to `ferro-designer` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `app_interact` waits until the page has its new window size before it moves the pointer. Before, a hover straight after a size change often showed the wrong place.
+- A documentation heading named Search, Results or Content no longer shares its id with a part of the page.
+- `app_capture` takes `sizes`, such as `1440x900` and `390x844`, and puts the same place at each size on one picture.
+- Brand characters. Save a figure's look and pictures once with `brand_character_save`, and name it in `forge_image_generate` to keep it the same in every scene. The chosen logo of its product goes along.
+- A new site writes its scroll and pointer values to the page only if a style reads them, and only when they change. Before, scrolling a page with many theme values could fall to 17 frames a second.
+- Three design lessons: keep the page root quiet, carry a photograph's material to the edges, and audit every theme.
+- A new site's documentation names every faulty page, link and missing file in one message. Before, it stopped at the first one.
+- Three design lessons: bring answers forward without hiding the rest, let links place the 3D objects, and ask about the job before listing products.
+- `forge_asset_compare` says where two versions of a picture differ, in percent, to place buttons, labels or a mask there.
+- The search box in a new site's documentation keeps its visible label on phones.
+- Three design lessons: heat only the chosen part, pair each hotspot with a list, and check that a command does what it says.
+- `app_diagnostics` lists `cut_by_first_screen`: headings, buttons and fields that the bottom of the first screen cuts in two.
+- `app_diagnostics` lists `cut_off_words`: text that runs under the edge of the page or of a box, where nobody can scroll to it.
+- `app_accessibility` checks only the dialog when a modal dialog is open. Before, it reported the dimmed page behind it.
+- Hover in `app_interact` reaches the page without a click first, so lamps, menus and tooltips that follow the pointer can be seen. Before, the page received nothing.
+- Three design lessons: give the pointer a job, let an empty place show what is missing, and let visitors see their own data.
+- `forge_asset_export` can keep one part of a picture (`crop`), so versions of one scene line up on a page.
+- Three design lessons: let the first picture be the tool, make the empty scene before its moving part, and run every example in the documentation.
+- `app_diagnostics` lists pictures that are drawn out of shape (`stretched_images`), with their drawn size and own size.
+- `brand_board` shows a mark's partner for the other background. Before, it drew a dark mark on the dark panel, where nobody could see it.
+- In a new site's documentation, pictures keep their shape and the copy button never covers code.
+- Four design lessons: show one thing in several materials, let a library draw its own catalogue, keep buttons out of scrolling code, and keep pictures in shape.
+- `app_accessibility` can try each choice on a page, such as every theme of a theme switch, and report on each one (`each`).
+- Three design lessons: check every theme, let the page wear the product, and size a side picture from the words beside it.
+- `app_accessibility` measures words that are in view where they are, and leaves the page at the same scroll position. Before, it scrolled to them, which faded words in a pinned scene and reported a false failure.
+- `app_interact` can press a key on a `selector`, and sliders, choices, checkboxes, buttons and links react as they do in a browser. Before, the key was sent but nothing moved.
+- `app_diagnostics` and `app_accessibility` read the page again when it reloads itself. Before, they failed.
+- Three design lessons: compare one picture in two states, say when a promise doesn't hold, and take screenshots with sample data.
+- `app_capture`, `app_interact`, `app_diagnostics` and `app_accessibility` stay on the page that is open when you leave out `page`. Before, they went back to the front page.
+- Links that stand alone in a list or table of a new site's documentation are 44 pixels high.
+- `app_accessibility` reads the color of a section that is painted by a `::before` or `::after` layer. Before, it compared the text with the page behind it.
+- The 3D starter draws the scene in the right place with reduced motion. Before, it stayed one scroll step behind.
+- `app_capture` and `app_interact` always give the page its `wait`. Before, they skipped it unless the page scrolled or reloaded.
+- `app_accessibility` tries each hover style, and lists labels that become hard to read under the pointer.
+- A new site names only its own product's repository as a source, and asks for a check at 1024 by 768.
+- `app_capture` looks again when the page reloads itself during a capture. Before, it failed after about 20 seconds.
+- `app_interact` can drag from one element or point to another.
+- `forge_asset_export` can cut the subject from a flat green background (`cut_out`), for PNG and AVIF.
+- `app_accessibility` reports motion that lasts over five seconds on a page with no pause button (WCAG 2.2.2), and canvases that move by themselves.
+- **Brand in new sites:** `site_create` starts a site with the brand's own logo for that product. If the brand has none, `SITE.md` says so. Documentation pages can link to files in `public/`.
+- **Site from repositories:** `repo_brief` reads cloned repositories and returns what a website can say about them, with the file and line of each statement. `site_create` makes a local website with the design system's values, a scroll engine and an optional WebGPU stage.
+- **Tools that see:** `app_capture` returns pictures of the running page at any size, scroll position or moment. `app_interact` clicks, hovers, types and presses keys. `app_diagnostics` reports errors, frame rate and weight. MCP clients receive real images.
+- **Pictures in Asset Forge:** `forge_image_generate` makes pictures with Astra or Nano Banana through the installed Codex and Antigravity tools. Refine a picture, export it as PNG, JPEG or AVIF, and attach it to a design system.
+- **Brand area:** keep product marks, wordmarks, lockups and app icons with the design system. `brand_board` shows them at each size on light and dark, and `brand_export` writes SVG, PNG, favicon and macOS icon files.
+- **Design knowledge base:** lessons about what works, what fails and how to build it, for web, desktop, mobile, brand, images, motion and 3D. Search with `knowledge_search`, and add with `knowledge_save`.
+- **Accessibility audit:** `app_accessibility` checks the running page against WCAG 2.2 AA and AAA. It measures text over a picture from the picture's own pixels.
+- **Reduced motion:** the page tools take `motion=reduced`, which shows the page to a visitor who asked for less motion.
+- **Documentation in new sites:** `site_create` adds Markdown pages with navigation, search, copy buttons, and installation commands for each system.
+- **Design trials:** `trial_suggest` offers combinations of layout, medium, motion, type, palette and interaction that were not tried yet. `trial_save` records whether each one was good, neutral or bad. The Knowledge screen shows them.
+- **Move to an item:** `studio_navigate` opens the Brand and Knowledge screens, and one asset, mark or lesson.
+
 ### Changed
 - **Shared Ferro top bar:** the window header now matches FerroCapture and the other Ferro apps. It is 50 points high, with the window buttons centered in it, the app icon and wordmark, the tabs in the middle of the window, and a gear for Settings. A narrow window shortens the project and design system names before it drops the wordmark.
+
+### Fixed
+- The accessibility check no longer asks for a pause button on a picture that comes to rest within five seconds.
+- `app_capture`, `app_diagnostics` and `app_accessibility` keep the size of the open page when no size is given, and the two reports say which size they measured. Before, they went back to 1440 by 900 without a word.
+- `app_accessibility` measures every one of several alike links over a picture, and reports the worst. Before, it measured only the first.
+- The App Designer toolbar keeps its words whole in the smallest window. The repository's name is shortened in the middle instead.
+- `app_accessibility` brings words out from under a fixed bar before it measures them, so the bar no longer counts as their background.
+- New sites give links to pages with short names a full 44 pixel target.
+- `export_bundle` and `ds-export` export the chosen design system in every format. Before, seven of the twelve formats held Ferro's own colors. The result is always JSON, with the file in `content`.
+- `app_capture` waits until the page has drawn enough frames after a scroll, and warns when it has not.
+- A tool refuses an option it does not know and names the right ones. Before, it ignored the option.
+- Reloading a page for a picture no longer shows old images or scripts.
+- New sites turn transitions off for reduced motion. The earlier setting could leave black text on a black page in Chrome.
 
 ## [0.3.0] — 2026-12-31
 

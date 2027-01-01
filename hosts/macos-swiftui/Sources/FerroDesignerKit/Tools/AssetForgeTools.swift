@@ -1,8 +1,9 @@
+import CoreGraphics
 import Foundation
 
 /// Asset Forge generation, history and export.
 public enum AssetForgeTools: StudioToolModule {
-    public static let tools: [StudioTool] = [list, get, select, viewport, refine, refinements, status, cancel, attach, exportRepo, export]
+    public static let tools: [StudioTool] = [list, get, select, viewport, refine, refinements, status, cancel, attach, exportRepo, export, compare, generateImage, imageModels]
 
     private static let assetInput = ToolInput.text("Asset ID from forge_asset_list (default: the current asset)")
 
@@ -26,7 +27,7 @@ public enum AssetForgeTools: StudioToolModule {
             return found
         }
         guard let current = store.currentForgeAsset else {
-            throw StudioToolError.failed("no asset exists yet; create one with forge_object_3d")
+            throw StudioToolError.failed("no asset exists yet; create one with forge_image_generate or forge_object_3d")
         }
         return current
     }
@@ -40,11 +41,11 @@ public enum AssetForgeTools: StudioToolModule {
 
     private static let list = StudioTool(describe(
         .forgeAssetList, verb: "list", "List generated assets, newest first",
-        inputs: ["kind": ToolInput.text("scene3d or visual2d (default: both)"), "limit": ToolInput.integer("Most assets to return, 1 to 100 (default 50)")]
+        inputs: ["kind": ToolInput.text("scene3d, visual2d or image (default: all)"), "limit": ToolInput.integer("Most assets to return, 1 to 100 (default 50)")]
     )) { context in
         let kind = context.arguments.text("kind")
         if let kind, ForgeAssetKind(rawValue: kind) == nil {
-            throw StudioToolError.invalidArgument(name: "kind", reason: "'\(kind)' is not one of scene3d, visual2d")
+            throw StudioToolError.invalidArgument(name: "kind", reason: "'\(kind)' is not one of scene3d, visual2d, image")
         }
         let limit = try context.arguments.int("limit", in: 1...100) ?? 50
         let matches = context.store.forgeHistory.filter { kind == nil || $0.kind.rawValue == kind }
@@ -56,10 +57,12 @@ public enum AssetForgeTools: StudioToolModule {
     }
 
     private static let get = StudioTool(describe(
-        .forgeAssetGet, verb: "get", "Return one asset with its full SVG or 3D scene", inputs: ["asset": assetInput]
+        .forgeAssetGet, verb: "get", "Return one asset with its full SVG, 3D scene or picture", inputs: ["asset": assetInput]
     )) { context in
         let found = try asset(context)
-        return ["asset": try ToolValue(encoding: found), "is_current": .bool(found.id == context.store.currentForgeAsset?.id)]
+        var output: StudioToolOutput = ["asset": try ToolValue(encoding: found), "is_current": .bool(found.id == context.store.currentForgeAsset?.id)]
+        if let preview = context.store.forgePreview(found) { output.fields["images"] = .array([preview]) }
+        return output
     }
 
     private static let select = StudioTool(describe(
@@ -107,6 +110,13 @@ public enum AssetForgeTools: StudioToolModule {
         let store = context.store
         let prompt = try context.arguments.requiredText("prompt")
         let base = try asset(context)
+        if let picture = base.image, let file = store.forgeImageURL(base) {
+            let made = try await store.generateForgeImage(
+                ForgeImageRequest(prompt: "Change the reference picture as follows and keep everything else the same: \(prompt)",
+                                  model: picture.model, shape: picture.shape, references: [file]),
+                title: base.title, sources: [base.id], useBrand: false)
+            return imageOutput(made, store: store, extra: ["refined_from": .string(base.id)])
+        }
         await context.ensureHarnesses()
         guard !store.isForging else {
             throw StudioToolError.failed("another asset is being generated; wait for it or call forge_cancel")
@@ -193,21 +203,125 @@ public enum AssetForgeTools: StudioToolModule {
     }
 
     private static let export = StudioTool(describe(
-        .forgeAssetExport, verb: "export", "Export an asset to a file: svg for 2D, json for 2D or 3D",
+        .forgeAssetExport, verb: "export", "Export an asset to a file: png, jpg or avif for a picture, svg for 2D, json for 2D or 3D",
         mutates: true,
         inputs: [
             "asset": assetInput,
-            "format": ToolInput.text("svg or json (default: svg for 2D, json for 3D)"),
+            "format": ToolInput.text("png, jpg, avif, svg or json (default: png for a picture, svg for 2D, json for 3D)"),
+            "width": ToolInput.integer("Make a picture this wide, 16 to 8192; it is never enlarged"),
+            "crop": ToolInput.text("Keep one part of a picture: left,top,width,height in its own pixels. Use the same crop on each version of a scene, so that they line up"),
+            "cut_out": ToolInput.flag("Remove a flat green (#00ff00) background and trim to the subject, for png or avif (default false)"),
             "path": ToolInput.text("Absolute file path in Desktop, Documents, Downloads or a linked checkout (default: the app's exports folder)"),
             "overwrite": ToolInput.flag("Replace an existing file (default false)")
         ]
     )) { context in
         let found = try asset(context)
-        let format = try context.arguments.choice("format", ForgeExportFormat.self) ?? (found.kind == .visual2d ? .svg : .json)
+        let format = try context.arguments.choice("format", ForgeExportFormat.self) ?? (found.kind == .image ? .png : found.kind == .visual2d ? .svg : .json)
         let url = try context.store.exportForgeAsset(
             found, format: format, path: context.arguments.text("path"),
-            overwrite: try context.arguments.bool("overwrite") ?? false
+            overwrite: try context.arguments.bool("overwrite") ?? false, width: try context.arguments.int("width", in: 16...8192),
+            crop: context.arguments.text("crop"), cutOut: try context.arguments.bool("cut_out") ?? false
         )
         return ["format": .string(format.rawValue), "paths": .strings([url.path])]
+    }
+
+    private static let compare = StudioTool(describe(
+        .forgeAssetCompare, verb: "compare",
+        "Say where two pictures of one scene differ, as percentages of the picture, to place buttons, labels or a mask on the part that changes",
+        inputs: ["asset": assetInput, "with": ToolInput.text("Asset ID of the other version of the scene")], required: ["with"]
+    )) { context in
+        @MainActor func picture(_ asset: ForgeAsset) throws -> CGImage {
+            guard let file = context.store.forgeImageURL(asset) else { throw StudioToolError.failed("'\(asset.title)' is not a picture") }
+            return try PictureFile.read(file)
+        }
+        let other = try context.arguments.requiredText("with")
+        guard let second = context.store.forgeHistory.first(where: { $0.id.lowercased() == other.lowercased() }) else {
+            throw StudioToolError.notFound(kind: "asset", id: other)
+        }
+        let areas = try PictureDifference.areas(try picture(try asset(context)), try picture(second))
+        func rounded(_ value: Double) -> ToolValue { .number((value * 100).rounded() / 100) }
+        return ["areas": .array(areas.map {
+            ["left": rounded($0.left), "top": rounded($0.top), "width": rounded($0.width), "height": rounded($0.height),
+             "center": rounded($0.left + $0.width / 2)]
+        })]
+    }
+
+    @MainActor
+    private static func imageOutput(_ asset: ForgeAsset, store: StudioStore, extra: [String: ToolValue] = [:]) -> StudioToolOutput {
+        var fields = extra
+        fields["asset"] = summary(asset)
+        fields["file"] = .text(store.forgeImageURL(asset)?.path)
+        if let preview = store.forgePreview(asset) { fields["images"] = .array([preview]) }
+        return StudioToolOutput(fields)
+    }
+
+    private static let generateImage = StudioTool(describe(
+        .forgeImageGenerate, verb: "image", "Make a picture with an image model, save it to history and return it. Takes up to two minutes; calls can run at the same time",
+        mutates: true,
+        inputs: [
+            "prompt": ToolInput.text("The subject, material, light, camera, background and mood"),
+            "title": ToolInput.text("Short name, also used for file names"),
+            "model": ToolInput.text("astra (crisp edges, marks, cut-outs) or nano-banana (materials, light, photography; default)"),
+            "shape": ToolInput.text("square, landscape, portrait, wide or tall (default landscape)"),
+            "references": ToolInput.text("Pictures to work from: asset IDs or absolute file paths, as a list"),
+            "characters": ToolInput.list("Brand characters in the scene, by ID from brand_get. Their look, pictures and product logo are added"),
+            "use_brand": ToolInput.flag("Add the active design system's colours to the description (default true)")
+        ], required: ["prompt"], gate: .localAssetGeneration
+    )) { context in
+        let arguments = context.arguments
+        let store = context.store
+        var files: [URL] = []
+        var temporary: [URL] = []
+        defer { temporary.forEach { try? FileManager.default.removeItem(at: $0) } }
+        var sources: [String] = []
+        var prompt = try arguments.requiredText("prompt")
+        var references = arguments.textList("references") ?? []
+        if let names = arguments.textList("characters"), !names.isEmpty {
+            let brand = store.brand(for: try context.designSystem().id)
+            let cast = try names.map { name in
+                guard let found = brand.characters.first(where: { $0.id == name.lowercased() }) else { throw StudioToolError.notFound(kind: "character", id: name) }
+                return found
+            }
+            let looks = cast.map { "\($0.name): \($0.look)" }.joined(separator: "\n")
+            var logos: [String] = []
+            for product in cast.compactMap(\.product) {
+                guard let logo = try store.logoReference(of: product, in: brand) else { continue }
+                files.append(logo.file)
+                temporary.append(logo.file)
+                sources.append(logo.markID)
+                logos.append("Reference picture \(files.count) is the exact logo of \(product). Keep its silhouette.")
+            }
+            prompt = (["Keep these characters exactly as in the reference pictures.", brand.characterStyle, looks] + logos + ["", "Scene: \(prompt)"]).joined(separator: "\n")
+            for picture in cast.flatMap(\.pictures) where !references.contains(picture) { references.append(picture) }
+        }
+        for reference in references {
+            if let asset = store.forgeHistory.first(where: { $0.id == reference.lowercased() }), let file = store.forgeImageURL(asset) {
+                files.append(file)
+                sources.append(asset.id)
+            } else if reference.hasPrefix("/") {
+                let file = URL(fileURLWithPath: reference)
+                _ = try PictureFile.read(file)
+                files.append(file)
+                sources.append(file.lastPathComponent)
+            } else { throw StudioToolError.notFound(kind: "picture", id: reference) }
+        }
+        let made = try await store.generateForgeImage(
+            ForgeImageRequest(
+                prompt: prompt, model: try arguments.choice("model", ForgeImageModel.self) ?? .nanoBanana,
+                shape: try arguments.choice("shape", ForgeImageShape.self) ?? .landscape, references: files),
+            title: arguments.text("title"), sources: sources, useBrand: try arguments.bool("use_brand") ?? true)
+        return imageOutput(made, store: store)
+    }
+
+    private static let imageModels = StudioTool(describe(
+        .forgeImageModels, verb: "image-models", "List the image models, what each is good at and whether its harness is installed"
+    )) { context in
+        ["models": .array(ForgeImageModel.allCases.map { model in
+            [
+                "id": .string(model.rawValue), "title": .string(model.title), "good_at": .string(model.strengths),
+                "harness": .string(model.harnessTitle), "available": .bool(context.store.imageGenerator.isAvailable(model)),
+                "detected": .bool(context.store.detectedHarnessIDs.contains(model.harnessID))
+            ]
+        })]
     }
 }

@@ -248,6 +248,8 @@ public enum CapabilityDispatchResolver {
         case .designSystem: return .tokenArchitecture
         case .appDesigner: return .uiDesignEye
         case .assetForge: return .model3dSpatial
+        case .brand: return .mockup2dImage
+        case .knowledge: return .uiDesignEye
         case .router: return .uiDesignEye
         case .connectors: return .patternReference
         case .storage: return .offlineFastEdit

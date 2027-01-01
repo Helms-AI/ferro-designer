@@ -181,24 +181,17 @@ public enum StudioCommandExecutor {
             guard case .success(let ds) = resolveExplicitDS() else {
                 return fail("design system not found: \(systemID ?? "")")
             }
-            switch target {
-            case "web-css":
-                return encode(["schema_version": 1, "ok": true, "target": "web-css", "design_system_id": ds.id, "content": generateWebCSS(for: ds)])
-            case "dtcg-2025":
-                return encode(["schema_version": 1, "ok": true, "target": "dtcg-2025", "design_system_id": ds.id, "content": ds.exportDTCG2025JSON()])
-            case "llms-txt":
-                return encode(["schema_version": 1, "ok": true, "target": "llms-txt", "design_system_id": ds.id, "content": DesignAgentContractGenerator.generateLLMsTxt(designSystem: ds)])
-            case "design-agent-md":
-                return encode(["schema_version": 1, "ok": true, "target": "design-agent-md", "design_system_id": ds.id, "content": DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: ds)])
-            default:
-                let mappedTarget = (target == "widget-catalog") ? "gen-ui-catalog" : target
-                var args = ["ds-export", "--target", mappedTarget]
+            // A named template is the core's own example, not a saved system.
+            if let templateName, systemID == nil {
+                var args = ["ds-export", "--target", target == "widget-catalog" ? "gen-ui-catalog" : target, "--template", templateName]
                 if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
-                if let systemID { args.append(contentsOf: ["--system", systemID]) }
-                if let templateName { args.append(contentsOf: ["--template", templateName]) }
                 let r = bridge.run(args: args)
                 return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
             }
+            guard DesignSystemModel.exportFormats.contains(target) else {
+                return fail("unknown target '\(target)'; use one of \(DesignSystemModel.exportFormats.joined(separator: ", "))")
+            }
+            return encode(["schema_version": 1, "ok": true, "target": target, "design_system_id": ds.id, "content": ds.exportTarget(target)])
         case .storageSync:
             if !allowStorage {
                 return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-storage-sync to enable remote sync"}"#)

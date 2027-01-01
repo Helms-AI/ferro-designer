@@ -108,6 +108,12 @@ struct AssetForgeView: View {
                     ForgeSceneViewport(assetID: asset.id, spec: spec, palette: p, viewport: store.forgeViewport)
                 } else if asset.kind == .visual2d, let svg = asset.svgOrHtml {
                     LiveAssetWebView(html: Self.wrapVisualHTML(svg, palette: p))
+                } else if let file = store.forgeImageURL(asset), let picture = NSImage(contentsOf: file) {
+                    Image(nsImage: picture)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel(asset.title)
                 } else {
                     Color(rgb: p.bgCanvas)
                 }
@@ -123,19 +129,23 @@ struct AssetForgeView: View {
             }
 
             // Subtle progress + cancel pill while generating
-            if store.isForging {
+            if store.isForging || store.forgeImagesInProgress > 0 {
                 HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
-                    Text(store.activeForgeModelLabel.isEmpty ? "Generating…" : "Generating with \(store.activeForgeModelLabel)…")
+                    Text(store.isForging
+                         ? (store.activeForgeModelLabel.isEmpty ? "Generating…" : "Generating with \(store.activeForgeModelLabel)…")
+                         : "Making \(store.forgeImagesInProgress == 1 ? "a picture" : "\(store.forgeImagesInProgress) pictures")…")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Button("Cancel") {
-                        store.cancelForge()
+                    if store.isForging {
+                        Button("Cancel") {
+                            store.cancelForge()
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.accent))
+                        .buttonStyle(.plain)
                     }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color(rgb: p.accent))
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -426,7 +436,7 @@ struct AssetForgeView: View {
                                 .foregroundStyle(Color(rgb: p.textMuted))
                         }
                         Spacer()
-                        Text(item.kind == .scene3d ? "3D" : "2D")
+                        Text(item.kind == .scene3d ? "3D" : item.kind == .image ? "Picture" : "2D")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -448,6 +458,9 @@ struct AssetForgeView: View {
         if asset.kind == .visual2d {
             panel.allowedContentTypes = [.svg, .json]
             panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).svg"
+        } else if asset.kind == .image {
+            panel.allowedContentTypes = [.png, .jpeg]
+            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).png"
         } else {
             panel.allowedContentTypes = [.json]
             panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).json"
@@ -477,7 +490,7 @@ struct AssetForgeView: View {
     }
 }
 
-private struct LiveAssetWebView: NSViewRepresentable {
+struct LiveAssetWebView: NSViewRepresentable {
     let html: String
 
     final class Coordinator {

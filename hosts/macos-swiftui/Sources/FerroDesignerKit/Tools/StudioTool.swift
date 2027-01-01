@@ -90,6 +90,11 @@ public enum StudioToolError: Error, LocalizedError, Equatable, Sendable {
 public struct StudioToolArguments: Codable, Equatable, Sendable {
     public private(set) var values: [String: ToolValue]
 
+    /// Command-line options that every tool accepts.
+    static let sharedOptions: Set<String> = [
+        "data_dir", "json", "confirm", "allow_storage_sync", "allow_connector_network", "allow_local_3d_tools"
+    ]
+
     public init(_ values: [String: ToolValue] = [:]) { self.values = values }
     public init(strings: [String: String]) { self.values = strings.mapValues(ToolValue.string) }
 
@@ -99,8 +104,7 @@ public struct StudioToolArguments: Codable, Equatable, Sendable {
         func name(_ token: String) -> String {
             String(token.dropFirst(2).prefix { $0 != "=" }).replacingOccurrences(of: "-", with: "_")
         }
-        let shared: Set<String> = ["data_dir", "json", "confirm", "allow_storage_sync", "allow_connector_network", "allow_local_3d_tools"]
-        let options = shared.union(descriptor.inputProperties.keys)
+        let options = Self.sharedOptions.union(descriptor.inputProperties.keys)
         var parsed: [String: ToolValue] = [:]
         var index = 0
         while index < tokens.count {
@@ -324,8 +328,13 @@ public enum StudioToolRegistry {
         ProjectTools.self,
         DesignSystemTools.self,
         AppDesignerTools.self,
+        PageStageTools.self,
+        SiteTools.self,
         AssetForgeTools.self,
         DesignerJobTools.self,
+        BrandTools.self,
+        KnowledgeTools.self,
+        TrialTools.self,
         StudioTools.self
     ]
 

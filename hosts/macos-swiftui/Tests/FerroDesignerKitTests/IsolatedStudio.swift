@@ -40,6 +40,7 @@ extension StudioStore {
         persistence: any PersistenceStoring,
         harnessDiscovery: any HarnessDiscovering = OfflineHarnessDiscovery(),
         assetGenerator: (any AssetGenerating)? = nil,
+        imageGenerator: (any ImageGenerating)? = nil,
         assistantEngine: any AssistantServing = ScriptedAssistant([]),
         githubService: (any GitHubServing)? = nil,
         repoRecommender: (any RepoRecommending)? = nil,
@@ -61,6 +62,7 @@ extension StudioStore {
             persistence: persistence,
             harnessDiscovery: harnessDiscovery,
             assetGenerator: assetGenerator ?? LiveHarnessAssetGenerator(processRunner: OfflineProcessRunner()),
+            imageGenerator: imageGenerator ?? HarnessImageGenerator(processRunner: OfflineProcessRunner()),
             assistantEngine: assistantEngine,
             githubService: githubService ?? LiveGitHubService(processRunner: OfflineProcessRunner(), searchRoots: []),
             // The recommender asks a model. It gets the test's engine, never a live one.
