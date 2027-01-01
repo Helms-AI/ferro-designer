@@ -300,6 +300,7 @@ final class UIToolCoverageTests: XCTestCase {
         "isLiveInspectMode =": .tool(.appInspectElement),
         "showDesignPreviewSide()": .tool(.appDesignPreviewSet),
         "placeComponentAtPickedElement()": .tool(.appComponentPlace),
+        "makeComponentFromPickedElement()": .tool(.appComponentFromElement),
         "removeComponentPlacements()": .tool(.appComponentRemove),
         "componentSourcePlan()": .tool(.projectComponentSource),
         "openComponentSourcePR()": .tool(.projectSyncComponents),

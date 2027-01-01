@@ -70,7 +70,40 @@ public struct ComponentInspectorModel: Equatable, Sendable {
     public let placingHint: String?
     /// The path of the picked element. A component goes next to it.
     public let target: String?
+    /// A name and a tier to start from, when the picked element can become a component.
+    public let draft: Draft?
+    /// What the person does before a component can be made from an element. Nil when one is picked.
+    public let makingHint: String?
 
+    /// What the form for a new component shows before the person changes it.
+    public struct Draft: Equatable, Sendable {
+        public let name: String
+        public let tier: ComponentTier
+
+        public init(name: String, tier: ComponentTier) {
+            self.name = name
+            self.tier = tier
+        }
+    }
+
+    public init(
+        status: String, placeable: [Placeable], placed: [Placed], elsewhere: [Elsewhere], placingHint: String?, target: String?,
+        draft: Draft? = nil, makingHint: String? = nil
+    ) {
+        self.status = status
+        self.placeable = placeable
+        self.placed = placed
+        self.elsewhere = elsewhere
+        self.placingHint = placingHint
+        self.target = target
+        self.draft = draft
+        self.makingHint = makingHint
+    }
+
+    static let pickFirstToMake = "Pick an element with Inspect first. The component is made from it."
+    static let pickOnThePageToMake = "Pick an element of the page itself. A placed component is a component already."
+    static let pickToMake = "Pick an element with Inspect. A component is made from it."
+    static let clickToMake = "Click an element in the page. A component is made from it."
     static let noDesignSystem = "Bind a design system to this project to use components."
     static let nothingToPlace = "No component has markup yet. Ask the Assistant to add one to this page."
     static let runTheApp = "Run the app, then pick an element with Inspect."
@@ -139,9 +172,24 @@ public extension StudioStore {
                 hint = isLiveInspectMode ? ComponentInspectorModel.clickAnElement : ComponentInspectorModel.pickAnElement
             }
         }
+        var draft: ComponentInspectorModel.Draft?
+        var makingHint: String?
+        if target != nil, let element = inspectedElement {
+            draft = ComponentInspectorModel.Draft(
+                name: ElementComponentNaming.suggestedName(
+                    selector: element.selector, tag: element.tag, taken: system.components.map(\.name)),
+                tier: ElementComponentNaming.suggestedTier(tag: element.tag))
+        } else if liveRepoURL == nil {
+            makingHint = ComponentInspectorModel.runTheApp
+        } else if inspectedElement != nil {
+            makingHint = ComponentInspectorModel.pickOnThePageToMake
+        } else {
+            makingHint = isLiveInspectMode ? ComponentInspectorModel.clickToMake : ComponentInspectorModel.pickToMake
+        }
         return ComponentInspectorModel(
             status: parts.isEmpty ? ComponentInspectorModel.nothingToPlace : parts.joined(separator: " · "),
-            placeable: placeable, placed: placed, elsewhere: elsewhere, placingHint: hint, target: target)
+            placeable: placeable, placed: placed, elsewhere: elsewhere, placingHint: hint, target: target, draft: draft,
+            makingHint: makingHint)
     }
 
     /// Places a component next to the element the person picked with Inspect. It belongs to
