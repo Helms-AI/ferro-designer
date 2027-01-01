@@ -3,6 +3,7 @@ import Observation
 import FerroUIKit
 import FerroWebConnectorsAgent
 import FerroWebConnectorsKit
+import FerroWebConnectorsOAuth
 
 @MainActor
 @Observable
@@ -308,6 +309,9 @@ public final class StudioStore {
     private var connectorAuthTask: Task<Void, Never>?
     /// Result of the most recent sign-in; nil while one is open.
     public private(set) var lastConnectorAuthResult: Result<ConnectorAuthOutcome, ConnectorError>? = nil
+    /// Why the last sign-in to each service did not finish, in this session.
+    /// A sign-in the person cancelled leaves nothing here.
+    public private(set) var connectorSignInFailures: [String: ConnectorSignInFailure] = [:]
 
     public init(
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
@@ -686,6 +690,7 @@ public final class StudioStore {
 
     public func configureConnector(id: String, config: ConnectorOAuthConfig) {
         connectorConfigs[id] = config
+        connectorSignInFailures[id] = nil
         persistSettings()
         lastConnectorStatus = "Saved OAuth settings for \(id)."
         log("connector", lastConnectorStatus)
@@ -711,6 +716,7 @@ public final class StudioStore {
     public func connectConnector(id: String, policy override: ProcessPolicy? = nil) {
         connectorAuthTask?.cancel()
         lastConnectorAuthResult = nil
+        connectorSignInFailures[id] = nil
         authenticatingConnectorID = id
         lastConnectorStatus = "Opening browser to sign in to \(id)…"
         let svc = connectorService
@@ -742,6 +748,7 @@ public final class StudioStore {
                     self.lastConnectorStatus = "Configure OAuth Client ID for \(cid) to launch browser PKCE."
                     self.log("connector", self.lastConnectorStatus)
                 case .failure(let err):
+                    self.connectorSignInFailures[id] = Self.keptSignInFailure(err)
                     self.lastConnectorStatus = err.errorDescription ?? "Authentication failed."
                     self.log("connector_error", self.lastConnectorStatus)
                 }
@@ -749,14 +756,66 @@ public final class StudioStore {
         }
     }
 
-    public func disconnectConnector(id: String) {
-        connectorService.disconnect(connectorId: id, secretStore: secretStore)
-        for account in webConnectorRegistry.loadAccounts() where account.providerID == id {
-            try? webConnectorRegistry.disconnectAccount(handleID: account.accountHandleID)
+    /// The failure a service keeps showing until the next sign-in. Some leave nothing:
+    /// a sign-in the person cancelled, and a setup the list already reads from what is saved.
+    /// The message is shown and returned by tools, so credentials are taken out of it here.
+    private static func keptSignInFailure(_ error: ConnectorError) -> ConnectorSignInFailure? {
+        switch error {
+        case .signInFailed(let code, _) where code == SignInFailure.cancelled.code:
+            return nil
+        case .signInFailed(let code, let message):
+            return ConnectorSignInFailure(code: code, message: ToolLogRedactor.redact(text: message))
+        case .authFailed(let message), .pkceFailed(let message):
+            return ConnectorSignInFailure(code: "sign_in_failed", message: ToolLogRedactor.redact(text: message))
+        case .policyDenied, .missingClientConfiguration, .importFailed:
+            return nil
         }
-        Task { await refreshConnectorsAndStorageAsync() }
+    }
+
+    /// Every service as the tools and the Connectors screen report it.
+    public func connectorListEntries() -> [ConnectorListEntry] {
+        let specs = Dictionary(
+            webConnectorRegistry.loadProviderSpecs().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        return connectors.map { record in
+            ConnectorListEntry(
+                record: record,
+                needsOwnClientID: needsOwnClientID(specs[record.id]),
+                signingIn: authenticatingConnectorID == record.id,
+                lastFailure: connectorSignInFailures[record.id]
+            )
+        }
+    }
+
+    /// True for a service the person added that has no OAuth client ID yet, so it cannot start a sign-in.
+    public func connectorNeedsOwnClientID(_ id: String) -> Bool {
+        needsOwnClientID(webConnectorRegistry.providerSpec(for: id))
+    }
+
+    private func needsOwnClientID(_ spec: ProviderSpec?) -> Bool {
+        guard let spec else { return false }
+        return LiveConnectorService.signInRoute(for: spec, config: connectorConfigs[spec.id]) == .needsOwnClient
+    }
+
+    /// Starts the sign-out from the Connectors screen. `signOut(ofConnector:)` does the work.
+    public func disconnectConnector(id: String) {
+        Task { await signOut(ofConnector: id) }
+    }
+
+    /// Signs out of every account of a service, on this Mac and at the service,
+    /// and deletes a token an older version left in Keychain.
+    @discardableResult
+    public func signOut(ofConnector id: String) async -> [ConnectorSignOut] {
+        connectorService.disconnect(connectorId: id, secretStore: secretStore)
+        var signOuts: [ConnectorSignOut] = []
+        for account in webConnectorRegistry.loadAccounts() where account.providerID == id {
+            signOuts.append(await connectorService.signOut(account: account.accountHandleID))
+        }
+        connectorSignInFailures[id] = nil
+        await refreshConnectorsAndStorageAsync()
         lastConnectorStatus = "Disconnected \(id)."
         log("connector", lastConnectorStatus)
+        return signOuts
     }
 
     public func addCustomConnectorService(
@@ -841,16 +900,24 @@ public final class StudioStore {
         }
     }
 
+    /// Starts the sign-out from the Connectors screen. `signOut(ofAccount:providerID:)` does the work.
     public func disconnectConnectorAccount(handleID: String, providerID: String) {
-        do {
-            try webConnectorRegistry.disconnectAccount(handleID: handleID)
-            refreshConnectorsAndStorage()
+        Task { await signOut(ofAccount: handleID, providerID: providerID) }
+    }
+
+    /// Signs out of one account, on this Mac and at the service.
+    @discardableResult
+    public func signOut(ofAccount handleID: String, providerID: String) async -> ConnectorSignOut {
+        let signOut = await connectorService.signOut(account: handleID)
+        await refreshConnectorsAndStorageAsync()
+        if signOut.outcome == .accountRecordNotRemoved {
+            lastConnectorStatus = "The account for \(providerID) could not be removed."
+            log("connector_error", lastConnectorStatus)
+        } else {
             lastConnectorStatus = "Disconnected account for \(providerID)."
             log("connector", lastConnectorStatus)
-        } catch {
-            lastConnectorStatus = error.localizedDescription
-            log("connector_error", lastConnectorStatus)
         }
+        return signOut
     }
 
     public func discoverOAuthService(url: String) async -> Result<OAuthDiscoverySummary, Error> {

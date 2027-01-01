@@ -724,39 +724,6 @@ public enum StudioCommandExecutor {
                 return fail(error.localizedDescription)
             }
 
-        case .connectorList:
-            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
-            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
-            let records = registry.buildConnectorRecords(
-                secretStore: KeychainSecretStore(),
-                configuredMcpServers: [],
-                claudeAuth: nil
-            )
-            let rows: [[String: Any]] = records.map { rec in
-                var row: [String: Any] = [
-                    "id": rec.id,
-                    "name": rec.name,
-                    "category": rec.category,
-                    "category_display": rec.categoryDisplayName,
-                    "status": rec.status,
-                    "is_connected": rec.isConnected,
-                    "source_layer": rec.sourceLayer,
-                    "blocked_by_policy": rec.blockedByPolicy,
-                    "account_count": rec.accounts.count,
-                    "accounts": rec.accounts.map { ["account": $0.accountHandleID, "label": $0.label, "is_default": $0.isDefault, "status": $0.status] as [String: Any] }
-                ]
-                if let label = rec.defaultAccountLabel { row["default_account"] = label }
-                if let portal = rec.portalURL { row["portal_url"] = portal }
-                return row
-            }
-            return encode([
-                "schema_version": 1,
-                "ok": true,
-                "connectors_dir": registry.configDirectory.path,
-                "provider_count": rows.count,
-                "providers": rows
-            ])
-
         case .connectorAddCustom:
             guard let id = arguments["id"], !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return fail("missing required argument: id")

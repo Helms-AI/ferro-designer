@@ -488,10 +488,6 @@ public enum StudioCapabilityCatalog {
             "reset": prop("Set true to restore default layout sizes and dock"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .connectorList, cliVerb: "connector", cliSubverb: "list", category: "connectors", summary: "List official, MDM, and custom OAuth/MCP services and linked metadata-only accounts", mutatesDisk: false, inputProperties: [
-            "connectors_dir": prop("Optional connector registry directory override"),
-            "data_dir": prop("Optional Ferro Designer data directory")
-        ]),
         StudioCapabilityDescriptor(id: .connectorAddCustom, cliVerb: "connector", cliSubverb: "add-custom", category: "connectors", summary: "Register a custom OAuth or MCP service in the shared connector registry", mutatesDisk: true, inputProperties: [
             "id": prop("Service slug ID (e.g. my-api)"),
             "display_name": prop("Human-readable service name"),

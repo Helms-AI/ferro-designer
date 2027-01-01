@@ -40,7 +40,7 @@ Mobbin search (the reference browser and `mobbin_search`) runs as the Mobbin acc
 
 ### MCP servers of your assistant tools
 
-When one of your assistant tools already has an MCP server for a service (e.g., Figma MCP), the row shows `Connected · MCP`. The assistant can use that server. Ferro Designer does not call it itself, so Mobbin search still needs its own sign-in.
+When one of your assistant tools already has an MCP server for a service (e.g., Figma MCP), the row shows `Connected · MCP`. The assistant can use that server. Ferro Designer does not call it itself, so Mobbin search still needs its own sign-in. `connector_list` therefore lists such a service as `not_connected` and names the server in `assistant_mcp_server`.
 
 ## 3. Built-In v0.1 Connectors
 
@@ -67,15 +67,69 @@ Claude Design has no public OAuth app for Ferro Designer. Sign-in runs through t
 
 ## 5. CLI & MCP Surface
 
-| Tool (1:1 CLI == MCP) | Side Effects | Description |
-| :--- | :--- | :--- |
-| `connector_list` | `read_only` | List registered connectors and capabilities |
-| `connector_auth_status` | `read_only` | Inspect connection status (never returns tokens) |
-| `connector_connect` | `network_auth` | Start the browser sign-in; the person finishes it in the browser |
-| `connector_configure` | `local_write` | Save the public OAuth client ID and endpoints of a service you added yourself |
-| `connector_disconnect` | `local_write` | Revoke/clear connector secret from OS secret store |
-| `connector_browse` | `network_read` | Browse design systems, files, or collections |
-| `connector_import_base` | `local_write` | Seed a new `.ferro-ds/` (`fork` or `linked_base`) |
-| `connector_sync_diff` | `network_read` | Preview upstream delta for a `linked_base` system |
+Every tool is the same from the CLI, from MCP and from the Assistant. No tool returns a token.
 
-Out-of-process headless MCP calls require explicit `--allow-connector-network` opt-in for outbound connector network access.
+| Tool | Changes | What it does |
+| :--- | :--- | :--- |
+| `connector_list` | Nothing | Lists every service with its state, how it signs in, and its accounts |
+| `connector_connect` | Opens the browser; saves the sign-in | Starts the browser sign-in, or cancels the open one. Needs the running app |
+| `connector_disconnect` | Deletes the saved sign-in | Signs out on this Mac and asks the service to end the session. Asks for confirmation |
+| `connector_account_set_default` | Connector settings | Chooses the default account of a service |
+| `connector_add_custom` | Connector settings | Adds a service of your own |
+| `connector_configure` | Connector settings | Saves the public OAuth client ID and endpoints of a service you added |
+| `connector_remove_custom` | Connector settings; deletes its sign-ins | Removes a service you added. Asks for confirmation |
+| `connector_discover_oauth` | Nothing | Reads the OAuth endpoints a server publishes |
+| `mobbin_search` | Nothing | Searches Mobbin as the signed-in account |
+
+`connector_connect`, `connector_discover_oauth` and `mobbin_search` reach the network. A call from the CLI or MCP needs **Connector Network** turned on in Settings, or `--allow-connector-network` on the call.
+
+### What `connector_list` says about a service
+
+Each entry has a `state`, a `sign_in` and, when there is something to explain, a `reason` in plain words.
+
+| `state` | Meaning |
+| :--- | :--- |
+| `not_connected` | No sign-in is saved. `connector_connect` can start one |
+| `connecting` | The sign-in page is open. The person finishes there |
+| `connected` | A sign-in is saved, and Ferro Designer can act as that account |
+| `needs_sign_in` | The saved sign-in expired. Connect again |
+| `unavailable` | This build cannot sign in to the service. `reason` says why |
+| `locked` | Your organization locked the service |
+
+| `sign_in` | Meaning |
+| :--- | :--- |
+| `one_click` | A browser sign-in, started with `connector_connect` |
+| `access_key` | Access keys, not a browser sign-in |
+| `not_offered` | Ferro Designer has no sign-in for the service |
+
+`connected` is only about Ferro Designer's own sign-in. An MCP server of an assistant tool does not count. Its name is in `assistant_mcp_server`, and the state stays `not_connected`.
+
+A service that needs a registered Ferro app (see section 2) lists as `not_connected` until a sign-in is tried. After the engine answers that the sign-in is not set up in this build, the service lists as `unavailable` with that reason. The next sign-in attempt or an app restart clears it.
+
+### What `connector_connect` answers
+
+The answer has a `status` and a `message` in plain words.
+
+| `status` | Meaning |
+| :--- | :--- |
+| `waiting_for_person` | The sign-in page is open. Read `connector_list` for the result |
+| `connected` | The sign-in is saved |
+| `cancelled` | The open sign-in was cancelled |
+| `failed` | No sign-in. `failure` is the failure code, and `message` says why |
+
+The failure codes are the engine's own (for example `denied`, `timed_out`, `setup_unavailable`, `plan_required`), plus `policy_denied` for a locked service, `connector_network_off`, `sign_in_failed` for any other fault, and `needs_client_id` for a service you added that has no client ID yet. A built-in service never asks for a client ID.
+
+### `connector_configure` is for services you added
+
+`connector_configure` refuses a built-in service and says what to use instead. It refuses a client secret for every service.
+
+### What `connector_disconnect` answers
+
+Each account has an `outcome`:
+
+| `outcome` | Meaning |
+| :--- | :--- |
+| `revoked` | Signed out on this Mac, and the service ended the session |
+| `removed_on_this_mac_only` | Signed out on this Mac. The service was not told, so end the session on its website too |
+| `was_not_connected` | There was no sign-in to remove |
+| `account_record_not_removed` | The sign-in could not be removed. The tool reports a failure |

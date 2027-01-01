@@ -76,7 +76,10 @@ public protocol ConnectorServing: Sendable {
         secretStore: any SecretStoring,
         urlOpener: any URLOpening
     ) async -> Result<ConnectorAuthOutcome, ConnectorError>
+    /// Deletes the bare token an older version saved for the service.
     func disconnect(connectorId: String, secretStore: any SecretStoring)
+    /// Signs out of one account: this Mac forgets it, and the service is asked to end the session.
+    func signOut(account handleID: String) async -> ConnectorSignOut
     func portalURL(for connectorId: String) -> URL?
     func importLocalBundle(from url: URL, mode: InheritanceMode) throws -> DesignSystemModel
 }
@@ -466,6 +469,23 @@ public struct LiveConnectorService: ConnectorServing, Sendable {
 
     public func disconnect(connectorId: String, secretStore: any SecretStoring) {
         secretStore.delete(account: "connector.\(connectorId)")
+    }
+
+    public func signOut(account handleID: String) async -> ConnectorSignOut {
+        var outcome = DisconnectOutcome.removedOnThisMacOnly
+        if let handle = try? AccountHandleID(value: handleID), let answer = try? await access.disconnect(account: handle) {
+            outcome = answer
+        }
+        // Whatever the sign-in engine answered, this Mac forgets the sign-in.
+        if registry.loadAccounts().contains(where: { $0.accountHandleID == handleID }) {
+            do {
+                try registry.disconnectAccount(handleID: handleID)
+                outcome = .removedOnThisMacOnly
+            } catch {
+                outcome = .accountRecordNotRemoved
+            }
+        }
+        return ConnectorSignOut(account: handleID, outcome: outcome)
     }
 
     public func importLocalBundle(from url: URL, mode: InheritanceMode) throws -> DesignSystemModel {

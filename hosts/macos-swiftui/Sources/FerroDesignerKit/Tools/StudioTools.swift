@@ -284,9 +284,35 @@ private extension StudioTools {
     static let connectorInput = ToolInput.text("Connector ID from connector_list")
 
     static let connectors: [StudioTool] = [
+        // Replaces the disk version, which could not see a sign-in that is open in the app.
+        StudioTool(StudioCapabilityDescriptor(
+            id: .connectorList, cliVerb: "connector", cliSubverb: "list", category: "connectors",
+            summary: "List every service with its state (not_connected, connecting, connected, needs_sign_in, unavailable or locked), how it signs in (one_click, access_key or not_offered), the reason when there is one, and its accounts; never a token",
+            mutatesDisk: false,
+            inputProperties: ["connectors_dir": ToolInput.text("Optional connector registry directory override")]
+        )) { context in
+            let store = context.store
+            let own = store.webConnectorRegistry.configDirectory
+            if let other = context.arguments.text("connectors_dir").map({ URL(fileURLWithPath: $0, isDirectory: true) }),
+               other.standardizedFileURL != own.standardizedFileURL {
+                // A registry the app does not run on: only what is saved there is known.
+                let saved = WebConnectorRegistryBridge(configDirectory: other)
+                    .buildConnectorRecords(secretStore: store.secretStore, configuredMcpServers: [], claudeAuth: nil)
+                return try output(ConnectorListResult(
+                    connectorsDir: other.path, providers: saved.map { ConnectorListEntry(record: $0) }
+                ))
+            }
+            // Only the open app asks the Claude command line tool whether it is signed in.
+            if context.isLiveApp {
+                await store.refreshConnectorsAndStorageAsync()
+            } else {
+                store.refreshConnectorsAndStorage()
+            }
+            return try output(ConnectorListResult(connectorsDir: own.path, providers: store.connectorListEntries()))
+        },
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorConnect, cliVerb: "connector-connect", category: "connectors",
-            summary: "Start browser sign-in for a connector in the open app, or cancel one; the person finishes it in the browser",
+            summary: "Start browser sign-in for a connector in the open app, or cancel one; the person finishes it in the browser. status is waiting_for_person, connected, failed (with a failure code) or cancelled",
             mutatesDisk: true,
             inputProperties: ["connector": connectorInput, "cancel": ToolInput.flag("Cancel the open sign-in for this connector")],
             requiredInputs: ["connector"], requiresRunningApp: true, policyGate: .connectorNetwork
@@ -298,11 +324,22 @@ private extension StudioTools {
                     throw StudioToolError.failed("no sign-in is open for \(connector.id)")
                 }
                 store.cancelConnectorAuth()
-                return ["connector": .string(connector.id), "status": "cancelled"]
+                return try output(ConnectorConnectResult(
+                    connector: connector.id, status: .cancelled, message: "Cancelled the sign-in for \(connector.name)."
+                ))
             }
-            guard !connector.blockedByPolicy else { throw StudioToolError.failed("\(connector.id) is blocked by your organization's policy") }
+            guard !connector.blockedByPolicy else {
+                return try output(ConnectorConnectResult(connector: connector.id, failure: .lockedByOrganization))
+            }
             if let open = store.authenticatingConnectorID {
                 throw StudioToolError.failed("a sign-in for \(open) is already open; finish or cancel it first")
+            }
+            // A service the person added cannot start until it has a client ID. Say so without opening anything.
+            guard !store.connectorNeedsOwnClientID(connector.id) else {
+                return try output(ConnectorConnectResult(connector: connector.id, failure: ConnectorSignInFailure(
+                    code: needsClientID,
+                    message: "\(connector.id) needs your own OAuth client ID; set client_id with connector_configure first"
+                )))
             }
             store.connectConnector(id: connector.id, policy: context.effectivePolicy)
             // Setup errors arrive at once; after that the person is in the browser.
@@ -311,25 +348,27 @@ private extension StudioTools {
             }
             switch store.lastConnectorAuthResult {
             case .success(let outcome):
-                return ["connector": .string(connector.id), "status": "finished", "message": .string(ToolLogRedactor.redact(text: outcome.summary))]
-            case .failure(.missingClientConfiguration):
-                throw StudioToolError.failed("\(connector.id) has no OAuth client ID; set client_id with connector_configure first")
+                return try output(ConnectorConnectResult(
+                    connector: connector.id, status: .connected, message: ToolLogRedactor.redact(text: outcome.summary)
+                ))
             case .failure(let error):
-                throw StudioToolError.failed(error.errorDescription ?? "sign-in failed")
+                return try output(ConnectorConnectResult(
+                    connector: connector.id, failure: signInFailure(error, connector: connector.id)
+                ))
             case nil:
                 guard store.authenticatingConnectorID == connector.id else { throw StudioToolError.failed("the sign-in was cancelled") }
-                return [
-                    "connector": .string(connector.id), "status": "waiting_for_person",
-                    "message": "Sign-in is open. Check connector_sign_in and connector_status in studio_state_get for the result."
-                ]
+                return try output(ConnectorConnectResult(
+                    connector: connector.id, status: .waitingForPerson,
+                    message: "The sign-in page is open. The person finishes there. Check connector_list for the result."
+                ))
             }
         },
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorConfigure, cliVerb: "connector", cliSubverb: "configure", category: "connectors",
-            summary: "Save a connector's public OAuth settings; omitted fields keep their value and an empty value clears one",
+            summary: "Save the public OAuth settings of a service the person added; a built-in service has none. Omitted fields keep their value and an empty value clears one",
             mutatesDisk: true,
             inputProperties: [
-                "connector": connectorInput,
+                "connector": ToolInput.text("ID of a service the person added, from connector_list"),
                 "client_id": ToolInput.text("Public OAuth client ID, never a secret"),
                 "authorize_url": ToolInput.text("HTTPS authorize endpoint"),
                 "token_url": ToolInput.text("HTTPS token endpoint"),
@@ -344,6 +383,7 @@ private extension StudioTools {
             if arguments["client_secret"] != nil {
                 throw StudioToolError.invalidArgument(name: "client_secret", reason: "secrets are not accepted; sign-in uses PKCE")
             }
+            if let refusal = builtInRefusal(connector) { throw StudioToolError.failed(refusal) }
             guard fields.contains(where: { arguments[$0] != nil }) else {
                 throw StudioToolError.missingArgument(fields.joined(separator: ", "))
             }
@@ -374,7 +414,8 @@ private extension StudioTools {
         },
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorDisconnect, cliVerb: "connector", cliSubverb: "disconnect", category: "connectors",
-            summary: "Sign out of a connector, or of one of its accounts, and delete the saved token", mutatesDisk: true,
+            summary: "Sign out of a connector, or of one of its accounts: delete the saved sign-in on this Mac and ask the service to end the session. Each account's outcome says whether the service was told",
+            mutatesDisk: true,
             inputProperties: [
                 "connector": connectorInput,
                 "account": ToolInput.text("One account from connector_list (default: all accounts)")
@@ -385,27 +426,27 @@ private extension StudioTools {
             let connector = try connector(context)
             let linked = store.webConnectorRegistry.loadAccounts().filter { $0.providerID == connector.id }
             let secretAccount = "connector.\(connector.id)"
-            let targets: [String]
+            let signOuts: [ConnectorSignOut]
             if let account = context.arguments.text("account") {
                 guard linked.contains(where: { $0.accountHandleID == account }) else {
                     throw StudioToolError.notFound(kind: "account", id: account)
                 }
-                store.disconnectConnectorAccount(handleID: account, providerID: connector.id)
-                targets = [account]
+                signOuts = [await store.signOut(ofAccount: account, providerID: connector.id)]
             } else {
                 guard !linked.isEmpty || store.secretStore.hasSecret(account: secretAccount) else {
                     throw StudioToolError.failed("Ferro Designer holds no sign-in for \(connector.id)")
                 }
-                store.disconnectConnector(id: connector.id)
-                store.refreshConnectorsAndStorage()
-                targets = linked.map(\.accountHandleID)
+                signOuts = await store.signOut(ofConnector: connector.id)
                 guard !store.secretStore.hasSecret(account: secretAccount) else {
                     throw StudioToolError.failed("the saved token for \(connector.id) could not be deleted")
                 }
             }
             let left = Set(store.webConnectorRegistry.loadAccounts().map(\.accountHandleID))
-            guard left.isDisjoint(with: targets) else { throw StudioToolError.failed("\(connector.id) could not be disconnected") }
-            return ["connector": .string(connector.id), "disconnected_accounts": .strings(targets)]
+            guard left.isDisjoint(with: signOuts.map(\.account)),
+                  !signOuts.contains(where: { $0.outcome == .accountRecordNotRemoved }) else {
+                throw StudioToolError.failed("\(connector.id) could not be disconnected")
+            }
+            return try output(ConnectorDisconnectResult(connector: connector.id, name: connector.name, accounts: signOuts))
         },
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorRemoveCustom, cliVerb: "connector", cliSubverb: "remove-custom", category: "connectors",
@@ -452,6 +493,49 @@ private extension StudioTools {
             throw StudioToolError.notFound(kind: "connector", id: id)
         }
         return found
+    }
+
+    /// The failure code of a service the person added that has no OAuth client ID yet.
+    static let needsClientID = "needs_client_id"
+
+    /// A named result as tool output. A failed sign-in is an error for the caller, and keeps its fields.
+    static func output<Result: Encodable>(_ result: Result) throws -> StudioToolOutput {
+        guard case .object(var fields) = try ToolValue(encoding: result) else {
+            throw StudioToolError.failed("the result could not be written")
+        }
+        if let connect = result as? ConnectorConnectResult, connect.status == .failed {
+            fields["ok"] = false
+            fields["error"] = .string(connect.message)
+        }
+        return StudioToolOutput(fields)
+    }
+
+    /// Why a sign-in did not finish, in the tool's words. It never names a client ID for a built-in service.
+    static func signInFailure(_ error: ConnectorError, connector: String) -> ConnectorSignInFailure {
+        switch error {
+        case .signInFailed(let code, let message):
+            return ConnectorSignInFailure(code: code, message: ToolLogRedactor.redact(text: message))
+        case .missingClientConfiguration:
+            return ConnectorSignInFailure(
+                code: needsClientID,
+                message: "\(connector) needs its OAuth client ID and HTTPS endpoints; set them with connector_configure first"
+            )
+        case .policyDenied(let message):
+            return ConnectorSignInFailure(code: "connector_network_off", message: message)
+        case .authFailed(let message), .pkceFailed(let message), .importFailed(let message):
+            return ConnectorSignInFailure(code: "sign_in_failed", message: ToolLogRedactor.redact(text: message))
+        }
+    }
+
+    /// Why `connector` takes no OAuth settings, or nil for a service the person added.
+    static func builtInRefusal(_ connector: ConnectorRecord) -> String? {
+        guard !["user_custom", "project_override"].contains(connector.sourceLayer) else { return nil }
+        if connector.blockedByPolicy { return "\(connector.id) is locked by your organization" }
+        switch connector.signIn {
+        case .oneClick: return "\(connector.id) signs in with one click; use connector_connect"
+        case .accessKey: return "\(connector.id) uses access keys; it has no OAuth settings"
+        case .notOffered: return "\(connector.id) has no sign-in from Ferro Designer, so it has no OAuth settings"
+        }
     }
 
     /// Settings are plain text on disk, so a URL that carries credentials is refused.
