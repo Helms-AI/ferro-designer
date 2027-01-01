@@ -91,5 +91,7 @@ python3 -m unittest hosts/linux-gtk4-wayland/test_linux_host.py
 
 The Swift tests keep to throwaway folders. They do not write to your data folder, run your `gh` or open your browser. A test builds its store with `StudioStore.isolated` and starts the command line program with `ContainedCommandLine`; `TestIsolationTests` fails when a test does it another way. On a Mac with saved sign-ins, still run the tests with `FERRO_DESIGNER_SECRETS=memory`.
 
+The interface tests, in `Tests/FerroDesignerKitTests/Interface/`, run the app's own screens in a window that is never shown. They read each screen and press its controls through the accessibility tree of the test process, so they need no permission and put nothing on your screen. They walk the main path of each tab, the Assistant and the Settings screens. They leave menus, file panels and the clipboard alone, because those are the real ones.
+
 ## License
 MIT © Helms AI

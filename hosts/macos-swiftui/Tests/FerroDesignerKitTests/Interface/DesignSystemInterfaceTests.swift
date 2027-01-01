@@ -1,0 +1,91 @@
+import XCTest
+@testable import FerroDesignerKit
+
+/// Design System: open a page from the sidebar, add a token, save the bundle, switch the preview theme.
+@MainActor
+final class DesignSystemInterfaceTests: XCTestCase {
+    private var h: ToolHarness!
+    private var studio: HostedStudio!
+    private var screen: ScreenSurface { studio.screen }
+
+    /// One entry of the sidebar, and a line that only its page shows.
+    private struct Page {
+        let entry: String
+        let sign: String
+    }
+
+    override func setUp() async throws {
+        h = try ToolHarness()
+        h.store.navigate(to: .designSystem)
+        studio = HostedStudio(store: h.store)
+    }
+
+    override func tearDown() async throws {
+        studio.close()
+        h.cleanUp()
+        studio = nil
+        h = nil
+    }
+
+    private func savedTokens() -> [String] {
+        h.store.persistence.loadDesignSystems().first { $0.id == "ferro-core" }?.tokens.map(\.name) ?? []
+    }
+
+    func testEachSidebarEntryShowsItsPage() async throws {
+        let pages = [
+            Page(entry: "Colors", sign: "OKLCH Tonal Generator"),
+            Page(entry: "Spacing", sign: "space.1"),
+            Page(entry: "Corner radius", sign: "radius.pill")
+        ]
+        for page in pages {
+            XCTAssertFalse(screen.shows(page.sign), "\(page.entry) is already showing, so a press would prove nothing")
+
+            try screen.press(page.entry)
+
+            await screen.expect(page.sign)
+        }
+    }
+
+    func testAddingATokenListsItAndSavesIt() async throws {
+        try screen.press("Spacing")
+        await screen.expect("space.1")
+        XCTAssertFalse(screen.shows("space.huge"))
+        XCTAssertFalse(savedTokens().contains("space.huge"))
+        XCTAssertFalse(try screen.isEnabled("Add"), "a token needs a name and a value")
+
+        try screen.type("space.huge", into: "token.name")
+        try screen.type("96px", into: "24px")
+        _ = await screen.wait { (try? self.screen.isEnabled("Add")) == true }
+        try screen.press("Add")
+
+        await screen.expect("space.huge")
+        await screen.expect("96px")
+        XCTAssertEqual(h.store.activeDesignSystem?.tokens.first { $0.name == "space.huge" }?.value, "96px")
+        XCTAssertTrue(savedTokens().contains("space.huge"), "an edit saves the bundle by itself")
+    }
+
+    func testSaveBundleWritesTheBundleAndTheFilesPageSaysSo() async throws {
+        try screen.press(containing: "Files")
+        await screen.expect("Files")
+        XCTAssertFalse(screen.shows("Saved ferro-core.ferro-ds"))
+        try FileManager.default.removeItem(at: h.store.persistence.bundleDirectoryURL(for: "ferro-core"))
+        XCTAssertEqual(savedTokens(), [], "the bundle is gone from the disk")
+
+        try screen.press("Save Bundle")
+
+        await screen.expect("Saved ferro-core.ferro-ds")
+        XCTAssertFalse(savedTokens().isEmpty, "Save Bundle wrote the bundle again")
+    }
+
+    func testThePreviewThemeChoiceSwitchesTheVariant() async throws {
+        XCTAssertTrue(try screen.isOn("Dark"))
+        XCTAssertEqual(h.store.designSystemPreviewVariant.label, "Dark")
+
+        try screen.press("Light")
+
+        _ = await screen.wait { self.h.store.designSystemPreviewVariant.label == "Light" }
+        XCTAssertEqual(h.store.designSystemPreviewVariant.label, "Light")
+        XCTAssertTrue(try screen.isOn("Light"))
+        XCTAssertFalse(try screen.isOn("Dark"))
+    }
+}
