@@ -14,8 +14,49 @@ public enum ForgeExportFormat: String, CaseIterable, Sendable {
     case png
     case jpg
     case avif
+    case usdz
+    case glb
 
     var picture: PictureFormat? { PictureFormat(rawValue: rawValue) }
+
+    /// True for a file of meshes, which only a 3D scene has.
+    public var isMesh: Bool { self == .usdz || self == .glb }
+
+    /// The name of the format in a menu.
+    public var title: String {
+        switch self {
+        case .jpg: return "JPEG"
+        case .svg, .json, .png, .avif, .usdz, .glb: return rawValue.uppercased()
+        }
+    }
+
+    /// What the format is for, in a few words, beside its name in a menu.
+    public var use: String {
+        switch self {
+        case .usdz: return "For Quick Look, AR and Apple apps"
+        case .glb: return "For the web, Blender and game engines"
+        case .json: return "The asset as Ferro Designer reads it"
+        case .svg: return "A drawing for the web and for print"
+        case .png: return "A picture that can be see-through"
+        case .jpg: return "A small picture with no see-through"
+        case .avif: return "A smaller picture for current browsers"
+        }
+    }
+
+    /// The formats an asset can be exported as. The first is the one most people want.
+    public static func formats(for asset: ForgeAsset) -> [ForgeExportFormat] {
+        switch asset.kind {
+        case .scene3d: return [.usdz, .glb, .json]
+        case .visual2d: return asset.svgOrHtml == nil ? [.json] : [.svg, .json]
+        case .image: return [.png, .jpg, .avif]
+        }
+    }
+
+    /// The name a file of `asset` first gets in this format: its title in small letters, and the format.
+    public func fileName(for asset: ForgeAsset) -> String {
+        let name = PathValidator.slugify(asset.title)
+        return "\(name.isEmpty ? "forge-asset" : name).\(rawValue)"
+    }
 }
 
 public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
@@ -26,6 +67,8 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
     case notAPicture(String)
     case noTransparency(String)
     case cutOutOrLight
+    /// A mesh file was asked of an asset that is no 3D scene. `use` are the formats the asset has.
+    case notAScene(String, use: [ForgeExportFormat])
 
     public var errorDescription: String? {
         switch self {
@@ -37,7 +80,15 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
         case .notAPicture(let title): return "'\(title)' is not a picture; export it as svg or json"
         case .noTransparency(let format): return "a cut-out or a light mask needs transparency, which \(format) doesn't have; use png or avif"
         case .cutOutOrLight: return "give cut_out or unlit, not both"
+        case .notAScene(let title, let use):
+            return "'\(title)' is not a 3D scene, and only a 3D scene has a mesh; export it as \(Self.choice(of: use.map(\.rawValue)))"
         }
+    }
+
+    /// "a", "a or b", "a, b or c": the same in every language setting, because tools read it.
+    private static func choice(of names: [String]) -> String {
+        guard let last = names.last, names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " or " + last
     }
 }
 
@@ -249,6 +300,9 @@ extension StudioStore {
     func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool, width: Int? = nil, crop: String? = nil, cutOut: Bool = false,
                           unlit: ForgeAsset? = nil) throws -> URL {
         if format == .svg, asset.kind != .visual2d || asset.svgOrHtml == nil { throw ForgeExportError.noSVG(asset.title) }
+        if format.isMesh, asset.kind != .scene3d || asset.scene3d == nil {
+            throw ForgeExportError.notAScene(asset.title, use: ForgeExportFormat.formats(for: asset))
+        }
         if format.picture != nil, asset.kind != .image { throw ForgeExportError.notAPicture(asset.title) }
         if cutOut, unlit != nil { throw ForgeExportError.cutOutOrLight }
         if cutOut || unlit != nil, format != .png, format != .avif { throw ForgeExportError.noTransparency(format.rawValue) }
@@ -304,10 +358,21 @@ extension StudioStore {
         try writeForgeAsset(asset, to: url)
     }
 
-    /// Writes sanitized SVG for a 2D asset at an `.svg` path; otherwise the full asset as JSON.
-    /// The JSON holds a 3D scene as the viewport shows it, with the controls worked in.
+    /// Writes sanitized SVG for a 2D asset at an `.svg` path, and a mesh file for a 3D scene at a `.usdz` or
+    /// `.glb` path; otherwise the full asset as JSON.
+    /// A mesh file and the JSON hold a 3D scene as the viewport shows it, with the controls worked in.
     func writeForgeAsset(_ asset: ForgeAsset, to url: URL, width: Int? = nil, crop: String? = nil, cutOut: Bool = false, unlit: ForgeAsset? = nil) throws {
-        if let format = PictureFormat(fileExtension: url.pathExtension), let file = forgeImageURL(asset) {
+        if let mesh = ForgeExportFormat(rawValue: url.pathExtension.lowercased()), mesh.isMesh {
+            // A name that ends in a mesh format never gets another kind of file.
+            guard asset.kind == .scene3d, let scene = asset.asShown.scene3d else {
+                throw ForgeExportError.notAScene(asset.title, use: ForgeExportFormat.formats(for: asset))
+            }
+            if mesh == .glb {
+                try ForgeMeshFile.glb(of: scene, named: asset.title).write(to: url, options: .atomic)
+            } else {
+                try ForgeMeshFile.writeUSDZ(of: scene, named: asset.title, to: url)
+            }
+        } else if let format = PictureFormat(fileExtension: url.pathExtension), let file = forgeImageURL(asset) {
             func part(_ file: URL) throws -> CGImage {
                 let whole = try PictureFile.read(file)
                 return try crop.map { try PictureFile.cropped(whole, to: $0) } ?? whole
