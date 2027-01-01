@@ -46,6 +46,18 @@ final class DesignerContextTests: XCTestCase {
         }
     }
 
+    func testInspectionAcceptsProjectScopeAndRejectsConflictingTargets() throws {
+        let root = try workspace()
+        let cli = ContainedCommandLine(testCase: Self.self)
+        let command = ["ds-inspect", "--project", "web", "--sections", "components", "--data-dir", root.path, "--json"]
+        let viaCLI = try cli.run(command)
+        XCTAssertEqual(ToolValue(json: viaCLI.output)?["id"], .string("web-brand"))
+        XCTAssertNotEqual(try cli.run(command + ["--system", "ferro-core"]).status, 0)
+        let req = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ds_get","arguments":{"project":"missing","data_dir":"\#(root.path)"}}}"#
+        let reply = try cli.run(["mcp"], input: req + "\n")
+        XCTAssertEqual(ToolValue(json: reply.output)?["result"]?["isError"], .bool(true))
+    }
+
     func testExplicitProjectWinsOverOpenSystemAndMismatchedRequestsFail() throws {
         let root = try workspace()
         let cli = ContainedCommandLine(testCase: Self.self)

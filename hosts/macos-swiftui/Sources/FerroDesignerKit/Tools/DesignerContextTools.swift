@@ -58,12 +58,7 @@ public enum DesignerContextTools: StudioToolModule {
         let project = try context.project()
         let store = context.store
         let current = store.activeProject?.id == project.id
-        guard let system = store.designSystems.first(where: { $0.id == project.designSystemId }) else {
-            throw StudioToolError.notFound(kind: "bound design system", id: project.designSystemId)
-        }
-        if let expected = context.arguments.text("system"), expected != system.id {
-            throw StudioToolError.invalidArgument(name: "system", reason: "project \(project.id) is bound to \(system.id)")
-        }
+        let system = try context.boundSystem(for: project)
         let repo: LinkedRepo?
         if context.arguments.text("repo") != nil {
             repo = try context.linkedRepo()
@@ -143,6 +138,18 @@ public enum DesignerContextTools: StudioToolModule {
         }
         return ["catalog_fingerprint": .string(StudioCapabilityCatalog.catalogFingerprint),
                 "total": .int(matches.count), "tools": .array(rows)]
+    }
+}
+
+extension StudioToolContext {
+    func boundSystem(for project: GitHubProject) throws -> DesignSystemModel {
+        guard let system = store.designSystems.first(where: { $0.id == project.designSystemId }) else {
+            throw StudioToolError.notFound(kind: "bound design system", id: project.designSystemId)
+        }
+        if let expected = arguments.text("system"), expected != system.id {
+            throw StudioToolError.invalidArgument(name: "system", reason: "project \(project.id) is bound to \(system.id)")
+        }
+        return system
     }
 }
 

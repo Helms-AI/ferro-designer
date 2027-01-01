@@ -17,10 +17,12 @@ public enum RepairedTools: StudioToolModule {
         mutatesDisk: false,
         inputProperties: [
             "system": ToolInput.system,
+            "project": ToolInput.text("Resolve this project's bound system. An explicit system must agree."),
             "sections": ToolInput.list("Only these fields: \(DesignSystemField.names)")
         ]
     )) { context in
-        let system = try context.designSystem()
+        let system = try context.arguments.text("project") == nil
+            ? context.designSystem() : context.boundSystem(for: context.project())
         let fields = try (context.arguments.textList("sections") ?? DesignSystemField.allCases.map(\.rawValue)).map { name in
             guard let field = DesignSystemField(rawValue: name) else {
                 throw StudioToolError.invalidArgument(name: "sections", reason: "'\(name)' is not one of \(DesignSystemField.names)")
