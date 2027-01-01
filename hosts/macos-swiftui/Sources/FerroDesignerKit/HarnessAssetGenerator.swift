@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Live Harness-Generated Asset Models
 
-public enum ForgePrimitiveShape: String, Codable, Equatable, Sendable {
+public enum ForgePrimitiveShape: String, Codable, Equatable, Sendable, CaseIterable {
     case box
     case sphere
     case cylinder
