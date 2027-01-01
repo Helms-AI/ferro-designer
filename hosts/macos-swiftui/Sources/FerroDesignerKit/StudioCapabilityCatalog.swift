@@ -163,6 +163,15 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case forgeAssetExport = "forge_asset_export"
     case forgeImageGenerate = "forge_image_generate"
     case forgeImageModels = "forge_image_models"
+    case brandGet = "brand_get"
+    case brandUpdate = "brand_update"
+    case brandMarkSave = "brand_mark_save"
+    case brandMarkDelete = "brand_mark_delete"
+    case brandBoard = "brand_board"
+    case brandExport = "brand_export"
+    case knowledgeSearch = "knowledge_search"
+    case knowledgeSave = "knowledge_save"
+    case knowledgeDelete = "knowledge_delete"
 
     // Rest of the studio
     case studioStateGet = "studio_state_get"

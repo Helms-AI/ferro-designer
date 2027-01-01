@@ -120,6 +120,11 @@ public final class StudioStore {
     public var currentForgeAsset: ForgeAsset? = nil
     public var forgeHistory: [ForgeAsset] = []
     public internal(set) var forgeImagesInProgress = 0
+    public internal(set) var brands: [String: BrandKit] = [:]
+    public internal(set) var savedLessons: [DesignLesson] = []
+    /// The mark shown large on the Brand screen, and the open lesson on the Knowledge screen.
+    public var brandFocus: String?
+    public var knowledgeFocus: String?
     public var activeForgePrompt: String = ""
     public var isForging: Bool = false
     public var forgeError: String? = nil
@@ -459,6 +464,8 @@ public final class StudioStore {
 
         self.deadLetterQueue = persistence.loadDeadLetters()
         self.forgeHistory = persistence.loadForgeHistory()
+        self.brands = persistence.loadBrands()
+        self.savedLessons = persistence.loadDesignLessons()
         self.wizardSessions = persistence.loadWizardSessions()
         self.stagedRepoPatches = persistence.loadStagedPatches()
         self.currentForgeAsset = forgeHistory.first
@@ -2779,6 +2786,16 @@ public final class StudioStore {
         let lightModesChanged = diskSettings.designSystemLightModeByID != designSystemLightModeByID
         if lightModesChanged {
             designSystemLightModeByID = diskSettings.designSystemLightModeByID
+            didChange = true
+        }
+        let diskBrands = persistence.loadBrands()
+        if diskBrands != brands {
+            brands = diskBrands
+            didChange = true
+        }
+        let diskLessons = persistence.loadDesignLessons()
+        if diskLessons != savedLessons {
+            savedLessons = diskLessons
             didChange = true
         }
         let diskForgeHistory = persistence.loadForgeHistory()

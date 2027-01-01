@@ -1,0 +1,89 @@
+import Foundation
+
+public enum BrandMarkRole: String, CaseIterable, Codable, Sendable {
+    case symbol, wordmark, lockup, appIcon = "app-icon", pattern
+
+    public var title: String {
+        switch self {
+        case .symbol: return "Symbol"
+        case .wordmark: return "Wordmark"
+        case .lockup: return "Lockup"
+        case .appIcon: return "App icon"
+        case .pattern: return "Pattern"
+        }
+    }
+}
+
+/// The background a mark is drawn for.
+public enum BrandGround: String, CaseIterable, Codable, Sendable { case any, light, dark }
+
+public enum BrandMarkStatus: String, CaseIterable, Codable, Sendable { case candidate, chosen, retired }
+
+/// One drawing of the brand: SVG, or a picture from Asset Forge.
+public struct BrandMark: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var title: String
+    public var role: BrandMarkRole
+    public var ground: BrandGround
+    public var status: BrandMarkStatus
+    public var rationale: String
+    public var svg: String?
+    /// Asset Forge picture, when the mark isn't SVG.
+    public var assetID: String?
+}
+
+/// What ties a design system's products together: the idea, the voice, the marks and how to use them.
+/// Colours and type stay in the design system.
+public struct BrandKit: Codable, Equatable, Sendable {
+    public var systemID: String
+    public var name = ""
+    public var line = ""
+    public var idea = ""
+    public var voice: [String] = []
+    public var rules: [String] = []
+    /// Empty space to keep around a mark, as a share of its height.
+    public var clearSpace = 0.25
+    /// Smallest height of the symbol in pixels.
+    public var minimumSize = 16
+    public var marks: [BrandMark] = []
+
+    /// The mark to use on `ground`: the chosen one drawn for it, else the chosen one for any background.
+    public func mark(_ role: BrandMarkRole, on ground: BrandGround) -> BrandMark? {
+        let chosen = marks.filter { $0.role == role && $0.status == .chosen }
+        return chosen.first { $0.ground == ground } ?? chosen.first { $0.ground == .any }
+    }
+}
+
+private struct BrandEnvelope: Codable {
+    var schemaVersion = 1
+    var brands: [String: BrandKit]
+}
+
+private struct LessonEnvelope: Codable {
+    var schemaVersion = 1
+    var lessons: [DesignLesson]
+}
+
+extension PersistenceStoring {
+    private var brandsURL: URL { rootURL.appendingPathComponent("brands.json") }
+    private var lessonsURL: URL { rootURL.appendingPathComponent("design-lessons.json") }
+
+    func loadBrands() -> [String: BrandKit] {
+        (try? JSONDecoder().decode(BrandEnvelope.self, from: Data(contentsOf: brandsURL)))?.brands ?? [:]
+    }
+
+    func saveBrands(_ brands: [String: BrandKit]) throws { try write(BrandEnvelope(brands: brands), to: brandsURL) }
+
+    func loadDesignLessons() -> [DesignLesson] {
+        (try? JSONDecoder().decode(LessonEnvelope.self, from: Data(contentsOf: lessonsURL)))?.lessons ?? []
+    }
+
+    func saveDesignLessons(_ lessons: [DesignLesson]) throws { try write(LessonEnvelope(lessons: lessons), to: lessonsURL) }
+
+    private func write<T: Encodable>(_ value: T, to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try encoder.encode(value).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}

@@ -271,6 +271,8 @@ public enum StudioToolRegistry {
         PageStageTools.self,
         SiteTools.self,
         AssetForgeTools.self,
+        BrandTools.self,
+        KnowledgeTools.self,
         StudioTools.self
     ]
 

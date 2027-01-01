@@ -41,6 +41,14 @@ extension StudioStore {
     /// Default folder for exports that name no path.
     var forgeExportsDirectory: URL { persistence.rootURL.appendingPathComponent("exports", isDirectory: true) }
 
+    /// Folders that exports may write to.
+    var exportRoots: [URL] {
+        let personal: [FileManager.SearchPathDirectory] = [.desktopDirectory, .documentDirectory, .downloadsDirectory]
+        let checkouts = projects.flatMap(\.repos).compactMap(\.localPath).filter { !$0.isEmpty }
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        return [forgeExportsDirectory] + personal.flatMap { FileManager.default.urls(for: $0, in: .userDomainMask) } + checkouts
+    }
+
     /// Exports to `path`, or to the exports folder when nil. Only known folders are writable.
     func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool, width: Int? = nil) throws -> URL {
         if format == .svg, asset.kind != .visual2d || asset.svgOrHtml == nil { throw ForgeExportError.noSVG(asset.title) }
@@ -67,11 +75,7 @@ extension StudioStore {
             throw ForgeExportError.invalidPath("folder does not exist: \(requestedFolder.path)")
         }
         let folder = requestedFolder.resolvingSymlinksInPath().standardizedFileURL
-        let personal: [FileManager.SearchPathDirectory] = [.desktopDirectory, .documentDirectory, .downloadsDirectory]
-        let checkouts = projects.flatMap(\.repos).compactMap(\.localPath).filter { !$0.isEmpty }
-            .map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let roots = [forgeExportsDirectory] + personal.flatMap { fm.urls(for: $0, in: .userDomainMask) } + checkouts
-        guard roots.contains(where: {
+        guard exportRoots.contains(where: {
             $0.resolvingSymlinksInPath().standardizedFileURL.path == folder.path || PathValidator.isContained(child: folder, within: $0)
         }) else { throw ForgeExportError.notAllowed(requested.path) }
 

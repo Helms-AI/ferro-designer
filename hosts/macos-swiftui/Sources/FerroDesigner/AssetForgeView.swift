@@ -391,7 +391,7 @@ struct AssetForgeView: View {
     }
 }
 
-private struct LiveAssetWebView: NSViewRepresentable {
+struct LiveAssetWebView: NSViewRepresentable {
     let html: String
 
     final class Coordinator {

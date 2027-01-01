@@ -8,6 +8,8 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
     case designSystem
     case appDesigner
     case assetForge
+    case brand
+    case knowledge
     case router
     case connectors
     case storage
@@ -21,6 +23,8 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
         case .designSystem: return "Design System"
         case .appDesigner: return "App Designer"
         case .assetForge: return "Asset Forge"
+        case .brand: return "Brand"
+        case .knowledge: return "Knowledge"
         case .router: return "Capability Router"
         case .connectors: return "Connectors"
         case .storage: return "Storage"
@@ -34,6 +38,8 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
         case .designSystem: return "design-system"
         case .appDesigner: return "app-designer"
         case .assetForge: return "asset-forge"
+        case .brand: return "brand"
+        case .knowledge: return "knowledge"
         case .router: return "router"
         case .connectors: return "connectors"
         case .storage: return "storage"
@@ -43,7 +49,7 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
 
     public var isPrimaryTab: Bool {
         switch self {
-        case .projects, .designSystem, .appDesigner, .assetForge: return true
+        case .projects, .designSystem, .appDesigner, .assetForge, .brand, .knowledge: return true
         default: return false
         }
     }
