@@ -90,12 +90,12 @@ struct ReviewObservation: Codable, Sendable {
     let passed: Bool
 }
 
-struct ReviewFinding: Codable, Sendable {
-    let rule: String
-    let target: String
-    let expected: String
-    let actual: String
-    let retest: String
+public struct ReviewFinding: Codable, Sendable {
+    public let rule: String
+    public let target: String
+    public let expected: String
+    public let actual: String
+    public let retest: String
     var overlapPx: Double?
     var bounds: ReviewBox?
 }
