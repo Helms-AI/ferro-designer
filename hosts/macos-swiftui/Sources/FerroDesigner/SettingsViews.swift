@@ -120,24 +120,24 @@ struct ConnectorsView: View {
     @State private var categoryFilter = "all"
     @State private var showAddServiceSheet = false
 
-    private var filteredConnectors: [ConnectorRecord] {
+    private func filtered(_ rows: [ConnectorRow]) -> [ConnectorRow] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return store.connectors.filter { conn in
+        return rows.filter { row in
             let matchesCategory: Bool = {
                 switch categoryFilter {
-                case "design": return conn.category == "design_system" || conn.category == "design_reference"
-                case "code": return conn.category == "code_hosting" || conn.category == "issue_tracking" || conn.category == "knowledge_base"
-                case "storage": return conn.category == "cloud_storage"
-                case "custom": return conn.sourceLayer == "user_custom" || conn.category == "custom"
+                case "design": return row.categoryKey == "design_system" || row.categoryKey == "design_reference"
+                case "code": return row.categoryKey == "code_hosting" || row.categoryKey == "issue_tracking" || row.categoryKey == "knowledge_base"
+                case "storage": return row.categoryKey == "cloud_storage"
+                case "custom": return row.isAdded || row.categoryKey == "custom"
                 default: return true
                 }
             }()
             if !matchesCategory { return false }
             if q.isEmpty { return true }
-            return conn.name.lowercased().contains(q)
-                || conn.id.lowercased().contains(q)
-                || conn.categoryDisplayName.lowercased().contains(q)
-                || conn.resourcesSummary.lowercased().contains(q)
+            return row.name.lowercased().contains(q)
+                || row.id.lowercased().contains(q)
+                || row.category.lowercased().contains(q)
+                || row.detail.lowercased().contains(q)
         }
     }
 
@@ -150,7 +150,10 @@ struct ConnectorsView: View {
             },
             set: { store.configuringConnectorID = $0?.id }
         )
-        let connectedCount = store.connectors.filter(\.isConnected).count
+        let rows = store.connectorRows()
+        let shownRows = filtered(rows)
+        // A service counts as connected only when Ferro Designer itself holds a sign-in for it.
+        let connectedCount = rows.filter { $0.state == .connected }.count
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -159,7 +162,7 @@ struct ConnectorsView: View {
                         Text("Connectors")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("\(store.connectors.count) services · \(connectedCount) connected · \(SecretStorage.process.summary)")
+                        Text("\(rows.count) services · \(connectedCount) connected · \(SecretStorage.process.summary)")
                             .font(.system(size: 12))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -203,21 +206,30 @@ struct ConnectorsView: View {
                     Spacer()
                 }
 
-                if !store.lastConnectorStatus.isEmpty {
+                // The one place that leads to the setting every disabled sign-in button names.
+                if !store.policy.allowsConnectorSignIn {
                     HStack(spacing: 10) {
-                        Text(store.lastConnectorStatus)
-                            .font(.system(size: 12, design: .monospaced))
+                        Text("Connector Network is off, so no service can sign in.")
+                            .font(.system(size: 12.5))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                         Spacer()
-                        if store.lastConnectorStatus.contains("Connector Network") {
-                            FerroSecondaryButton(title: "Open Policy Settings", palette: p) {
-                                store.navigate(to: .cliMcp)
-                            }
+                        FerroSecondaryButton(title: "Open Settings", palette: p) {
+                            store.navigate(to: .cliMcp)
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color(rgb: p.bgSurface))
+                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 }
 
-                if filteredConnectors.isEmpty {
+                if !store.lastConnectorStatus.isEmpty {
+                    Text(store.lastConnectorStatus)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                }
+
+                if shownRows.isEmpty {
                     Text("No services match this filter.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Color(rgb: p.textMuted))
@@ -226,8 +238,8 @@ struct ConnectorsView: View {
                         .background(Color(rgb: p.bgSurface))
                         .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
                 } else {
-                    ForEach(filteredConnectors) { conn in
-                        connectorRow(conn, palette: p)
+                    ForEach(shownRows) { row in
+                        connectorRow(row, palette: p)
                     }
                 }
             }
@@ -242,105 +254,107 @@ struct ConnectorsView: View {
         }
     }
 
+    /// One status, one category label, at most one button, and a menu for the rest.
     @ViewBuilder
-    private func connectorRow(_ conn: ConnectorRecord, palette p: ThemePalette) -> some View {
-        let isAuthenticating = store.authenticatingConnectorID == conn.id
-        // A sign-in is saved as an account. Older versions saved a bare Keychain item instead.
-        let hasSavedSignIn = (conn.isConnected && !conn.accounts.isEmpty)
-            || store.secretStore.hasSecret(account: LegacyConnectorTokenMigration.legacyAccount(for: conn.id))
-        // Only a service that a person or the project added takes a typed client ID.
-        let takesOwnClientID = conn.sourceLayer == "user_custom" || conn.sourceLayer == "project_override"
-        let hasPortal = conn.portalURL != nil && !(conn.portalURL?.isEmpty ?? true)
-
+    private func connectorRow(_ row: ConnectorRow, palette p: ThemePalette) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(conn.name)
+                    Text(row.name)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text(conn.sourceLayer == "user_custom" ? "Custom" : conn.categoryDisplayName)
+                    Text(row.category)
                         .font(.system(size: 11))
                         .foregroundStyle(Color(rgb: p.textMuted))
                 }
-                Text("\(conn.authLabel) · \(conn.resourcesSummary)")
+                Text(row.detail)
                     .font(.system(size: 12))
                     .foregroundStyle(Color(rgb: p.textSecondary))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
+                // Why the last sign-in did not work. A sentence wraps here; it would not fit a tag.
+                if let note = row.note {
+                    Text(note)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
 
-            // With one account, the row's own Disconnect button is the only control it needs.
-            if conn.accounts.count > 1 {
-                StudioActionMenu(title: conn.defaultAccountLabel ?? "Account", palette: p) {
-                    ForEach(conn.accounts) { account in
-                        Button {
-                            store.setDefaultConnectorAccount(handleID: account.accountHandleID)
-                        } label: {
-                            if account.isDefault {
-                                Label("\(account.label) (Default)", systemImage: "checkmark")
-                            } else {
-                                Text(account.label)
-                            }
-                        }
-                    }
-                    if let active = conn.accounts.first(where: \.isDefault) ?? conn.accounts.first {
-                        Divider()
-                        Button("Disconnect \(active.label)", role: .destructive) {
-                            store.disconnectConnectorAccount(handleID: active.accountHandleID, providerID: conn.id)
-                        }
-                    }
-                }
-            }
+            StatusTag(row.status, tone: statusColor(row.tone, palette: p), cornerRadius: p.radiusSm)
 
-            StatusTag(
-                conn.status,
-                tone: conn.blockedByPolicy ? Color(rgb: p.warning) : (conn.isConnected ? Color(rgb: p.success) : Color(rgb: p.textSecondary)),
-                cornerRadius: p.radiusSm
-            )
-
-            if hasPortal {
-                FerroSecondaryButton(title: "Open Web", palette: p) {
-                    store.openConnectorPortal(id: conn.id)
-                }
-            }
-            if takesOwnClientID {
-                FerroSecondaryButton(title: "Configure", palette: p) {
-                    store.configuringConnectorID = conn.id
-                }
-            }
-            if conn.blockedByPolicy {
-                // Policy-locked services do not expose sign-in actions.
-            } else if isAuthenticating {
+            if row.isWorking {
                 ProgressView()
                     .controlSize(.small)
-                FerroSecondaryButton(title: "Cancel", palette: p) {
-                    store.cancelConnectorAuth()
-                }
-            } else if hasSavedSignIn {
-                FerroSecondaryButton(title: "Disconnect", palette: p) {
-                    store.disconnectConnector(id: conn.id)
-                }
-            } else {
-                FerroSecondaryButton(title: conn.isConnected ? "Re-auth" : "Sign in", palette: p) {
-                    store.connectConnector(id: conn.id)
+            }
+            if let action = row.action {
+                FerroSecondaryButton(title: action.title, palette: p, isDisabled: row.actionIsBlocked) {
+                    perform(action, on: row)
                 }
             }
-            if conn.sourceLayer == "user_custom" {
-                Button {
-                    store.removeCustomConnectorService(id: conn.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color(rgb: p.textMuted))
+            if !row.menu.isEmpty {
+                StudioActionMenu(title: row.menuTitle, palette: p) {
+                    ForEach(Array(row.menu.enumerated()), id: \.offset) { index, item in
+                        // One divider sets the items that remove something apart from the rest.
+                        if item.removesSomething, index > 0, !row.menu[index - 1].removesSomething {
+                            Divider()
+                        }
+                        menuButton(item, on: row)
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("Remove custom service")
             }
         }
         .padding(14)
         .background(Color(rgb: p.bgSurface))
         .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 4).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+    }
+
+    private func statusColor(_ tone: ConnectorRow.Tone, palette p: ThemePalette) -> Color {
+        switch tone {
+        case .success: return Color(rgb: p.success)
+        case .warning: return Color(rgb: p.warning)
+        case .neutral: return Color(rgb: p.textSecondary)
+        }
+    }
+
+    private func perform(_ action: ConnectorRow.Action, on row: ConnectorRow) {
+        switch action {
+        case .connect, .reconnect, .tryAgain:
+            store.connectConnector(id: row.id)
+        case .cancel:
+            store.cancelConnectorAuth()
+        case .edit:
+            store.configuringConnectorID = row.id
+        }
+    }
+
+    @ViewBuilder
+    private func menuButton(_ item: ConnectorRow.MenuItem, on row: ConnectorRow) -> some View {
+        switch item {
+        case .useAccount(let account, _, let isDefault):
+            Button {
+                store.setDefaultConnectorAccount(handleID: account)
+            } label: {
+                if isDefault {
+                    Label(item.title, systemImage: "checkmark")
+                } else {
+                    Text(item.title)
+                }
+            }
+        case .openWebsite:
+            Button(item.title) { store.openConnectorPortal(id: row.id) }
+        case .edit:
+            Button(item.title) { store.configuringConnectorID = row.id }
+        case .signOut(let account, _):
+            Button(item.title, role: .destructive) {
+                store.disconnectConnectorAccount(handleID: account, providerID: row.id)
+            }
+        case .signOutAll, .removeOldSignIn:
+            Button(item.title, role: .destructive) { store.disconnectConnector(id: row.id) }
+        case .removeService:
+            Button(item.title, role: .destructive) { store.removeCustomConnectorService(id: row.id) }
+        }
     }
 
     private func importLocalFile() {

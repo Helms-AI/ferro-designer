@@ -787,6 +787,23 @@ public final class StudioStore {
         }
     }
 
+    /// The rows of the Connectors screen, made from the same facts as `connectorListEntries()`.
+    public func connectorRows() -> [ConnectorRow] {
+        let specs = Dictionary(
+            webConnectorRegistry.loadProviderSpecs().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        return connectors.map { record in
+            ConnectorRow(
+                record: record,
+                needsOwnClientID: needsOwnClientID(specs[record.id]),
+                signingIn: authenticatingConnectorID == record.id,
+                lastFailure: connectorSignInFailures[record.id],
+                hasOldSignIn: secretStore.hasSecret(account: LegacyConnectorTokenMigration.legacyAccount(for: record.id)),
+                signInAllowed: policy.allowsConnectorSignIn
+            )
+        }
+    }
+
     /// True for a service the person added that has no OAuth client ID yet, so it cannot start a sign-in.
     public func connectorNeedsOwnClientID(_ id: String) -> Bool {
         needsOwnClientID(webConnectorRegistry.providerSpec(for: id))
