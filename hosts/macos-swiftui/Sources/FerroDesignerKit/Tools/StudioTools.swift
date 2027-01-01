@@ -22,6 +22,7 @@ private extension StudioTools {
                     ? .string(DesignSystemSection(navigationID: store.designSystemSection).slug) : .null,
                 "palette": .string(store.paletteID.rawValue),
                 "preview_light_mode": .bool(store.designSystemPreviewLightMode),
+                "preview_variant": .string(store.designSystemPreviewVariant.rawValue),
                 "project": .text(store.activeProject?.id),
                 "system": .text(store.activeDesignSystem?.id),
                 "preview_repo": .text(store.selectedPreviewRepoFullName),

@@ -314,21 +314,23 @@ struct ContrastMatrixHeatmapView: View {
     @Bindable var store: StudioStore
     let ds: DesignSystemModel
     let palette: ThemePalette
-    let lightMode: Bool
+    let variant: ThemeVariant
 
     @State private var lastFixNote: String = ""
 
     var body: some View {
         let p = palette
-        let audits = ColorScience.auditContrastMatrix(for: ds, lightMode: lightMode)
+        let audits = ColorScience.auditContrastMatrix(for: ds, variant: variant)
         let failingCount = audits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
         let passingCount = audits.count - failingCount
+        // The repair changes dark and light colours. It does not reach the high-contrast ones.
+        let canRepair = variant != .highContrast
 
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
                 sectionCardHeader(
                     title: "Dual Contrast Matrix",
-                    subtitle: "WCAG 2.1 ratio paired with SAPC-APCA perceptual Lc (\(lightMode ? "Light" : "Dark") mode).",
+                    subtitle: "WCAG 2.1 ratio paired with SAPC-APCA perceptual Lc (\(variant.label) mode).",
                     palette: p
                 )
                 Spacer()
@@ -338,13 +340,19 @@ struct ContrastMatrixHeatmapView: View {
                 FerroSecondaryButton(
                     title: failingCount == 0 ? "All Pairs Pass" : "Auto-Fix Failing Pairs (\(failingCount))",
                     palette: p,
-                    isDisabled: failingCount == 0
+                    isDisabled: failingCount == 0 || !canRepair
                 ) {
-                    let fixed = store.autoFixContrastMatrix(lightMode: lightMode)
+                    let fixed = store.autoFixContrastMatrix(lightMode: variant == .light)
                     lastFixNote = fixed > 0
                         ? "Adjusted \(fixed) foreground token\(fixed == 1 ? "" : "s") to satisfy WCAG & APCA thresholds."
                         : "All audited pairs already meet contrast targets."
                 }
+            }
+
+            if !canRepair, failingCount > 0 {
+                Text("Auto-fix changes dark and light colours only.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.textSecondary))
             }
 
             if audits.isEmpty {
@@ -622,7 +630,7 @@ struct SurfacesAndZIndexView: View {
     let ds: DesignSystemModel
     let tokens: ResolvedDesignTokens
     let palette: ThemePalette
-    let lightMode: Bool
+    let variant: ThemeVariant
     let shadowTokensContent: AnyView
 
     @State private var newLayerName: String = ""
@@ -631,8 +639,9 @@ struct SurfacesAndZIndexView: View {
 
     var body: some View {
         let p = palette
+        let lightMode = variant == .light
         // The levels with the colours the stylesheets get. A level that follows a colour token shows that token's colour.
-        let levels = ds.surfaceStepColors(lightMode: lightMode)
+        let levels = ds.surfaceStepColors(variant: variant)
         let layers = ds.zIndexLayers.isEmpty ? ZIndexLayerToken.defaults : ds.zIndexLayers
 
         VStack(alignment: .leading, spacing: 20) {

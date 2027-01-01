@@ -21,6 +21,12 @@ public enum ThemeVariant: String, CaseIterable, Codable, Sendable, Identifiable 
         case .highContrast: "High contrast"
         }
     }
+
+    /// The variant whose accent starts a new ramp or a new derived set while this variant is shown.
+    ///
+    /// A high-contrast accent is itself derived from the brand colour. Deriving from it again would move the
+    /// system away from that colour, so high contrast starts from the dark accent.
+    public var seedVariant: ThemeVariant { self == .highContrast ? .dark : self }
 }
 
 /// How derived colours meet the colours a design system already has.
@@ -85,6 +91,19 @@ public extension DesignSystemModel {
         darkTokenOverrides[name] = nil
         lightShadowOverrides[name] = nil
         highContrastTokenOverrides[name] = nil
+    }
+
+    /// A copy for a preview in one variant, for code that reads colours by light or dark mode only.
+    ///
+    /// Reading the copy in dark mode gives the values of the high-contrast variant. The copy is for showing.
+    /// Never save it or export from it: its dark values are the high-contrast ones.
+    func viewed(as variant: ThemeVariant) -> DesignSystemModel {
+        guard variant == .highContrast else { return self }
+        var copy = self
+        copy.darkTokenOverrides.merge(highContrastTokenOverrides) { dark, highContrast in
+            highContrast.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? dark : highContrast
+        }
+        return copy
     }
 }
 

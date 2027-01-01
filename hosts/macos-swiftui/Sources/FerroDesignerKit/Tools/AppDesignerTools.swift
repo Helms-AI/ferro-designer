@@ -114,11 +114,13 @@ public enum AppDesignerTools: StudioToolModule {
             if ctx.store.appDesigner.surface != nil { try await Task.sleep(nanoseconds: 200_000_000) }
             return status(ctx.store)
         },
-        tool(.appPreviewOptionsSet, "options", "Set the sandbox platform target or the light/dark theme", changes: true, inputs: [
+        tool(.appPreviewOptionsSet, "options", "Set the sandbox platform target or the preview theme: dark, light or high contrast", changes: true, inputs: [
             "target": ToolInput.text("One of: \(AppPreviewTarget.all.joined(separator: ", "))"),
-            "light_mode": ToolInput.flag("True for light, false for dark")
+            "light_mode": ToolInput.flag("True for light, false for dark"),
+            "variant": ToolInput.text("dark, light or high-contrast. High contrast shows in the Design System tab and needs a system that holds such colors. Use this or light_mode, not both")
         ]) { ctx in
             let lightMode = try ctx.arguments.bool("light_mode")
+            let variant = try ctx.arguments.choice("variant", ThemeVariant.self)
             var target: String?
             if let requested = ctx.arguments.text("target") {
                 target = AppPreviewTarget.all.first { $0.lowercased() == requested.lowercased() }
@@ -126,9 +128,20 @@ public enum AppDesignerTools: StudioToolModule {
                     throw StudioToolError.invalidArgument(name: "target", reason: "use one of \(AppPreviewTarget.all.joined(separator: ", "))")
                 }
             }
-            guard target != nil || lightMode != nil else { throw StudioToolError.missingArgument("target or light_mode") }
+            guard target != nil || lightMode != nil || variant != nil else {
+                throw StudioToolError.missingArgument("target, variant or light_mode")
+            }
+            guard lightMode == nil || variant == nil else {
+                throw StudioToolError.invalidArgument(name: "variant", reason: "give variant or light_mode, not both")
+            }
+            if variant == .highContrast, ctx.store.activeDesignSystem?.hasHighContrastColors != true {
+                throw StudioToolError.invalidArgument(
+                    name: "variant", reason: "the active design system has no high-contrast colors; derive them with ds_theme_twins_derive"
+                )
+            }
             if let target { ctx.store.activePreviewTarget = target }
-            if let lightMode { ctx.store.designSystemPreviewLightMode = lightMode }
+            if let lightMode { ctx.store.designSystemPreviewVariant = ThemeVariant(lightMode: lightMode) }
+            if let variant { ctx.store.designSystemPreviewVariant = variant }
             ctx.store.persistSettings()
             return status(ctx.store)
         },
@@ -353,6 +366,7 @@ public enum AppDesignerTools: StudioToolModule {
             "rendered_size": renderedSize(store),
             "target": .string(store.activePreviewTarget),
             "light_mode": .bool(store.designSystemPreviewLightMode),
+            "variant": .string(store.designSystemPreviewVariant.rawValue),
             "design_preview": designPreview(store),
             "inspector": [
                 "open": .bool(store.isInspectorShown),

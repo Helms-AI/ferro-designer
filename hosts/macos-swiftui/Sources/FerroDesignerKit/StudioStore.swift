@@ -113,6 +113,8 @@ public final class StudioStore {
     public var designSystemPreviewLightMode: Bool = false {
         didSet {
             guard !isRestoringLightMode, !activeDesignSystemID.isEmpty else { return }
+            // Choosing light leaves the high-contrast preview, so a later choice of dark shows dark.
+            if designSystemPreviewLightMode { highContrastPreviewSystemIDs.remove(activeDesignSystemID) }
             designSystemLightModeByID[activeDesignSystemID] = designSystemPreviewLightMode
             if hasBootstrapped {
                 persistSettings()
@@ -120,6 +122,31 @@ public final class StudioStore {
         }
     }
     private var isRestoringLightMode: Bool = false
+    /// The systems whose preview shows the high-contrast variant in place of dark. Kept until the app quits.
+    private var highContrastPreviewSystemIDs: Set<String> = []
+    /// The variant the Design System tab shows for the active system.
+    ///
+    /// High contrast sits on a dark canvas, so `designSystemPreviewLightMode` is false while it is shown.
+    /// Setting high contrast does nothing for a system that holds no such colours.
+    public var designSystemPreviewVariant: ThemeVariant {
+        get {
+            if designSystemPreviewLightMode { return .light }
+            guard let system = activeDesignSystem, system.hasHighContrastColors,
+                  highContrastPreviewSystemIDs.contains(system.id) else { return .dark }
+            return .highContrast
+        }
+        set {
+            guard let system = activeDesignSystem else { return }
+            switch newValue {
+            case .highContrast:
+                guard system.hasHighContrastColors else { return }
+                highContrastPreviewSystemIDs.insert(system.id)
+            case .dark, .light:
+                highContrastPreviewSystemIDs.remove(system.id)
+            }
+            designSystemPreviewLightMode = newValue == .light
+        }
+    }
     public var activePreviewTarget: String = "macOS · SwiftUI"
     public var lastExportStatus: String = ""
 

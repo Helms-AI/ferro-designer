@@ -144,9 +144,10 @@ struct DesignSystemStudioView: View {
         if let ds = store.activeDesignSystem {
             let bundleURL = store.persistence.bundleDirectoryURL(for: ds.id)
             let bundleFiles = store.bundleFiles(for: ds.id)
-            let isLight = store.designSystemPreviewLightMode
-            let tokens = ResolvedDesignTokens(system: ds, fallback: p, lightMode: isLight, bundleURL: bundleURL)
-            let stagePalette = Self.makeStagePalette(system: ds, fallback: p, tokens: tokens, lightMode: isLight)
+            let variant = store.designSystemPreviewVariant
+            let isLight = variant == .light
+            let tokens = ResolvedDesignTokens(system: ds, fallback: p, variant: variant, bundleURL: bundleURL)
+            let stagePalette = Self.makeStagePalette(system: ds, fallback: p, tokens: tokens, variant: variant)
             let isSearching = !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
             let stageSpacing = CGFloat(max(14, Int(round(24.0 * tokens.density.spacingMultiplier))))
             let stagePadding = CGFloat(max(18, Int(round(28.0 * tokens.density.spacingMultiplier))))
@@ -259,19 +260,23 @@ struct DesignSystemStudioView: View {
 
                     Divider().overlay(Color(rgb: p.borderSubtle)).padding(.vertical, 4)
 
-                    // Dark / Light preview toggle for this design system
+                    // The variant this design system is shown in. High contrast is offered only when the system has it.
                     VStack(alignment: .leading, spacing: 6) {
                         Text("THEME PREVIEW")
                             .font(.system(size: 10, weight: .semibold))
                             .tracking(0.8)
                             .foregroundStyle(Color(rgb: p.textMuted))
                             .padding(.horizontal, 6)
-                        Picker("Preview Theme", selection: $store.designSystemPreviewLightMode) {
-                            Text("Dark").tag(false)
-                            Text("Light").tag(true)
+                        // Three segments do not fit a narrow sidebar, so the same choice falls back to a menu
+                        // before a label clips.
+                        ViewThatFits(in: .horizontal) {
+                            previewVariantPicker(ds: ds)
+                                .pickerStyle(.segmented)
+                                .fixedSize()
+                            previewVariantPicker(ds: ds)
+                                .pickerStyle(.menu)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
                     }
                     .padding(.bottom, 4)
@@ -352,12 +357,7 @@ struct DesignSystemStudioView: View {
                                     }
                                 }
                                 Button("Explore Directions…") {
-                                    Task {
-                                        _ = await store.startWizard(
-                                            flow: .creativeDirection,
-                                            goal: "Explore an evolved visual direction for \(ds.name)"
-                                        )
-                                    }
+                                    showArtDirectionSheet = true
                                 }
                                 if ds.origin?.inheritanceMode == .linkedBase {
                                     Button("Check Upstream Drift…") {
@@ -370,7 +370,7 @@ struct DesignSystemStudioView: View {
                                 }
                             }
                             ContrastStandingTag(
-                                standing: ContrastStanding(designSystem: ds, lightMode: isLight),
+                                standing: ContrastStanding(designSystem: ds, variant: variant),
                                 palette: stagePalette
                             )
                             .fixedSize()
@@ -381,8 +381,8 @@ struct DesignSystemStudioView: View {
                         }
 
                         switch activeSectionID {
-                        case 0: overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
-                        case 1: colorsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
+                        case 0: overviewSection(ds: ds, tokens: tokens, palette: stagePalette, variant: variant)
+                        case 1: colorsSection(ds: ds, tokens: tokens, palette: stagePalette, variant: variant)
                         case 2: typographySection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 3: spacingSection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 4: radiusSection(ds: ds, tokens: tokens, palette: stagePalette)
@@ -392,7 +392,7 @@ struct DesignSystemStudioView: View {
                                 ds: ds,
                                 tokens: tokens,
                                 palette: stagePalette,
-                                lightMode: isLight,
+                                variant: variant,
                                 shadowTokensContent: AnyView(shadowsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight))
                             )
                         case 6, 7:
@@ -415,7 +415,7 @@ struct DesignSystemStudioView: View {
                         case 17:
                             PagePatternsStudioView(store: store, ds: ds, palette: stagePalette)
                         default:
-                            overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
+                            overviewSection(ds: ds, tokens: tokens, palette: stagePalette, variant: variant)
                         }
                     }
                     .padding(stagePadding)
@@ -526,7 +526,17 @@ struct DesignSystemStudioView: View {
 
     // MARK: - Section 0: Overview (Adaptive Editorial Cover Hero + At a Glance + Themes + Voice & Rules)
 
-    private func overviewSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, lightMode: Bool) -> some View {
+    /// The choice of preview variant. The caller sets the picker style.
+    private func previewVariantPicker(ds: DesignSystemModel) -> some View {
+        Picker("Preview Theme", selection: $store.designSystemPreviewVariant) {
+            ForEach(ds.themeVariants) { variant in
+                Text(variant.label).tag(variant)
+            }
+        }
+        .labelsHidden()
+    }
+
+    private func overviewSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, variant: ThemeVariant) -> some View {
         VStack(alignment: .leading, spacing: 26) {
             // Adaptive Editorial Cover Hero (height: 288) — 100% generic across any imported system
             AdaptiveCoverHero(ds: ds, tokens: t)
@@ -568,25 +578,20 @@ struct DesignSystemStudioView: View {
                 }
             }
 
-            // Themes notes + clickable Dark/Light tiles
+            // Themes notes + one clickable tile per variant the system has
             VStack(alignment: .leading, spacing: 12) {
                 Text("Themes")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color(rgb: p.textPrimary))
                 HStack(spacing: 12) {
-                    themeMiniTile(
-                        title: "Dark",
-                        tokens: ResolvedDesignTokens(system: ds, fallback: p, lightMode: false),
-                        active: !lightMode
-                    ) {
-                        store.designSystemPreviewLightMode = false
-                    }
-                    themeMiniTile(
-                        title: "Light",
-                        tokens: ResolvedDesignTokens(system: ds, fallback: p, lightMode: true),
-                        active: lightMode
-                    ) {
-                        store.designSystemPreviewLightMode = true
+                    ForEach(ds.themeVariants) { tile in
+                        themeMiniTile(
+                            title: tile.label,
+                            tokens: ResolvedDesignTokens(system: ds, fallback: p, variant: tile),
+                            active: tile == variant
+                        ) {
+                            store.designSystemPreviewVariant = tile
+                        }
                     }
                 }
                 let themeBullets = ds.themesNotes.filter { matches($0) }
@@ -655,7 +660,7 @@ struct DesignSystemStudioView: View {
 
     // MARK: - Section 1: Colors (Semantically Grouped + Dark/Light Hex + Live WCAG + Usage + Copy)
 
-    private func colorsSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, lightMode: Bool) -> some View {
+    private func colorsSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, variant: ThemeVariant) -> some View {
         let colorTokens = ds.tokens.filter {
             $0.dtcgType == "color" && matches($0.name, $0.cssVar, $0.value, $0.usage, $0.group)
         }
@@ -663,8 +668,15 @@ struct DesignSystemStudioView: View {
 
         return VStack(alignment: .leading, spacing: 20) {
             if normalizedQuery.isEmpty {
-                OklchTonalGeneratorCard(store: store, ds: ds, tokens: t, palette: p, lightMode: lightMode)
-                ContrastMatrixHeatmapView(store: store, ds: ds, palette: p, lightMode: lightMode)
+                // The generator starts from the accent of the seed variant, never from a high-contrast accent.
+                OklchTonalGeneratorCard(
+                    store: store,
+                    ds: ds,
+                    tokens: ResolvedDesignTokens(system: ds, fallback: p, variant: variant.seedVariant),
+                    palette: p,
+                    lightMode: variant == .light
+                )
+                ContrastMatrixHeatmapView(store: store, ds: ds, palette: p, variant: variant)
             }
 
             if colorTokens.isEmpty {
@@ -686,7 +698,7 @@ struct DesignSystemStudioView: View {
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
                         ForEach(section.tokens) { tok in
-                            colorTokenCard(tok, ds: ds, tokens: t, palette: p, lightMode: lightMode)
+                            colorTokenCard(tok, ds: ds, tokens: t, palette: p, variant: variant)
                         }
                     }
                 }
@@ -695,13 +707,18 @@ struct DesignSystemStudioView: View {
         }
     }
 
-    private func colorTokenCard(_ tok: DesignToken, ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, lightMode: Bool) -> some View {
-        let activeHex = ds.resolvedColorHex(named: tok.name, lightMode: lightMode, fallback: tok.value)
-        let darkHex = ds.resolvedColorHex(named: tok.name, lightMode: false, fallback: tok.value)
-        let lightHex = ds.resolvedColorHex(named: tok.name, lightMode: true, fallback: tok.value)
+    private func colorTokenCard(_ tok: DesignToken, ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, variant: ThemeVariant) -> some View {
+        let activeHex = ds.resolvedColorHex(named: tok.name, variant: variant, fallback: tok.value)
+        let darkHex = ds.resolvedColorHex(named: tok.name, variant: .dark, fallback: tok.value)
+        let lightHex = ds.resolvedColorHex(named: tok.name, variant: .light, fallback: tok.value)
+        // A colour without a high-contrast value of its own reads its dark value, so it gets no third chip.
+        let highContrastHex = ds.hasHighContrastColors
+            ? ds.resolvedColorHex(named: tok.name, variant: .highContrast, fallback: tok.value)
+            : darkHex
+        let differsInHighContrast = highContrastHex.lowercased() != darkHex.lowercased()
         // The score is the one the contrast audit gives this colour. A system that names its canvas another way
         // is scored against the canvas of the preview.
-        let ratio = ds.contrastOnItsBackground(tokenNamed: tok.name, lightMode: lightMode)
+        let ratio = ds.contrastOnItsBackground(tokenNamed: tok.name, variant: variant)
             ?? (activeHex.hasPrefix("#") ? PaletteRGB.wcagContrastRatio(PaletteRGB(hex: activeHex), t.canvasRGB) : 0)
         let cssName = tok.cssVar.isEmpty ? "--\(tok.name.replacingOccurrences(of: ".", with: "-"))" : tok.cssVar
 
@@ -711,10 +728,13 @@ struct DesignSystemStudioView: View {
                     .fill(activeHex.hasPrefix("#") ? Color(rgb: PaletteRGB(hex: activeHex)) : Color(rgb: p.bgElevated))
                     .frame(height: 68)
                     .overlay(alignment: .bottomLeading) {
-                        if darkHex.lowercased() != lightHex.lowercased() {
+                        if darkHex.lowercased() != lightHex.lowercased() || differsInHighContrast {
                             HStack(spacing: 4) {
                                 swatchMiniChip(label: "D", hex: darkHex)
                                 swatchMiniChip(label: "L", hex: lightHex)
+                                if differsInHighContrast {
+                                    swatchMiniChip(label: "HC", hex: highContrastHex)
+                                }
                             }
                             .padding(6)
                         }
@@ -1716,11 +1736,12 @@ struct DesignSystemStudioView: View {
         system: DesignSystemModel,
         fallback p: ThemePalette,
         tokens t: ResolvedDesignTokens,
-        lightMode: Bool
+        variant: ThemeVariant
     ) -> ThemePalette {
+        let lightMode = variant == .light
         func hex(_ names: [String], _ def: String) -> PaletteRGB {
             for n in names {
-                let raw = system.resolvedColorHex(named: n, lightMode: lightMode, fallback: "")
+                let raw = system.resolvedColorHex(named: n, variant: variant, fallback: "")
                 if raw.hasPrefix("#"), raw.count >= 4 {
                     return PaletteRGB(hex: raw)
                 }
@@ -3180,8 +3201,8 @@ private struct ArtDirectionExplorerSheet: View {
     }
 
     private func candidateCard(_ candidate: ArtDirectionCandidate, isSelected: Bool, chrome p: ThemePalette) -> some View {
-        let lightMode = store.designSystemPreviewLightMode
-        let tokens = ResolvedDesignTokens(system: candidate.designSystem, fallback: p, lightMode: lightMode)
+        // A direction is shown in the variant the tab previews. One without high-contrast colours shows its dark ones.
+        let tokens = ResolvedDesignTokens(system: candidate.designSystem, fallback: p, variant: store.designSystemPreviewVariant)
         let btnSpec = ComponentSpec(name: "Button", tierLabel: "atom", states: [], collapsePx: 220, roleContract: "button", group: "Actions", ferroUIControlId: "UiButton")
 
         return VStack(alignment: .leading, spacing: 10) {
