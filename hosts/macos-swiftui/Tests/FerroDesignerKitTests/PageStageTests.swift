@@ -802,6 +802,24 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(r.body["aa_issues"]?.arrayValue?.map { $0["text"]?.textValue }, ["Too faint"], r.body.jsonString)
     }
 
+    /// Showing hidden words again must not start the page's own fade, or the next words are read while see-through.
+    func testWordsWithAColorTransitionAreAllMeasured() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Answer</title></head><body style="margin:0"><main>
+        <h1 style="margin:0;color:#fff;transition:color 3s;background-image:linear-gradient(#000,#000)">
+        <strong>Ten</strong> <span>four times two and a half</span></h1></main></body></html>
+        """)
+        defer { server.stop() }
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = try await server.start()
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600])
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.map { $0["found"] }, ["21.00:1", "21.00:1"], r.body.jsonString)
+        XCTAssertEqual(r.body["check_by_eye"]?.arrayValue?.count, 0, r.body.jsonString)
+    }
+
     func testReducedMotionReachesStylesAndScripts() async throws {
         _ = NSApplication.shared
         let file = h.root.appendingPathComponent("motion.html")

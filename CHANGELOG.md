@@ -68,6 +68,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - **Shared Ferro top bar:** the window header now matches FerroCapture and the other Ferro apps. It is 50 points high, with the window buttons centered in it, the app icon and wordmark, the tabs in the middle of the window, and a gear for Settings. A narrow window shortens the project and design system names before it drops the wordmark.
 
 ### Fixed
+- `app_accessibility` measures every line of words over a picture, also on pages that fade their text color. Before, some lines came back as "not measured".
 - The accessibility check no longer asks for a pause button on a picture that comes to rest within five seconds.
 - `app_capture`, `app_diagnostics` and `app_accessibility` keep the size of the open page when no size is given, and the two reports say which size they measured. Before, they went back to 1440 by 900 without a word.
 - `app_accessibility` measures every one of several alike links over a picture, and reports the worst. Before, it measured only the first.
