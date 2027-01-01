@@ -2646,14 +2646,9 @@ struct DesignReferencesSheet: View {
                         .foregroundStyle(Color(rgb: p.textSecondary))
                     StudioMenuPicker(
                         selection: $mobbinPlatform,
-                        options: ["web", "ios", "android"],
-                        label: { id in
-                            switch id {
-                            case "ios": return "iOS"
-                            case "android": return "Android"
-                            default: return "Web"
-                            }
-                        },
+                        // Mobbin's search covers these two. It has no Android screens to search.
+                        options: ["web", "ios"],
+                        label: { id in id == "ios" ? "iOS" : "Web" },
                         palette: p
                     )
                     .frame(width: 112)
@@ -2693,7 +2688,7 @@ struct DesignReferencesSheet: View {
                     Text("Search real app screens via Mobbin")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text("Uses your connected Mobbin MCP bridge or OAuth account.")
+                    Text("Searches as the Mobbin account you connected in Settings.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }

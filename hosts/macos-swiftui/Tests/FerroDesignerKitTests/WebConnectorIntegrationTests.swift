@@ -196,6 +196,8 @@ final class WebConnectorIntegrationTests: XCTestCase {
             MobbinScreen(id: "scr-1", appName: "Linear", title: "Command Palette", platform: .web, imageURL: URL(string: "https://cdn.example.com/scr-1.png")),
             MobbinScreen(id: "scr-2", appName: "Stripe", title: "Onboarding", platform: .ios, imageURL: nil),
         ]
+        // A search runs as a connected Mobbin account.
+        _ = try registry.linkAccount(providerID: "mobbin", label: "default", authSource: "mcp_authorization")
         let mobbinBridge = MobbinBridgeService(
             registry: registry,
             transport: MockMobbinTransport(screens: mockScreens)
