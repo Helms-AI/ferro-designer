@@ -13,18 +13,22 @@ permissions:
 
 jobs:
   ferro:
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.4.0
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.6.0
     with:
       ferro-version: "0.5.2"
       deps: "Helms-AI/ferro-ui@v0.7.3 Helms-AI/ferro-web@v0.3.0"
       atomic-guard: true
       architect-version: "0.5.0"
-      workflows-ref: v1.4.0
+      workflows-ref: v1.6.0
+      swift-cache-paths: hosts/macos-swiftui/.build
       plugin-path: plugin
       marketplace: Helms-AI/ferro-marketplace
       pure-ferro-dirs: "src tests"
       version-file: src/version.ferro
-      prebuild: "swift test --package-path hosts/macos-swiftui"
+      # Pull requests bundle the build that the tests already made. Pushes compile the release build.
+      prebuild: >-
+        echo "FERRO_DESIGNER_CONFIGURATION=${{ github.event_name == 'pull_request' && 'debug' || 'release' }}" >> "$GITHUB_ENV" &&
+        swift test --package-path hosts/macos-swiftui
     secrets: inherit
   backmerge:
     needs: [ferro]
@@ -32,5 +36,5 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-backmerge-develop.yml@v1.4.0
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-backmerge-develop.yml@v1.6.0
     secrets: inherit
