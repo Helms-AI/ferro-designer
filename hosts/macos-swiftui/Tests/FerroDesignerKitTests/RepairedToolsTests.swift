@@ -26,15 +26,9 @@ private struct FixedAssetGenerator: AssetGenerating {
 /// A headless call from another process on the same data directory, with offline services.
 @MainActor
 func externalToolCall(_ id: StudioCapabilityID, _ arguments: [String: String], root: URL) async -> StudioCommandResult {
-    let store = StudioStore(
-        coreBridge: FerroCoreBridge(binaryURL: nil),
-        secretStore: InMemorySecretStore(),
-        auditLogger: AuditLogger(fileURL: root.appendingPathComponent("audit.jsonl")),
+    let store = StudioStore.isolated(
         persistence: DiskPersistenceStore(rootURL: root),
-        harnessDiscovery: OfflineHarnessDiscovery(),
-        assistantEngine: ScriptedAssistant([AssistantReply(text: "Reply", modelLabel: "Test")]),
-        githubService: LiveGitHubService(processRunner: OfflineProcessRunner()),
-        processRunner: OfflineProcessRunner()
+        assistantEngine: ScriptedAssistant([AssistantReply(text: "Reply", modelLabel: "Test")])
     )
     store.loadPersistedState()
     return await StudioToolDispatcher(store: store, isLiveApp: false)

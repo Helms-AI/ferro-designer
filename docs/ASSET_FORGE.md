@@ -1,11 +1,53 @@
-# Asset Forge (`studio-asset-forge`)
+# Asset Forge
 
-The **Asset Forge** is a distraction-free, full-bleed interactive viewer paired directly with the **global AI assistant chat**—zero parameter sidebars, zero preset toolbars, and zero filmstrip clutter.
+Asset Forge shows one generated asset in a full-width viewer. You describe the asset to the Assistant; the screen has no prompt box of its own.
 
-## How It Works
-1. **Describe what you want in chat** (e.g., *"A brushed titanium desk lamp with warm amber glow"* or *"A minimal geometric logo mark for Ferro"*).
-2. **The selected installed harness generates the object live** (`Claude Code`, `Codex`, `Ollama`, or local fallback synthesis) using structured JSON output.
-3. **The viewer renders the result immediately:**
-   - **3D objects (`scene3d`):** Native `SceneKit` multi-part geometry (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) with PBR materials, studio lighting, drag-to-orbit, and scroll-to-zoom.
-   - **2D visuals & mockups (`visual2d`):** Sandboxed `WKWebView` displaying crisp vector SVG/HTML centered on the active theme canvas.
-4. **Iterate conversationally:** Follow-up messages refine or replace the displayed object in place, with full `Cmd+Z` / `Shift+Cmd+Z` undo/redo.
+## How it works
+
+1. **Describe it in the Assistant**, for example "A brushed titanium desk lamp with a warm amber glow" or "A minimal geometric logo mark".
+2. **A model generates it.** The Router names the provider for 2D and for 3D work (see `CAPABILITY_ROUTER.md`). The app calls the `claude` or `codex` command line tool, or a local Ollama. The instruction carries the tokens of the active design system, and the viewer says which system and which colour mode the asset follows. While the model works, a status line names it and has a **Cancel** button.
+3. **The viewer shows the answer.** A model returns one of two kinds:
+
+   | Kind | What the model returns | How it shows |
+   | :--- | :--- | :--- |
+   | `scene3d` | A list of parts. Each part is a basic shape (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) with a colour, metalness, roughness, glow, chamfer and opacity | `SceneKit` draws the parts with physically based materials and four lights. Drag to orbit, scroll to zoom. The scene turns slowly when the model asks for it |
+   | `visual2d` | One SVG | A web view that can load nothing from outside the SVG |
+
+4. **Refine it.** A follow-up prompt, or one of up to three suggestions under the viewer, generates a changed version. Each version is saved as a new asset. Undo takes a generation back.
+
+When no harness is installed, or the answer is neither a scene nor an SVG, generation fails with a message and **Retry**. The app makes no placeholder asset.
+
+## The buttons over the viewer
+
+| Button | What it does |
+| :--- | :--- |
+| **History (n)** | Lists the generated assets, newest first, each marked `3D` or `2D`. Choosing one shows it |
+| **Refine…** | Starts a guided refinement of the asset on show |
+| **Promote to System** | Saves the asset into the `assets/` folder of the active design system, for the colour mode on show |
+| **Export to Repo…** | Writes the asset into the assets folder of a linked repository's local checkout. It opens no pull request |
+| **Export** | Saves a file: SVG for a 2D asset, JSON for a 3D scene |
+
+## Not built
+
+- Staged streaming of a 3D object while it is generated.
+- View modes (`PBR`, `Wireframe`, `Clay`, `Normals`) and a `Split 2D/3D` view.
+- Camera presets and a turntable control.
+- A version filmstrip. History is a list.
+- Parametric sliders for a generated object.
+- Mesh files. A 3D asset is a scene of basic shapes, saved as JSON. The app writes no `.glb` or `.usdz` file and runs no Blender or CadQuery.
+- Raster images. A 2D asset is always an SVG.
+
+## Tools
+
+| Tool | What it does |
+| :--- | :--- |
+| `forge_object_3d` | Generates a 2D or 3D asset and saves it to the history |
+| `forge_asset_refine` | Generates a changed version of an asset and saves it as a new asset |
+| `forge_refinements_list` | Suggests next steps for an asset |
+| `forge_status`, `forge_cancel` | Says whether an asset is being generated; stops the generation |
+| `forge_asset_list`, `forge_asset_get`, `forge_asset_select` | Lists the assets, returns one with its SVG or scene, shows one on the screen |
+| `forge_asset_attach` | Adds an asset to a design system's bundle |
+| `forge_asset_export_repo` | Writes an asset into a linked repository's local checkout |
+| `forge_asset_export` | Exports an asset to a file |
+
+Generation from the command line or MCP is off until you turn on local asset generation (see Process-Level Safety Boundaries in `AI_AND_MCP.md`).

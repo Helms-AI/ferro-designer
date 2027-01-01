@@ -47,9 +47,9 @@ struct ToolHarness {
     /// Store with one Ferro Core system ("ferro-core") and one project ("demo") bound to it.
     init(
         assistantEngine: any AssistantServing = ScriptedAssistant([]),
-        assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(processRunner: OfflineProcessRunner()),
-        imageGenerator: any ImageGenerating = HarnessImageGenerator(processRunner: OfflineProcessRunner()),
-        githubService: any GitHubServing = LiveGitHubService(processRunner: OfflineProcessRunner()),
+        assetGenerator: (any AssetGenerating)? = nil,
+        imageGenerator: (any ImageGenerating)? = nil,
+        githubService: (any GitHubServing)? = nil,
         processRunner: any ProcessRunning = OfflineProcessRunner(),
         designMarkdownLibrary: any DesignMarkdownLibrary = OfflineDesignMarkdownLibrary(),
         harnessDiscovery: any HarnessDiscovering = OfflineHarnessDiscovery()
@@ -58,22 +58,14 @@ struct ToolHarness {
         let persistence = DiskPersistenceStore(rootURL: root)
         _ = try persistence.saveDesignSystem(.ferroCoreDefault())
         try persistence.saveProjects([GitHubProject(id: "demo", name: "Demo", designSystemId: "ferro-core", repos: [])])
-        store = StudioStore(
-            coreBridge: FerroCoreBridge(binaryURL: nil),
-            secretStore: InMemorySecretStore(),
-            auditLogger: AuditLogger(fileURL: root.appendingPathComponent("audit.jsonl")),
+        store = StudioStore.isolated(
             persistence: persistence,
             harnessDiscovery: harnessDiscovery,
             assetGenerator: assetGenerator,
             imageGenerator: imageGenerator,
             assistantEngine: assistantEngine,
             githubService: githubService,
-            webConnectorRegistry: WebConnectorRegistryBridge(configDirectory: root.appendingPathComponent("connectors", isDirectory: true)),
             designMarkdownLibrary: designMarkdownLibrary,
-            claudeDiscovery: LiveClaudeDesignDiscoveryService(
-                claudeRootURL: root.appendingPathComponent("claude", isDirectory: true),
-                processRunner: OfflineProcessRunner()
-            ),
             processRunner: processRunner
         )
         store.loadPersistedState()

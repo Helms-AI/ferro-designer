@@ -113,14 +113,10 @@ final class LegacyConnectorTokenMigrationTests: XCTestCase {
         defer { f.cleanUp() }
         let dataRoot = f.root.appendingPathComponent("data", isDirectory: true)
         let auditFile = dataRoot.appendingPathComponent("audit.jsonl")
-        let store = StudioStore(
-            coreBridge: FerroCoreBridge(binaryURL: nil),
+        let store = StudioStore.isolated(
             secretStore: f.secrets,
-            auditLogger: AuditLogger(fileURL: auditFile),
             persistence: DiskPersistenceStore(rootURL: dataRoot),
-            harnessDiscovery: OfflineHarnessDiscovery(),
-            webConnectorRegistry: f.registry,
-            processRunner: OfflineProcessRunner()
+            webConnectorRegistry: f.registry
         )
         store.loadPersistedState()
         XCTAssertTrue(f.secrets.save(account: "connector.figma", secret: "old-figma-token"))

@@ -52,6 +52,8 @@ let package = Package(
             name: "FerroDesignerKitTests",
             dependencies: [
                 "FerroDesignerKit",
+                // The interface tests host the app's own screens.
+                "FerroDesigner",
                 .product(name: "FerroWebConnectorsKit", package: "swift"),
                 .product(name: "FerroWebConnectorsOAuth", package: "swift"),
                 .product(name: "FerroWebConnectorsAgent", package: "swift"),

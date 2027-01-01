@@ -199,6 +199,7 @@ struct StudioMenuPicker<T: Hashable>: View {
                 .foregroundStyle(Color(rgb: palette.textMuted))
                 .padding(.trailing, 9)
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .overlay(
             RoundedRectangle(cornerRadius: palette.radiusSm + 2)

@@ -253,6 +253,39 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertFalse(said.contains("good.md"), said)
     }
 
+    func testAHeadingNeverTakesTheNameOfAPartOfThePage() throws {
+        let site = FileManager.default.temporaryDirectory.appendingPathComponent("docs-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: site) }
+        func put(_ path: String, _ text: String) throws {
+            let file = site.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        }
+        try put("docs-pages.ts", XCTUnwrap(SiteStarter.docsFiles["docs-pages.ts"]))
+        // A small stand-in for the Markdown package. It reads only second-level headings.
+        try put("node_modules/marked/package.json", #"{"name":"marked","type":"module","main":"index.js"}"#)
+        try put("node_modules/marked/index.js", #"""
+        export class Marked {
+          constructor({ renderer }) { this.renderer = renderer; }
+          parse(text) {
+            const self = { parser: { parseInline: tokens => tokens[0].text } };
+            return text.replace(/^## (.+)$/gm, (_, words) => this.renderer.heading.call(self, { tokens: [{ text: words }], depth: 2 }));
+          }
+        }
+        """#)
+        try put("package.json", #"{"type":"module"}"#)
+        try put("content/docs/nav.json", #"[{"title":"Start","pages":["vault"]}]"#)
+        try put("content/docs/vault.md", "# Vault\n\nFind a picture.\n\n## Search\n\n## Results\n\n## Content\n")
+        try put("run.ts", "import { writeDocs } from './docs-pages.ts';\nwriteDocs(process.cwd(), 'Site');\nconsole.log('written');\n")
+
+        XCTAssertTrue(try runNode("run.ts", in: site).contains("written"))
+
+        let page = try String(contentsOf: site.appendingPathComponent("docs/vault/index.html"), encoding: .utf8)
+        let ids = page.matches(of: /\sid="([^"]+)"/).map { String($0.1) }
+        XCTAssertTrue(ids.contains("search-2"), ids.joined(separator: " "))
+        XCTAssertEqual(ids.count, Set(ids).count, ids.joined(separator: " "))
+    }
+
     func testNewSiteHasDocumentation() async throws {
         let r = await h.call(.siteCreate, ["name": "Anvil"])
         let folder = URL(fileURLWithPath: try XCTUnwrap(r.body["folder"]?.textValue))

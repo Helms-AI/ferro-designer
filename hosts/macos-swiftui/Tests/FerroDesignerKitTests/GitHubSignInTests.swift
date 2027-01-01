@@ -34,7 +34,7 @@ final class GitHubSignInTests: XCTestCase {
         "Not signed in to GitHub. Run `gh auth login` in Terminal, then choose Refresh GitHub."
 
     private func harness(gh: ScriptedGh) throws -> ToolHarness {
-        try ToolHarness(githubService: LiveGitHubService(processRunner: gh))
+        try ToolHarness(githubService: LiveGitHubService(processRunner: gh, searchRoots: []))
     }
 
     private func gitHubRow(_ store: StudioStore) throws -> ConnectorRow {
