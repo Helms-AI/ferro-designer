@@ -28,7 +28,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | Area | Tools |
 | :--- | :--- |
 | **Status and checks** | `designer_status`, `designer_tck` |
-| **Design context** | `designer_context`, `designer_tools` |
+| **Design context** | `designer_context`, `designer_tools`, `designer_handoff` |
 | **Export** | `export_bundle`, `widget_catalog_export` |
 | **Models and routing** | `router_get`, `model_select`, `router_set_override`, `router_set_mode` |
 | **Audits** | `gate_audit_wcag`, `audit_repo`, `mcp_events` |
@@ -159,3 +159,13 @@ A command line or MCP caller cannot change the safety policy:
 Use `ferro-designer designer context --project web --json` to look up the project's system, repository and preview. Supply `--system` as an optional assertion. A mismatch fails before an edit. Use the returned system ID explicitly on later calls. An absent revision or preview means the information was unavailable.
 
 Use `ferro-designer designer tools --query ds_upsert_component --known-inputs name,system --json` to compare a client's inputs with this server. Omitting `--known-inputs` lets you search by topic. The tool reports the full input schema, effects and known prerequisites. Authorization is checked again at execution. Compare `catalog_fingerprint` from `capabilities --json` with the same field in the MCP tool list's `_meta` when diagnosing an older installation.
+
+### Review a proposed page change
+
+`designer_handoff` reads a linked checkout and keeps its proposals in Designer’s local data folder. A terminal or other client can use `ferro-designer designer handoff` with the same arguments.
+
+1. Supply `--project`, `--repo` and `--action catalog`. Pass `--sources` as a JSON array of relative source paths. The catalog separates descriptions and HTML specimens from source components. It recognizes a named TSX function and its local props interface, or a same-module SwiftUI view with stored inputs. It reports unresolved inputs for manual review.
+2. Post a revision to the project thread with `designer_converse`. In the app, pin feedback to that revision. Feedback identifies the reviewed revision. It never gives permission to write files.
+3. Use `--action draft` with `--thread-id`, `--artifact-id`, `--revision`, `--page` and `--placements`. Each placement names a source file and maps the component’s inputs to existing identifiers on the page. For example, `[{"source":"src/atoms/ThemeSwitch.tsx","bindings":{"theme":"theme","onToggle":"toggleTheme"}}]` connects the component to the page’s own state and action. Insertions use a single `{/* Designer */}` or `// Designer` line. A TSX page with one closing `</main>` line can use that line as the insertion point. A page in an unsupported language gets guidance only.
+4. Attach a completed passing visual review with `--review-id` or a saved direction selection with `--board-id`. Include extra tests with `--acceptance`. To revise a draft, send the complete new proposal with `--parent-id` pointing to the previous draft. The original remains available.
+5. Run `--action verify --draft-id ID` with the same project and repository immediately before applying a proposed diff. Changed source, assets, feedback or evidence require fresh review. Only `proposed` contains an applicable proposal. Build and test in a separate checkout, including focus, callbacks and saved state. The source checks are conservative and do not replace a compiler or a running test. The handoff tool never applies a change, runs a build or reports that these tests passed.
