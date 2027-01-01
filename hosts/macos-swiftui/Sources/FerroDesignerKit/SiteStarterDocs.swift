@@ -285,8 +285,8 @@ extension SiteStarter {
     .docs main li + li { margin-top: 6px; }
     .docs code { font-family: var(--font-mono); font-size: 0.92em; overflow-wrap: anywhere; }
     .docs main :is(p, li, td, dd) code { padding: 0.12em 0.35em; border-radius: var(--radius-sm, 4px); background: color-mix(in oklab, var(--color-border), transparent 72%); }
-    .code { position: relative; }
-    .code pre { padding: 20px 100px 20px 20px; overflow-x: auto; background: var(--color-surface); border-radius: var(--radius-sm, 4px); line-height: 1.65; }
+    .code { position: relative; padding-right: 96px; background: var(--color-surface); border-radius: var(--radius-sm, 4px); }
+    .code pre { padding: 20px 0 20px 20px; overflow-x: auto; background: var(--color-surface); border-radius: var(--radius-sm, 4px); line-height: 1.65; }
     .code pre code { overflow-wrap: normal; }
     .code button { position: absolute; top: 9px; right: 9px; min-height: 44px; padding: 0 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm, 4px); background: var(--color-surface); color: var(--color-ink, var(--color-text-primary, CanvasText)); font: 600 0.95rem var(--font-sans); cursor: pointer; }
     .code button:hover { background: var(--color-elevated, var(--color-surface)); }
@@ -297,6 +297,7 @@ extension SiteStarter {
     main :is(td, li) > a:only-child { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
     blockquote { padding: 14px 18px; background: var(--color-elevated, var(--color-surface)); border-radius: var(--radius-sm, 4px); }
     blockquote p:first-child { margin-top: 0 !important; }
+    .docs main img { max-width: 100%; height: auto; }
     figure img { width: 100%; height: auto; border-radius: var(--radius-sm, 4px); }
     figcaption { margin-top: 8px; color: var(--color-ink-muted, var(--color-text-secondary, currentColor)); font-size: 1rem; }
     .docs-list { display: grid; gap: 10px; }
@@ -322,6 +323,7 @@ extension SiteStarter {
       .docs-bar { flex-wrap: wrap; position: static; }
       .docs-search { flex: 1 0 100%; }
       html { scroll-padding-top: 16px; }
+      .code { padding-right: 0; }
       .code pre { padding: 18px 18px 72px; white-space: pre-wrap; overflow-wrap: anywhere; }
       .code pre code { overflow-wrap: anywhere; }
       .code button { top: auto; bottom: 14px; right: 14px; }

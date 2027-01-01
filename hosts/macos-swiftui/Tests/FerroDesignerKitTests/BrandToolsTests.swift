@@ -74,6 +74,24 @@ final class BrandToolsTests: XCTestCase {
         XCTAssertTrue(h.store.brand(for: "ferro-core").marks.isEmpty)
     }
 
+    func testAFocusedBoardShowsThePartnerForTheOtherGround() throws {
+        func mark(_ id: String, _ ground: BrandGround, _ status: BrandMarkStatus = .chosen, product: String = "Ferro UI") -> BrandMark {
+            BrandMark(id: id, title: id, role: .symbol, ground: ground, status: status, rationale: "", svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"><title>\(id)</title></svg>", assetID: nil, product: product)
+        }
+        var brand = h.store.brand(for: "ferro-core")
+        brand.marks = [mark("other", .dark, product: "Ferro"), mark("draft", .dark, .candidate), mark("ui-light", .light), mark("ui-dark", .dark)]
+        let system = try XCTUnwrap(h.store.activeDesignSystem)
+        func lead(_ focus: String) throws -> [String] {
+            let html = BrandBoard.html(brand: brand, system: system, focus: focus)
+            let pair = try XCTUnwrap(html.components(separatedBy: "<section class=\"pair\">").dropFirst().first?.components(separatedBy: "</section>").first)
+            return pair.components(separatedBy: "alt=\"").dropFirst().compactMap { $0.components(separatedBy: "\"").first }
+        }
+        XCTAssertEqual(try lead("ui-light"), ["ui-light", "ui-dark"])
+        XCTAssertEqual(try lead("ui-dark"), ["ui-light", "ui-dark"])
+        XCTAssertEqual(try lead("draft"), ["ui-light", "draft"], "the focused mark itself is always shown")
+        XCTAssertEqual(try lead("other"), ["other", "other"], "a mark with no partner is shown on both")
+    }
+
     func testBoardShowsMarksOnBothGroundsAndEscapesText() async throws {
         _ = await save("one", status: "chosen")
         _ = await h.call(.brandUpdate, ["name": "<b>Ferro</b>"])

@@ -443,6 +443,18 @@ public enum PageStageScripts {
     const files = performance.getEntriesByType('resource').map(r => ({ url: r.name, bytes: r.transferSize || r.encodedBodySize || 0 }));
     const nav = performance.getEntriesByType('navigation')[0];
     const root = document.scrollingElement || document.documentElement;
+    const size = (w, h) => `${Math.round(w)} x ${Math.round(h)}`;
+    const stretched = [...document.images].filter(img => {
+      if (!img.naturalWidth || !img.naturalHeight || img.clientWidth < 8 || img.clientHeight < 8) return false;
+      if (getComputedStyle(img).objectFit !== 'fill') return false;
+      const change = (img.clientWidth / img.clientHeight) / (img.naturalWidth / img.naturalHeight);
+      return change > 1.03 || change < 1 / 1.03;
+    }).slice(0, 20).map(img => ({
+      where: 'img' + (img.id ? '#' + img.id : img.classList.length ? '.' + img.classList[0] : ''),
+      picture: img.currentSrc.startsWith('data:') ? 'inline' : img.currentSrc,
+      drawn: size(img.clientWidth, img.clientHeight),
+      own_size: size(img.naturalWidth, img.naturalHeight)
+    }));
     return JSON.stringify({
       problems: stage.problems,
       fps: total ? Math.round(1000 * gaps.length / total) : 0,
@@ -459,6 +471,7 @@ public enum PageStageScripts {
       webgpu_devices: stage.gpuDevices,
       running_animations: document.getAnimations().filter(a => a.playState === 'running').length,
       images_without_alt: document.querySelectorAll('img:not([alt])').length,
+      stretched_images: stretched,
       h1_count: document.querySelectorAll('h1').length,
       title: document.title
     });

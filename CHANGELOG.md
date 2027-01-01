@@ -5,6 +5,10 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_diagnostics` lists pictures that are drawn out of shape (`stretched_images`), with their drawn size and own size.
+- `brand_board` shows a mark's partner for the other background. Before, it drew a dark mark on the dark panel, where nobody could see it.
+- In a new site's documentation, pictures keep their shape and the copy button never covers code.
+- Four design lessons: show one thing in several materials, let a library draw its own catalogue, keep buttons out of scrolling code, and keep pictures in shape.
 - `app_accessibility` can try each choice on a page, such as every theme of a theme switch, and report on each one (`each`).
 - Three design lessons: check every theme, let the page wear the product, and size a side picture from the words beside it.
 - `app_accessibility` measures words that are in view where they are, and leaves the page at the same scroll position. Before, it scrolled to them, which faded words in a pinned scene and reported a false failure.

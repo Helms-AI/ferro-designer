@@ -402,6 +402,30 @@ final class PageStageTests: XCTestCase {
     }
 
     /// A page with a choice of themes is a different page in each one.
+    func testDiagnosticsNameStretchedPictures() async throws {
+        _ = NSApplication.shared
+        let picture = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100'%3E%3C/svg%3E"
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Pictures</title></head><body>
+        <img id="tall" alt="" src="\(picture)" style="width:200px;height:300px">
+        <img id="right" alt="" src="\(picture)" style="width:300px;height:150px">
+        <img id="cropped" alt="" src="\(picture)" style="width:200px;height:300px;object-fit:cover">
+        <img id="hidden" alt="" src="\(picture)" style="display:none"></body></html>
+        """)
+        defer { server.stop() }
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = try await server.start()
+        _ = await h.call(.appCapture, ["width": 800, "height": 900, "wait": 0.3])
+        let r = await h.call(.appDiagnostics)
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        let found = r.body["stretched_images"]?.arrayValue ?? []
+        XCTAssertEqual(found.compactMap { $0["where"]?.textValue }, ["img#tall"], r.body.jsonString)
+        XCTAssertEqual(found.first?["drawn"]?.textValue, "200 x 300")
+        XCTAssertEqual(found.first?["own_size"]?.textValue, "200 x 100")
+    }
+
     func testTheAuditChecksEachChoice() async throws {
         _ = NSApplication.shared
         let server = try CachingPictureServer(html: """

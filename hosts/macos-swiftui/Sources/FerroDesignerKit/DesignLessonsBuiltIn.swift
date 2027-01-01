@@ -315,6 +315,26 @@ extension DesignLesson {
              "Don't give a picture beside a headline only a width in vw.",
              why: "On a wide screen the text column stops at its maximum and moves in, but the picture keeps growing, until it covers the words.",
              how: "width: min(63vw, 100vw - var(--gutter) - the width of the words). Look at 1920 pixels.",
-             seen: "Ferro Theme: clean at 1440, and the headline ran over the picture at 1920")
+             seen: "Ferro Theme: clean at 1440, and the headline ran over the picture at 1920"),
+        make("one-object-many-materials", "Show one thing in several materials, perfectly lined up", .good, [.web, .image],
+             "When a product gives the same thing in several forms, make one picture, refine it into each material, and let the visitor choose which one fills the frame.",
+             why: "The eye sees that only the surface changed, which explains the idea faster than words.",
+             how: "Make the first picture, then forge_asset_refine it, so edges stay in place. Stack the pictures, cut them with clip-path, and move the cuts with a registered @property. Add radio buttons, and no motion with reduced motion.",
+             seen: "Ferro UI: one window milled, punched and polished, for web, terminal and SwiftUI"),
+        make("catalogue-from-the-library", "Let the library draw its own catalogue", .good, [.web, .desktop],
+             "Build a component catalogue from a program that calls the real library, and show each result beside the code that made it.",
+             why: "A hand-made copy drifts from the product. Real output also shows what is missing.",
+             how: "Save the output as data, show it in a shadow root with the library's own styles, and mark it inert. Add search, a group filter and arrow keys.",
+             seen: "Ferro UI: drawing 312 controls showed which extra styles each one needs", "https://storybook.js.org/blog/how-to-document-your-design-system-best-practices-tools/"),
+        make("nothing-over-scrolling-code", "Keep buttons out of scrolling code", .bad, [.web],
+             "Don't float a copy button over a code block and make room with padding inside it.",
+             why: "The padding scrolls away with the code, so the button covers the end of long lines.",
+             how: "Put the space on the wrapper outside the scrolling element, or put the button below the code.",
+             seen: "Ferro UI docs: the last bracket of a line sat under the button"),
+        make("pictures-keep-their-shape", "Give every picture height: auto", .bad, [.web, .image],
+             "Don't limit a picture's width in CSS when its tag has a height.",
+             why: "The height stays, and the picture is stretched. Contrast and size checks don't notice.",
+             how: "img { max-width: 100%; height: auto }. app_diagnostics lists stretched_images.",
+             seen: "Ferro UI docs: a screenshot was drawn twice as tall as it should be")
     ]
 }

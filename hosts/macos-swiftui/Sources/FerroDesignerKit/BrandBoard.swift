@@ -23,7 +23,11 @@ public enum BrandBoard {
         var sections: [String] = []
 
         func lead(_ ground: BrandGround) -> BrandMark? {
-            focused ?? roles.lazy.compactMap { brand.mark($0, on: ground) }.first ?? shown.first { $0.product == nil }
+            if let focused {
+                if focused.ground == ground || focused.ground == .any { return focused }
+                return brand.mark(focused.role, on: ground, product: focused.product) ?? focused
+            }
+            return roles.lazy.compactMap { brand.mark($0, on: ground) }.first ?? shown.first { $0.product == nil }
         }
         if let light = lead(.light), let dark = lead(.dark) {
             sections.append("<section class=\"pair\">\(panel("light", image(light, height: 200)))\(panel("dark", image(dark, height: 200)))</section>")
