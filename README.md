@@ -16,6 +16,27 @@ sh scripts/bundle-macos.sh
 open dist/FerroDesigner.app
 ```
 
+### Try it without your saved sign-ins
+
+Three variables keep a run away from your real data:
+
+| Variable | Effect |
+| :--- | :--- |
+| `FERRO_DESIGNER_SECRETS=memory` | Keeps every secret in memory. The run reads nothing from Keychain and writes nothing to it |
+| `FERRO_WEB_CONNECTORS_DIR=<folder>` | Keeps connector accounts and added services in that folder |
+| `FERRO_DESIGNER_DATA_DIR=<folder>` | Keeps design systems, projects and logs in that folder |
+
+```sh
+FERRO_DESIGNER_SECRETS=memory \
+FERRO_WEB_CONNECTORS_DIR=/tmp/ferro-designer-try/connectors \
+FERRO_DESIGNER_DATA_DIR=/tmp/ferro-designer-try/data \
+dist/FerroDesigner.app/Contents/MacOS/FerroDesigner
+```
+
+Any value of `FERRO_DESIGNER_SECRETS` other than `keychain` means memory, so a mistyped value never reaches Keychain. The Connectors screen says when secrets are in memory.
+
+The run still uses the command line tools you are signed in to, such as `gh` and `claude`.
+
 ## Verification Gates
 ```sh
 node .rules/sync.mjs --check

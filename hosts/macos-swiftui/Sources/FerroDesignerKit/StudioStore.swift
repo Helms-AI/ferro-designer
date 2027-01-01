@@ -315,7 +315,7 @@ public final class StudioStore {
 
     public init(
         coreBridge: FerroCoreBridge = FerroCoreBridge(),
-        secretStore: any SecretStoring = KeychainSecretStore(),
+        secretStore: any SecretStoring = SecretStorage.process.store,
         auditLogger: AuditLogger = AuditLogger(),
         mcpTrafficStore: McpTrafficStore? = nil,
         persistence: any PersistenceStoring = DiskPersistenceStore(),
