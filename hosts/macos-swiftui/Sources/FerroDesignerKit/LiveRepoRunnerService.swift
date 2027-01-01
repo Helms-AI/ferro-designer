@@ -219,7 +219,7 @@ public actor LiveRepoSessionManager {
     private var ending: ProcessEnd? = nil
 
     /// How long an app gets to end on the quit signal before it is ended by force.
-    private static let quitGrace: TimeInterval = 0.4
+    private static let quitGrace: TimeInterval = 2
     /// A forced end cannot be ignored. This bound only guards against a stuck system.
     private static let forcedEndBound: TimeInterval = 5
 
@@ -486,7 +486,7 @@ public actor LiveRepoSessionManager {
     public func stop() async {
         guard let app = running else {
             // Another stop is ending the app right now. Return when it is gone, like that stop.
-            if let ending { _ = await ending.wait(seconds: Self.quitGrace + Self.forcedEndBound) }
+            if let ending { _ = await ending.wait(seconds: Self.quitGrace + Self.forcedEndBound + 1) }
             return
         }
         running = nil
