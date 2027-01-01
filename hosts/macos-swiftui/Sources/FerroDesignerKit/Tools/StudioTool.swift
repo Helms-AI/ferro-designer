@@ -325,6 +325,7 @@ public enum StudioToolRegistry {
         RepairedTools.self,
         DesignerContextTools.self,
         DesignerHandoffTools.self,
+        DesignerProductTools.self,
         DesignerConversationTools.self,
         ProjectTools.self,
         DesignSystemTools.self,

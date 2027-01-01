@@ -9,6 +9,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case designerContext = "designer_context"
     case designerTools = "designer_tools"
     case designerHandoff = "designer_handoff"
+    case designerProduct = "designer_product"
     case dsGet = "ds_get"
     case exportBundle = "export_bundle"
     case routerGet = "router_get"

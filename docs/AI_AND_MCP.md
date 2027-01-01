@@ -28,7 +28,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | Area | Tools |
 | :--- | :--- |
 | **Status and checks** | `designer_status`, `designer_tck` |
-| **Design context** | `designer_context`, `designer_tools`, `designer_handoff` |
+| **Design context** | `designer_context`, `designer_tools`, `designer_handoff`, `designer_product` |
 | **Export** | `export_bundle`, `widget_catalog_export` |
 | **Models and routing** | `router_get`, `model_select`, `router_set_override`, `router_set_mode` |
 | **Audits** | `gate_audit_wcag`, `audit_repo`, `mcp_events` |
@@ -215,3 +215,12 @@ Use `ferro-designer designer tools --query ds_upsert_component --known-inputs na
 3. Use `--action draft` with `--thread-id`, `--artifact-id`, `--revision`, `--page` and `--placements`. Each placement names a source file and maps the component’s inputs to existing identifiers on the page. For example, `[{"source":"src/atoms/ThemeSwitch.tsx","bindings":{"theme":"theme","onToggle":"toggleTheme"}}]` connects the component to the page’s own state and action. Insertions use a single `{/* Designer */}` or `// Designer` line. A TSX page with one closing `</main>` line can use that line as the insertion point. A page in an unsupported language gets guidance only.
 4. Attach a completed passing visual review with `--review-id` or a saved direction selection with `--board-id`. Include extra tests with `--acceptance`. To revise a draft, send the complete new proposal with `--parent-id` pointing to the previous draft. The original remains available.
 5. Run `--action verify --draft-id ID` with the same project and repository immediately before applying a proposed diff. Changed source, assets, feedback or evidence require fresh review. Only `proposed` contains an applicable proposal. Build and test in a separate checkout, including focus, callbacks and saved state. The source checks are conservative and do not replace a compiler or a running test. The handoff tool never applies a change, runs a build or reports that these tests passed.
+### Stage a shared product identity
+
+Use `designer_product` or `ferro-designer designer product` to prepare a local website specimen, a SwiftUI welcome view with a macOS asset catalog and a standalone icon family. These actions never write to the linked checkout.
+
+1. Choose a symbol in the project's brand for each background, or one suitable for both. Supply `product` for a named product. Run `--action stage --project ID` to save one content-addressed snapshot. The brand revision pins the original drawings, product name, light and dark colors, and design-system revision.
+2. Optionally include `board_id` with `board_revision` to carry the selected hero headline into both previews. A current hero choice and matching symbols are required. To pin an existing handoff, supply `web_repo` and `web_handoff_id` or `native_repo` and `native_handoff_id`. When both are present they must refer to the same thread, artifact, revision and board. A proposal for the wrong platform fails the check.
+3. Open `web/index.html` under the returned `folder`. Add `native/Welcome.swift` and `native/Assets.xcassets` to an isolated macOS target to preview `ProductWelcome`. The export includes a favicon, responsive hero images, social cards and icons at 16, 32 and 128 px on both grounds. These are standalone specimens. Verify application behavior and usage rights before sharing.
+4. After choosing a new mark, run `stage` with `previous_id` set to the earlier `stage_id`. Inspect `changed` and the affected destinations. Run `--action verify --project ID --stage-id STAGE` to check source references and saved file hashes. `drifts` names stale inputs or files, including a replaced favicon. Designer leaves the evidence intact.
+5. Choose `adopt` or `defer` with one `destination` of `web`, `native` or `icons`, along with the project and stage IDs. This records a local decision only for that destination. Adoption requires a clean verification. No build or deployment is implied.
