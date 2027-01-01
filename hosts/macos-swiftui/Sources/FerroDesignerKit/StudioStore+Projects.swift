@@ -145,12 +145,17 @@ extension StudioStore {
     /// Reads the signed-in GitHub account without loading repositories.
     func refreshGitHubIdentity() async -> GitHubServiceError? {
         githubAccounts = await githubService.listAuthAccounts()
-        switch await githubService.currentUser() {
+        let answer = await githubService.currentUser()
+        hasReadGitHubSignIn = true
+        defer { showGitHubSignInOnConnectors() }
+        switch answer {
         case .success(let login):
             githubUser = login
+            githubSignInFailure = nil
             return nil
         case .failure(let error):
             githubUser = ""
+            githubSignInFailure = error
             return error
         }
     }

@@ -358,11 +358,13 @@ final class StudioToolsTests: XCTestCase {
         let services = try XCTUnwrap(res.body["providers"]?.arrayValue)
         XCTAssertEqual(services.count, 12)
         let states: [ToolValue] = ["not_connected", "connecting", "connected", "needs_sign_in", "unavailable", "locked"]
-        let signIns: [ToolValue] = ["one_click", "access_key", "not_offered"]
+        let signIns: [ToolValue] = ["one_click", "access_key", "command_line", "not_offered"]
         for service in services {
             XCTAssertTrue(service["state"].map(states.contains) ?? false, "\(service)")
             XCTAssertTrue(service["sign_in"].map(signIns.contains) ?? false, "\(service)")
         }
+        // Only GitHub signs in through a command line tool of its own.
+        XCTAssertEqual(services.filter { $0["sign_in"] == "command_line" }.map { $0["id"] }, ["github"])
 
         let mobbin = await h.listed("mobbin")
         XCTAssertEqual(mobbin?["name"], "Mobbin")

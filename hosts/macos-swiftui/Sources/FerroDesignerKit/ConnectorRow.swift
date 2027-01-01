@@ -164,6 +164,10 @@ public struct ConnectorRow: Identifiable, Equatable, Sendable {
             if entry.signIn == .accessKey {
                 return Standing(status: "Uses access keys", tone: .neutral, action: nil)
             }
+            if entry.signIn == .commandLine {
+                // The sign-in happens in Terminal, so the row has no button. The note says what to run.
+                return Standing(status: "Not connected", note: entry.reason, tone: .neutral, action: nil)
+            }
             // A reason here is why the last sign-in was refused. The person can try again.
             if let refused = entry.reason {
                 return Standing(status: "Sign-in failed", note: refused, tone: .warning, action: .tryAgain)

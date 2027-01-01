@@ -1683,6 +1683,9 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     /// The account the Connectors screen names beside "Connected". Nil when there is no name worth showing.
     /// It stays on this Mac's screen: no tool returns it.
     public var signedInAs: String?
+    /// For a service that signs in through a command line tool and is not connected:
+    /// what the tool says and what the person does next. Nil for every other service.
+    public var signInNote: String?
 
     public init(
         id: String,
@@ -1704,11 +1707,13 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         defaultAccountLabel: String? = nil,
         state: ConnectorState? = nil,
         signIn: ConnectorSignInOffer = .oneClick,
-        signedInAs: String? = nil
+        signedInAs: String? = nil,
+        signInNote: String? = nil
     ) {
         self.state = state ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
         self.signIn = signIn
         self.signedInAs = signedInAs
+        self.signInNote = signInNote
         self.id = id
         self.name = name
         self.authLabel = authLabel
@@ -1731,7 +1736,7 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, authLabel, status, isConnected, resourcesSummary, mcpSource
         case category, categoryDisplayName, portalURL, issuerURL, authorizeURL, tokenURL
-        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel, state, signIn, signedInAs
+        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel, state, signIn, signedInAs, signInNote
     }
 
     /// The state of a record that was made without one.
@@ -1763,6 +1768,7 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
             ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
         self.signIn = (try? c.decodeIfPresent(ConnectorSignInOffer.self, forKey: .signIn)) ?? .oneClick
         self.signedInAs = try? c.decodeIfPresent(String.self, forKey: .signedInAs)
+        self.signInNote = try? c.decodeIfPresent(String.self, forKey: .signInNote)
     }
 }
 

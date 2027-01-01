@@ -21,6 +21,9 @@ public enum ConnectorSignInOffer: String, Codable, CaseIterable, Sendable {
     /// One press, then the browser.
     case oneClick = "one_click"
     case accessKey = "access_key"
+    /// The person signs in with a command line tool in Terminal. Ferro Designer reads that
+    /// sign-in and has no button for it.
+    case commandLine = "command_line"
     case notOffered = "not_offered"
 }
 
@@ -145,6 +148,9 @@ public struct ConnectorListEntry: Codable, Equatable, Identifiable, Sendable {
             return (.unavailable, "\(record.name) has no sign-in from Ferro Designer.")
         case .accessKey:
             return (.notConnected, "Uses access keys, not a browser sign-in.")
+        case .commandLine:
+            // What the tool says, when somebody asked it. A failed browser sign-in has nothing to add here.
+            return (.notConnected, record.signInNote ?? "\(record.name) signs in through its command line tool.")
         case .oneClick:
             if needsOwnClientID {
                 return (.unavailable, "Needs your own OAuth client ID before it can sign in.")

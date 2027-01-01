@@ -66,10 +66,13 @@ final class ConnectorSignInTests: XCTestCase {
                 connectorId: id, config: nil, policy: allowed, secretStore: f.secrets, urlOpener: SignInPageOpener(approves: false)
             )
             XCTAssertNotEqual(result, .failure(.missingClientConfiguration(id)), id)
+            // GitHub follows the gh tool and starts no sign-in. `GitHubSignInTests` pins what it answers.
+            if id == "github" { continue }
             if case .failure(let error) = result { XCTFail("\(id): \(error)") }
         }
-        // Claude Design signs in through the Claude command line tool, not through a browser sign-in of its own.
-        XCTAssertEqual(access.requested, Self.officialServices.filter { $0 != "claude-design" })
+        // Neither command line tool goes through a browser sign-in of the app's own:
+        // Claude Design signs in through `claude`, and GitHub through `gh` in Terminal.
+        XCTAssertEqual(access.requested, Self.officialServices.filter { !["claude-design", "github"].contains($0) })
     }
 
     func testAClientIDTypedEarlierIsNotUsedForAnOfficialService() async {
