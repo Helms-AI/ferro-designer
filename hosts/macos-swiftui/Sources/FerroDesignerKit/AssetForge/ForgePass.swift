@@ -57,6 +57,17 @@ public enum ForgePass: String, Codable, CaseIterable, Identifiable, Comparable, 
         }
     }
 
+    /// One line on what a follow-up prompt keeps of the asset when it starts from this pass.
+    /// Nil for the last pass: a follow-up then starts from the whole asset.
+    public var followUpLine: String? {
+        switch self {
+        case .scaffold: "A follow-up keeps these shapes and builds the edges and surfaces anew."
+        case .geometry: "A follow-up keeps these shapes and edges and builds the surfaces anew."
+        case .materials: "A follow-up starts from the asset as generated, without the changes of the controls."
+        case .binding: nil
+        }
+    }
+
     /// The colour of a part that has no surface of its own yet.
     public static let blankColorHex = "#8c9199"
 }

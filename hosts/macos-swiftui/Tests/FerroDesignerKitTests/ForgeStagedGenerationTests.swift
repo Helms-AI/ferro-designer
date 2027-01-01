@@ -227,6 +227,22 @@ final class ForgeStagedGenerationTests: XCTestCase {
         XCTAssertTrue(launch.input.contains("User request: a desk lamp"))
     }
 
+    func testAFollowUpTellsClaudeTheAssetAtThePassItStartsFrom() async throws {
+        let claude = ScriptedClaude(lines: try stream(answer))
+        let before = ForgeAsset(id: "lamp", prompt: "a lamp", title: "Old Lamp", summary: "s", providerLabel: "t", kind: .scene3d, scene3d: lamp)
+        var followUp = request
+        followUp.prompt = "make the shade blue"
+        followUp.currentAsset = before
+        followUp.fromPass = .geometry
+
+        _ = await LiveHarnessAssetGenerator(processRunner: claude, timeoutSeconds: 5).generate(followUp) { _ in }
+
+        let input = try XCTUnwrap(claude.launches.first).input
+        XCTAssertTrue(input.contains(LiveHarnessAssetGenerator.refinementContext(of: before, from: .geometry)), input)
+        XCTAssertTrue(input.contains("pass v2 Live Geometry"), input)
+        XCTAssertTrue(input.contains("User request: make the shade blue"))
+    }
+
     func testTheAssetIsTheWholeAnswer() async throws {
         let result = await generate(with: ScriptedClaude(lines: try stream(answer)))
 

@@ -303,6 +303,7 @@ struct AssetForgeView: View {
     ///
     /// The controls act on the asset itself, which the last pass shows. At a pass before it the bar
     /// keeps its height and says so in their place, so that the viewer does not jump from pass to pass.
+    /// It also says there what a follow-up prompt keeps of the asset when it starts from that pass.
     /// While the answer for an asset arrives, the bar keeps its height too, and tells how far the answer is.
     private func tuningBar(generated: ForgeSceneSpec, palette p: ThemePalette) -> some View {
         let controls = ViewThatFits(in: .horizontal) {
@@ -320,11 +321,17 @@ struct AssetForgeView: View {
             } else {
                 // Hidden only here: a modifier that un-hides would also bring back the names that the sliders say themselves.
                 controls.hidden().accessibilityHidden(true).overlay(alignment: .leading) {
-                    Text("The controls change the asset itself. Choose \(ForgePass.binding.version) to use them.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color(rgb: p.textMuted))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("The controls change the asset itself. Choose \(ForgePass.binding.version) to use them.")
+                        if let followUp = store.forgeFollowUpLine {
+                            Text(followUp)
+                        }
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    // The lines wrap in a narrow stage, where the controls they stand in for take more rows.
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
