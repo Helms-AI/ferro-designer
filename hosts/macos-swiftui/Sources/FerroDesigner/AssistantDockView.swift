@@ -51,6 +51,7 @@ struct AssistantDockView: View {
             ]
         case .appDesigner:
             return [
+                StudioStore.designPageStarter,
                 "Inspect the active repo preview for token drift",
                 "Suggest a patch to align buttons with the design system"
             ]
@@ -458,7 +459,10 @@ struct AssistantDockView: View {
     }
 
     private func selectStarterPrompt(_ prompt: String) {
-        if prompt.hasPrefix("/") {
+        if prompt == StudioStore.designPageStarter {
+            // The same run as /design-page, with its check that a page is on show.
+            store.startDesignPageRun()
+        } else if prompt.hasPrefix("/") {
             store.handleAssistantSlashCommand(prompt)
         } else {
             store.aiInput = prompt
