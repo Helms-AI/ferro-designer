@@ -174,8 +174,15 @@ public extension StudioStore {
             guard let report = ToolValue(json: try await stage.evaluate(PageStageScripts.diagnostics)), case .object = report else {
                 throw StudioToolError.failed("the page returned an unreadable report")
             }
-            return report
+            return Self.naming(size, in: report)
         }
+    }
+
+    /// Says which size a report is about.
+    private static func naming(_ size: CGSize, in report: ToolValue) -> ToolValue {
+        guard case .object(var fields) = report else { return report }
+        fields["viewport"] = ["width": .number(size.width), "height": .number(size.height)]
+        return .object(fields)
     }
 
     /// Contrast, names, sizes and structure, for WCAG AA and AAA.
@@ -184,7 +191,7 @@ public extension StudioStore {
             guard let report = ToolValue(json: try await stage.evaluate(PageStageScripts.accessibility)), case .object(let fields) = report else {
                 throw StudioToolError.failed("the page returned an unreadable report")
             }
-            return .object(try await measureTextOverPictures(fields, on: stage, width: Int(size.width)))
+            return Self.naming(size, in: .object(try await measureTextOverPictures(fields, on: stage, width: Int(size.width))))
         }
     }
 
@@ -221,22 +228,28 @@ public extension StudioStore {
         var left: [ToolValue] = [], measured: [ToolValue] = []
         var aa = fields["aa_issues"]?.arrayValue ?? [], aaa = fields["aaa_issues"]?.arrayValue ?? []
         for item in fields["check_by_eye"]?.arrayValue ?? [] {
-            guard case .object(var entry) = item, case .some(.number(let mark)) = entry.removeValue(forKey: "mark"), measured.count < 16 else {
+            guard case .object(var entry) = item, case .some(.array(let marks)) = entry.removeValue(forKey: "marks"), measured.count < 16 else {
                 left.append(item)
                 continue
             }
-            let words = try Self.decodePageReply(PageWords.self, try await stage.evaluate(PageStageScripts.showGround(of: Int(mark))))
-            let picture = try await stage.capture(width: width)
-            _ = try await stage.evaluate(PageStageScripts.showWords)
-            guard let ratio = TextGround.lowestContrast(ink: words.ink, on: picture, boxes: words.boxes, pageWidth: width) else {
+            var worst: (ratio: Double, large: Bool)?
+            for case .number(let mark) in marks {
+                let words = try Self.decodePageReply(PageWords.self, try await stage.evaluate(PageStageScripts.showGround(of: Int(mark))))
+                let picture = try await stage.capture(width: width)
+                _ = try await stage.evaluate(PageStageScripts.showWords)
+                if let ratio = TextGround.lowestContrast(ink: words.ink, on: picture, boxes: words.boxes, pageWidth: width), ratio < worst?.ratio ?? .infinity {
+                    worst = (ratio, words.large)
+                }
+            }
+            guard let (ratio, large) = worst else {
                 left.append(.object(entry))
                 continue
             }
             entry["found"] = .string(ContrastLevel.ratioText(ratio, decimals: 2))
-            entry["needed"] = .string(words.large ? "AA 3, AAA 4.5" : "AA 4.5, AAA 7")
+            entry["needed"] = .string(large ? "AA 3, AAA 4.5" : "AA 4.5, AAA 7")
             measured.append(.object(entry))
             entry["rule"] = "text contrast over a picture"
-            if ratio < (words.large ? 3 : 4.5) { aa.append(.object(entry)) } else if ratio < (words.large ? 4.5 : 7) { aaa.append(.object(entry)) }
+            if ratio < (large ? 3 : 4.5) { aa.append(.object(entry)) } else if ratio < (large ? 4.5 : 7) { aaa.append(.object(entry)) }
         }
         fields["aa_issues"] = .array(aa)
         fields["aaa_issues"] = .array(aaa)

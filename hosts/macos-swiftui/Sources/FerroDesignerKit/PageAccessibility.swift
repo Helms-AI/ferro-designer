@@ -3,7 +3,7 @@ extension PageStageScripts {
     static let accessibility = #"""
     // A color on its way to another one is not what people read.
     for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
-    const issues = { aa: new Map(), aaa: new Map() }, eye = new Map(), marked = window.__ferroWords = [];
+    const issues = { aa: new Map(), aaa: new Map() }, eye = new Map(), marked = window.__ferroWords = [], groups = new Map();
     const place = e => {
       const parts = [];
       for (let at = e; at && at !== document.documentElement && parts.length < 3; at = at.parentElement) {
@@ -83,7 +83,14 @@ extension PageStageScripts {
     for (const e of document.body.querySelectorAll('*')) {
       const words = wordsOf(e), seen = words && measure(e);
       if (!seen) continue;
-      if (seen.picture) { const before = eye.size; add(eye, 'text over a picture', e, 'not measured', 'AA 4.5, AAA 7', words); if (eye.size > before) { [...eye.values()].pop().mark = marked.push(e) - 1; } }
+      if (seen.picture) {
+        // Alike words share a line in the report. Each has its own background, and each color is measured by itself.
+        const alike = [e.localName, e.className, getComputedStyle(e).color].join('|');
+        add(eye, 'text over a picture', e, 'not measured', 'AA 4.5, AAA 7', words);
+        const line = eye.get(['text over a picture', 'not measured', 'AA 4.5, AAA 7', e.localName + e.className].join('|'));
+        if (groups.has(alike)) groups.get(alike).push(e);
+        else { groups.set(alike, [e]); (line.marks ||= []).push(marked.push(groups.get(alike)) - 1); }
+      }
       else if (seen.level < 2) add(seen.level ? issues.aaa : issues.aa, 'text contrast', e, seen.found, seen.needed, words);
     }
 
@@ -199,7 +206,7 @@ extension PageStageScripts {
     /// into view first. Words in view stay there, because scrolling can fade or move them. Words that are not drawn have no lines.
     static func showGround(of mark: Int) -> String {
         #"""
-        const e = window.__ferroWords[\#(mark)];
+        const alike = window.__ferroWords[\#(mark)], e = alike[0];
         const box = e.getBoundingClientRect();
         // A fixed bar over the words is not their background. Bring them out from under it.
         const pinned = top => { for (let at = top; at && !at.contains(e); at = at.parentElement) if (/fixed|sticky/.test(getComputedStyle(at).position)) return true; return false; };
@@ -216,7 +223,9 @@ extension PageStageScripts {
         let seen = a / 255;
         for (let at = e; at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity);
         const range = document.createRange(), boxes = [];
-        if (seen > 0.05) for (const node of e.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); }
+        // The others count where they are now: in view, and shown.
+        const inView = at => { const r = at.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && at.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
+        if (seen > 0.05) for (const one of alike) if (one === e || inView(one)) for (const node of one.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); }
         const hide = document.createElement('style'); hide.id = 'ferro-hide-words';
         hide.textContent = '* { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; transition: none !important; caret-color: transparent !important }';
         document.head.append(hide);

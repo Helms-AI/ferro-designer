@@ -15,8 +15,8 @@ public enum PageStageTools: StudioToolModule {
 
     private static let pageInput = ToolInput.text("A path such as /pricing, or a full address on this Mac (default: the page that is open now, or the front page)")
     private static let sizeInputs = [
-        "width": ToolInput.integer("Page width in pixels, 320 to 2560 (default: 1440)"),
-        "height": ToolInput.integer("Page height in pixels, 320 to 2560 (default: 900)"),
+        "width": ToolInput.integer("Page width in pixels, 320 to 2560 (default: as the page is now, or 1440)"),
+        "height": ToolInput.integer("Page height in pixels, 320 to 2560 (default: as the page is now, or 900)"),
         "motion": ToolInput.text("full (default), or reduced to see what a visitor gets who asked for reduced motion")
     ]
 
@@ -33,7 +33,7 @@ public enum PageStageTools: StudioToolModule {
         ].merging(sizeInputs) { first, _ in first }) { ctx in
             let arguments = ctx.arguments
             var request = PageCaptureRequest()
-            request.size = try size(arguments)
+            request.size = try size(ctx)
             request.calm = try calm(arguments)
             if let scroll = arguments.text("scroll") {
                 guard let position = PageScrollPosition(scroll) else {
@@ -82,7 +82,7 @@ public enum PageStageTools: StudioToolModule {
             case .press: action = .press(try arguments.requiredText("key"), selector: arguments.text("selector"))
             }
             var request = PageCaptureRequest()
-            request.size = try size(arguments)
+            request.size = try size(ctx)
             request.calm = try calm(arguments)
             request.frames = try arguments.int("frames", in: 1...12) ?? 1
             request.spread = .time
@@ -99,7 +99,7 @@ public enum PageStageTools: StudioToolModule {
             "reload": ToolInput.flag("True to load the page again first")
         ].merging(sizeInputs) { first, _ in first }) { ctx in
             output(try await ctx.store.diagnosePage(
-                ctx.arguments.text("page"), size: try size(ctx.arguments), reload: try ctx.arguments.bool("reload") ?? false, calm: try calm(ctx.arguments)))
+                ctx.arguments.text("page"), size: try size(ctx), reload: try ctx.arguments.bool("reload") ?? false, calm: try calm(ctx.arguments)))
         },
         tool(.appAccessibility, "accessibility", "Check the running page against WCAG 2.2 AA and AAA: measured text contrast, names, target sizes, field edges and structure. Text over a picture is measured from the picture itself. Run it at each width and in each state of the page", inputs: [
             "page": pageInput,
@@ -108,7 +108,7 @@ public enum PageStageTools: StudioToolModule {
             "wait": ToolInput.number("Seconds after each choice, 0 to 10 (default: 1)")
         ].merging(sizeInputs) { first, _ in first }) { ctx in
             let arguments = ctx.arguments, page = arguments.text("page")
-            let size = try size(arguments), reload = try arguments.bool("reload") ?? false, calm = try calm(arguments)
+            let size = try size(ctx), reload = try arguments.bool("reload") ?? false, calm = try calm(arguments)
             let wait = try arguments.double("wait", in: 0...10) ?? 1
             guard let each = arguments.text("each") else {
                 return output(try await ctx.store.auditPage(page, size: size, reload: reload, calm: calm))
@@ -119,8 +119,12 @@ public enum PageStageTools: StudioToolModule {
 
     private static func calm(_ arguments: StudioToolArguments) throws -> Bool { try arguments.choice("motion", Motion.self) == .reduced }
 
-    private static func size(_ arguments: StudioToolArguments) throws -> CGSize {
-        CGSize(width: try arguments.int("width", in: 320...2560) ?? 1440, height: try arguments.int("height", in: 320...2560) ?? 900)
+    /// Without a size, the page keeps the one it has.
+    @MainActor
+    private static func size(_ ctx: StudioToolContext) throws -> CGSize {
+        let arguments = ctx.arguments
+        if arguments["width"] == nil, arguments["height"] == nil, let now = ctx.store.appDesigner.stage.size { return now }
+        return CGSize(width: try arguments.int("width", in: 320...2560) ?? 1440, height: try arguments.int("height", in: 320...2560) ?? 900)
     }
 
     private static func output(_ value: ToolValue) -> StudioToolOutput {

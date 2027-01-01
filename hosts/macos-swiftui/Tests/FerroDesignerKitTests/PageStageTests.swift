@@ -18,6 +18,8 @@ final class FakeStage: PageStaging {
     /// Frames the page draws while a capture waits.
     var drawn = 1000
 
+    var size: CGSize? { url == nil ? nil : shown.last?.size }
+
     func show(_ url: URL, size: CGSize, reload: Bool) async throws {
         self.url = url
         shown.append((url, size, reload))
@@ -414,6 +416,63 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.first?["found"], "21.00:1", r.body.jsonString)
         let place = try await real.evaluate("return String(Math.round(scrollY))")
         XCTAssertEqual(place, "1000", "an audit leaves the page where it was")
+    }
+
+    /// An audit after a phone-sized look must not quietly measure the desktop page.
+    func testALookWithoutASizeKeepsTheSizeOfThePageAndSaysIt() async throws {
+        _ = await h.call(.appCapture, ["width": 390, "height": 844, "wait": 0])
+        let audit = await h.call(.appAccessibility)
+        let report = await h.call(.appDiagnostics)
+        XCTAssertEqual(stage.shown.map(\.size), Array(repeating: CGSize(width: 390, height: 844), count: 3))
+        let phone: ToolValue = ["width": 390, "height": 844]
+        XCTAssertEqual(audit.body["viewport"], phone, audit.body.jsonString)
+        XCTAssertEqual(report.body["viewport"], phone, report.body.jsonString)
+
+        _ = await h.call(.appAccessibility, ["width": 1920])
+        XCTAssertEqual(stage.shown.last?.size, CGSize(width: 1920, height: 900), "a new width does not keep the old height")
+        stage.close()
+        _ = await h.call(.appDiagnostics)
+        XCTAssertEqual(stage.shown.last?.size, CGSize(width: 1440, height: 900))
+    }
+
+    /// Links that look alike share one line in the report. The line names the worst of them, not the first.
+    func testAlikeWordsOverAPictureAreAllMeasured() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Bar</title></head><body style="margin:0;background:#000">
+        <nav style="background-image:linear-gradient(90deg,#000 50%,#eee 50%);display:flex;color:#fff;font-size:20px">
+        <span style="width:400px">On black</span><span style="width:400px">On white</span></nav></body></html>
+        """)
+        defer { server.stop() }
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = try await server.start()
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600, "reload": true])
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.first?["found"], "1.16:1", r.body.jsonString)
+        XCTAssertEqual(r.body["aa"], false)
+    }
+
+    /// A pressed button can turn its words white. They are measured in white, not in the color of their neighbour.
+    func testAlikeWordsOverAPictureKeepTheirOwnColor() async throws {
+        _ = NSApplication.shared
+        func audit(pressed: String) async throws -> ToolValue {
+            let server = try CachingPictureServer(html: """
+            <!doctype html><html lang="en"><head><title>Keys</title></head><body style="margin:0">
+            <main style="background-image:linear-gradient(90deg,#fff 50%,#000 50%);display:flex;font-size:20px">
+            <span style="width:400px;color:#000">Up</span><span style="width:400px;color:\(pressed)">Pressed</span></main></body></html>
+            """)
+            defer { server.stop() }
+            let real = WebPageStage()
+            defer { real.close() }
+            h.store.appDesigner.stage = real
+            h.store.liveRepoURL = try await server.start()
+            return await h.call(.appAccessibility, ["width": 800, "height": 600, "reload": true]).body
+        }
+        let clear = try await audit(pressed: "#fff")
+        XCTAssertEqual(clear["measured_over_pictures"]?.arrayValue?.map { $0["found"] }, ["21.00:1"], clear.jsonString)
+        let dark = try await audit(pressed: "#333")
+        XCTAssertEqual(dark["measured_over_pictures"]?.arrayValue?.map { $0["found"] }, ["1.66:1"], dark.jsonString)
     }
 
     /// A page with a choice of themes is a different page in each one.

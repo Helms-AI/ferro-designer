@@ -17,6 +17,8 @@ public protocol PageStaging: AnyObject {
     /// Shows the page as a visitor sees it who asked for reduced motion. A change loads the page again.
     var reducesMotion: Bool { get set }
     var url: URL? { get }
+    /// The size of the open page, or nil when no page is open.
+    var size: CGSize? { get }
     /// Opens the page, or only resizes it when it is already open and `reload` is false.
     func show(_ url: URL, size: CGSize, reload: Bool) async throws
     /// Runs the body of an async function that returns a string.
@@ -67,6 +69,8 @@ public final class WebPageStage: NSObject, PageStaging {
     var timeout: TimeInterval = 20
 
     public override init() { super.init() }
+
+    public var size: CGSize? { web?.frame.size }
 
     public func show(_ url: URL, size: CGSize, reload: Bool) async throws {
         guard LocalPreviewURLPolicy.allows(url) else {
