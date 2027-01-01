@@ -380,6 +380,27 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(after, "20")
     }
 
+    /// Words in a pinned scene fade with the scroll position, so scrolling to measure them would change them.
+    func testWordsInViewAreMeasuredWhereTheyAre() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Pinned</title></head><body style="margin:0;background:#fff"><main style="height:3000px">
+        <div style="position:sticky;top:0;height:600px;background-image:linear-gradient(#000,#000)"><h1 id="words" style="margin:0;padding-top:20px;color:#fff">Readable here</h1></div></main><script>
+        const fade = () => { words.style.opacity = Math.abs(scrollY - 1000) < 30 ? 1 : 0.1 }; addEventListener('scroll', fade); fade();</script></body></html>
+        """)
+        defer { server.stop() }
+        let page = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = page
+        _ = await h.call(.appCapture, ["width": 800, "height": 600, "scroll": "1000", "wait": 0.1])
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600])
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.first?["found"], "21.00:1", r.body.jsonString)
+        let place = try await real.evaluate("return String(Math.round(scrollY))")
+        XCTAssertEqual(place, "1000", "an audit leaves the page where it was")
+    }
+
     private func audit(_ html: String) async throws -> ToolValue {
         _ = NSApplication.shared
         let file = h.root.appendingPathComponent("audit-\(UUID().uuidString).html")

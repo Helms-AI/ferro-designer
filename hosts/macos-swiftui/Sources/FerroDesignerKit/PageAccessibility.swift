@@ -192,13 +192,17 @@ extension PageStageScripts {
     return JSON.stringify({ aa: issues.aa.size === 0, aaa: issues.aa.size + issues.aaa.size === 0, aa_issues: list(issues.aa), aaa_issues: list(issues.aaa), check_by_eye: list(eye) });
     """#
 
-    /// Brings marked words into view without drawing them. Returns their color and the place of each line.
+    /// Stops drawing marked words, and returns their color and the place of each line. Words out of view are brought
+    /// into view first. Words in view stay there, because scrolling can fade or move them. Words that are not drawn have no lines.
     static func showGround(of mark: Int) -> String {
         #"""
         const e = window.__ferroWords[\#(mark)];
         const box = e.getBoundingClientRect();
-        scrollTo({ top: box.top + scrollY - (innerHeight - box.height) / 2, behavior: 'instant' });
-        await new Promise(done => setTimeout(done, 900));
+        if (box.top < 0 || box.bottom > innerHeight) {
+          window.__ferroReturn = scrollY;
+          scrollTo({ top: box.top + scrollY - (innerHeight - box.height) / 2, behavior: 'instant' });
+          await new Promise(done => setTimeout(done, 900));
+        }
         const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
         const style = getComputedStyle(e);
         pen.fillStyle = style.color; pen.fillRect(0, 0, 1, 1);
@@ -206,7 +210,7 @@ extension PageStageScripts {
         let seen = a / 255;
         for (let at = e; at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity);
         const range = document.createRange(), boxes = [];
-        for (const node of e.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); }
+        if (seen > 0.05) for (const node of e.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); }
         const hide = document.createElement('style'); hide.id = 'ferro-hide-words';
         hide.textContent = '* { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; transition: none !important; caret-color: transparent !important }';
         document.head.append(hide);
@@ -216,5 +220,14 @@ extension PageStageScripts {
         """#
     }
 
-    static let showWords = "document.getElementById('ferro-hide-words')?.remove(); return 'ok';"
+    /// Draws the words again, and goes back to where the page was.
+    static let showWords = """
+    document.getElementById('ferro-hide-words')?.remove();
+    if (window.__ferroReturn !== undefined) {
+      scrollTo({ top: window.__ferroReturn, behavior: 'instant' });
+      delete window.__ferroReturn;
+      await new Promise(done => setTimeout(done, 300));
+    }
+    return 'ok';
+    """
 }
