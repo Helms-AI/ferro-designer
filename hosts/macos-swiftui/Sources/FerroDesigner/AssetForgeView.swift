@@ -453,6 +453,12 @@ struct AssetForgeView: View {
             } else if let asset = store.currentForgeAsset {
                 if asset.kind == .visual2d, let svg = asset.svgOrHtml {
                     LiveAssetWebView(html: Self.wrapVisualHTML(svg, palette: p))
+                } else if let file = store.forgeImageURL(asset), let picture = NSImage(contentsOf: file) {
+                    Image(nsImage: picture)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel(asset.title)
                 } else {
                     Color(rgb: p.bgCanvas)
                 }
@@ -467,21 +473,27 @@ struct AssetForgeView: View {
                 Spacer()
             }
 
-            // Subtle progress + cancel pill while generating. Once a draft is on show, the bar under
-            // the viewer tells the progress, so that nothing lies over the asset that is built.
-            if store.isForging, !store.isShowingForgeDraft {
+            // Subtle progress + cancel pill while an asset is generated or a picture is made. Once a draft
+            // is on show, the bar under the viewer tells the progress of the asset and has Cancel, so that
+            // nothing of it lies over the asset that is built.
+            let waitsForFirstPart = store.isForging && !store.isShowingForgeDraft
+            if waitsForFirstPart || store.forgeImagesInProgress > 0 {
                 HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
-                    Text(store.forgeProgressLine ?? "Generating…")
+                    Text(waitsForFirstPart
+                         ? (store.forgeProgressLine ?? "Generating…")
+                         : "Making \(store.forgeImagesInProgress == 1 ? "a picture" : "\(store.forgeImagesInProgress) pictures")…")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Button("Cancel") {
-                        store.cancelForge()
+                    if waitsForFirstPart {
+                        Button("Cancel") {
+                            store.cancelForge()
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.accent))
+                        .buttonStyle(.plain)
                     }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color(rgb: p.accent))
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -784,7 +796,7 @@ struct AssetForgeView: View {
                                 .foregroundStyle(Color(rgb: p.textMuted))
                         }
                         Spacer()
-                        Text(item.kind == .scene3d ? "3D" : "2D")
+                        Text(item.kind == .scene3d ? "3D" : item.kind == .image ? "Picture" : "2D")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -806,6 +818,9 @@ struct AssetForgeView: View {
         if asset.kind == .visual2d {
             panel.allowedContentTypes = [.svg, .json]
             panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).svg"
+        } else if asset.kind == .image {
+            panel.allowedContentTypes = [.png, .jpeg]
+            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).png"
         } else {
             panel.allowedContentTypes = [.json]
             panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).json"
@@ -835,7 +850,7 @@ struct AssetForgeView: View {
     }
 }
 
-private struct LiveAssetWebView: NSViewRepresentable {
+struct LiveAssetWebView: NSViewRepresentable {
     let html: String
 
     final class Coordinator {

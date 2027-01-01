@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What promoting an asset wrote and listed.
@@ -10,6 +11,11 @@ struct PromotedForgeAsset {
 public enum ForgeExportFormat: String, CaseIterable, Sendable {
     case svg
     case json
+    case png
+    case jpg
+    case avif
+
+    var picture: PictureFormat? { PictureFormat(rawValue: rawValue) }
 }
 
 public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
@@ -17,6 +23,9 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
     case notAllowed(String)
     case invalidPath(String)
     case noSVG(String)
+    case notAPicture(String)
+    case noTransparency(String)
+    case cutOutOrLight
 
     public var errorDescription: String? {
         switch self {
@@ -24,7 +33,10 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
         case .notAllowed(let path):
             return "cannot write to \(path); use the exports folder, Desktop, Documents, Downloads or a linked repository's checkout"
         case .invalidPath(let reason): return reason
-        case .noSVG(let title): return "'\(title)' is a 3D scene and has no SVG; export it as json"
+        case .noSVG(let title): return "'\(title)' has no SVG; export a picture as png and a 3D scene as json"
+        case .notAPicture(let title): return "'\(title)' is not a picture; export it as svg or json"
+        case .noTransparency(let format): return "a cut-out or a light mask needs transparency, which \(format) doesn't have; use png or avif"
+        case .cutOutOrLight: return "give cut_out or unlit, not both"
         }
     }
 }
@@ -212,9 +224,22 @@ extension StudioStore {
     /// Default folder for exports that name no path.
     var forgeExportsDirectory: URL { persistence.rootURL.appendingPathComponent("exports", isDirectory: true) }
 
+    /// Folders that exports may write to.
+    var exportRoots: [URL] {
+        let personal: [FileManager.SearchPathDirectory] = [.desktopDirectory, .documentDirectory, .downloadsDirectory]
+        let checkouts = projects.flatMap(\.repos).compactMap(\.localPath).filter { !$0.isEmpty }
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        return [forgeExportsDirectory] + personal.flatMap { FileManager.default.urls(for: $0, in: .userDomainMask) } + checkouts
+    }
+
     /// Exports to `path`, or to the exports folder when nil. Only known folders are writable.
-    func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool) throws -> URL {
+    func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool, width: Int? = nil, crop: String? = nil, cutOut: Bool = false,
+                          unlit: ForgeAsset? = nil) throws -> URL {
         if format == .svg, asset.kind != .visual2d || asset.svgOrHtml == nil { throw ForgeExportError.noSVG(asset.title) }
+        if format.picture != nil, asset.kind != .image { throw ForgeExportError.notAPicture(asset.title) }
+        if cutOut, unlit != nil { throw ForgeExportError.cutOutOrLight }
+        if cutOut || unlit != nil, format != .png, format != .avif { throw ForgeExportError.noTransparency(format.rawValue) }
+        if crop != nil, format.picture == nil { throw ForgeExportError.notAPicture(asset.title) }
         let fm = FileManager.default
         let requested: URL
         if let path {
@@ -237,17 +262,13 @@ extension StudioStore {
             throw ForgeExportError.invalidPath("folder does not exist: \(requestedFolder.path)")
         }
         let folder = requestedFolder.resolvingSymlinksInPath().standardizedFileURL
-        let personal: [FileManager.SearchPathDirectory] = [.desktopDirectory, .documentDirectory, .downloadsDirectory]
-        let checkouts = projects.flatMap(\.repos).compactMap(\.localPath).filter { !$0.isEmpty }
-            .map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let roots = [forgeExportsDirectory] + personal.flatMap { fm.urls(for: $0, in: .userDomainMask) } + checkouts
-        guard roots.contains(where: {
+        guard exportRoots.contains(where: {
             $0.resolvingSymlinksInPath().standardizedFileURL.path == folder.path || PathValidator.isContained(child: folder, within: $0)
         }) else { throw ForgeExportError.notAllowed(requested.path) }
 
         let destination = folder.appendingPathComponent(requested.lastPathComponent)
         guard overwrite || !fm.fileExists(atPath: destination.path) else { throw ForgeExportError.fileExists(destination.path) }
-        try writeForgeAsset(asset, to: destination)
+        try writeForgeAsset(asset, to: destination, width: width, crop: crop, cutOut: cutOut, unlit: unlit)
         lastExportStatus = "Exported '\(asset.title)' to \(destination.lastPathComponent)"
         log("asset_forge", lastExportStatus)
         return destination
@@ -272,8 +293,19 @@ extension StudioStore {
 
     /// Writes sanitized SVG for a 2D asset at an `.svg` path; otherwise the full asset as JSON.
     /// The JSON holds a 3D scene as the viewport shows it, with the controls worked in.
-    func writeForgeAsset(_ asset: ForgeAsset, to url: URL) throws {
-        if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
+    func writeForgeAsset(_ asset: ForgeAsset, to url: URL, width: Int? = nil, crop: String? = nil, cutOut: Bool = false, unlit: ForgeAsset? = nil) throws {
+        if let format = PictureFormat(fileExtension: url.pathExtension), let file = forgeImageURL(asset) {
+            func part(_ file: URL) throws -> CGImage {
+                let whole = try PictureFile.read(file)
+                return try crop.map { try PictureFile.cropped(whole, to: $0) } ?? whole
+            }
+            var picture = try part(file)
+            if let unlit {
+                guard let dark = forgeImageURL(unlit) else { throw ForgeExportError.notAPicture(unlit.title) }
+                picture = try PictureDifference.light(of: picture, without: try part(dark))
+            }
+            try PictureFile.write(cutOut ? try PictureFile.cutOut(picture) : picture, to: url, format: format, width: width)
+        } else if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
             try Data(SVGSanitizer.sanitize(svg).utf8).write(to: url, options: .atomic)
         } else {
             let encoder = JSONEncoder()
@@ -326,6 +358,15 @@ extension StudioStore {
                     relativePath: rel,
                     mimeType: "image/svg+xml",
                     category: "visual2d"
+                )
+            } else if let picture = forgeImageURL(asset) {
+                let rel = "assets/\(fullSlug).png"
+                let destURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(rel), within: bundleRoot)
+                try Data(contentsOf: picture).write(to: destURL, options: .atomic)
+                written = [destURL]
+                entry = DesignAssetEntry(
+                    id: fullSlug, name: variantSlug.map { "\(asset.title) (\($0.capitalized))" } ?? asset.title,
+                    relativePath: rel, mimeType: "image/png", category: "image"
                 )
             } else {
                 let jsonRel = "assets/\(fullSlug).json"
@@ -406,7 +447,7 @@ extension StudioStore {
         do {
             let containedDir = try PathValidator.ensureContained(child: targetDir, within: repoRoot)
             try FileManager.default.createDirectory(at: containedDir, withIntermediateDirectories: true)
-            let fileExtension = asset.kind == .visual2d && asset.svgOrHtml != nil ? "svg" : "json"
+            let fileExtension = asset.kind == .visual2d && asset.svgOrHtml != nil ? "svg" : asset.kind == .image ? "png" : "json"
             let destURL = try PathValidator.ensureContained(
                 child: containedDir.appendingPathComponent("\(safeSlug).\(fileExtension)"), within: repoRoot
             )

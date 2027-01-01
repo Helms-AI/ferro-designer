@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ferro Designer: one design system for every app you ship</title>
+    <meta name="application-name" content="Ferro Designer" />
+    <meta name="description" content="A Mac app for design systems. Change a color or a curve once, check it, and open a pull request in each repository. Your coding agent gets the same 147 tools." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="bar">
+      <a class="name" href="#main"><svg viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M22 6H30C47 6 58 17 58 32S47 58 30 58H22V44H30C38 44 43 39 43 32S38 20 30 20H22Z"/><path fill="var(--color-accent)" d="M6 6H17V58H6Z"/></svg><span>Ferro Designer</span></a>
+      <nav aria-label="Page"><a href="#drift">What it does</a><a href="#agents">For agents</a><a href="docs/install/">Docs</a></nav>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="title">
+        <div class="words">
+          <h1 id="title">Bend one value. Everything follows.</h1>
+          <p>Ferro Designer keeps your colors, type and motion in one place, and takes each change to every app you ship.</p>
+          <div class="acts"><a class="button" href="#install">Install</a></div>
+        </div>
+        <div class="table">
+          <canvas aria-hidden="true"></canvas>
+          <img class="weight one" src="/images/weight-hot.avif" width="220" height="768" alt="" draggable="false" />
+          <img class="weight two" src="/images/weight.avif" width="220" height="768" alt="" draggable="false" />
+        </div>
+        <form class="set">
+          <fieldset><legend>Drag a weight, or choose a curve</legend><div class="names"><label><input type="radio" name="curve" value="0.1, 0.8, 0.2, 1" checked /><span>Arrive</span></label><label><input type="radio" name="curve" value="0.7, 0, 0.9, 0.3" /><span>Leave</span></label><label><input type="radio" name="curve" value="0.6, 0, 0.3, 1" /><span>Travel</span></label><label><input type="radio" name="curve" value="0.3, 1.4, 0.5, 1" /><span>Overshoot</span></label></div></fieldset>
+          <details><summary>Set it by numbers</summary><div class="numbers"><label>First weight, across<input type="number" step="0.05" min="0" max="1" data-value="0" /></label><label>First weight, up<input type="number" step="0.05" min="-0.5" max="1.5" data-value="1" /></label><label>Second weight, across<input type="number" step="0.05" min="0" max="1" data-value="2" /></label><label>Second weight, up<input type="number" step="0.05" min="-0.5" max="1.5" data-value="3" /></label></div></details>
+        </form>
+        <div class="follow" aria-hidden="true">
+          <div class="lane"><i class="berth">Berth 14</i></div>
+          <div class="lane"><i class="dot"></i></div>
+          <div class="lane"><i class="fill"></i></div>
+        </div>
+        <div class="token">
+          <p>This is the token. Copy it into your own system.</p>
+          <div class="code line"><pre tabindex="0" aria-label="The command that saves this curve"><code>ferro-designer ds set-token --system yours --name ease.mine --type cubicBezier --dark-value "cubic-bezier(<b class="curve">0.1, 0.8, 0.2, 1</b>)"</code></pre><button type="button" data-copy>Copy</button></div>
+        </div>
+      </section>
+
+      <section class="spread" data-theme="dark" data-scene aria-labelledby="spread-title">
+        <div class="photo"><img src="/images/table-cold.avif" width="1664" height="936" alt="A long steel strip curves across a drafting table between four lead weights. One weight glows red." loading="lazy" /><div class="heat" aria-hidden="true"></div></div>
+        <div class="columns">
+          <h2 id="spread-title">One weight moves the whole line</h2>
+          <p>Ship builders drew a hull with a thin strip, held in place by weights. Move one weight, and the whole curve stays smooth.</p>
+          <p>A design system works the same way. Components use names, not values. Change what a name means, and everything that uses it changes too. <a href="docs/tokens/">How tokens work</a></p>
+        </div>
+      </section>
+
+      <section class="drift" id="drift" aria-labelledby="drift-title">
+        <div class="columns">
+          <h2 id="drift-title">See where an app has drifted</h2>
+          <p>Open your running app. Each color, size and corner that isn’t in the system gets a number, and the nearest token that is.</p>
+          <p>Fix them in one patch. You read it first, then apply it or open a pull request. <a href="docs/app-designer/">Check your own app</a></p>
+        </div>
+        <img src="/shots/app.avif" width="2720" height="1720" alt="A booking page in Ferro Designer, with numbered pins on its heading, links and button. The list beside it says that the color #e6edf7 is not in the system, and names the nearest token." loading="lazy" />
+      </section>
+
+      <section class="checks" aria-labelledby="checks-title">
+        <img src="/shots/colors.avif" width="2720" height="1720" alt="The Colors screen. An eleven-step blue ramp, and seven pairs of text and background that all pass." loading="lazy" />
+        <div class="words">
+          <h2 id="checks-title">Contrast is checked while you choose</h2>
+          <p>Each pair of text and background is measured two ways. One press moves the colors that fail until they pass.</p>
+          <p class="alone"><a href="docs/contrast/">What it measures</a></p>
+        </div>
+      </section>
+
+      <section class="reach" aria-labelledby="reach-title">
+        <h2 id="reach-title">One system, twelve formats</h2>
+        <div class="lists">
+          <div><h3>For your code</h3><p>CSS variables, Tailwind 4, React, SwiftUI, Ferro UI and Three.js.</p></div>
+          <div><h3>For other tools</h3><p>W3C design tokens in both versions, a component catalog and a page to print.</p></div>
+          <div><h3>For AI agents</h3><p>A short summary and a set of rules, so that new screens fit the system.</p></div>
+        </div>
+        <p class="alone"><a href="docs/export/">All the formats, and which to take from the app in 0.3.0</a></p>
+      </section>
+
+      <section class="agents" id="agents" data-theme="dark" aria-labelledby="agents-title">
+        <div class="words">
+          <h2 id="agents-title">Your agent gets the same controls</h2>
+          <p>There are 147 tools for Claude Code, Codex and other agents. With the app open, you see each change as it happens.</p>
+          <p class="alone"><a href="docs/agents/">Work with an agent</a></p>
+          <p class="alone"><a href="docs/tools/">Every tool</a></p>
+        </div>
+        <blockquote>Make a design system called Harbor with a blue accent. Check the contrast, fix what fails, and show me what would change in harbor-web.</blockquote>
+      </section>
+
+      <section class="off" aria-labelledby="off-title">
+        <h2 id="off-title">Pull requests are off until you turn them on.</h2>
+        <div class="pair">
+          <p>So are cloud storage and sign-ins to other services. Each has a switch in Settings, and no tool can change it.</p>
+          <p>Your systems are plain files on your Mac. Read them, copy them, or keep them in Git. <a href="docs/approvals/">What needs your approval</a></p>
+        </div>
+      </section>
+
+      <section id="install" class="end" aria-labelledby="install-title">
+        <img src="/images/table-tall.avif" width="828" height="1472" alt="Five weights hold a steel strip in a long curve, seen from above. One of them glows red." loading="lazy" />
+        <div class="words">
+          <h2 id="install-title">Lay down the first weight</h2>
+          <p>For Macs with Apple silicon. This adds all the tools to Claude Code.</p>
+          <div class="code line"><pre tabindex="0"><code>claude plugin marketplace add Helms-AI/ferro-marketplace &amp;&amp; claude plugin install ferro-designer@ferro</code></pre><button type="button" data-copy>Copy</button></div>
+          <p>The app is built from source, with one more line. <a href="docs/install/#the-app">Build the app</a></p>
+          <nav class="next" aria-label="Documentation">
+            <a href="docs/first-system/"><strong>Your first system</strong>Make one, and take it to your code.</a>
+            <a href="docs/screens/"><strong>A tour of the app</strong>The four screens.</a>
+            <a href="docs/motion/"><strong>Motion and curves</strong>What this page lets you bend.</a>
+            <a href="docs/limits/"><strong>Known limits</strong>What 0.3.0 doesn’t do.</a>
+          </nav>
+        </div>
+      </section>
+    </main>
+    <footer><p>Ferro Designer is made by Helms AI.</p><p><a href="https://github.com/Helms-AI/ferro-designer">Source</a><a href="docs/limits/">Known limits</a><a href="https://ferro.helms.ai">More from Ferro</a></p></footer>
+  </body>
+</html>

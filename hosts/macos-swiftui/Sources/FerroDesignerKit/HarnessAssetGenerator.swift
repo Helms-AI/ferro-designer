@@ -131,6 +131,7 @@ public struct ForgeSceneSpec: Codable, Equatable, Sendable {
 public enum ForgeAssetKind: String, Codable, Equatable, Sendable {
     case scene3d
     case visual2d
+    case image
 }
 
 public struct ForgeAsset: Identifiable, Codable, Equatable, Sendable {
@@ -142,6 +143,7 @@ public struct ForgeAsset: Identifiable, Codable, Equatable, Sendable {
     public var kind: ForgeAssetKind
     public var scene3d: ForgeSceneSpec?
     public var svgOrHtml: String?
+    public var image: ForgeImage?
     /// The control values a person set for the 3D scene. `nil` is the scene as generated.
     public var tuning: ForgeSceneTuning?
 
@@ -153,7 +155,8 @@ public struct ForgeAsset: Identifiable, Codable, Equatable, Sendable {
         providerLabel: String,
         kind: ForgeAssetKind,
         scene3d: ForgeSceneSpec? = nil,
-        svgOrHtml: String? = nil
+        svgOrHtml: String? = nil,
+        image: ForgeImage? = nil
     ) {
         self.id = id
         self.prompt = prompt
@@ -163,6 +166,7 @@ public struct ForgeAsset: Identifiable, Codable, Equatable, Sendable {
         self.kind = kind
         self.scene3d = scene3d
         self.svgOrHtml = svgOrHtml
+        self.image = image
     }
 }
 

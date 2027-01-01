@@ -115,6 +115,6 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 | `forge_tuning_set` | Sets `profile_height`, `chamfer`, `seam_glow` and `explode_layers` of a 3D asset, or resets them. It saves the values with the asset and names each control the asset gives nothing to act on |
 | `forge_asset_attach` | Adds an asset to a design system's bundle |
 | `forge_asset_export_repo` | Writes an asset into a linked repository's local checkout |
-| `forge_asset_export` | Exports an asset to a file |
+| `forge_asset_export` | Exports an asset to a file. For a picture, `crop` keeps one part, `cut_out` removes a green background, and `unlit` keeps only the light of a scene as a mask |
 
 Generation from the command line or MCP is off until you turn on local asset generation (see Process-Level Safety Boundaries in `AI_AND_MCP.md`).

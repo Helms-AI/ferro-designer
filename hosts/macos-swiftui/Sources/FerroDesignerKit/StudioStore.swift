@@ -161,6 +161,13 @@ public final class StudioStore {
     /// The asset on the stage when it took the place of its draft there. Nil for every other asset.
     var forgeDraftedAsset: ForgeDraftedAsset?
     public var forgeHistory: [ForgeAsset] = []
+    public internal(set) var forgeImagesInProgress = 0
+    public internal(set) var brands: [String: BrandKit] = [:]
+    public internal(set) var savedLessons: [DesignLesson] = []
+    public internal(set) var designTrials: [DesignTrial] = []
+    /// The mark shown large on the Brand screen, and the open lesson on the Knowledge screen.
+    public var brandFocus: String?
+    public var knowledgeFocus: String?
     public var activeForgePrompt: String = ""
     /// The model the current or last generation runs on.
     public var activeForgeModelLabel: String = ""
@@ -341,6 +348,7 @@ public final class StudioStore {
     public let persistence: any PersistenceStoring
     public let harnessDiscovery: any HarnessDiscovering
     public let assetGenerator: any AssetGenerating
+    public let imageGenerator: any ImageGenerating
     public let assistantEngine: any AssistantServing
     public let githubService: any GitHubServing
     public let repoRecommender: any RepoRecommending
@@ -369,6 +377,7 @@ public final class StudioStore {
         persistence: any PersistenceStoring = DiskPersistenceStore(),
         harnessDiscovery: any HarnessDiscovering = LiveHarnessDiscoveryService(),
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(),
+        imageGenerator: any ImageGenerating = HarnessImageGenerator(),
         assistantEngine: any AssistantServing = LiveAssistantEngine(),
         githubService: any GitHubServing = LiveGitHubService(),
         repoRecommender: any RepoRecommending = LiveRepoRecommendationService(),
@@ -390,6 +399,7 @@ public final class StudioStore {
         self.persistence = persistence
         self.harnessDiscovery = harnessDiscovery
         self.assetGenerator = assetGenerator
+        self.imageGenerator = imageGenerator
         self.assistantEngine = assistantEngine
         self.githubService = githubService
         self.repoRecommender = repoRecommender
@@ -512,6 +522,9 @@ public final class StudioStore {
 
         self.deadLetterQueue = persistence.loadDeadLetters()
         self.forgeHistory = persistence.loadForgeHistory()
+        self.brands = persistence.loadBrands()
+        self.savedLessons = persistence.loadDesignLessons()
+        self.designTrials = persistence.loadDesignTrials()
         self.wizardSessions = persistence.loadWizardSessions()
         self.stagedRepoPatches = persistence.loadStagedPatches()
         showForgeAssetAsItAsks(forgeHistory.first)
@@ -2967,6 +2980,21 @@ public final class StudioStore {
         let lightModesChanged = diskSettings.designSystemLightModeByID != designSystemLightModeByID
         if lightModesChanged {
             designSystemLightModeByID = diskSettings.designSystemLightModeByID
+            didChange = true
+        }
+        let diskBrands = persistence.loadBrands()
+        if diskBrands != brands {
+            brands = diskBrands
+            didChange = true
+        }
+        let diskLessons = persistence.loadDesignLessons()
+        if diskLessons != savedLessons {
+            savedLessons = diskLessons
+            didChange = true
+        }
+        let diskTrials = persistence.loadDesignTrials()
+        if diskTrials != designTrials {
+            designTrials = diskTrials
             didChange = true
         }
         let diskForgeHistory = persistence.loadForgeHistory()

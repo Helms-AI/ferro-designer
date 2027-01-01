@@ -87,7 +87,7 @@ enum FerroDesignerCLI {
             if let templateName { coreArgs.append(contentsOf: ["--template", templateName]) }
             return emitCore(bridge, args: coreArgs)
         case "ds-export":
-            if ["web-css", "dtcg-2025", "llms-txt", "design-agent-md"].contains(target) {
+            if templateName == nil || systemID != nil {
                 var execArgs: [String: String] = ["target": target]
                 if let dataDir { execArgs["data_dir"] = dataDir }
                 if let systemID { execArgs["system"] = systemID }
@@ -264,12 +264,13 @@ enum FerroDesignerCLI {
                     allowances: StudioToolAllowances(storageSync: allowStorage, connectorNetwork: allowConnector, localAssetGeneration: allowLocal3d),
                     bridge: bridge
                 )
+                let pictures = ToolImages.attachments(in: res.json).map { ["type": "image", "mimeType": $0.mimeType, "data": $0.base64] }
                 response = [
                     "jsonrpc": "2.0",
                     "id": id,
                     "result": [
                         "isError": res.isError,
-                        "content": [["type": "text", "text": res.json]]
+                        "content": [["type": "text", "text": res.json]] + pictures
                     ]
                 ]
             } else {
