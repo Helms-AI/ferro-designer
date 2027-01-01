@@ -46,6 +46,7 @@ struct AssetForgeView: View {
     @Bindable var store: StudioStore
     @State private var showHistory = false
     @State private var showRepoExportPopover = false
+    @State private var showExportPopover = false
     @State private var actionNotice: (message: String, isError: Bool)? = nil
     @State private var passPictures: PassPictures?
     @State private var passSnapshotter: ForgeSceneSnapshotter?
@@ -303,6 +304,7 @@ struct AssetForgeView: View {
     ///
     /// The controls act on the asset itself, which the last pass shows. At a pass before it the bar
     /// keeps its height and says so in their place, so that the viewer does not jump from pass to pass.
+    /// It also says there what a follow-up prompt keeps of the asset when it starts from that pass.
     /// While the answer for an asset arrives, the bar keeps its height too, and tells how far the answer is.
     private func tuningBar(generated: ForgeSceneSpec, palette p: ThemePalette) -> some View {
         let controls = ViewThatFits(in: .horizontal) {
@@ -320,11 +322,17 @@ struct AssetForgeView: View {
             } else {
                 // Hidden only here: a modifier that un-hides would also bring back the names that the sliders say themselves.
                 controls.hidden().accessibilityHidden(true).overlay(alignment: .leading) {
-                    Text("The controls change the asset itself. Choose \(ForgePass.binding.version) to use them.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color(rgb: p.textMuted))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("The controls change the asset itself. Choose \(ForgePass.binding.version) to use them.")
+                        if let followUp = store.forgeFollowUpLine {
+                            Text(followUp)
+                        }
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    // The lines wrap in a narrow stage, where the controls they stand in for take more rows.
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -579,7 +587,7 @@ struct AssetForgeView: View {
                                 case .promote:
                                     promoteCurrentAsset()
                                 case .export:
-                                    if let asset = store.currentForgeAsset { exportAsset(asset) }
+                                    if let asset = store.currentForgeAsset { startExport(of: asset) }
                                 }
                             }
                         }
@@ -671,10 +679,13 @@ struct AssetForgeView: View {
                 repoExportPopover(palette: p)
             }
 
-            forgeBarButton(title: "Export", palette: p, isDisabled: isDrafting) {
-                exportAsset(asset)
+            forgeBarButton(title: "Export…", palette: p, isDisabled: isDrafting) {
+                startExport(of: asset)
             }
             .help(isDrafting ? Self.draftReason : "")
+            .popover(isPresented: $showExportPopover) {
+                exportPopover(for: asset, palette: p)
+            }
         }
     }
 
@@ -813,20 +824,63 @@ struct AssetForgeView: View {
         .background(Color(rgb: p.bgSurface))
     }
 
-    private func exportAsset(_ asset: ForgeAsset) {
-        let panel = NSSavePanel()
-        if asset.kind == .visual2d {
-            panel.allowedContentTypes = [.svg, .json]
-            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).svg"
-        } else if asset.kind == .image {
-            panel.allowedContentTypes = [.png, .jpeg]
-            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).png"
-        } else {
-            panel.allowedContentTypes = [.json]
-            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).json"
+    /// Starts an export from the screen. An asset with more than one format gets the choice first.
+    private func startExport(of asset: ForgeAsset) {
+        let formats = ForgeExportFormat.formats(for: asset)
+        if formats.count > 1 {
+            showExportPopover.toggle()
+        } else if let only = formats.first {
+            export(asset, as: only)
         }
-        if panel.runModal() == .OK, let url = panel.url {
-            try? store.exportCurrentForgeAsset(to: url)
+    }
+
+    /// The formats the asset can be saved as, each with what it is for.
+    private func exportPopover(for asset: ForgeAsset, palette p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Export As")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(rgb: p.textPrimary))
+            ForEach(ForgeExportFormat.formats(for: asset), id: \.self) { format in
+                Button {
+                    showExportPopover = false
+                    // The save panel opens once the list has closed.
+                    DispatchQueue.main.async { export(asset, as: format) }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(format.title)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(rgb: p.textPrimary))
+                        Text(format.use)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color(rgb: p.bgElevated))
+                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(format.title): \(format.use)")
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+        .background(Color(rgb: p.bgSurface))
+    }
+
+    /// Asks where to save the asset as `format`, writes the file and says on the stage how it went.
+    private func export(_ asset: ForgeAsset, as format: ForgeExportFormat) {
+        let panel = NSSavePanel()
+        if let type = UTType(filenameExtension: format.rawValue) { panel.allowedContentTypes = [type] }
+        panel.nameFieldStringValue = format.fileName(for: asset)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try store.exportCurrentForgeAsset(to: url)
+            actionNotice = ("Exported \(url.lastPathComponent)", false)
+        } catch {
+            actionNotice = (error.localizedDescription, true)
         }
     }
 

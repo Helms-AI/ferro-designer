@@ -48,6 +48,7 @@ struct DesignSystemStudioView: View {
     @State private var showCutReleaseSheet = false
     @State private var showUpstreamDriftSheet = false
     @State private var showArtDirectionSheet = false
+    @State private var showThemeStudio = false
     @State private var referenceTarget: ReferenceSheetTarget? = nil
     @State private var scaffoldComponentSpec: ComponentSpec? = nil
     @State private var motionReplayToken = 0
@@ -438,6 +439,9 @@ struct DesignSystemStudioView: View {
             .sheet(isPresented: $showCutReleaseSheet) {
                 CutReleaseSheet(store: store)
             }
+            .sheet(isPresented: $showThemeStudio) {
+                ThemeStudioSheet(system: ds, mode: variant, palette: p, directory: store.persistence.rootURL)
+            }
             .sheet(isPresented: $showArtDirectionSheet) {
                 ArtDirectionExplorerSheet(store: store)
             }
@@ -580,9 +584,13 @@ struct DesignSystemStudioView: View {
 
             // Themes notes + one clickable tile per variant the system has
             VStack(alignment: .leading, spacing: 12) {
-                Text("Themes")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color(rgb: p.textPrimary))
+                HStack {
+                    Text("Themes")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.textPrimary))
+                    Spacer()
+                    FerroSecondaryButton(title: "Create theme…", palette: p) { showThemeStudio = true }
+                }
                 HStack(spacing: 12) {
                     ForEach(ds.themeVariants) { tile in
                         themeMiniTile(

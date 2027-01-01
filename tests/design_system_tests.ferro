@@ -179,3 +179,61 @@ test "ds_05_wcag_aa_aaa_all_seven_brand_neutral_themes_via_ferro_theme_tck" {
     let dark_bg: Rgb = Rgb { r: 24u8, g: 27u8, b: 34u8 }
     assert wcag_contrast_x100(dark_fg, dark_bg) < 450u64
 }
+
+test "ds_06_exports_preserve_edited_tokens_and_references" {
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let accent: DesignToken = b.tokens[7u64]
+    accent.value = "#1d4ed8"
+    b.tokens[7u64] = accent
+    let content: str = compile_dtcg_json(b)
+    assert content.contains("#1d4ed8")
+    assert content.contains("{color.accent}")
+    match TargetBundleExporter.new().export_target(b, "swiftui") {
+        .Ok(a) => { assert a.content.contains("#1d4ed8") },
+        .Err(_) => { assert false },
+    }
+}
+
+test "ds_07_gate_rejects_edited_low_contrast_and_broken_references" {
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let text: DesignToken = b.tokens[6u64]
+    text.value = "{color.canvas}"
+    b.tokens[6u64] = text
+    assert !WcagContrastGate.new().evaluate_bundle(b).ok
+    text.value = "{color.text.primary}"
+    b.tokens[6u64] = text
+    assert !WcagContrastGate.new().evaluate_bundle(b).ok
+}
+
+test "ds_08_saved_document_uses_real_tokens_not_template" {
+    match load_bundle_from_dir("fixtures", "ink") {
+        .Ok(b) => {
+            assert b.name == "Ink"
+            assert b.tokens.len() == 3u64
+            assert compile_dtcg_json(b).contains("#1d4ed8")
+            assert !WcagContrastGate.new().evaluate_bundle(b).ok
+        },
+        .Err(_) => { assert false },
+    }
+}
+
+test "ds_09_named_variant_changes_exported_provider_and_dtcg" {
+    match load_bundle_variant("fixtures", "ink", "light") {
+        .Ok(b) => {
+            assert compile_dtcg_json(b).contains("#223344")
+            match TargetBundleExporter.new().export_target(b, "ferro-ui") {
+                .Ok(a) => { assert a.content.contains("t.accent = Rgb { r: 34u8, g: 51u8, b: 68u8 }") },
+                .Err(_) => { assert false },
+            }
+        },
+        .Err(_) => { assert false },
+    }
+    match load_bundle_variant("fixtures", "ink", "high-contrast") {
+        .Ok(_) => { assert false },
+        .Err(msg) => { assert msg.contains("high-contrast") },
+    }
+    match load_bundle_variant("fixtures", "../ink", "light") {
+        .Ok(_) => { assert false },
+        .Err(msg) => { assert msg.contains("invalid") },
+    }
+}

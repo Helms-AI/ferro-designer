@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installSignalHandlers()
         NSApp.setActivationPolicy(.regular)
+        guard StudioLaunch.comesToFront() else {
+            DispatchQueue.main.async { NSApp.windows.forEach { $0.orderBack(nil) } }
+            return
+        }
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
             for window in NSApp.windows {
@@ -61,12 +65,28 @@ struct FerroDesignerApp: App {
         BrandAssets.registerFonts()
     }
 
+    private func refreshAppearance() {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let workspace = NSWorkspace.shared
+        store.sharedPalette = try? SharedThemeHome.configured?.palette(
+            systemDark: dark, highContrast: workspace.accessibilityDisplayShouldIncreaseContrast,
+            reducedMotion: workspace.accessibilityDisplayShouldReduceMotion
+        )
+    }
+
     var body: some Scene {
         WindowGroup("Ferro Designer") {
             StudioShellView(store: store)
                 .frame(minWidth: WorkspaceLayoutState.minWindowWidth, minHeight: WorkspaceLayoutState.minWindowHeight)
                 .preferredColorScheme(store.activePalette.isDark ? .dark : .light)
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in
+                    refreshAppearance()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    refreshAppearance()
+                }
                 .onAppear {
+                    refreshAppearance()
                     let capturedStore = store
                     appDelegate.onWillTerminate = { [weak capturedStore] in
                         capturedStore?.stopWorkspaceWatcher()

@@ -233,6 +233,37 @@ final class ThemeVariantTests: XCTestCase {
         XCTAssertEqual(without.components(separatedBy: "html[data-theme=").count - 1, 2)
     }
 
+    @MainActor
+    func testWebCSSExportOnlyIncludesTheRequestedVariant() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        let ds = derivedSystem()
+        _ = try h.store.persistence.saveDesignSystem(ds)
+        let args: [String: ToolValue] = ["system": .string(ds.id), "target": .string("web-css")]
+        let all = await h.call(.exportBundle, args)
+        XCTAssertEqual(all.body["content"]?.textValue, StudioCommandExecutor.generateWebCSS(for: ds))
+        for mode in ds.themeVariants {
+            var selected = args
+            selected["variant"] = .string(mode.rawValue)
+            let result = await h.call(.exportBundle, selected)
+            let css = try XCTUnwrap(result.body["content"]?.textValue)
+            XCTAssertEqual(css.components(separatedBy: "html[data-theme=").count - 1, 1, mode.rawValue)
+            XCTAssertTrue(css.contains(ds.cssBlock(selector: "html[data-theme=\"\(mode.rawValue)\"]", variant: mode)))
+        }
+    }
+
+    @MainActor
+    func testNativeWebCSSExportUsesThePreviewSelector() throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        h.store.designSystemPreviewVariant = .light
+        let file = h.root.appendingPathComponent("light.css")
+        try h.store.exportActiveDesignSystem(target: "web-css", to: file)
+        let css = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(css.contains(#"html[data-theme="light"]"#))
+        XCTAssertFalse(css.contains(#"html[data-theme="dark"]"#))
+    }
+
     // MARK: - A site's own high-contrast block
 
     func testASyncWritesHighContrastValuesIntoAHighContrastBlock() {

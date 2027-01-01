@@ -4,6 +4,26 @@ All notable changes to `ferro-designer` are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] — 2027-01-01
+
+### Added
+- App Designer has a browser for linked repositories. Navigate back and forward, reload the page, switch viewport sizes and use one control to run or stop the preview.
+- Start a shared design brief in Designer or from your terminal. Compare directions, review screenshots and approve a specific revision before staging changes.
+- Stage a website, SwiftUI welcome screen and icons from the same approved mark. Verify the staged files before bringing them into your repository.
+- The CLI and MCP now expose 200 tools. Discover their required inputs and check which optional integrations are available.
+- Asset Forge exports 3D models as USDZ or GLB with part names, transforms and material colors. A failed USDZ export preserves any existing file.
+- Create or open portable themes and edit all 67 fields in the macOS app. The shared v0.5.0 engine checks every variant. Save a local file or confirm the contents and license before submitting to a configured registry.
+- Designer can follow shared appearance preferences. Editor palette changes leave the design system untouched.
+- Export and contrast checks read saved token values and selected variants. The CLI and MCP expose portable JSON through `export_bundle`.
+- A preview that a tool started keeps running when you open another tab. Before, a glance at another tab ended the work of an agent.
+- `FERRO_DESIGNER_BACKGROUND=1` opens the app behind your other windows, for a copy that only an agent uses.
+- Two design lessons: let a character stand on the live part of the page, and give every possible answer its own picture of one scene.
+
+### Fixed
+- `app_accessibility` measures all words over pictures. Before, it stopped after 16 lines and could pass a page with unreadable text further down. Lines in the same view now share one photograph, so a page with many labels takes seconds, not minutes.
+- Asset Forge keeps every asset. Before, it forgot all but the newest 100 and left their files behind, so a brand or a character could lose its pictures. Forgotten assets come back by themselves.
+- `app_accessibility` measures every line of words over a picture, also on pages that fade their text color. Before, some lines came back as "not measured".
+
 ## [0.4.0] — 2027-01-01
 
 ### Added

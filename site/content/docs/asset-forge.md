@@ -20,10 +20,14 @@ With a streaming version of Claude Code, the viewer shows a scaffold, then geome
 
 Select one of the four passes below a finished model to inspect it. You can adjust height, rounding, glow and the spacing between parts.
 
-## Then
+## Refine and export
 
-- **Change it:** say what should be different. The first version stays in the history.
-- **Keep it:** attach it to the design system, with a light and a dark version.
-- **Use it:** export SVG for 2D, or JSON for 3D, to a file or a linked repository.
+Choose **Refine…** to describe a change. The first version stays in history. **Promote to System** keeps the asset in the design system for the color mode on display.
+
+Choose **Export…** to save a file. For a 3D model, choose USDZ for Quick Look, GLB for the web or Blender, or JSON for Designer’s scene data. Drawings export as SVG or JSON. Pictures export as PNG, JPG or AVIF.
+
+Each mesh file includes the finished model with your slider settings, even when you’re inspecting an earlier pass. Each part has one color and keeps its material. The viewer’s lights, camera and turntable stay behind, so lighting can look different in another app.
+
+An agent can use `forge_asset_export` with `format` set to `usdz` or `glb`. The default for 3D is `json`.
 
 We didn’t test making an asset for these pages.

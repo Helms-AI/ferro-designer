@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Ferro Designer: one design system for every app you ship</title>
     <meta name="application-name" content="Ferro Designer" />
-    <meta name="description" content="A Mac app for design systems. Change a color or a curve once, check it, and open a pull request in each repository. Your coding agent gets the same 183 tools." />
+    <meta name="description" content="A Mac app for design systems. Change a color or a curve once, check it, and open a pull request in each repository. Your coding agent gets the same 200 tools." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -22,30 +22,31 @@
         <div class="words">
           <h1 id="title">Bend one value. Everything follows.</h1>
           <p>Ferro Designer keeps your colors, type and motion in one place, and takes each change to every app you ship.</p>
+          <form class="set"><fieldset><legend>Drag a weight, or choose a curve</legend><div class="names"><label><input type="radio" name="curve" value="0.1, 0.8, 0.2, 1" checked /><span>Arrive</span></label><label><input type="radio" name="curve" value="0.7, 0, 0.9, 0.3" /><span>Leave</span></label><label><input type="radio" name="curve" value="0.6, 0, 0.3, 1" /><span>Travel</span></label><label><input type="radio" name="curve" value="0.3, 1.4, 0.5, 1" /><span>Overshoot</span></label></div></fieldset></form>
           <div class="acts"><a class="button" href="#install">Install</a></div>
         </div>
-        <div class="table">
-          <canvas aria-hidden="true"></canvas>
-          <img class="weight one" src="/images/weight-hot.avif" width="220" height="768" alt="" draggable="false" />
-          <img class="weight two" src="/images/weight.avif" width="220" height="768" alt="" draggable="false" />
-        </div>
-        <form class="set">
-          <fieldset><legend>Drag a weight, or choose a curve</legend><div class="names"><label><input type="radio" name="curve" value="0.1, 0.8, 0.2, 1" checked /><span>Arrive</span></label><label><input type="radio" name="curve" value="0.7, 0, 0.9, 0.3" /><span>Leave</span></label><label><input type="radio" name="curve" value="0.6, 0, 0.3, 1" /><span>Travel</span></label><label><input type="radio" name="curve" value="0.3, 1.4, 0.5, 1" /><span>Overshoot</span></label></div></fieldset>
-          <details><summary>Set it by numbers</summary><div class="numbers"><label>First weight, across<input type="number" step="0.05" min="0" max="1" data-value="0" /></label><label>First weight, up<input type="number" step="0.05" min="-0.5" max="1.5" data-value="1" /></label><label>Second weight, across<input type="number" step="0.05" min="0" max="1" data-value="2" /></label><label>Second weight, up<input type="number" step="0.05" min="-0.5" max="1.5" data-value="3" /></label></div></details>
-        </form>
-        <div class="follow" aria-hidden="true">
-          <div class="lane"><i class="berth">Berth 14</i></div>
-          <div class="lane"><i class="dot"></i></div>
-          <div class="lane"><i class="fill"></i></div>
-        </div>
-        <div class="token">
-          <p>This is the token. Copy it into your own system.</p>
-          <div class="code line"><pre tabindex="0" aria-label="The command that saves this curve"><code>ferro-designer ds set-token --system yours --name ease.mine --type cubicBezier --dark-value "cubic-bezier(<b class="curve">0.1, 0.8, 0.2, 1</b>)"</code></pre><button type="button" data-copy>Copy</button></div>
+        <div class="studio">
+          <picture><source media="(max-aspect-ratio: 1/1)" srcset="/images/studio-tall.avif" type="image/avif" width="1000" height="1778" /><img src="/images/studio.avif" width="2200" height="1238" alt="A night studio. A small worker, whose head is the Ferro Designer mark, shows a large glass board. The curve on the board can be bent." fetchpriority="high" /></picture>
+          <div class="table">
+            <canvas aria-hidden="true"></canvas>
+            <img class="weight one" src="/images/weight-hot.avif" width="220" height="768" alt="" draggable="false" />
+            <img class="weight two" src="/images/weight.avif" width="220" height="768" alt="" draggable="false" />
+          </div>
+          <div class="riders" aria-hidden="true"><img src="/images/ride-memories.avif" width="560" height="560" alt="" /><img src="/images/ride-capture.avif" width="560" height="560" alt="" /><img src="/images/ride-desktop.avif" width="560" height="560" alt="" /></div>
         </div>
       </section>
 
+      <section class="token" aria-labelledby="token-title">
+        <div class="words">
+          <h2 id="token-title">Your curve is a token now</h2>
+          <p>The three riders use it. So can every button, panel and page you ship. Copy the line to save it in a system of your own. <a href="docs/motion/">Motion and curves</a></p>
+        </div>
+        <form class="exact" aria-label="The curve in numbers"><div class="numbers"><label>First weight, across<input type="number" step="0.05" min="0" max="1" data-value="0" /></label><label>First weight, up<input type="number" step="0.05" min="-0.5" max="1.5" data-value="1" /></label><label>Second weight, across<input type="number" step="0.05" min="0" max="1" data-value="2" /></label><label>Second weight, up<input type="number" step="0.05" min="-0.5" max="1.5" data-value="3" /></label></div></form>
+        <div class="code line"><pre tabindex="0" aria-label="The command that saves this curve"><code>ferro-designer ds set-token --system yours --name ease.mine --type cubicBezier --dark-value "cubic-bezier(<b class="curve">0.1, 0.8, 0.2, 1</b>)"</code></pre><button type="button" data-copy>Copy</button></div>
+      </section>
+
       <section class="spread" data-theme="dark" data-scene aria-labelledby="spread-title">
-        <div class="photo"><img src="/images/table-cold.avif" width="1664" height="936" alt="A long steel strip curves across a drafting table between four lead weights. One weight glows red." loading="lazy" /><div class="heat" aria-hidden="true"></div></div>
+        <div class="photo"><img src="/images/bench.avif" width="1800" height="1200" alt="The worker leans over a drafting table and presses a lead weight against a long bent steel strip. The weight glows red." loading="lazy" /><img class="hot" src="/images/bench-hot.avif" width="1800" height="1200" alt="" loading="lazy" /></div>
         <div class="columns">
           <h2 id="spread-title">One weight moves the whole line</h2>
           <p>Ship builders drew a hull with a thin strip, held in place by weights. Move one weight, and the whole curve stays smooth.</p>
@@ -53,7 +54,7 @@
         </div>
       </section>
 
-      <section class="drift" id="drift" aria-labelledby="drift-title">
+      <section class="drift" data-theme="light" id="drift" aria-labelledby="drift-title">
         <div class="columns">
           <h2 id="drift-title">See where an app has drifted</h2>
           <p>Open your running app. Each color, size and corner that isn’t in the system gets a number, and the nearest token that is.</p>
@@ -62,7 +63,7 @@
         <img src="/shots/app.avif" width="2720" height="1720" alt="A booking page in Ferro Designer, with numbered pins on its heading, links and button. The list beside it says that the color #e6edf7 is not in the system, and names the nearest token." loading="lazy" />
       </section>
 
-      <section class="checks" aria-labelledby="checks-title">
+      <section class="checks" data-theme="light" aria-labelledby="checks-title">
         <img src="/shots/colors.avif" width="2720" height="1720" alt="The Colors screen. An eleven-step blue ramp, and seven pairs of text and background that all pass." loading="lazy" />
         <div class="words">
           <h2 id="checks-title">Contrast is checked while you choose</h2>
@@ -71,7 +72,7 @@
         </div>
       </section>
 
-      <section class="reach" aria-labelledby="reach-title">
+      <section class="reach" data-theme="light" aria-labelledby="reach-title">
         <h2 id="reach-title">One system, twelve formats</h2>
         <div class="lists">
           <div><h3>For your code</h3><p>CSS variables, Tailwind 4, React, SwiftUI, Ferro UI and Three.js.</p></div>
@@ -81,14 +82,15 @@
         <p class="alone"><a href="docs/export/">Choose an export format</a></p>
       </section>
 
-      <section class="agents" id="agents" data-theme="dark" aria-labelledby="agents-title">
-        <div class="words">
-          <h2 id="agents-title">Your agent gets the same controls</h2>
-          <p>There are 183 tools for Claude Code, Codex and other agents. With the app open, you see each change as it happens.</p>
-          <p class="alone"><a href="docs/agents/">Work with an agent</a></p>
-          <p class="alone"><a href="docs/tools/">Every tool</a></p>
+      <section class="agents" id="agents" aria-labelledby="agents-title">
+        <div class="head">
+          <h2 id="agents-title">Your agent gets the same tools</h2>
+          <p>Claude Code, Codex and other agents can use all 200 tools. With the app open, you see each change as it happens. <a href="docs/agents/">Work with an agent</a> or read about <a href="docs/tools/">every tool</a>.</p>
         </div>
-        <blockquote>Make a design system called Harbor with a blue accent. Check the contrast, fix what fails, and show me what would change in harbor-web.</blockquote>
+        <figure>
+          <img src="/images/agents.avif" width="1800" height="1200" alt="The worker hands a steel calliper to two agents on the desk: Claude and Codex." loading="lazy" />
+          <blockquote>Make a design system called Harbor with a blue accent. Check the contrast, fix what fails, and show me what would change in harbor-web.</blockquote>
+        </figure>
       </section>
 
       <section class="off" aria-labelledby="off-title">
@@ -100,7 +102,7 @@
       </section>
 
       <section id="install" class="end" aria-labelledby="install-title">
-        <img src="/images/table-tall.avif" width="828" height="1472" alt="Five weights hold a steel strip in a long curve, seen from above. One of them glows red." loading="lazy" />
+        <img src="/images/maker.avif" width="1100" height="1650" alt="The worker holds out a lead weight that glows red. A steel strip curves through the air behind it." loading="lazy" />
         <div class="words">
           <h2 id="install-title">Lay down the first weight</h2>
           <p>For Macs with Apple silicon. This adds all the tools to Claude Code.</p>
@@ -110,11 +112,11 @@
             <a href="docs/first-system/"><strong>Your first system</strong>Make one, and take it to your code.</a>
             <a href="docs/screens/"><strong>A tour of the app</strong>The six workspaces.</a>
             <a href="docs/motion/"><strong>Motion and curves</strong>What this page lets you bend.</a>
-            <a href="docs/limits/"><strong>Known limits</strong>What to check in 0.4.0.</a>
+            <a href="docs/limits/"><strong>Known limits</strong>What to check in 0.5.0.</a>
           </nav>
         </div>
       </section>
     </main>
-    <footer><p>Ferro Designer is made by Helms AI.</p><p><a href="https://github.com/Helms-AI/ferro-designer">Source</a><a href="docs/limits/">Known limits</a><a href="https://ferro.helms.ai">More from Ferro</a></p></footer>
+    <footer><p>Ferro Designer is made by Helms AI. Other names and logos belong to their owners.</p><p><a href="https://github.com/Helms-AI/ferro-designer">Source</a><a href="docs/limits/">Known limits</a><a href="https://ferro.helms.ai">More from Ferro</a></p></footer>
   </body>
 </html>

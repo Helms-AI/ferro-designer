@@ -1865,6 +1865,7 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
     public let defaultEffort: String?
     /// Short names the harness also accepts for this model, such as `opus`.
     public let aliases: [String]
+    public let localCompletion: Bool?
 
     public init(
         id: String,
@@ -1874,7 +1875,8 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         resolvedId: String? = nil,
         effortValues: [String] = [],
         defaultEffort: String? = nil,
-        aliases: [String] = []
+        aliases: [String] = [],
+        localCompletion: Bool? = nil
     ) {
         self.id = id
         self.label = label
@@ -1884,6 +1886,7 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         self.effortValues = effortValues
         self.defaultEffort = defaultEffort
         self.aliases = aliases
+        self.localCompletion = localCompletion
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1896,6 +1899,7 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         effortValues = try values.decodeIfPresent([String].self, forKey: .effortValues) ?? []
         defaultEffort = try values.decodeIfPresent(String.self, forKey: .defaultEffort)
         aliases = try values.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        localCompletion = try values.decodeIfPresent(Bool.self, forKey: .localCompletion)
     }
 
     /// True when `name` is this model's id or one of its short names.
@@ -2437,6 +2441,9 @@ public struct AssistantThread: Identifiable, Codable, Equatable, Sendable {
     public let createdAt: String
     public var updatedAt: String
     public var messages: [AssistantMessage]
+    /// Additional information keyed by immutable message ID. Legacy messages need no metadata.
+    var designerMetadata: [String: DesignerMessageMetadata]?
+    var clearedCursor: Int?
 
     public init(
         id: String = UUID().uuidString,
@@ -2459,6 +2466,8 @@ public struct AssistantScopeArchive: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var activeThreadID: String?
     public var threads: [AssistantThread]
+    /// Retain only opaque request keys so retries cannot resurrect deleted material.
+    var retiredRequests: Set<String>?
 
     public init(schemaVersion: Int = 1, activeThreadID: String? = nil, threads: [AssistantThread] = []) {
         self.schemaVersion = schemaVersion
@@ -2467,14 +2476,15 @@ public struct AssistantScopeArchive: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, activeThreadID, threads
+        case schemaVersion, activeThreadID, threads, retiredRequests
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
         self.activeThreadID = try? c.decodeIfPresent(String.self, forKey: .activeThreadID)
-        self.threads = (try? c.decodeIfPresent([AssistantThread].self, forKey: .threads)) ?? []
+        self.threads = try c.decode([AssistantThread].self, forKey: .threads)
+        self.retiredRequests = try c.decodeIfPresent(Set<String>.self, forKey: .retiredRequests)
     }
 }
 

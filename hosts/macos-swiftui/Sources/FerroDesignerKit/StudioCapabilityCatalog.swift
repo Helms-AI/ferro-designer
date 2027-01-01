@@ -6,6 +6,11 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     // Core & Inspection (15 existing MCP tools)
     case designerStatus = "designer_status"
     case designerTck = "designer_tck"
+    case designerContext = "designer_context"
+    case designerTools = "designer_tools"
+    case designerReadiness = "designer_readiness"
+    case designerHandoff = "designer_handoff"
+    case designerProduct = "designer_product"
     case dsGet = "ds_get"
     case exportBundle = "export_bundle"
     case routerGet = "router_get"
@@ -39,6 +44,15 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case dsSelect = "ds_select"
     case projectCreate = "project_create"
     case assistantAsk = "assistant_ask"
+    case designerBrief = "designer_brief"
+    case designerConsult = "designer_consult"
+    case designerConverse = "designer_converse"
+    case designerProgress = "designer_progress"
+    case designerDelegate = "designer_delegate"
+    case designerControl = "designer_control"
+    case designerRollout = "designer_rollout"
+    case designerRolloutSet = "designer_rollout_set"
+    case designerRolloutRecord = "designer_rollout_record"
     case designExtractReferenceDNA = "design_extract_reference_dna"
     case releaseCut = "release_cut"
     case repoHealDrift = "repo_heal_drift"
@@ -144,6 +158,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appComponentPlace = "app_component_place"
     case appComponentRemove = "app_component_remove"
     case appComponentPlacements = "app_component_placements"
+    case designerReview = "designer_review"
     case appCapture = "app_capture"
     case appInteract = "app_interact"
     case appDiagnostics = "app_diagnostics"
@@ -168,6 +183,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case forgeImageGenerate = "forge_image_generate"
     case forgeImageModels = "forge_image_models"
     case brandGet = "brand_get"
+    case designerExplore = "designer_explore"
+    case designerBoard = "designer_board"
     case brandUpdate = "brand_update"
     case brandMarkSave = "brand_mark_save"
     case brandMarkDelete = "brand_mark_delete"
@@ -324,14 +341,23 @@ public enum StudioCapabilityCatalog {
             "system": prop("Design system slug ID"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .exportBundle, cliVerb: "ds-export", category: "export", summary: "Compile a design system to ferro-ui, dtcg-json, dtcg-2025, web-css, llms-txt, design-agent-md, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog", mutatesDisk: false, inputProperties: [
+        StudioCapabilityDescriptor(id: .exportBundle, cliVerb: "ds-export", category: "export", summary: "Compile a design system to ferro-theme (private portable JSON), ferro-ui, dtcg-json, dtcg-2025, web-css, llms-txt, design-agent-md, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog", mutatesDisk: false, inputProperties: [
             "system": prop("Design system slug ID"),
             "target": prop("Export format target"),
+            "variant": prop("dark, light, high-contrast, or all for ferro-theme"),
+            "base": prop("Matching built-in base for one portable variant"),
+            "theme_id": prop("Public theme slug for ferro-theme"),
+            "theme_name": prop("Public display name for ferro-theme"),
+            "version": prop("Public theme version for ferro-theme"),
             "template": prop("Optional template name (ferro-core)"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
         StudioCapabilityDescriptor(id: .routerGet, cliVerb: "router", category: "router", summary: "List actually detected local AI harnesses alphabetically", mutatesDisk: false),
-        StudioCapabilityDescriptor(id: .gateAuditWcag, cliVerb: "gate-audit", category: "audit", summary: "Audit all 7 official palettes against WCAG 2.1 AA/AAA", mutatesDisk: false),
+        StudioCapabilityDescriptor(id: .gateAuditWcag, cliVerb: "gate-audit", category: "audit", summary: "Audit a saved system or the seven built-in palettes for contrast", mutatesDisk: false, inputProperties: [
+            "system": prop("Saved design system slug ID"),
+            "variant": prop("dark, light or high-contrast"),
+            "data_dir": prop("Optional Ferro Designer data directory")
+        ]),
         StudioCapabilityDescriptor(id: .projectList, cliVerb: "projects", category: "projects", summary: "List persisted GitHub Projects from projects.json", mutatesDisk: false, inputProperties: [
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
@@ -601,14 +627,20 @@ public enum StudioCapabilityCatalog {
     }
 
     public static func parityMatrixJSON() -> String {
-        let caps: [[String: Any]] = allDescriptors.map { d in
+        let caps: [[String: Any]] = zip(allDescriptors, mcpToolDefinitions()).map { d, wire in
             var row: [String: Any] = [
                 "id": d.id.rawValue,
                 "cli_verb": d.cliVerb,
                 "mcp_tool": d.mcpToolName,
                 "category": d.category,
                 "summary": d.summary,
-                "mutates_disk": d.mutatesDisk
+                "mutates_disk": d.mutatesDisk,
+                "effect": d.effectLabel,
+                "requires_running_app": d.requiresRunningApp,
+                "policy_gate": d.policyGate.rawValue,
+                "requires_confirmation": d.requiresConfirmation,
+                "confirmed_flags": d.confirmedFlags,
+                "input_schema": wire["inputSchema"] ?? [:]
             ]
             if let sub = d.cliSubverb { row["cli_subverb"] = sub }
             return row
@@ -619,6 +651,7 @@ public enum StudioCapabilityCatalog {
         let payload: [String: Any] = [
             "schema_version": 1,
             "parity_percent": pct,
+            "catalog_fingerprint": catalogFingerprint,
             "capability_count": allDescriptors.count,
             "capabilities": caps
         ]

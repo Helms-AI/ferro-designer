@@ -184,18 +184,17 @@ extension PageStageScripts {
       const look = e => new Promise(done => { requestAnimationFrame(() => done(read(e))); setTimeout(() => done(read(e)), 120); });
       for (const e of document.querySelectorAll('canvas')) {
         if (!e.width || !e.height || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-        // A picture is watched until it has looked the same for 0.6 seconds and four looks, or has moved for five seconds.
-        // The looks are close together, so that a picture that flips between two states can't look still.
-        const start = performance.now(), wait = () => new Promise(done => setTimeout(done, 40));
-        let last = await look(e), pictures = new Set([last]), moved = start, same = 0;
-        for (let turn = 0; (same < 4 || performance.now() - moved < 600) && moved - start < 5000; turn++) {
-          // A hidden page gets one timer tick a second. Uneven steps keep a picture that flips on each tick from looking still.
-          await wait();
-          if (turn % 2) await wait();
-          const now = await look(e);
+        // Sample an existing 2D context in the timer callback. Waiting another frame
+        // on a throttled page can skip every second update of an alternating image.
+        const start = performance.now(), wait = ms => new Promise(done => setTimeout(done, ms));
+        const first = await look(e), flat = !!e.getContext('2d');
+        let last = first, pictures = new Set([last]), moved = start, same = 0;
+        for (let turn = 0; (same < 6 || performance.now() - moved < 600) && moved - start < 5000 && performance.now() - start < 10000; turn++) {
+          await wait([73, 139, 101, 181][turn % 4]);
+          const now = flat ? read(e) : await look(e);
           // A 3D canvas at rest can read back an earlier frame, or an empty one, so there only a new picture is movement.
           // It has drawn by then, so asking for a 2D context makes none.
-          if (now === last || (pictures.has(now) && !e.getContext('2d'))) same++; else { pictures.add(last = now); moved = performance.now(); same = 0; }
+          if (now === last || (pictures.has(now) && !flat)) same++; else { pictures.add(last = now); moved = performance.now(); same = 0; }
         }
         if (moved - start >= 5000) add(eye, 'moving picture', e, 'still moves by itself after 5 seconds', 'a pause button');
       }
@@ -207,46 +206,58 @@ extension PageStageScripts {
     const ids = new Map();
     for (const e of document.querySelectorAll('[id]')) ids.set(e.id, (ids.get(e.id) || 0) + 1);
     for (const [id, count] of ids) if (count > 1) add(issues.aa, 'id used twice', document.getElementById(id), id, 'unique ids');
-    const list = map => [...map.values()].slice(0, 40);
-    return JSON.stringify({ aa: issues.aa.size === 0, aaa: issues.aa.size + issues.aaa.size === 0, aa_issues: list(issues.aa), aaa_issues: list(issues.aaa), check_by_eye: list(eye) });
+    const list = (map, most = 40) => [...map.values()].slice(0, most);
+    return JSON.stringify({ aa: issues.aa.size === 0, aaa: issues.aa.size + issues.aaa.size === 0, aa_issues: list(issues.aa), aaa_issues: list(issues.aaa), check_by_eye: list(eye, Infinity) });
     """#
 
-    /// Stops drawing marked words, and returns their color and the place of each line. Words out of view are brought
-    /// into view first. Words in view stay there, because scrolling can fade or move them. Words that are not drawn have no lines.
-    static func showGround(of mark: Int) -> String {
+    /// Stops drawing the words of the page, and returns the color and the lines of the marked ones that are in view.
+    /// The first mark is always among them: it is brought into view if it has to be. Words in view stay where they are,
+    /// because scrolling can fade or move them. Words that are not drawn have no lines.
+    static func showGround(of marks: [Int]) -> String {
         #"""
-        const alike = window.__ferroWords[\#(mark)], e = alike[0];
-        const box = e.getBoundingClientRect();
+        const marks = \#(marks), marked = window.__ferroWords;
+        // The others count where they are now: in view, and shown.
+        const inView = at => { const r = at.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && at.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
         // A fixed bar over the words is not their background. Bring them out from under it.
-        const pinned = top => { for (let at = top; at && !at.contains(e); at = at.parentElement) if (/fixed|sticky/.test(getComputedStyle(at).position)) return true; return false; };
-        const covered = [box.top + 1, box.bottom - 1].some(y => { const top = document.elementFromPoint(box.left + box.width / 2, y); return top && !e.contains(top) && pinned(top); });
-        if (box.top < 0 || box.bottom > innerHeight || covered) {
+        const pinned = (e, top) => { for (let at = top; at && !at.contains(e); at = at.parentElement) if (/fixed|sticky/.test(getComputedStyle(at).position)) return true; return false; };
+        const covered = e => { const box = e.getBoundingClientRect(); return [box.top + 1, box.bottom - 1].some(y => { const top = document.elementFromPoint(box.left + box.width / 2, y); return top && !e.contains(top) && pinned(e, top); }); };
+        const first = marked[marks[0]][0], box = first.getBoundingClientRect();
+        if (box.top < 0 || box.bottom > innerHeight || covered(first)) {
           window.__ferroReturn = scrollY;
           scrollTo({ top: box.top + scrollY - (innerHeight - box.height) / 2, behavior: 'instant' });
           await new Promise(done => setTimeout(done, 900));
         }
-        const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
-        const style = getComputedStyle(e);
-        pen.fillStyle = style.color; pen.fillRect(0, 0, 1, 1);
-        const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
-        let seen = a / 255;
-        for (let at = e; at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity);
-        const range = document.createRange(), boxes = [], texts = [];
-        // The others count where they are now: in view, and shown.
-        const inView = at => { const r = at.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && at.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
-        if (seen > 0.05) for (const one of alike) if (one === e || inView(one)) for (const node of one.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) { boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); texts.push(node.data.trim().replace(/\s+/g, ' ').slice(0, 60)); } }
+        const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const range = document.createRange();
+        const read = mark => {
+          const alike = marked[mark], e = alike[0], style = getComputedStyle(e);
+          pen.clearRect(0, 0, 1, 1); pen.fillStyle = style.color; pen.fillRect(0, 0, 1, 1);
+          const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+          let seen = a / 255;
+          for (let at = e; at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity);
+          const boxes = [], texts = [];
+          if (seen > 0.05) for (const one of alike) if (one === e || inView(one)) for (const node of one.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) { boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); texts.push(node.data.trim().replace(/\s+/g, ' ').slice(0, 60)); } }
+          const size = parseFloat(style.fontSize);
+          return { mark, ink: [r / 255, g / 255, b / 255, seen], large: size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700), boxes, texts };
+        };
+        const words = marks.filter((mark, i) => i === 0 || (inView(marked[mark][0]) && !covered(marked[mark][0]))).map(read);
         const hide = document.createElement('style'); hide.id = 'ferro-hide-words';
         hide.textContent = '* { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; transition: none !important; caret-color: transparent !important }';
         document.head.append(hide);
         await new Promise(done => setTimeout(done, 120));
-        const size = parseFloat(style.fontSize);
-        return JSON.stringify({ ink: [r / 255, g / 255, b / 255, seen], large: size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700), boxes, texts });
+        return JSON.stringify(words);
         """#
     }
 
     /// Draws the words again, and goes back to where the page was.
     static let showWords = """
-    document.getElementById('ferro-hide-words')?.remove();
+    const hide = document.getElementById('ferro-hide-words');
+    if (hide) {
+      // The colors come back at once. A page's own color transition would leave the next words see-through for a while.
+      hide.textContent = '* { transition: none !important }';
+      for (const e of document.querySelectorAll('*')) void getComputedStyle(e).color;
+      hide.remove();
+    }
     if (window.__ferroReturn !== undefined) {
       scrollTo({ top: window.__ferroReturn, behavior: 'instant' });
       delete window.__ferroReturn;

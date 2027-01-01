@@ -36,6 +36,17 @@ final class ContainedCommandLineTests: XCTestCase {
         }
     }
 
+    func testClientsIgnoreInheritedStudioAndConnectorRoots() throws {
+        let home = throwawayFolder()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let environment = try ContainedCommandLine.environment(home: home, inherited: [
+            "FERRO_DESIGNER_DATA_DIR": "/unrelated/data",
+            "FERRO_WEB_CONNECTORS_DIR": "/unrelated/connectors"
+        ])
+        XCTAssertEqual(environment["FERRO_DESIGNER_DATA_DIR"], home.appendingPathComponent("data").path)
+        XCTAssertEqual(environment["FERRO_WEB_CONNECTORS_DIR"], home.appendingPathComponent("connectors").path)
+    }
+
     /// `connector list` asks `gh` who is signed in. A contained run gets the stand-in's answer.
     func testTheProgramFindsNoGitHubSignIn() throws {
         let folder = throwawayFolder()
@@ -53,5 +64,18 @@ final class ContainedCommandLineTests: XCTestCase {
         let gitHub = try XCTUnwrap(providers.first { $0["id"] as? String == "github" })
         XCTAssertEqual(gitHub["state"] as? String, "not_connected")
         XCTAssertEqual((gitHub["accounts"] as? [Any])?.count, 0)
+    }
+
+    /// The program answers while it is still being asked. Neither side may wait for the other.
+    func testALongInputAndALongAnswerDoNotWaitForEachOther() throws {
+        let filler = String(repeating: "x", count: 4_000)
+        let requests = [#"{"jsonrpc":"2.0","id":0,"method":"tools/list","params":{}}"#]
+            + (1...60).map { #"{"jsonrpc":"2.0","id":\#($0),"method":"ping","params":{"filler":"\#(filler)"}}"# }
+
+        let run = try ContainedCommandLine(testCase: Self.self).run(["mcp"], input: requests.joined(separator: "\n") + "\n")
+
+        XCTAssertEqual(run.status, 0)
+        XCTAssertGreaterThan(run.output.utf8.count, 65_536, "the answer must be longer than a pipe holds")
+        XCTAssertEqual(run.output.split(separator: "\n").count, requests.count)
     }
 }

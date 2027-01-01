@@ -220,7 +220,7 @@ private extension StudioTools {
             let store = context.store
             let threadID = try context.arguments.requiredText("thread_id")
             let scope = try conversationScope(context)
-            var archive = store.conversationStore.loadArchive(for: scope)
+            let archive = store.conversationStore.loadArchive(for: scope)
             let isCurrentScope = scope == store.effectiveConversationScope
             guard archive.threads.contains(where: { $0.id == threadID })
                 || (isCurrentScope && store.assistantThreads.contains(where: { $0.id == threadID })) else {
@@ -233,9 +233,10 @@ private extension StudioTools {
             if isCurrentScope {
                 store.deleteAssistantThread(id: threadID)
             } else {
-                archive.threads.removeAll { $0.id == threadID }
-                if archive.activeThreadID == threadID { archive.activeThreadID = archive.threads.first?.id }
-                try store.conversationStore.saveArchive(archive, for: scope)
+                try store.conversationStore.updateArchive(for: scope) { current in
+                    let index = try current.index(of: threadID)
+                    current.retireThread(at: index, delete: true)
+                }
             }
             guard !store.conversationStore.loadArchive(for: scope).threads.contains(where: { $0.id == threadID }) else {
                 throw StudioToolError.failed("the conversation could not be deleted from disk")
@@ -294,6 +295,9 @@ private extension StudioTools {
         }
     ]
 
+}
+
+extension StudioTools {
     @MainActor
     static func conversationScope(_ context: StudioToolContext) throws -> ConversationScope {
         switch context.arguments.text("scope")?.lowercased() {

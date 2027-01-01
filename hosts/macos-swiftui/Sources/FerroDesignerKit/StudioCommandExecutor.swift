@@ -167,7 +167,19 @@ public enum StudioCommandExecutor {
         case .routerGet:
             let r = bridge.run(args: ["router", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
         case .gateAuditWcag:
-            let r = bridge.run(args: ["gate-audit", "--json"]); return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
+            var args = ["gate-audit", "--json"]
+            if let systemID {
+                guard !systemID.isEmpty else { return fail("Choose a saved design system.") }
+                args += ["--system", systemID, "--data-dir", persistence.rootURL.path]
+            }
+            if let variant = arguments["variant"] {
+                guard systemID != nil, ThemeVariant(rawValue: variant) != nil else {
+                    return fail("Choose a saved system and valid theme variant.")
+                }
+                args += ["--variant", variant]
+            }
+            let result = bridge.run(args: args)
+            return StudioCommandResult(isError: result.exitCode != 0, json: result.stdout)
         case .projectList:
             var args = ["projects", "--json"]
             if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
@@ -181,8 +193,36 @@ public enum StudioCommandExecutor {
             guard case .success(let ds) = resolveExplicitDS() else {
                 return fail("design system not found: \(systemID ?? "")")
             }
+            let requested = arguments["variant"]
+            let mode = requested.flatMap(ThemeVariant.init(rawValue:))
+            if let mode, !ds.themeVariants.contains(mode) { return fail("Variant unavailable.") }
+            if target == "ferro-theme" {
+                guard systemID == ds.id, templateName == nil, let name = arguments["theme_name"],
+                      let slug = arguments["theme_id"], let version = arguments["version"],
+                      mode != nil || requested == "all" else {
+                    return fail("Choose a saved system, variant, theme ID, name and version.")
+                }
+                var draft = ThemeDraft()
+                draft.id = slug
+                draft.name = name
+                draft.version = version
+                for selection in mode.map({ [$0] }) ?? ds.themeVariants {
+                    draft.bases[selection] = selection.defaultBase(for: ds)
+                }
+                if let raw = arguments["base"] {
+                    guard let mode, let base = ThemePaletteID(rawValue: raw) else { return fail("Choose one variant and a valid base.") }
+                    draft.bases[mode] = base
+                }
+                do {
+                    let package = try draft.package(from: ds)
+                    return encode(["schema_version": 1, "ok": true, "target": target,
+                                   "filename": package.filename, "content": package.json])
+                } catch { return fail(error.localizedDescription) }
+            }
+            if requested != nil && mode == nil { return fail("Unknown variant.") }
             // A named template is the core's own example, not a saved system.
             if let templateName, systemID == nil {
+                guard mode == nil else { return fail("Choose a saved system to export a variant.") }
                 var args = ["ds-export", "--target", target == "widget-catalog" ? "gen-ui-catalog" : target, "--template", templateName]
                 if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
                 let r = bridge.run(args: args)
@@ -191,7 +231,8 @@ public enum StudioCommandExecutor {
             guard DesignSystemModel.exportFormats.contains(target) else {
                 return fail("unknown target '\(target)'; use one of \(DesignSystemModel.exportFormats.joined(separator: ", "))")
             }
-            return encode(["schema_version": 1, "ok": true, "target": target, "design_system_id": ds.id, "content": ds.exportTarget(target)])
+            let content = exportContent(for: ds, target: target, variant: mode)
+            return encode(["schema_version": 1, "ok": true, "target": target, "design_system_id": ds.id, "content": content])
         case .storageSync:
             if !allowStorage {
                 return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-storage-sync to enable remote sync"}"#)
@@ -307,6 +348,7 @@ public enum StudioCommandExecutor {
             }
             var settings = persistence.loadSettings()
             settings.paletteID = id
+            settings.followsSharedAppearance = false
             do { try persistence.saveSettings(settings) } catch { return fail(error.localizedDescription) }
             return encode(["schema_version": 1, "ok": true, "palette": id.rawValue])
 
@@ -547,8 +589,9 @@ public enum StudioCommandExecutor {
             ])
 
         case .assistantThreads:
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            guard let scope = Self.resolveConversationScope(arguments: arguments, persistence: persistence) else {
+                return fail("Choose an existing project or the global conversation scope.")
+            }
             let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
             let archive = convStore.loadArchive(for: scope)
             let threadRows: [[String: Any]] = archive.threads.map { t in
@@ -571,18 +614,19 @@ public enum StudioCommandExecutor {
             ])
 
         case .assistantThreadCreate:
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            guard let scope = Self.resolveConversationScope(arguments: arguments, persistence: persistence) else {
+                return fail("Choose an existing project or the global conversation scope.")
+            }
             let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
-            var archive = convStore.loadArchive(for: scope)
             let rawTitle = (arguments["title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let title = rawTitle.isEmpty ? "New conversation" : rawTitle
             let now = ConversationPersistenceStore.isoTimestamp()
             let thread = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: [])
-            archive.threads.insert(thread, at: 0)
-            archive.activeThreadID = thread.id
             do {
-                try convStore.saveArchive(archive, for: scope)
+                try convStore.updateArchive(for: scope) { archive in
+                    archive.threads.insert(thread, at: 0)
+                    archive.activeThreadID = thread.id
+                }
                 return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": thread.id, "title": thread.title])
             } catch {
                 return fail(error.localizedDescription)
@@ -592,34 +636,36 @@ public enum StudioCommandExecutor {
             guard let threadID = arguments["thread_id"], !threadID.isEmpty else {
                 return fail("missing required argument: thread_id")
             }
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
-            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
-            var archive = convStore.loadArchive(for: scope)
-            guard let found = archive.threads.first(where: { $0.id == threadID }) else {
-                return fail("thread not found: \(threadID)")
+            guard let scope = Self.resolveConversationScope(arguments: arguments, persistence: persistence) else {
+                return fail("Choose an existing project or the global conversation scope.")
             }
-            archive.activeThreadID = found.id
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
             do {
-                try convStore.saveArchive(archive, for: scope)
+                let found = try convStore.updateArchive(for: scope) { archive in
+                    let index = try archive.index(of: threadID)
+                    archive.activeThreadID = threadID
+                    return archive.threads[index]
+                }
                 return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": found.id, "title": found.title, "message_count": found.messages.count])
             } catch {
                 return fail(error.localizedDescription)
             }
 
         case .assistantThreadClear:
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            guard let scope = Self.resolveConversationScope(arguments: arguments, persistence: persistence) else {
+                return fail("Choose an existing project or the global conversation scope.")
+            }
             let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
-            var archive = convStore.loadArchive(for: scope)
+            let archive = convStore.loadArchive(for: scope)
             let targetID = arguments["thread_id"].flatMap { $0.isEmpty ? nil : $0 } ?? archive.activeThreadID
-            guard let targetID, let idx = archive.threads.firstIndex(where: { $0.id == targetID }) else {
+            guard let targetID else {
                 return fail("thread not found")
             }
-            archive.threads[idx].messages = []
-            archive.threads[idx].updatedAt = ConversationPersistenceStore.isoTimestamp()
             do {
-                try convStore.saveArchive(archive, for: scope)
+                try convStore.updateArchive(for: scope) { current in
+                    let index = try current.index(of: targetID)
+                    current.retireThread(at: index, delete: false)
+                }
                 return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": targetID])
             } catch {
                 return fail(error.localizedDescription)
@@ -844,27 +890,39 @@ public enum StudioCommandExecutor {
         }
     }
 
-    static func resolveConversationScope(arguments: [String: String], settings: AppSettings) -> ConversationScope {
-        let explicitScope = (arguments["scope"] ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if explicitScope == "global" {
-            return .global
+    private static func resolveConversationScope(
+        arguments: [String: String], persistence: DiskPersistenceStore
+    ) -> ConversationScope? {
+        let scope = (arguments["scope"] ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ["", "global", "project"].contains(scope) else { return nil }
+        if scope == "global" { return .global }
+        let settings = persistence.loadSettings()
+        let projects = persistence.loadProjects()
+        if let projectID = arguments["project"]?.trimmingCharacters(in: .whitespacesAndNewlines), !projectID.isEmpty {
+            return projects.contains { $0.id == projectID } ? .project(projectID) : nil
         }
-        if let explicitProj = arguments["project"], !explicitProj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .project(explicitProj.trimmingCharacters(in: .whitespacesAndNewlines))
+        if scope.isEmpty && settings.assistantScopePreference == .global { return .global }
+        if let active = settings.activeProjectID, projects.contains(where: { $0.id == active }) {
+            return .project(active)
         }
-        if settings.assistantScopePreference == .global {
-            return .global
-        }
-        if let activeProj = settings.activeProjectID, !activeProj.isEmpty {
-            return .project(activeProj)
-        }
-        return .global
+        if let first = projects.first { return .project(first.id) }
+        return scope.isEmpty ? .global : nil
     }
 
-    /// The CSS custom properties of every variant the system has, one block per variant: dark, light, and
-    /// high contrast when the system holds values for it.
+    static func exportContent(for ds: DesignSystemModel, target: String, variant: ThemeVariant?) -> String {
+        guard let variant else { return ds.exportTarget(target) }
+        // CSS needs the original variant tables to resolve values under the selected theme name.
+        if target == "web-css" { return generateWebCSS(for: ds, variants: [variant]) }
+        return ds.exportSnapshot(for: variant).exportTarget(target)
+    }
+
+    /// The CSS custom properties of every variant the system has, one block per variant.
     public static func generateWebCSS(for ds: DesignSystemModel) -> String {
-        let blocks = ds.themeVariants.map { ds.cssBlock(selector: "html[data-theme=\"\($0.rawValue)\"]", variant: $0) }
+        generateWebCSS(for: ds, variants: ds.themeVariants)
+    }
+
+    private static func generateWebCSS(for ds: DesignSystemModel, variants: [ThemeVariant]) -> String {
+        let blocks = variants.map { ds.cssBlock(selector: "html[data-theme=\"\($0.rawValue)\"]", variant: $0) }
         return "/* Generated by Ferro Designer for \(ds.name) v\(ds.version) */\n" + blocks.joined(separator: "\n\n") + "\n"
     }
 }

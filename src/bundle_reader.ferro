@@ -1,0 +1,125 @@
+// Read the saved Swift bundle one level at a time. Nested component fields
+// must never be mistaken for document identity or top-level design tokens.
+namespace designer;
+
+priv struct BundleField {
+    name: str,
+    raw: str,
+}
+
+priv fn bundle_space(c: u8) -> bool {
+    c == 32u8 || c == 10u8 || c == 13u8 || c == 9u8
+}
+
+@noinline
+priv fn bundle_fields(text: str) -> Vec<BundleField> {
+    let fields: Vec<BundleField> = Vec.new()
+    let key: str = ""
+    let raw: str = ""
+    let depth: u64 = 0u64
+    let quoted: bool = false
+    let i: u64 = 0u64
+    while i < text.len() {
+        let c: u8 = text.byte(i)
+        if quoted {
+            raw.push_byte(c)
+            if c == 34u8 { quoted = false }
+            else if c == 92u8 && i + 1u64 < text.len() {
+                i = i + 1u64
+                raw.push_byte(text.byte(i))
+            }
+        } else if c == 34u8 {
+            quoted = true
+            raw.push_byte(c)
+        } else if c == 123u8 || c == 91u8 {
+            if depth > 0u64 { raw.push_byte(c) }
+            depth = depth + 1u64
+        } else if depth == 1u64 && c == 58u8 {
+            key = json_extract_str("{\"key\":${raw}}", "key")
+            raw = ""
+        } else if depth == 1u64 && (c == 44u8 || c == 125u8 || c == 93u8) {
+            if raw.len() > 0u64 { fields.push(BundleField { name: key, raw: raw }) }
+            key = ""
+            raw = ""
+            if c != 44u8 { return fields }
+        } else if !bundle_space(c) {
+            if depth > 1u64 && (c == 125u8 || c == 93u8) { depth = depth - 1u64 }
+            raw.push_byte(c)
+        }
+        i = i + 1u64
+    }
+    Vec.new()
+}
+
+priv fn bundle_raw(fields: Vec<BundleField>, key: str) -> str {
+    let i: u64 = 0u64
+    while i < fields.len() {
+        if fields[i].name == key { return fields[i].raw }
+        i = i + 1u64
+    }
+    ""
+}
+
+priv fn bundle_string(fields: Vec<BundleField>, key: str) -> str {
+    let value: str = bundle_raw(fields, key)
+    json_extract_str("{\"value\":${value}}", "value")
+}
+
+@noinline
+pub fn read_design_bundle(text: str, sys_id: str, mode: str) -> Result<DesignSystemBundle, str> {
+    let trimmed: str = text.trim()
+    if trimmed.len() < 2u64 || trimmed.byte(0u64) != 123u8 || trimmed.byte(trimmed.len() - 1u64) != 125u8 {
+        return Result<DesignSystemBundle, str>.Err("invalid design system JSON")
+    }
+    let fields: Vec<BundleField> = bundle_fields(text)
+    if fields.len() == 0u64 { return Result<DesignSystemBundle, str>.Err("empty design system") }
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    b.id = bundle_string(fields, "id")
+    if b.id.len() == 0u64 { b.id = sys_id }
+    b.name = bundle_string(fields, "name")
+    b.version = bundle_string(fields, "version")
+    let base: str = bundle_string(fields, "defaultTheme")
+    if base.len() == 0u64 { base = bundle_string(fields, "default_theme") }
+    if base.len() > 0u64 { b.default_theme = base }
+    let overrides: Vec<BundleField> = Vec.new()
+    let fallback: Vec<BundleField> = Vec.new()
+    if mode == "high-contrast" {
+        overrides = bundle_fields(bundle_raw(fields, "highContrastTokenOverrides"))
+        if overrides.len() == 0u64 { return Result<DesignSystemBundle, str>.Err("no high-contrast variant") }
+        fallback = bundle_fields(bundle_raw(fields, "darkTokenOverrides"))
+        b.default_theme = "high-contrast"
+    } else if mode == "light" {
+        overrides = bundle_fields(bundle_raw(fields, "lightTokenOverrides"))
+        fallback = bundle_fields(bundle_raw(fields, "lightShadowOverrides"))
+        if resolve_palette(b.default_theme).is_dark { b.default_theme = "ferro-light" }
+    } else if mode == "dark" {
+        overrides = bundle_fields(bundle_raw(fields, "darkTokenOverrides"))
+        if !resolve_palette(b.default_theme).is_dark || base == "high-contrast" { b.default_theme = "ferro" }
+    } else if mode.len() != 0u64 { return Result<DesignSystemBundle, str>.Err("unknown theme variant") }
+    let source: str = bundle_raw(fields, "tokens")
+    if source.len() > 0u64 {
+        if source.byte(0u64) != 91u8 { return Result<DesignSystemBundle, str>.Err("expected a token array") }
+        let entries: Vec<BundleField> = bundle_fields(source)
+        b.tokens = Vec.new()
+        let i: u64 = 0u64
+        while i < entries.len() {
+            let entry: Vec<BundleField> = bundle_fields(entries[i].raw)
+            let name: str = bundle_string(entry, "name")
+            let kind: str = bundle_string(entry, "dtcgType")
+            if kind.len() == 0u64 { kind = bundle_string(entry, "dtcg_type") }
+            let tier: str = bundle_string(entry, "tier")
+            let value: str = bundle_string(overrides, name)
+            if value.len() == 0u64 { value = bundle_string(fallback, name) }
+            if value.len() == 0u64 { value = bundle_string(entry, "value") }
+            if name.len() == 0u64 || kind.len() == 0u64 {
+                return Result<DesignSystemBundle, str>.Err("invalid design token")
+            }
+            let level: TokenTier = TokenTier.Semantic
+            if tier == "primitive" { level = TokenTier.Primitive }
+            if tier == "component" { level = TokenTier.Component }
+            b.tokens.push(DesignToken { name: name, tier: level, dtcg_type: kind, value: value })
+            i = i + 1u64
+        }
+    }
+    Result<DesignSystemBundle, str>.Ok(b)
+}

@@ -124,6 +124,7 @@ public extension StudioStore {
             return
         }
         liveRepoTask?.cancel()
+        liveRepoBelongsToTool = false
         selectedPreviewRepoFullName = repo.fullName
         liveRepoLogs.removeAll()
         // The next site can use the same port, so the page of the last one must go.
@@ -185,6 +186,7 @@ public extension StudioStore {
         liveRepoTask = nil
         liveRepoRunID = nil
         liveRepoPID = nil
+        liveRepoBelongsToTool = false
         liveRepoURL = nil
         liveRepoFailedStage = nil
         liveRepoState = .stopped

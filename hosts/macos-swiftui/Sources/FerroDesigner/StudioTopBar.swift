@@ -12,6 +12,7 @@ import FerroDesignerKit
 /// wraps and nothing is clipped.
 struct StudioTopBar: View {
     @Bindable var store: StudioStore
+    @State private var appearanceError = false
 
     static let height: CGFloat = 50
     private static let controlHeight: CGFloat = 28
@@ -27,6 +28,9 @@ struct StudioTopBar: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
+        .alert("Could not update the shared appearance.", isPresented: $appearanceError) {
+            Button("OK", role: .cancel) {}
+        }
         .background(Color(rgb: p.bgSurface))
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
@@ -158,9 +162,24 @@ struct StudioTopBar: View {
             }
             Button("Import from Claude Design…") { store.showClaudeImportSheet = true }
             Divider()
-            ForEach(ThemePaletteID.allCases) { tid in
-                Button("Palette: \(ThemePalette.resolve(tid).name)") {
-                    store.setPalette(tid)
+            Menu("Editor appearance") {
+                if let shared = store.sharedPalette {
+                    Button("Follow shared theme (\(shared.name))") { store.followSharedAppearance() }
+                        .disabled(store.followsSharedAppearance)
+                    Divider()
+                }
+                ForEach(ThemePaletteID.allCases) { tid in
+                    Button(ThemePalette.resolve(tid).name) { store.setPalette(tid) }
+                }
+                if let home = SharedThemeHome.configured, !store.followsSharedAppearance || store.sharedPalette == nil {
+                    Divider()
+                    Button("Use \(p.name) across Ferro apps") {
+                        do {
+                            try home.use(store.paletteID)
+                            store.sharedPalette = p
+                            store.followSharedAppearance()
+                        } catch { appearanceError = true }
+                    }
                 }
             }
         } label: {

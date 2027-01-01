@@ -30,6 +30,10 @@ let package = Package(
                 .product(name: "FerroWebConnectorsAgent", package: "swift"),
                 .product(name: "FerroWebConnectorsMobbin", package: "swift"),
                 .product(name: "FerroUIKit", package: "swift-ferro-ui"),
+            ],
+            resources: [
+                .embedInCode("Engine/theme.wasm"),
+                .embedInCode("Engine/theme-v1.schema.json"),
             ]
         ),
         .executableTarget(
@@ -63,7 +67,8 @@ let package = Package(
                 .product(name: "FerroWebConnectorsMobbin", package: "swift"),
                 .product(name: "FerroUIKit", package: "swift-ferro-ui"),
                 .product(name: "FerroUIAssistant", package: "swift-ferro-ui"),
-            ]
+            ],
+            resources: [.copy("OfficialThemes")]
         ),
         .testTarget(
             name: "FerroDesignerCliTests",

@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Live Harness-Generated Asset Models
 
-public enum ForgePrimitiveShape: String, Codable, Equatable, Sendable {
+public enum ForgePrimitiveShape: String, Codable, Equatable, Sendable, CaseIterable {
     case box
     case sphere
     case cylinder
@@ -274,8 +274,10 @@ public struct ForgeGenerationRequest: Sendable {
     /// The name the asset carries for the model that made it.
     public var providerLabel: String
     public var palette: ThemePalette
-    /// The asset a refinement starts from.
+    /// The asset a follow-up starts from.
     public var currentAsset: ForgeAsset?
+    /// The pass of that asset the follow-up starts from. The last pass is the whole asset.
+    public var fromPass: ForgePass
     public var designSystem: DesignSystemModel?
     /// The colour mode the asset is for. Nil follows the palette.
     public var lightMode: Bool?
@@ -286,6 +288,7 @@ public struct ForgeGenerationRequest: Sendable {
         providerLabel: String,
         palette: ThemePalette,
         currentAsset: ForgeAsset? = nil,
+        fromPass: ForgePass = .binding,
         designSystem: DesignSystemModel? = nil,
         lightMode: Bool? = nil
     ) {
@@ -294,6 +297,7 @@ public struct ForgeGenerationRequest: Sendable {
         self.providerLabel = providerLabel
         self.palette = palette
         self.currentAsset = currentAsset
+        self.fromPass = fromPass
         self.designSystem = designSystem
         self.lightMode = lightMode
     }
@@ -433,6 +437,7 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
             prompt: request.prompt,
             palette: request.palette,
             currentAsset: request.currentAsset,
+            fromPass: request.fromPass,
             designSystem: request.designSystem,
             lightMode: request.isLight
         )
@@ -471,16 +476,68 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
         }
     }
 
+    /// An SVG longer than this many characters is not given to the model with a follow-up.
+    static let longestSVGInAnInstruction = 24_000
+
+    /// What the model is told about the asset a follow-up starts from, at the pass it starts from.
+    ///
+    /// A 3D asset is given with its scene in the stages the model answers in, as far as the pass holds it.
+    /// The last pass gives the asset as its controls changed it, the passes before it the asset as generated.
+    /// A 2D asset is given with its SVG. A pass means nothing for it.
+    static func refinementContext(of asset: ForgeAsset, from pass: ForgePass) -> String {
+        let named = "Current displayed object: title=\"\(asset.title)\", kind=\"\(asset.kind.rawValue)\"."
+        let keep = "Change it as the request says, and keep every part the request does not name as it is. "
+            + "When the request asks for another object, replace it."
+
+        if let scene = asset.scene(at: pass), !scene.parts.isEmpty {
+            var lines: [String]
+            switch pass {
+            case .scaffold:
+                lines = [
+                    "\(named) The person works from its pass \(pass.version) \(pass.title): "
+                        + "the scene below gives only the shape, size and position of each part.",
+                    "Keep them unless the request changes them, and give the geometry and the materials anew."
+                ]
+            case .geometry:
+                lines = [
+                    "\(named) The person works from its pass \(pass.version) \(pass.title): "
+                        + "the scene below gives the shape, size, position, rotation and chamfer of each part.",
+                    "Keep them unless the request changes them, and give the materials anew."
+                ]
+            case .materials, .binding:
+                lines = ["\(named) \(keep)", "Its scene, in the stages you answer in:"]
+            }
+            lines.append(scene.stagedJSON(upTo: pass))
+            if scene.heightScale != 1 {
+                lines.append(
+                    "\"heightScale\" is how many times as tall the whole asset is drawn as its parts say. "
+                        + "Repeat it in your answer, before \"scaffold\", unless the request changes the height of the asset."
+                )
+            }
+            return lines.joined(separator: "\n")
+        }
+
+        if asset.kind == .visual2d, let svg = asset.svgOrHtml, !svg.isEmpty {
+            guard svg.count <= longestSVGInAnInstruction else {
+                return "\(named) Its SVG is too long to give here. Draw it anew as the request says."
+            }
+            return ["\(named) \(keep)", "Its SVG:", svg].joined(separator: "\n")
+        }
+
+        return "\(named) Modify or replace it as requested."
+    }
+
     public static func buildInstruction(
         prompt: String,
         palette: ThemePalette,
         currentAsset: ForgeAsset?,
+        fromPass: ForgePass = .binding,
         designSystem: DesignSystemModel? = nil,
         lightMode: Bool? = nil
     ) -> String {
         var contextBlock = ""
         if let currentAsset {
-            contextBlock = "\nCurrent displayed object: title=\"\(currentAsset.title)\", kind=\"\(currentAsset.kind.rawValue)\". Modify or replace it as requested."
+            contextBlock = "\n" + refinementContext(of: currentAsset, from: fromPass)
         }
 
         let isLight = lightMode ?? !palette.isDark
@@ -728,15 +785,42 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
         else if lower.contains("haiku") { alias = "haiku" }
         else if lower.contains("fable") { alias = "fable" }
         else { alias = "sonnet" }
-        let model = ["--tools", "", "--model", alias]
 
+        // The first call loads nothing of the person's own setup and asks for the answer in pieces.
+        // An older `claude` names an option it does not know, and is asked again without it.
+        var call = ClaudeAnswerCall(modelAlias: alias)
+        while true {
+            let run = await ask(bin, call, instruction: instruction, onText: onText)
+            if run.result.timedOut { return .failure(.timeout) }
+            // The pieces of a run that failed are no answer: the person gets the run's own error.
+            if run.result.exitCode == 0, let answer = run.answer { return .success(answer) }
+            guard run.result.exitCode != 0, let smaller = call.without(refusedIn: run.result.stderr) else {
+                return .failure(Self.failure(ofClaude: run.result))
+            }
+            call = smaller
+        }
+    }
+
+    /// One run of `claude`: how it ended, and its answer when it printed one.
+    private struct ClaudeRun {
+        let result: ProcessResult
+        let answer: String?
+    }
+
+    /// Runs `claude` once as `call` says. `onText` gets each piece of an answer that is asked for in pieces.
+    private func ask(
+        _ bin: String, _ call: ClaudeAnswerCall, instruction: String, onText: @escaping @Sendable (String) -> Void
+    ) async -> ClaudeRun {
+        guard call.inPieces else {
+            let result = await processRunner.run(
+                executable: bin, args: call.arguments, stdinData: Data(instruction.utf8), cwd: nil, timeoutSeconds: timeoutSeconds
+            )
+            let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ClaudeRun(result: result, answer: out.isEmpty ? nil : out)
+        }
         let heard = HeardAnswer()
-        let streamed = await processRunner.runStreaming(
-            executable: bin,
-            args: ["-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--include-partial-messages"] + model,
-            stdinData: Data(instruction.utf8),
-            cwd: nil,
-            timeoutSeconds: timeoutSeconds
+        let result = await processRunner.runStreaming(
+            executable: bin, args: call.arguments, stdinData: Data(instruction.utf8), cwd: nil, timeoutSeconds: timeoutSeconds
         ) { line in
             let parsed = HarnessStreamLineParser.parseClaudeStreamJSONLine(line)
             if !parsed.textDelta.isEmpty {
@@ -745,33 +829,7 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
             }
             if let answer = parsed.finalText, !answer.isEmpty { heard.end(with: answer) }
         }
-        if streamed.timedOut { return .failure(.timeout) }
-        // The pieces of a run that failed are no answer: the person gets the run's own error.
-        if streamed.exitCode == 0, let answer = heard.answer { return .success(answer) }
-        guard Self.refusedToAnswerInPieces(streamed) else {
-            return .failure(Self.failure(ofClaude: streamed))
-        }
-
-        // An older `claude` does not know the options for an answer in pieces. It is asked again for one piece.
-        let result = await processRunner.run(
-            executable: bin,
-            args: ["-p", "--no-session-persistence"] + model,
-            stdinData: Data(instruction.utf8),
-            cwd: nil,
-            timeoutSeconds: timeoutSeconds
-        )
-        if result.timedOut { return .failure(.timeout) }
-        let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard result.exitCode == 0, !out.isEmpty else {
-            return .failure(Self.failure(ofClaude: result))
-        }
-        return .success(out)
-    }
-
-    /// True when `claude` stopped because it does not know the options for an answer in pieces.
-    private static func refusedToAnswerInPieces(_ result: ProcessResult) -> Bool {
-        result.exitCode != 0
-            && ["unknown option", "include-partial-messages", "stream-json"].contains { result.stderr.contains($0) }
+        return ClaudeRun(result: result, answer: heard.answer)
     }
 
     /// Why a run of `claude` gave no answer: its own error when it failed, or else that it printed nothing.

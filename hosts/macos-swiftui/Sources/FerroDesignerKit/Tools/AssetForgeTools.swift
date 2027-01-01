@@ -44,13 +44,13 @@ public enum AssetForgeTools: StudioToolModule {
 
     private static let list = StudioTool(describe(
         .forgeAssetList, verb: "list", "List generated assets, newest first",
-        inputs: ["kind": ToolInput.text("scene3d, visual2d or image (default: all)"), "limit": ToolInput.integer("Most assets to return, 1 to 100 (default 50)")]
+        inputs: ["kind": ToolInput.text("scene3d, visual2d or image (default: all)"), "limit": ToolInput.integer("Most assets to return, 1 to 1000 (default 50)")]
     )) { context in
         let kind = context.arguments.text("kind")
         if let kind, ForgeAssetKind(rawValue: kind) == nil {
             throw StudioToolError.invalidArgument(name: "kind", reason: "'\(kind)' is not one of scene3d, visual2d, image")
         }
-        let limit = try context.arguments.int("limit", in: 1...100) ?? 50
+        let limit = try context.arguments.int("limit", in: 1...1000) ?? 50
         let matches = context.store.forgeHistory.filter { kind == nil || $0.kind.rawValue == kind }
         return [
             "assets": .array(matches.prefix(limit).map(summary)),
@@ -159,7 +159,9 @@ public enum AssetForgeTools: StudioToolModule {
     }
 
     private static let refine = StudioTool(describe(
-        .forgeAssetRefine, verb: "refine", "Generate a changed version of an asset, wait for it and save it to history as a new asset",
+        .forgeAssetRefine, verb: "refine",
+        "Generate a changed version of an asset, wait for it and save it to history as a new asset. "
+            + "The asset on show is changed from the pass on show (forge_viewport_set), any other asset from its whole",
         mutates: true,
         inputs: ["asset": assetInput, "prompt": ToolInput.text("What to change")], required: ["prompt"], gate: .localAssetGeneration
     )) { context in
@@ -177,12 +179,13 @@ public enum AssetForgeTools: StudioToolModule {
         guard !store.isForging else {
             throw StudioToolError.failed("another asset is being generated; wait for it or call forge_cancel")
         }
+        let fromPass = store.forgeFollowUpPass(for: base)
         let result = await store.performForgeAssetGeneration(prompt: prompt, recordUndoSnapshot: true, base: base).value
         let generated = try result.get()
         guard store.persistence.loadForgeHistory().contains(where: { $0.id == generated.id }) else {
             throw StudioToolError.failed("generated '\(generated.title)' but could not save it to history")
         }
-        return ["asset": summary(generated), "refined_from": .string(base.id)]
+        return ["asset": summary(generated), "refined_from": .string(base.id), "from_pass": .string(fromPass.rawValue)]
     }
 
     private static let refinements = StudioTool(describe(
@@ -264,11 +267,12 @@ public enum AssetForgeTools: StudioToolModule {
     }
 
     private static let export = StudioTool(describe(
-        .forgeAssetExport, verb: "export", "Export an asset to a file: png, jpg or avif for a picture, svg for 2D, json for 2D or 3D",
+        .forgeAssetExport, verb: "export",
+        "Export an asset to a file: png, jpg or avif for a picture, svg for 2D, json for 2D or 3D, and usdz or glb for the mesh of a 3D asset",
         mutates: true,
         inputs: [
             "asset": assetInput,
-            "format": ToolInput.text("png, jpg, avif, svg or json (default: png for a picture, svg for 2D, json for 3D)"),
+            "format": ToolInput.text("png, jpg, avif, svg, json, usdz or glb (default: png for a picture, svg for 2D, json for 3D)"),
             "width": ToolInput.integer("Make a picture this wide, 16 to 8192; it is never enlarged"),
             "crop": ToolInput.text("Keep one part of a picture: left,top,width,height in its own pixels. Use the same crop on each version of a scene, so that they line up"),
             "cut_out": ToolInput.flag("Remove a flat green (#00ff00) background and trim to the subject, for png or avif (default false)"),

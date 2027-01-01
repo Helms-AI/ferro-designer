@@ -4,6 +4,23 @@ import AppKit
 import Network
 @testable import FerroDesignerKit
 
+/// The real stage, which also counts the photographs it takes.
+@MainActor
+final class CountingStage: PageStaging {
+    private let real = WebPageStage()
+    private(set) var captures = 0
+
+    var reducesMotion: Bool { get { real.reducesMotion } set { real.reducesMotion = newValue } }
+    var url: URL? { real.url }
+    var size: CGSize? { real.size }
+    func show(_ url: URL, size: CGSize, reload: Bool) async throws { try await real.show(url, size: size, reload: reload) }
+    func evaluate(_ body: String) async throws -> String { try await real.evaluate(body) }
+    func capture(width: Int) async throws -> CGImage { captures += 1; return try await real.capture(width: width) }
+    func point(_ action: PagePointerAction, at point: CGPoint) async throws { try await real.point(action, at: point) }
+    func drag(from start: CGPoint, to end: CGPoint) async throws { try await real.drag(from: start, to: end) }
+    func close() { real.close() }
+}
+
 /// A page that is never really opened.
 @MainActor
 final class FakeStage: PageStaging {
@@ -802,6 +819,44 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(r.body["aa_issues"]?.arrayValue?.map { $0["text"]?.textValue }, ["Too faint"], r.body.jsonString)
     }
 
+    /// A wall of labels over a picture took a photograph for each label, and a large page took minutes.
+    func testWordsInTheSameViewShareOnePhotograph() async throws {
+        _ = NSApplication.shared
+        let labels = (1...50).map { "<b class=\"l\($0)\" style=\"flex:0 0 150px;height:40px\">Label \($0)</b>" }.joined()
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Wall</title></head><body style="margin:0"><main>
+        <div style="display:flex;flex-wrap:wrap;color:#fff;background-image:linear-gradient(#000,#000)">\(labels)</div>
+        <p class="far" style="margin:900px 0 0;color:#fff;background-image:linear-gradient(#ccc,#ccc)">Far down</p></main></body></html>
+        """)
+        defer { server.stop() }
+        let stage = CountingStage()
+        defer { stage.close() }
+        h.store.appDesigner.stage = stage
+        h.store.liveRepoURL = try await server.start()
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600])
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.map { $0["found"] }, Array(repeating: "21.00:1", count: 50) + ["1.60:1"], r.body.jsonString)
+        XCTAssertEqual(r.body["check_by_eye"]?.arrayValue?.count, 0, r.body.jsonString)
+        XCTAssertEqual(stage.captures, 2, "one photograph for the labels in view, and one for the words further down")
+    }
+
+    /// Showing hidden words again must not start the page's own fade, or the next words are read while see-through.
+    func testWordsWithAColorTransitionAreAllMeasured() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Answer</title></head><body style="margin:0"><main>
+        <h1 style="margin:0;color:#fff;transition:color 3s;background-image:linear-gradient(#000,#000)">
+        <strong>Ten</strong> <span>four times two and a half</span></h1></main></body></html>
+        """)
+        defer { server.stop() }
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = try await server.start()
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600])
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.map { $0["found"] }, ["21.00:1", "21.00:1"], r.body.jsonString)
+        XCTAssertEqual(r.body["check_by_eye"]?.arrayValue?.count, 0, r.body.jsonString)
+    }
+
     func testReducedMotionReachesStylesAndScripts() async throws {
         _ = NSApplication.shared
         let file = h.root.appendingPathComponent("motion.html")
@@ -821,6 +876,30 @@ final class PageStageTests: XCTestCase {
         let calm = try await real.evaluate(state)
         XCTAssertTrue(full.hasSuffix("|7px") || full.hasPrefix("true"), full)
         XCTAssertEqual(calm, "true|rgb(2, 2, 2)|8px")
+    }
+
+    func testExplicitFullMotionReplacesInheritedPreferenceBeforePageScriptsRun() async throws {
+        _ = NSApplication.shared
+        let file = h.root.appendingPathComponent("motion-review.html")
+        try """
+        <!doctype html><style>body { margin: 0 } @media (prefers-reduced-motion: no-preference) { body { margin: 7px } }
+        @media (prefers-reduced-motion: reduce) { body { margin: 9px } }</style><body>
+        <script>document.title = String(matchMedia('(prefers-reduced-motion: reduce)').matches)</script></body>
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let stage = WebPageStage()
+        defer { stage.close() }
+        let size = CGSize(width: 390, height: 800)
+        try await stage.show(file, size: size, reload: false)
+        _ = try await stage.evaluate("document.title = 'inherited'; return 'ok'")
+        stage.setReviewMotion(reduced: false)
+        try await stage.show(file, size: size, reload: false)
+        let state = "return [document.title, matchMedia('(prefers-reduced-motion: no-preference)').matches, getComputedStyle(document.body).marginTop].join('|')"
+        let full = try await stage.evaluate(state)
+        XCTAssertEqual(full, "false|true|7px")
+        stage.setReviewMotion(reduced: true)
+        try await stage.show(file, size: size, reload: false)
+        let reduced = try await stage.evaluate(state)
+        XCTAssertEqual(reduced, "true|false|9px")
     }
 
     func testMotionIsPassedToThePage() async throws {
@@ -852,13 +931,22 @@ final class PageStageTests: XCTestCase {
         defer { real.close() }
         try await real.show(file, size: CGSize(width: 800, height: 600), reload: true)
         try await real.point(.hover, at: CGPoint(x: 50, y: 50))
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let state = try await real.evaluate("return [...seen].sort().join() + '|' + getComputedStyle(b).opacity")
+        let state = try await settled(real, "return [...seen].sort().join() + '|' + getComputedStyle(b).opacity", on: "mouseenter,mousemove,pointermovemouse|0.5")
         XCTAssertEqual(state, "mouseenter,mousemove,pointermovemouse|0.5")
         try await real.point(.hover, at: CGPoint(x: 500, y: 400))
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let left = try await real.evaluate("return getComputedStyle(b).opacity")
+        let left = try await settled(real, "return getComputedStyle(b).opacity", on: "1")
         XCTAssertEqual(left, "1", "the style goes when the pointer leaves")
+    }
+
+    /// The answer of `script`, as soon as it is `wanted`. A busy Mac can take a while to restyle a page; after five seconds the last answer counts.
+    private func settled(_ page: WebPageStage, _ script: String, on wanted: String) async throws -> String {
+        let deadline = Date().addingTimeInterval(5)
+        var answer = try await page.evaluate(script)
+        while answer != wanted, Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            answer = try await page.evaluate(script)
+        }
+        return answer
     }
 
     /// macOS can report the stage's window as covered at any time. WebKit then hides the page and holds back every move after the first.
@@ -878,8 +966,7 @@ final class PageStageTests: XCTestCase {
         XCTAssertFalse(window.occlusionState.contains(.visible), "the test needs a window that macOS counts as covered")
         for (x, over) in [(50, "true"), (500, "false"), (60, "true"), (510, "false")] {
             try await real.point(.hover, at: CGPoint(x: x, y: 50))
-            try await Task.sleep(nanoseconds: 200_000_000)
-            let state = try await real.evaluate("return String(b.matches(':hover')) + ' ' + document.hidden")
+            let state = try await settled(real, "return String(b.matches(':hover')) + ' ' + document.hidden", on: over + " false")
             XCTAssertEqual(state, over + " false", "at \(x)")
         }
     }
@@ -911,7 +998,7 @@ final class PageStageTests: XCTestCase {
 }
 
 /// Serves one page with one picture, and lets the browser keep the picture for an hour.
-private final class CachingPictureServer: @unchecked Sendable {
+final class CachingPictureServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "picture-server")
     private let lock = NSLock()

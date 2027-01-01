@@ -1,6 +1,6 @@
 # Work with an agent
 
-Your agent gets the same controls as you.
+Share a design brief with your agent and review the work in Designer.
 
 ## Ask for something
 
@@ -12,11 +12,21 @@ Make a design system called Harbor with a blue accent. Check the contrast, fix w
 
 The agent uses `ds_create`, `ds_update_token`, `ds_contrast_audit`, `ds_contrast_autofix` and `repo_diff_preview`.
 
+## Keep a shared brief
+
+Ask your agent to start a thread with `designer_brief`. In the assistant, open **Brief** to check the outcomes and constraints. **Share feedback** posts to that thread. Pin feedback to a revision when it concerns one specific draft.
+
+Choose **Explore directions** to compare layouts using the same copy. Keep or reject individual regions and record why. **My mix** combines your choices. The board keeps them when you reopen it or change models. **Remember** lets you reuse a choice on this project and design system with Ferro Memories.
+
 ## Watch it work
 
 If the app is open, each change shows at once. The MCP Stream panel lists every call, and can pause an agent’s writes.
 
-If the app is closed, the tools read and write the same files. Only the ones that need a window fail: App Designer, undo and a few more.
+With the app closed, an agent can still post a note with `designer_converse` and resume the thread with `designer_progress`. Keep Designer open to start, pause, resume or cancel delegated drafts. If **Approve once** appears, check the task, models and limits before deciding.
+
+## Review the evidence
+
+Open **Brief → Review evidence** to compare matching captures or read a staged diff and its suggested tests. **Recheck draft** checks the source and review again. It leaves the checkout untouched. Feedback on a draft gives the agent no permission to apply it.
 
 ## Let it look around first
 

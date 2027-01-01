@@ -2,7 +2,7 @@ import Foundation
 import FerroDesignerKit
 
 enum FerroDesignerCLI {
-    static let version = "0.4.0"
+    static let version = "0.5.0"
 
     static var mcpTools: [[String: Any]] {
         StudioCapabilityCatalog.mcpToolDefinitions()
@@ -50,7 +50,8 @@ enum FerroDesignerCLI {
         // Check unified StudioCapabilityCatalog verbs & subverbs (100% parity)
         let subverb: String? = (args.count > 1 && !args[1].hasPrefix("-")) ? args[1] : nil
         if let desc = StudioCapabilityCatalog.descriptor(cliVerb: cmd, subverb: subverb),
-           subverb != nil || !["status", "tck", "router", "gate-audit", "projects", "ds-inspect"].contains(cmd) {
+           subverb != nil || (!["status", "tck", "router", "projects"].contains(cmd)
+               && !(cmd == "ds-inspect" && templateName != nil && systemID == nil && flagValue("--project") == nil)) {
             var toolArguments = StudioToolArguments(commandLine: Array(args.dropFirst(subverb == nil ? 1 : 2)), descriptor: desc)
             if let repoPath = toolArguments["repo"], desc.inputProperties["repo_path"] != nil, toolArguments["repo_path"] == nil {
                 toolArguments["repo_path"] = repoPath
@@ -74,8 +75,6 @@ enum FerroDesignerCLI {
             return emitCore(bridge, args: ["tck", "--json"])
         case "router":
             return emitCore(bridge, args: ["router", "--json"])
-        case "gate-audit":
-            return emitCore(bridge, args: ["gate-audit", "--json"])
         case "projects":
             var coreArgs = ["projects", "--json"]
             if let dataDir { coreArgs.append(contentsOf: ["--data-dir", dataDir]) }
@@ -248,7 +247,7 @@ enum FerroDesignerCLI {
             response = [
                 "jsonrpc": "2.0",
                 "id": id,
-                "result": ["tools": mcpTools]
+                "result": ["tools": mcpTools, "_meta": ["catalog_fingerprint": StudioCapabilityCatalog.catalogFingerprint]]
             ]
         case "tools/call":
             let params = req["params"] as? [String: Any] ?? [:]

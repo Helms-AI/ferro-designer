@@ -140,6 +140,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
     public var activeScreen: StudioScreen = .assetForge
     public var paletteID: ThemePaletteID = .ferro
+    public var followsSharedAppearance: Bool = true
     public var activeProjectID: String?
     public var activeDesignSystemID: String?
     public var selectedModelID: String?
@@ -160,6 +161,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         schemaVersion: Int = 1,
         activeScreen: StudioScreen = .assetForge,
         paletteID: ThemePaletteID = .ferro,
+        followsSharedAppearance: Bool = true,
         activeProjectID: String? = nil,
         activeDesignSystemID: String? = nil,
         selectedModelID: String? = nil,
@@ -179,6 +181,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.schemaVersion = schemaVersion
         self.activeScreen = activeScreen
         self.paletteID = paletteID
+        self.followsSharedAppearance = followsSharedAppearance
         self.activeProjectID = activeProjectID
         self.activeDesignSystemID = activeDesignSystemID
         self.selectedModelID = selectedModelID
@@ -200,6 +203,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
         self.activeScreen = (try? c.decodeIfPresent(StudioScreen.self, forKey: .activeScreen)) ?? .assetForge
+        self.followsSharedAppearance = (try? c.decodeIfPresent(Bool.self, forKey: .followsSharedAppearance)) ?? true
         self.paletteID = (try? c.decodeIfPresent(ThemePaletteID.self, forKey: .paletteID)) ?? .ferro
         self.activeProjectID = try? c.decodeIfPresent(String.self, forKey: .activeProjectID)
         self.activeDesignSystemID = try? c.decodeIfPresent(String.self, forKey: .activeDesignSystemID)
@@ -502,14 +506,25 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
     }
 
     public func loadForgeHistory() -> [ForgeAsset] {
-        guard let ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds else {
-            return []
-        }
-        return ids.compactMap { id in
+        forgeAssetIDs().compactMap { id in
             guard let safeSlug = try? PathValidator.validateSlug(id) else { return nil }
             let url = forgeAssetsDirectoryURL.appendingPathComponent("\(safeSlug).json")
             return decodeJSON(ForgeAsset.self, from: url)
         }
+    }
+
+    /// Every asset in the library: first the listed ones in their order, then files that the list does not name, newest first.
+    /// An earlier version kept only 100 names, and left the files of the others behind.
+    private func forgeAssetIDs() -> [String] {
+        let listed = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
+        let known = Set(listed)
+        let files = (try? FileManager.default.contentsOfDirectory(at: forgeAssetsDirectoryURL, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let forgotten: [(id: String, date: Date)] = files.compactMap { file in
+            let id = file.deletingPathExtension().lastPathComponent
+            guard file.pathExtension == "json", !known.contains(id) else { return nil }
+            return (id, (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
+        }
+        return listed + forgotten.sorted { ($0.date, $0.id) > ($1.date, $1.id) }.map(\.id)
     }
 
     public func saveForgeAsset(_ asset: ForgeAsset) throws {
@@ -533,12 +548,11 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
             child: forgeAssetsDirectoryURL.appendingPathComponent("\(safeID).json"),
             within: forgeAssetsDirectoryURL
         )
+        var ids = forgeAssetIDs()
         try atomicWrite(encodeJSON(copy), to: assetURL)
-        var ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
         guard first || !ids.contains(safeID) else { return }
         ids.removeAll { $0 == safeID }
         ids.insert(safeID, at: 0)
-        if ids.count > 100 { ids = Array(ids.prefix(100)) }
         try atomicWrite(encodeJSON(ForgeHistoryEnvelope(assetIds: ids)), to: forgeHistoryURL)
     }
 
@@ -553,7 +567,7 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
         }
         let picture = assetURL.deletingPathExtension().appendingPathExtension("png")
         if FileManager.default.fileExists(atPath: picture.path) { try FileManager.default.removeItem(at: picture) }
-        var ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
+        var ids = forgeAssetIDs()
         ids.removeAll { $0 == safeID }
         try atomicWrite(encodeJSON(ForgeHistoryEnvelope(assetIds: ids)), to: forgeHistoryURL)
     }

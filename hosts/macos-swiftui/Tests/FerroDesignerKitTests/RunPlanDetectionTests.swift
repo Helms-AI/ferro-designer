@@ -478,6 +478,21 @@ final class RunProcessTests: XCTestCase {
         XCTAssertEqual(LiveRepoCommandDetector.extractLocalURL(from: line)?.absoluteString, "http://localhost:5173/")
     }
 
+    func testStopAllowsAServerToFinishItsShortShutdownHandler() async throws {
+        let repo = try RunFixture()
+        defer { repo.cleanUp() }
+        let command = DetectedRunCommand(
+            kind: .webDevServer, executable: "/bin/sh",
+            args: ["-c", "trap 'sleep 0.6; echo closed > closed.txt; exit 0' TERM; echo $$ > pid.txt; while :; do sleep 0.05; done"],
+            displayCommand: "orderly shutdown", workingDirectory: repo.root)
+        let manager = LiveRepoSessionManager()
+        try await manager.start(command: command, onLog: { _ in }, onURLDetected: { _ in }, onExit: { _ in })
+        let started = await repo.startedPID()
+        XCTAssertNotNil(started)
+        await manager.stop()
+        XCTAssertTrue(repo.exists("closed.txt"))
+    }
+
     /// The quit signal reaches the app, so a dev server can shut down in its own way.
     func testStopLetsTheAppShutDownByItself() async throws {
         let repo = try RunFixture()
@@ -486,7 +501,8 @@ final class RunProcessTests: XCTestCase {
         let command = DetectedRunCommand(
             kind: .webDevServer, executable: "/bin/sh", args: ["-c", script],
             displayCommand: "tidy", workingDirectory: repo.root)
-        let manager = LiveRepoSessionManager()
+        // A busy Mac needs longer than the app allows, and this test is about the signal.
+        let manager = LiveRepoSessionManager(quitGrace: 5)
         try await manager.start(command: command, onLog: { _ in }, onURLDetected: { _ in }, onExit: { _ in })
         let found = await repo.startedPID()
         let pid = try XCTUnwrap(found)
