@@ -3009,24 +3009,11 @@ public final class StudioStore {
         navigate(to: target.screen)
     }
 
-    /// Builds drift/adherence fix patches for every linked cloned repository in the active project.
+    /// Builds and stages the drift fixes for every cloned repository of a project, one repository at a time.
     @discardableResult
     public func healAllProjectDrift(projectID: String? = nil) -> [RepoDriftPatch] {
-        guard let ds = designSystem(forProject: projectID), let proj = project(projectID) else { return [] }
-        var patches: [RepoDriftPatch] = []
-        for repo in proj.repos {
-            guard let local = repo.localPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) else { continue }
-            guard let report = scanRepoAdherence(fullName: repo.fullName, projectID: projectID) else { continue }
-            let patch = RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: ds)
-            if !patch.patchedFiles.isEmpty {
-                patches.append(patch)
-                stageHealPatch(patch, for: repo)
-            }
-        }
-        if !patches.isEmpty {
-            log("drift", "Staged heal patches for \(patches.count) repo\(patches.count == 1 ? "" : "s")")
-        }
-        return patches
+        guard let proj = project(projectID) else { return [] }
+        return proj.repos.compactMap { healRepoDrift(fullName: $0.fullName, projectID: projectID) }
     }
 
     public func stopWorkspaceWatcher() {

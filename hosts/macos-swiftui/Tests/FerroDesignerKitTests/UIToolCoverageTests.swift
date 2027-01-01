@@ -170,6 +170,7 @@ final class UIToolCoverageTests: XCTestCase {
         "scanAllProjectReposAdherence()": .tool(.projectAudit),
         "scanRepoAdherence()": .tool(.auditRepo),
         "healAllProjectDrift()": .tool(.projectHealDrift),
+        "healRepoDrift()": .tool(.projectHealDrift),
         "previewDriftPatch()": .tool(.repoHealDrift),
         "openBatchSyncPRs()": .tool(.projectSyncDesign),
         "syncRepo()": .tool(.projectSyncDesign),

@@ -130,6 +130,29 @@ extension StudioStore {
         stagedRepoPatches = staged
     }
 
+    /// Builds the drift fixes for one cloned repository of a project and stages them for review.
+    /// No repository file changes. Returns nil when the repository is not in the project, is not
+    /// cloned, or has no drift that a patch can fix.
+    @discardableResult
+    public func healRepoDrift(fullName: String, projectID: String? = nil) -> RepoDriftPatch? {
+        guard let system = designSystem(forProject: projectID),
+              let repo = project(projectID)?.repos.first(where: { $0.fullName.lowercased() == fullName.lowercased() }),
+              let local = repo.localPath, !local.isEmpty, FileManager.default.fileExists(atPath: local),
+              let report = scanRepoAdherence(fullName: repo.fullName, projectID: projectID) else { return nil }
+        let patch = RepoDriftPatchBuilder.buildPatch(repo: repo, report: report, designSystem: system)
+        guard !patch.patchedFiles.isEmpty else { return nil }
+        stageHealPatch(patch, for: repo)
+        log("drift", "Staged drift fixes for \(repo.fullName): \(patch.patchedFiles.count) file\(patch.patchedFiles.count == 1 ? "" : "s")")
+        return patch
+    }
+
+    /// What healing one repository did, in one sentence.
+    public static func healSummary(forRepository fullName: String, patch: RepoDriftPatch?) -> String {
+        guard let patch, !patch.patchedFiles.isEmpty else { return "No drift in \(fullName) can be fixed automatically." }
+        let files = patch.patchedFiles.count
+        return "Staged \(files) file patch\(files == 1 ? "" : "es") for \(fullName). Open Staged in the assistant to review."
+    }
+
     public static func healSummary(for patches: [RepoDriftPatch]) -> String {
         guard !patches.isEmpty else { return "No drift patches needed across linked repositories." }
         let files = patches.reduce(0) { $0 + $1.patchedFiles.count }

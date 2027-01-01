@@ -270,12 +270,17 @@ public enum RepairedTools: StudioToolModule {
         id: .wizardStart, cliVerb: "wizard", cliSubverb: "start", category: "wizard",
         summary: "Start a guided wizard and return its first question, options and controls", mutatesDisk: true,
         inputProperties: [
-            "flow": ToolInput.text(WizardFlowKind.allCases.map(\.rawValue).joined(separator: ", ") + " (default: creativeDirection)"),
+            "flow": ToolInput.text(WizardFlowKind.startable.map(\.rawValue).joined(separator: ", ") + " (default: creativeDirection)"),
             "goal": ToolInput.text("What the person wants"),
             "domain_tag": ToolInput.text("Craft domain, for example iconography or motion")
         ]
     )) { context in
         let flow = try context.arguments.choice("flow", WizardFlowKind.self) ?? .creativeDirection
+        guard WizardFlowKind.startable.contains(flow) else {
+            throw StudioToolError.invalidArgument(
+                name: "flow", reason: "healing drift has no wizard; use project_heal_drift to stage a repository's fixes"
+            )
+        }
         await context.ensureHarnesses()
         // Not presented: the sheet would cover the approval card for the next step.
         let session = await context.store.startWizard(

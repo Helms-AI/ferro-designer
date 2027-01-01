@@ -232,6 +232,25 @@ final class RepairedToolsTests: XCTestCase {
         XCTAssertTrue(back.isError)
     }
 
+    func testHealingDriftHasNoWizard() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        let refused = await h.call(.wizardStart, ["flow": "healAppDrift"])
+        XCTAssertTrue(refused.isError)
+        XCTAssertEqual(refused.body["error"]?.textValue?.contains("project_heal_drift"), true, "the refusal names the tool that heals drift")
+        XCTAssertTrue(h.store.wizardSessions.isEmpty, "a refused flow starts no session")
+
+        XCTAssertFalse(WizardFlowKind.startable.contains(.healAppDrift))
+        XCTAssertEqual(WizardFlowKind.startable.count, WizardFlowKind.allCases.count - 1)
+        let offered = try XCTUnwrap(StudioCapabilityCatalog.descriptor(for: .wizardStart)?.inputProperties["flow"]?["description"])
+        XCTAssertFalse(offered.contains("healAppDrift"), offered)
+        XCTAssertTrue(offered.contains("refineCraftDomain"), offered)
+
+        // A session saved before this change still decodes.
+        let saved = try JSONDecoder().decode(WizardFlowKind.self, from: Data("\"healAppDrift\"".utf8))
+        XCTAssertEqual(saved, .healAppDrift)
+    }
+
     // MARK: Release
 
     func testReleaseCutSyncsStorageAndNeedsConfirmation() async throws {

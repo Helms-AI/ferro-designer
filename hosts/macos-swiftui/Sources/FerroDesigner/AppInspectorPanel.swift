@@ -8,6 +8,12 @@ private struct CritiquePatchTarget: Identifiable {
     let patch: RepoDriftPatch
 }
 
+/// What the last Heal Drift did, for the repository it ran on.
+private struct HealNote: Equatable {
+    let repo: String
+    let text: String
+}
+
 /// App Designer's inspector for one repository: drift, visual critique, the picked element and
 /// the components placed on its pages. It shows in its own pane, or as a tab in the Assistant's dock.
 struct AppInspectorPanel: View {
@@ -15,11 +21,17 @@ struct AppInspectorPanel: View {
     let repo: LinkedRepo
 
     @State private var driftPatchRepo: LinkedRepo? = nil
+    @State private var healNote: HealNote? = nil
     @State private var critiquePatchTarget: CritiquePatchTarget? = nil
     @State private var asksToRemoveAllPlacements = false
     @State private var reviewsComponentSource = false
 
     private var report: RepoAdherenceReport? { store.adherenceReportsByRepo[repo.fullName] }
+
+    /// Heal Drift and Patch Drift both need a design system and a scan that found drift.
+    private var hasDriftToFix: Bool {
+        store.projectDesignSystem != nil && (report?.violationCount ?? 0) > 0
+    }
 
     private var critique: VisualCritiqueReport? {
         store.latestVisualCritique?.repoFullName == repo.fullName ? store.latestVisualCritique : nil
@@ -96,6 +108,12 @@ struct AppInspectorPanel: View {
                     Text(store.projectDesignSystem == nil ? "Select a design system to scan." : "Click Rescan to audit this repo.")
                         .font(.system(size: 11))
                         .foregroundStyle(Color(rgb: p.textMuted))
+                }
+                if let healNote, healNote.repo == repo.fullName {
+                    Text(healNote.text)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             case .critique:
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -384,32 +402,27 @@ struct AppInspectorPanel: View {
         HStack(spacing: 8) {
             switch store.appDesigner.inspectorTab {
             case .drift:
+                // Stages the fixes for review. The repository does not change.
                 FerroSecondaryButton(
-                    title: "Heal Drift…",
+                    title: "Heal Drift",
                     palette: p,
-                    isDisabled: store.projectDesignSystem == nil
+                    isDisabled: !hasDriftToFix
                 ) {
-                    let count = report?.violationCount ?? 0
-                    let summary = "\(count) violation\(count == 1 ? "" : "s") in \(repo.fullName)"
-                    Task {
-                        _ = await store.startWizard(
-                            flow: .healAppDrift,
-                            goal: "Heal \(summary)",
-                            initialDraft: WizardAccumulatedDraft(
-                                designSystem: store.projectDesignSystem,
-                                repoFullNames: [repo.fullName],
-                                summaryTrail: [summary]
-                            )
-                        )
-                    }
+                    let patch = store.healRepoDrift(fullName: repo.fullName)
+                    healNote = HealNote(
+                        repo: repo.fullName,
+                        text: StudioStore.healSummary(forRepository: repo.fullName, patch: patch)
+                    )
                 }
+                .help("Stage this repository's drift fixes for review")
                 FerroPrimaryButton(
                     title: "Patch Drift",
                     palette: p,
-                    isDisabled: store.projectDesignSystem == nil || (report?.violationCount ?? 0) == 0
+                    isDisabled: !hasDriftToFix
                 ) {
                     driftPatchRepo = repo
                 }
+                .help("Review the patch and open a pull request")
             case .critique:
                 FerroPrimaryButton(
                     title: "Auto-Fix",
