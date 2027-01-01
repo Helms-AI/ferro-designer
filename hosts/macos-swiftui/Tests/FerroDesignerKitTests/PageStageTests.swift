@@ -144,6 +144,26 @@ final class PageStageTests: XCTestCase {
         XCTAssertGreaterThan(Int(seen["moves"]?.textValue ?? "") ?? 0, 3, seen.jsonString)
     }
 
+    /// A development server reloads the page when a file changes, and that can happen during a capture.
+    func testACaptureSurvivesAPageThatReloadsItself() async throws {
+        _ = NSApplication.shared
+        let html = """
+        <!doctype html><html lang="en"><head><title>Reload</title></head><body><h1>Hello</h1><script>
+        if (!sessionStorage.again) { sessionStorage.again = '1'; setTimeout(() => location.reload(), 700); }</script></body></html>
+        """
+        let server = try CachingPictureServer(html: html)
+        defer { server.stop() }
+        let page = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = page
+        let start = Date()
+        let r = await h.call(.appCapture, ["width": 800, "height": 600, "reload": true, "wait": 1.5])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 15, "a covered page may wait five seconds for its frames")
+    }
+
     func testTypedTextCannotBreakOutOfTheScript() async throws {
         let text = #"");alert("x"#
         _ = await h.call(.appInteract, ["action": "type", "selector": "input", "text": .string(text), "wait": 0])

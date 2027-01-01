@@ -6,6 +6,11 @@ public enum PagePointerAction: String, CaseIterable, Sendable {
     case hover
 }
 
+/// The page opened again, for example because a development server saw a changed file, so the answer was lost.
+public struct PageReloadedError: Error, LocalizedError, Equatable, Sendable {
+    public var errorDescription: String? { "the page reloaded while it was being read; call again" }
+}
+
 /// A page that runs at any size without being on screen, so a tool can look at it and use it.
 @MainActor
 public protocol PageStaging: AnyObject {
@@ -32,6 +37,8 @@ public final class WebPageStage: NSObject, PageStaging {
     private var web: WKWebView?
     private var loading: CheckedContinuation<Void, any Error>?
     private var loadTimeout: Task<Void, Never>?
+    private var running: [Int: CheckedContinuation<String, any Error>] = [:]
+    private var lastScript = 0
     public private(set) var url: URL?
     public var reducesMotion = false {
         didSet {
@@ -77,13 +84,30 @@ public final class WebPageStage: NSObject, PageStaging {
     }
 
     public func evaluate(_ body: String) async throws -> String {
-        guard let web else { throw StudioToolError.failed("no page is open") }
-        do {
-            return try await web.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) as? String ?? ""
-        } catch {
-            let detail = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
-            throw StudioToolError.failed("page script failed: \(detail ?? error.localizedDescription)")
+        let web = try openWeb()
+        lastScript += 1
+        let script = lastScript
+        // WebKit can take many seconds to report a script that a reload stopped, so the reload itself ends the wait.
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, any Error>) in
+            running[script] = continuation
+            Task { [weak self] in
+                do {
+                    let value = try await web.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) as? String ?? ""
+                    self?.finish(script, .success(value))
+                } catch {
+                    let detail = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
+                    self?.finish(script, .failure(StudioToolError.failed("page script failed: \(detail ?? error.localizedDescription)")))
+                }
+            }
         }
+    }
+
+    private func finish(_ script: Int, _ result: Result<String, any Error>) {
+        running.removeValue(forKey: script)?.resume(with: result)
+    }
+
+    private func stopScripts(_ error: any Error) {
+        for script in running.keys { finish(script, .failure(error)) }
     }
 
     public func capture(width: Int) async throws -> CGImage {
@@ -138,6 +162,7 @@ public final class WebPageStage: NSObject, PageStaging {
 
     public func close() {
         finishLoading(.failure(StudioToolError.failed("the page was closed")))
+        stopScripts(StudioToolError.failed("the page was closed"))
         web?.stopLoading()
         web?.navigationDelegate = nil
         window?.orderOut(nil)
@@ -187,6 +212,8 @@ public final class WebPageStage: NSObject, PageStaging {
 }
 
 extension WebPageStage: WKNavigationDelegate {
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { stopScripts(PageReloadedError()) }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishLoading(.success(())) }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {

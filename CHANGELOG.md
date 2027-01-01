@@ -5,6 +5,7 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_capture` looks again when the page reloads itself during a capture. Before, it failed after about 20 seconds.
 - `app_interact` can drag from one element or point to another.
 - `forge_asset_export` can cut the subject from a flat green background (`cut_out`), for PNG and AVIF.
 - `app_accessibility` reports motion that lasts over five seconds on a page with no pause button (WCAG 2.2.2), and canvases that move by themselves.

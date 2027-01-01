@@ -58,8 +58,13 @@ public extension StudioStore {
 
     /// Looks at the page and returns one image: a single view, or a sheet of frames.
     func capturePage(_ page: String?, _ request: PageCaptureRequest) async throws -> ToolValue {
-        _ = try await stage(page, size: request.size, reload: request.reload, calm: request.calm)
-        return try await captureStage(request)
+        do {
+            _ = try await stage(page, size: request.size, reload: request.reload, calm: request.calm)
+            return try await captureStage(request)
+        } catch is PageReloadedError {
+            _ = try await stage(page, size: request.size, reload: true, calm: request.calm)
+            return try await captureStage(request)
+        }
     }
 
     /// Captures the page that is open now, which a click may have changed.
