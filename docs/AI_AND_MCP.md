@@ -43,7 +43,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **Brand** | `brand_get`, `brand_update`, `brand_mark_save`, `brand_mark_delete`, `brand_character_save`, `brand_character_delete`, `brand_board`, `brand_export` |
 | **Design knowledge** | `knowledge_search`, `knowledge_save`, `knowledge_delete`, `trial_suggest`, `trial_save`, `trial_list`, `trial_delete` |
 | **Wizard** | `wizard_start`, `wizard_get`, `wizard_step`, `wizard_control_set`, `wizard_back`, `wizard_apply` |
-| **App Designer** | `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
+| **App Designer** | `designer_review`, `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
 | **Storage** | `storage_list_providers`, `storage_configure`, `storage_sync`, `storage_dlq_retry` |
 
 ### Where a tool runs
@@ -72,6 +72,40 @@ Asked to design or improve the page, the assistant follows one order of work:
 6. **Report** what it added and where. It offers the pull request (`project_sync_components`) and does not open it unasked.
 
 Two ways start this run with one step: `/design-page` in the composer, and the starter prompt `Design this page with its components`. Both need a running page. Without one the app says what to do first and sends nothing to a model. Any other request in your own words follows the same order.
+
+### Reviewing the running preview
+
+Use `designer_review` or `ferro-designer designer review` with the active `project` and a `revision` that identifies the build. The app opens a separate temporary WebKit view for each width. The default widths are 390, 820 and 1440 px. The review saves local screenshots, a report and the input plan in the project's review folder. It never changes the site repository.
+
+For instance, to check keyboard focus after following a call to action, pass these MCP arguments with the IDs of the running build.
+
+```json
+{
+  "project": "ferro-website",
+  "revision": "local-build",
+  "page": "/",
+  "widths": [390, 820, 1440],
+  "motion": "reduced",
+  "input": "webkit_keyboard",
+  "themes": [
+    {"name": "light", "selector": ".site-header .icon-btn", "expected": "html[data-theme=light]"},
+    {"name": "dark", "selector": ".site-header .icon-btn", "expected": "html[data-theme=dark]"}
+  ],
+  "steps": [
+    {"action": "press", "selector": ".hero-actions .btn-primary", "key": "Enter", "expect_focus": "#applications-heading"}
+  ]
+}
+```
+
+Each theme selection is checked again after reload. Steps can inspect, click or press a key. Give each step a unique selector and each input an `expected` visible selector or an `expect_focus` selector. The default `simulated_page` dispatches JavaScript events. `webkit_keyboard` sends AppKit key events directly to the isolated view, including Tab. Keyboard order is a DOM estimate. Use explicit Tab steps to verify it.
+
+Check each case's `findings`, `steps` and `image_path`. A completed review may still contain problems. The report measures visible interactions, heading overlap, horizontal overflow, runtime errors and automated accessibility checks. Run `app_accessibility` separately for image contrast sampling. This avoids scrolling the page between an action and its screenshot.
+
+For comparisons, set `baseline` to a previous `review_id` with the same project, URL, sizes, motion, themes and input sequence. The default `max_diff_percent` is zero. Ferro Capture 0.4.1 supplies a verdict, regions and heatmap when available. Designer computes a local pixel difference when Capture is missing. Inspect `comparison.passed` for the actual verdict.
+
+For a native observation, pass a single `pid` and `window_id` from Ferro Desktop 0.220.0. The app saves the selected window and a local accessibility tree with bounds in image pixels. An unavailable or incomplete observation cannot establish a pass. Repeat after the action to verify the outcome.
+
+Reviews use measurements only. No model receives an image by default. With approval, `share_images` attaches only the first website screenshot to the MCP response. Check the page for personal information first. Native observations stay local.
 
 ### Where the assistant looks up design references
 

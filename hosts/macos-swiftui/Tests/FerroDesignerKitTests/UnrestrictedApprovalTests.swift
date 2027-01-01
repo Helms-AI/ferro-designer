@@ -112,7 +112,7 @@ final class UnrestrictedApprovalTests: XCTestCase {
         // reminder to say so in docs/AI_AND_MCP.md.
         let flagged = Dictionary(uniqueKeysWithValues: StudioCapabilityCatalog.allDescriptors
             .filter { !$0.confirmedFlags.isEmpty }.map { ($0.id, $0.confirmedFlags) })
-        XCTAssertEqual(flagged, [.repoPatchDismiss: ["all"], .appComponentRemove: ["all"]])
+        XCTAssertEqual(flagged, [.repoPatchDismiss: ["all"], .appComponentRemove: ["all"], .designerReview: ["share_images"]])
     }
 
     @MainActor
