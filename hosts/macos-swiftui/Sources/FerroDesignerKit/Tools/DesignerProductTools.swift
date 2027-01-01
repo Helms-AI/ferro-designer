@@ -112,7 +112,8 @@ public enum DesignerProductTools: StudioToolModule {
         var result: StudioToolOutput = [
             "project": .string(project.id), "stage_id": .string(id), "brand_revision": .string(pin),
             "board_id": .text(manifest.board?.id), "board_revision": manifest.board.map { .int($0.revision) } ?? .null,
-            "rights_recorded": .bool(manifest.board?.rightsRecorded == true),
+            "mark_evidence": ["light": try ToolValue(encoding: manifest.brand.light.evidence),
+                              "dark": try ToolValue(encoding: manifest.brand.dark.evidence)],
             "folder": .string(try archive.folder(id).path), "files": try ToolValue(encoding: manifest.files),
             "changed": .array(changed.sorted().map(ToolValue.string)), "drifts": .array(drifts.map(ToolValue.string)),
             "verified": .bool(drifts.isEmpty), "destinations": .array(statuses), "checkout_written": false
@@ -129,6 +130,8 @@ public enum DesignerProductTools: StudioToolModule {
             result.fields["verified"] = .bool(drifts.isEmpty)
             result.fields["drifts"] = .strings(drifts)
         }
+        result.fields["rights_recorded"] = .bool(drifts.isEmpty && manifest.brand.light.evidence?.recorded == true &&
+                                                 manifest.brand.dark.evidence?.recorded == true)
         return result
     }
 }

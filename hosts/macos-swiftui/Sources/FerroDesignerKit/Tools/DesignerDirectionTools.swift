@@ -64,6 +64,9 @@ public enum DesignerDirectionTools: StudioToolModule {
     )) { context in
         let args = context.arguments
         let board = try context.store.directionBoard(id: args.requiredText("board_id"), projectID: args.requiredText("project"))
+        let sources = try DirectionSources(store: context.store, request: board.request)
+        let recorded = board.marks.count == 2 && board.marks == sources.artwork.map(\.mark)
+            && board.marks.allSatisfy { $0.evidence?.recorded == true }
         var result: StudioToolOutput = [
             "board_id": .string(board.id), "project": .string(board.projectID), "thread_id": .string(board.threadID),
             "brief_revision": .int(board.briefRevision), "revision": .int(board.revision), "system": .string(board.systemID),
@@ -75,7 +78,8 @@ public enum DesignerDirectionTools: StudioToolModule {
             "references": .strings(board.sourceBrief.references + board.request.references),
             "lesson_ids": .strings(board.lessons.map(\.id)), "trial_ids": .strings(board.trials.map(\.id)),
             "audience": .string(board.request.audience), "exclusions": .strings(board.request.exclusions),
-            "marks": try ToolValue(encoding: board.marks), "rights": .text(board.request.rights)
+            "marks": try ToolValue(encoding: board.marks), "rights": .text(board.request.rights),
+            "rights_recorded": .bool(recorded)
         ]
         var selection: [String: ToolValue] = [:]
         for region in DesignerDirectionRegion.allCases {

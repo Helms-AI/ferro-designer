@@ -50,6 +50,14 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **App Designer** | `designer_review`, `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
 | **Storage** | `storage_list_providers`, `storage_configure`, `storage_sync`, `storage_dlq_retry` |
 
+### Track a mark and its variants
+
+Use `brand mark-save` or `brand_mark_save` with `provenance` and `usage_rights` together to record the source and permitted uses of one drawing. Add `material` to describe the intended finish. The returned `mark.revision` identifies the original drawing. To derive another background variant, give it a new ID, the same product and role, its own drawing, and the original `parent_mark` and `parent_revision`. Variants inherit the material and locks. Supply separate usage evidence for each variant.
+
+Use `lock_geometry` to preserve a simple SVG's shapes while changing its six-digit hex paint attributes. Use `lock_palette` to preserve that color set while changing shapes. Either lock freezes the entire drawing for PNGs and complex SVGs. To release a lock, set it to false in a separate edit before changing the source. Changing the drawing, product, role or background clears prior usage evidence unless you supply a new pair.
+
+`designer_board` and `designer_product` report `rights_recorded` when the current light and dark marks both carry evidence. A single mark for any background can cover both. A board-wide rights note remains a reference. Review the recorded terms before sharing. Changed sources or terms make an earlier comparison or stage stale.
+
 ### Compare creative directions
 
 Call `designer_explore` with a project, thread ID, brief revision, unique request ID, brief, headline, body and action label. Designer prepares two or three alternatives locally, using identical copy. The completed receipt includes a `board_id`. Reusing the request ID for identical inputs reopens that comparison. The optional `--lesson-ids` and `--trial-ids` CLI flags link existing records. Reference links and rights statements are retained for review. Designer does not fetch them or purchase assets.

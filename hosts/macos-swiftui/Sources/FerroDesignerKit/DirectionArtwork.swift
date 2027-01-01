@@ -27,7 +27,7 @@ struct DirectionArtwork {
         title = mark.title
         self.mark = DirectionMark(
             id: mark.id, role: mark.role, ground: ground,
-            revision: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+            revision: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), evidence: mark.evidence)
     }
 
     var html: String {
@@ -48,7 +48,7 @@ struct DirectionSources {
             throw StudioToolError.failed("Choose a project with an assigned design system.")
         }
         self.system = system
-        let brand = store.brand(for: system.id)
+        let brand = store.persistence.loadBrands()[system.id] ?? BrandKit(systemID: system.id)
         self.brand = brand
         var issues: [String] = []
         var sources: [DirectionArtwork] = []
@@ -62,9 +62,15 @@ struct DirectionSources {
                 issues.append("Artwork is missing or unreadable for \(mark.title).")
                 continue
             }
+            guard mark.evidence?.matches(mark, systemID: system.id, digest: image.mark.revision) != false else {
+                issues.append("The artwork no longer matches its recorded source for \(ground.rawValue) backgrounds.")
+                continue
+            }
+            if mark.evidence?.recorded != true {
+                issues.append("Record the source and usage rights for the \(ground.rawValue) background mark before sharing.")
+            }
             sources.append(image)
         }
-        if !sources.isEmpty, request.rights == nil { issues.append("Logo usage rights are unrecorded. Review before sharing.") }
         for token in system.tokens where token.value.hasPrefix("{") {
             let unresolved = [false, true].contains { system.resolvedTokenValue(named: token.name, lightMode: $0, fallback: "").isEmpty }
             if unresolved { issues.append("Check the token alias for \(token.name).") }
@@ -83,7 +89,7 @@ struct DirectionSources {
             current.warnings.append("The design system has changed since this comparison.")
         }
         if board.marks != artwork.map(\.mark) {
-            current.warnings.append("The chosen artwork has changed. Start a new comparison to use the updated logo.")
+            current.warnings.append("The chosen artwork or its usage evidence has changed. Start a new comparison.")
         }
         return current
     }

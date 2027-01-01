@@ -109,6 +109,7 @@ struct DirectionMark: Codable, Equatable, Sendable {
     let role: BrandMarkRole
     let ground: BrandGround
     let revision: String
+    var evidence: BrandArtworkEvidence?
 }
 
 extension StudioStore {

@@ -7,6 +7,7 @@ struct ProductIdentity {
         let digest: String
         let canvas: String
         let ink: String
+        var evidence: BrandArtworkEvidence?
 
         init(mark: String, data: Data, system: DesignSystemModel, light: Bool) {
             self.mark = mark
@@ -68,7 +69,12 @@ struct ProductIdentity {
                 throw StudioToolError.failed("The chosen symbol cannot be rendered.")
             }
             image = decoded
-            theme = Theme(mark: chosen.id, data: source, system: system, light: ground == .light)
+            var selected = Theme(mark: chosen.id, data: source, system: system, light: ground == .light)
+            guard chosen.evidence?.matches(chosen, systemID: system.id, digest: selected.digest) != false else {
+                throw StudioToolError.failed("The selected symbol no longer matches its recorded artwork.")
+            }
+            selected.evidence = chosen.evidence
+            theme = selected
         }
     }
 
@@ -105,8 +111,8 @@ struct ProductBoard: Codable, Equatable, Sendable {
         let board = try store.directionBoard(id: id, projectID: project)
         guard board.revision == revision, board.systemRevision == brand.lock, board.request.product == brand.product,
               try store.isCurrentDirectionBoard(board), let choice = board.selection(for: .hero),
-              board.marks.contains(where: { $0.ground == .light && $0.revision == brand.light.digest }),
-              board.marks.contains(where: { $0.ground == .dark && $0.revision == brand.dark.digest }) else {
+              board.marks.contains(where: { $0.matches(brand.light, ground: .light) }),
+              board.marks.contains(where: { $0.matches(brand.dark, ground: .dark) }) else {
             throw StudioToolError.failed("Choose a hero on the current board with the same product symbols and revision.")
         }
         self.id = id
@@ -114,6 +120,13 @@ struct ProductBoard: Codable, Equatable, Sendable {
         thread = board.threadID
         direction = choice
         headline = board.headline
-        rightsRecorded = board.request.rights != nil
+        rightsRecorded = brand.light.evidence?.recorded == true && brand.dark.evidence?.recorded == true
+    }
+}
+
+private extension DirectionMark {
+    func matches(_ theme: ProductIdentity.Theme, ground: BrandGround) -> Bool {
+        self.ground == ground && id == theme.mark && role == .symbol &&
+            revision == theme.digest && evidence == theme.evidence
     }
 }
