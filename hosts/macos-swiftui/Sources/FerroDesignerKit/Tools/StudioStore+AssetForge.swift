@@ -94,6 +94,19 @@ extension StudioStore {
         isShowingForgeDraft ? forgeDraft?.stage ?? forgeViewport.pass : forgeViewport.pass
     }
 
+    /// The pass a follow-up on an asset starts from: the pass on show for the asset on show,
+    /// and the whole of any other asset.
+    func forgeFollowUpPass(for asset: ForgeAsset?) -> ForgePass {
+        guard let asset, asset.id == currentForgeAsset?.id, asset.scene3d != nil else { return .binding }
+        return forgeViewport.pass
+    }
+
+    /// One line on what a follow-up keeps of the 3D asset on show, at a pass before the last. Nil at the last pass.
+    public var forgeFollowUpLine: String? {
+        guard !isShowingForgeDraft, currentForgeAsset?.scene3d != nil else { return nil }
+        return forgeViewport.pass.followUpLine
+    }
+
     /// One line on how far the generation is: the model, then the stage once the answer names one.
     /// Nil when nothing is generated.
     public var forgeProgressLine: String? {

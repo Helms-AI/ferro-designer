@@ -159,7 +159,9 @@ public enum AssetForgeTools: StudioToolModule {
     }
 
     private static let refine = StudioTool(describe(
-        .forgeAssetRefine, verb: "refine", "Generate a changed version of an asset, wait for it and save it to history as a new asset",
+        .forgeAssetRefine, verb: "refine",
+        "Generate a changed version of an asset, wait for it and save it to history as a new asset. "
+            + "The asset on show is changed from the pass on show (forge_viewport_set), any other asset from its whole",
         mutates: true,
         inputs: ["asset": assetInput, "prompt": ToolInput.text("What to change")], required: ["prompt"], gate: .localAssetGeneration
     )) { context in
@@ -177,12 +179,13 @@ public enum AssetForgeTools: StudioToolModule {
         guard !store.isForging else {
             throw StudioToolError.failed("another asset is being generated; wait for it or call forge_cancel")
         }
+        let fromPass = store.forgeFollowUpPass(for: base)
         let result = await store.performForgeAssetGeneration(prompt: prompt, recordUndoSnapshot: true, base: base).value
         let generated = try result.get()
         guard store.persistence.loadForgeHistory().contains(where: { $0.id == generated.id }) else {
             throw StudioToolError.failed("generated '\(generated.title)' but could not save it to history")
         }
-        return ["asset": summary(generated), "refined_from": .string(base.id)]
+        return ["asset": summary(generated), "refined_from": .string(base.id), "from_pass": .string(fromPass.rawValue)]
     }
 
     private static let refinements = StudioTool(describe(

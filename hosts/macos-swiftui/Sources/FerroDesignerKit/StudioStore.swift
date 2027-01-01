@@ -1593,6 +1593,8 @@ public final class StudioStore {
     }
 
     /// Refines `base`, or the current asset when nil. The task ends with the saved asset.
+    ///
+    /// The asset on show is refined from the pass on show; any other asset from its whole.
     @discardableResult
     func performForgeAssetGeneration(
         prompt: String,
@@ -1609,6 +1611,7 @@ public final class StudioStore {
         let attributionLabel = "\(modelLabel) · \(specialty.title)\(target.usedFallback ? " (fallback)" : "")"
         let palette = activePalette
         let existing = base ?? currentForgeAsset
+        let fromPass = forgeFollowUpPass(for: existing)
         let generator = assetGenerator
         let activeDS = activeDesignSystem
         let lightMode = designSystemPreviewLightMode
@@ -1623,7 +1626,7 @@ public final class StudioStore {
 
         let request = ForgeGenerationRequest(
             prompt: prompt, modelID: modelID, providerLabel: attributionLabel, palette: palette, currentAsset: existing,
-            designSystem: activeDS, lightMode: lightMode
+            fromPass: fromPass, designSystem: activeDS, lightMode: lightMode
         )
         let generation = forgeGeneration
         let drafts = ForgeDraftCounter()

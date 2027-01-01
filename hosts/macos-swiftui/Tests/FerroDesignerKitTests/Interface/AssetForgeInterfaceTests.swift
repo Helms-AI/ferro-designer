@@ -507,6 +507,65 @@ final class AssetForgeInterfaceTests: XCTestCase {
         XCTAssertFalse(screen.shows(Self.passReason))
     }
 
+    private static let followUpLines = [
+        "A follow-up keeps these shapes and builds the edges and surfaces anew.",
+        "A follow-up keeps these shapes and edges and builds the surfaces anew.",
+        "A follow-up starts from the asset as generated, without the changes of the controls."
+    ]
+
+    private var followUpLinesOnScreen: [String] { screen.words().filter { $0.hasPrefix("A follow-up") } }
+
+    func testAtAnEarlierPassTheBarSaysWhatAFollowUpKeeps() async throws {
+        try await showTheLamp()
+        let barBefore = try screen.frame(of: "Iso")
+        XCTAssertEqual(followUpLinesOnScreen, [], "at the last pass a follow-up starts from the whole asset")
+
+        for (pass, line) in zip(Self.passes, Self.followUpLines) {
+            try screen.press(pass)
+
+            _ = await screen.wait { self.followUpLinesOnScreen == [line] }
+            XCTAssertEqual(followUpLinesOnScreen, [line], "\(pass): one line, read once")
+            XCTAssertEqual(try screen.frame(of: "Iso"), barBefore, "\(pass): the bars under the viewer must not jump")
+            let reason = try screen.frame(ofLine: Self.passReason)
+            let said = try screen.frame(ofLine: line)
+            XCTAssertLessThanOrEqual(said.maxY, reason.minY + 0.5, "\(pass): the line stands under the reason, not on it")
+            XCTAssertLessThanOrEqual(reason.maxY, try screen.frame(of: "Iso").minY + 0.5, "\(pass): the reason lies over the bar above")
+            XCTAssertGreaterThanOrEqual(said.minY, 0, "\(pass): the line runs out of the window")
+        }
+
+        try screen.press("v4 Parametric Binding")
+
+        _ = await screen.wait { self.screen.sliders() == Self.tuningControls }
+        XCTAssertEqual(followUpLinesOnScreen, [])
+    }
+
+    func testTheFollowUpLineStaysInsideTheBarInANarrowStage() async throws {
+        try await generate("a 3D lamp")
+        _ = await screen.wait { self.passesOnScreen == Self.passes }
+        // The narrowest stage there is: a small window with the Assistant docked at its side.
+        studio.close()
+        h.store.workspaceLayout.assistantDockEdge = .right
+        studio = HostedStudio(store: h.store, width: 820, height: 760)
+        _ = await screen.wait { self.passesOnScreen == Self.passes && self.screen.sliders() == Self.tuningControls }
+        let viewport = try XCTUnwrap(studio.nativeView(SCNView.self))
+        let stage = viewport.convert(viewport.bounds, to: nil)
+
+        for (pass, line) in zip(Self.passes, Self.followUpLines) {
+            try screen.press(pass)
+
+            _ = await screen.wait { self.followUpLinesOnScreen == [line] }
+            let reason = try screen.frame(ofLine: Self.passReason)
+            let said = try screen.frame(ofLine: line)
+            XCTAssertLessThanOrEqual(said.maxY, reason.minY + 0.5, "\(pass): the line stands under the reason, not on it")
+            XCTAssertLessThanOrEqual(reason.maxY, try screen.frame(of: "Iso").minY + 0.5, "\(pass): the reason lies over the bar above")
+            XCTAssertGreaterThanOrEqual(said.minY, 0, "\(pass): the line runs out of the window")
+            for frame in [reason, said] {
+                XCTAssertGreaterThanOrEqual(frame.minX, stage.minX, "\(pass): a line starts left of the stage")
+                XCTAssertLessThanOrEqual(frame.maxX, stage.maxX + 0.5, "\(pass): a line runs past the stage, under the Assistant")
+            }
+        }
+    }
+
     func testThePassesBeforeTheLastShowTheAssetAsGenerated() async throws {
         try await showTheLamp()
         try slide(.profileHeight, to: 1.5)

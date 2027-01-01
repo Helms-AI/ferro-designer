@@ -21,6 +21,8 @@ public struct ForgeDraft: Equatable, Sendable {
     public private(set) var summary: String?
     public private(set) var cameraPosition: [Double]?
     public private(set) var autoRotate: Bool?
+    /// How many times as tall the whole asset is drawn as its parts say. Nil when the answer gives none.
+    public private(set) var heightScale: Double?
     /// The parts in the order of the scaffold.
     public private(set) var parts: [ForgeDraftPart] = []
     /// The stage that arrives now. Nil before the first stage begins.
@@ -55,6 +57,7 @@ public struct ForgeDraft: Equatable, Sendable {
         var scene = ForgeSceneSpec(parts: parts)
         if let cameraPosition { scene.cameraPosition = cameraPosition }
         if let autoRotate { scene.autoRotate = autoRotate }
+        if let heightScale { scene.heightScale = heightScale }
         return scene
     }
 
@@ -106,6 +109,9 @@ public struct ForgeDraft: Equatable, Sendable {
             cameraPosition = (try? decoder.decode([Double].self, from: data)) ?? cameraPosition
         case "autoRotate":
             autoRotate = (try? decoder.decode(Bool.self, from: data)) ?? autoRotate
+        case "heightScale":
+            // A stretch is a size: a number above zero. Anything else is left out.
+            if let stretch = try? decoder.decode(Double.self, from: data), stretch.isFinite, stretch > 0 { heightScale = stretch }
         default:
             break
         }

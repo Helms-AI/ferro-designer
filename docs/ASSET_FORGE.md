@@ -13,7 +13,7 @@ Asset Forge shows one generated asset in a full-width viewer. You describe the a
    | `scene3d` | The parts of the object in three stages: `scaffold` (the shape, size and place of each part), `geometry` (its turn and chamfer) and `materials` (its colour, metalness, roughness, glow and opacity). Each part is a basic shape (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) | `SceneKit` draws the parts under four lights. Drag to orbit, scroll to zoom. A bar under the viewer sets the view mode, the camera and the turntable |
    | `visual2d` | One SVG | A web view that can load nothing from outside the SVG |
 
-4. **Refine it.** A follow-up prompt, or one of up to three suggestions under the viewer, generates a changed version. Each version is saved as a new asset. Undo takes a generation back.
+4. **Refine it.** A follow-up prompt, or one of up to three suggestions under the viewer, generates a changed version. The model gets the asset on show with the prompt: the parts of a 3D scene, or the SVG. It changes what the prompt names and keeps the rest. Each version is saved as a new asset. Undo takes a generation back.
 
 When no harness is installed, or the answer is neither a scene nor an SVG, generation fails with a message and **Retry**. The app makes no placeholder asset.
 
@@ -61,6 +61,22 @@ Under the viewer, a strip shows the asset at four passes, each with a small pict
 - **The passes of a finished asset are worked out from the asset.** They show the same as the stages it was built in.
 - **On a Mac with no graphics device the strip shows the names without pictures.**
 
+## A follow-up starts from the pass on show
+
+Choose a pass, then send a follow-up prompt. The new asset starts from what that pass holds. At a pass before `v4`, a line under the viewer says what the follow-up keeps.
+
+| Pass on show | What the model gets | What the model builds anew |
+| :--- | :--- | :--- |
+| `v1` | The shape, size and place of each part | Turn, edges and surfaces |
+| `v2` | As `v1`, with the turn and the edges of each part | Surfaces |
+| `v3` | The asset as generated | Nothing. It changes what the prompt names |
+| `v4` | The asset as the four controls changed it | Nothing. It changes what the prompt names |
+
+- **The asset you started from stays as it was.** The follow-up is saved as a new asset, shown at `v4`.
+- **A stretch in height is passed on.** When **Profile Height** has stretched the asset, the model is told so and asked to keep the stretch. The control of the new asset starts at the middle again.
+- **A 2D asset has no passes.** A follow-up gets its SVG. An SVG of more than 24,000 characters is too long to send: the model then draws the asset anew.
+- **The model can still replace the asset.** A prompt for another object gives another object.
+
 ## The bar under a 3D asset
 
 The bar changes how the asset is shown, not the asset. A 2D asset has no bar.
@@ -97,7 +113,6 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 ## Not built
 
 - An answer in pieces from `codex` or Ollama. Only `claude` builds a 3D asset in the viewer while it answers.
-- Branching from a pass. A follow-up prompt refines the whole asset, whatever pass is on show.
 - A `Split 2D/3D` view.
 - Mesh files. A 3D asset is a scene of basic shapes, saved as JSON. The app writes no `.glb` or `.usdz` file and runs no Blender or CadQuery.
 - Raster images. A 2D asset is always an SVG.
@@ -107,7 +122,7 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 | Tool | What it does |
 | :--- | :--- |
 | `forge_object_3d` | Generates a 2D or 3D asset and saves it to the history |
-| `forge_asset_refine` | Generates a changed version of an asset and saves it as a new asset |
+| `forge_asset_refine` | Generates a changed version of an asset and saves it as a new asset. The 3D asset on show is changed from the pass on show, any other 3D asset and an SVG from its whole. The answer names the pass as `from_pass`. A picture is changed by the image model that made it, and its answer names no pass |
 | `forge_refinements_list` | Suggests next steps for an asset |
 | `forge_status`, `forge_cancel` | Says whether an asset is being generated, and the stage and the number of parts of a 3D asset that is being built; stops the generation |
 | `forge_asset_list`, `forge_asset_get`, `forge_asset_select` | Lists the assets, returns one with its SVG or scene, shows one on the screen |

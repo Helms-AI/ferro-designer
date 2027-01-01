@@ -113,6 +113,21 @@ final class ForgeDraftTests: XCTestCase {
         XCTAssertEqual(draft.scene?.cameraPosition, ForgeSceneSpec(parts: []).cameraPosition)
     }
 
+    func testAnAnswerThatGivesAStretchGivesTheSceneStretched() {
+        let draft = draft(of: #"{"heightScale":1.5,"scaffold":[{"name":"slab"}]}"#)
+
+        XCTAssertEqual(draft.scene?.heightScale, 1.5)
+        XCTAssertEqual(draft.wholeScene?.heightScale, 1.5)
+    }
+
+    func testAStretchThatIsNoSizeIsLeftOut() {
+        for stretch in ["0", "-2", #""tall""#, "null"] {
+            let draft = draft(of: #"{"heightScale":\#(stretch),"scaffold":[{"name":"slab"}]}"#)
+
+            XCTAssertEqual(draft.scene?.heightScale, 1, "heightScale \(stretch)")
+        }
+    }
+
     // MARK: Geometry
 
     func testGeometryTurnsThePartItNamesAndLeavesTheOthers() throws {
