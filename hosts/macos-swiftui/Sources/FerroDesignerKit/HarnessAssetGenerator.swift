@@ -94,15 +94,20 @@ public struct ForgeSceneSpec: Codable, Equatable, Sendable {
     public var cameraPosition: [Double]
     public var autoRotate: Bool
     public var parts: [ForgeScenePart]
+    /// How many times as tall the whole asset is drawn as its parts say. 1 is as the parts say.
+    public var heightScale: Double = 1
 
-    public init(cameraPosition: [Double] = [4.2, 2.8, 4.8], autoRotate: Bool = true, parts: [ForgeScenePart]) {
+    public init(
+        cameraPosition: [Double] = [4.2, 2.8, 4.8], autoRotate: Bool = true, parts: [ForgeScenePart], heightScale: Double = 1
+    ) {
         self.cameraPosition = cameraPosition
         self.autoRotate = autoRotate
         self.parts = parts
+        self.heightScale = heightScale
     }
 
     private enum CodingKeys: String, CodingKey {
-        case cameraPosition, autoRotate, parts
+        case cameraPosition, autoRotate, parts, heightScale
     }
 
     public init(from decoder: Decoder) throws {
@@ -110,6 +115,16 @@ public struct ForgeSceneSpec: Codable, Equatable, Sendable {
         self.cameraPosition = (try? c.decode([Double].self, forKey: .cameraPosition)) ?? [4.2, 2.8, 4.8]
         self.autoRotate = (try? c.decode(Bool.self, forKey: .autoRotate)) ?? true
         self.parts = (try? c.decode([ForgeScenePart].self, forKey: .parts)) ?? []
+        self.heightScale = (try? c.decode(Double.self, forKey: .heightScale)) ?? 1
+    }
+
+    /// A scene that is not stretched does not say so: its JSON is the same as before the stretch existed.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(cameraPosition, forKey: .cameraPosition)
+        try c.encode(autoRotate, forKey: .autoRotate)
+        try c.encode(parts, forKey: .parts)
+        if heightScale != 1 { try c.encode(heightScale, forKey: .heightScale) }
     }
 }
 
@@ -129,6 +144,8 @@ public struct ForgeAsset: Identifiable, Codable, Equatable, Sendable {
     public var scene3d: ForgeSceneSpec?
     public var svgOrHtml: String?
     public var image: ForgeImage?
+    /// The control values a person set for the 3D scene. `nil` is the scene as generated.
+    public var tuning: ForgeSceneTuning?
 
     public init(
         id: String = UUID().uuidString,
