@@ -1676,6 +1676,10 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     public var blockedByPolicy: Bool
     public var accounts: [ConnectorAccountSummary]
     public var defaultAccountLabel: String?
+    /// What is saved for the service: locked, connected, needing a new sign-in, or not connected.
+    /// A sign-in that is open right now is not part of it. `ConnectorListEntry` adds that.
+    public var state: ConnectorState
+    public var signIn: ConnectorSignInOffer
 
     public init(
         id: String,
@@ -1694,8 +1698,12 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         sourceLayer: String = "official",
         blockedByPolicy: Bool = false,
         accounts: [ConnectorAccountSummary] = [],
-        defaultAccountLabel: String? = nil
+        defaultAccountLabel: String? = nil,
+        state: ConnectorState? = nil,
+        signIn: ConnectorSignInOffer = .oneClick
     ) {
+        self.state = state ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
+        self.signIn = signIn
         self.id = id
         self.name = name
         self.authLabel = authLabel
@@ -1718,7 +1726,13 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, authLabel, status, isConnected, resourcesSummary, mcpSource
         case category, categoryDisplayName, portalURL, issuerURL, authorizeURL, tokenURL
-        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel
+        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel, state, signIn
+    }
+
+    /// The state of a record that was made without one.
+    private static func state(blockedByPolicy: Bool, isConnected: Bool) -> ConnectorState {
+        if blockedByPolicy { return .locked }
+        return isConnected ? .connected : .notConnected
     }
 
     public init(from decoder: Decoder) throws {
@@ -1740,6 +1754,9 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         self.blockedByPolicy = (try? c.decodeIfPresent(Bool.self, forKey: .blockedByPolicy)) ?? false
         self.accounts = (try? c.decodeIfPresent([ConnectorAccountSummary].self, forKey: .accounts)) ?? []
         self.defaultAccountLabel = try? c.decodeIfPresent(String.self, forKey: .defaultAccountLabel)
+        self.state = (try? c.decodeIfPresent(ConnectorState.self, forKey: .state))
+            ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
+        self.signIn = (try? c.decodeIfPresent(ConnectorSignInOffer.self, forKey: .signIn)) ?? .oneClick
     }
 }
 

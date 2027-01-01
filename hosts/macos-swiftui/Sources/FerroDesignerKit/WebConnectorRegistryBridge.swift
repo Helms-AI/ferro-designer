@@ -119,34 +119,45 @@ public struct WebConnectorRegistryBridge: Sendable {
                 configuredMcpServers.first(where: { $0.lowercased().contains(hint.lowercased()) })
             }
 
+            // `status` and `connected` are what the row shows. `state` is what Ferro Designer itself can do:
+            // a token an older version left behind, or an MCP server of an assistant tool, lets it act as nobody.
             let status: String
             let connected: Bool
+            let state: ConnectorState
             if spec.blockedByPolicy {
                 status = "Policy Locked"
                 connected = false
+                state = .locked
             } else if let acct = defaultAccount, acct.status == .needsReauth {
                 // The service turned the saved sign-in down. Its item is still in the vault, but it no longer works.
                 status = acct.status.displayName
                 connected = false
+                state = .needsSignIn
             } else if let acct = defaultAccount, (acct.status == .connected || hasVaultSecret) {
                 status = (acct.label == "default") ? "Connected · Keychain" : "Connected · \(acct.label)"
                 connected = true
+                state = .connected
             } else if hasLegacyKeychain {
                 status = "Connected · Keychain"
                 connected = true
+                state = .notConnected
             } else if spec.id == "claude-design", let auth = claudeAuth, auth.loggedIn {
                 let label = (auth.email?.isEmpty == false) ? auth.email! : (auth.authMethod ?? "claude.ai")
                 status = "Connected · \(label)"
                 connected = true
+                state = .connected
             } else if matchedMCP != nil {
                 status = "Connected · MCP"
                 connected = true
+                state = .notConnected
             } else if let acct = defaultAccount {
                 status = acct.status.displayName
                 connected = false
+                state = .notConnected
             } else {
                 status = "Not connected"
                 connected = false
+                state = .notConnected
             }
 
             let layerSlug: String = {
@@ -178,8 +189,27 @@ public struct WebConnectorRegistryBridge: Sendable {
                 sourceLayer: layerSlug,
                 blockedByPolicy: spec.blockedByPolicy,
                 accounts: accountSummaries,
-                defaultAccountLabel: defaultAccount?.label
+                defaultAccountLabel: defaultAccount?.label,
+                state: state,
+                signIn: Self.signInOffer(for: spec)
             )
+        }
+    }
+
+    /// How a person signs in to the service of `spec`.
+    static func signInOffer(for spec: ProviderSpec) -> ConnectorSignInOffer {
+        switch spec.signIn {
+        case .accessKey?:
+            return .accessKey
+        case .notOffered?:
+            return .notOffered
+        case nil:
+            // A service a person added signs in through the browser, with their own client ID.
+            // A built-in entry that names no way to sign in offers none.
+            let added = spec.sourceLayer == .userCustom || spec.sourceLayer == .projectOverride
+            return added ? .oneClick : .notOffered
+        default:
+            return .oneClick
         }
     }
 

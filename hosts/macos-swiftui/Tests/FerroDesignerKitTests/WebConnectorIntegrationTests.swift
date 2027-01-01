@@ -225,7 +225,7 @@ final class WebConnectorIntegrationTests: XCTestCase {
         XCTAssertEqual(refs[0].id, "mobbin-scr-1")
     }
 
-    func testStudioCapabilityCatalogCoversEveryCapabilityAndConnectorCommands() throws {
+    func testStudioCapabilityCatalogCoversEveryCapabilityAndConnectorCommands() async throws {
         let tmp = try makeTempDir("fd-web-exec")
         defer { try? FileManager.default.removeItem(at: tmp) }
         let connDir = tmp.appendingPathComponent("connectors", isDirectory: true)
@@ -236,14 +236,12 @@ final class WebConnectorIntegrationTests: XCTestCase {
         XCTAssertTrue(StudioCapabilityCatalog.parityMatrixJSON().contains(#""parity_percent" : 100"#))
 
         let bridge = FerroCoreBridge()
+        // connector_list reads the store, so it runs the way the command line runs it.
+        let listArguments = StudioToolArguments(strings: ["connectors_dir": connDir.path, "data_dir": dataDir.path])
 
-        let listRes = StudioCommandExecutor.execute(
-            capabilityID: .connectorList,
-            arguments: ["connectors_dir": connDir.path, "data_dir": dataDir.path],
-            bridge: bridge,
-            allowStorage: false,
-            allowConnector: false,
-            allowLocal3d: false
+        let listRes = await StudioToolRouter.execute(
+            .connectorList, arguments: listArguments, origin: .cli, clientName: "test",
+            allowances: StudioToolAllowances(), bridge: bridge
         )
         XCTAssertFalse(listRes.isError)
         XCTAssertTrue(listRes.json.contains(#""provider_count":12"#) || listRes.json.contains(#""provider_count" : 12"#))
@@ -264,13 +262,9 @@ final class WebConnectorIntegrationTests: XCTestCase {
         )
         XCTAssertFalse(addRes.isError, addRes.json)
 
-        let listAfter = StudioCommandExecutor.execute(
-            capabilityID: .connectorList,
-            arguments: ["connectors_dir": connDir.path, "data_dir": dataDir.path],
-            bridge: bridge,
-            allowStorage: false,
-            allowConnector: false,
-            allowLocal3d: false
+        let listAfter = await StudioToolRouter.execute(
+            .connectorList, arguments: listArguments, origin: .cli, clientName: "test",
+            allowances: StudioToolAllowances(), bridge: bridge
         )
         XCTAssertFalse(listAfter.isError)
         XCTAssertTrue(listAfter.json.contains("custom-mcp"))
