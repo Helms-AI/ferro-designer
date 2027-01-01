@@ -418,7 +418,9 @@ public enum ColorScience {
         return DerivedThemeTwins(dark: dark, light: light, highContrast: highContrast)
     }
 
-    private static func preferredOnAccent(background: PaletteRGB, minWcag: Double, minApcaLc: Double) -> String {
+    /// White or black, whichever reads on an accent: white when it meets both floors, else black when it does,
+    /// else the one with the higher ratio.
+    static func preferredOnAccent(background: PaletteRGB, minWcag: Double, minApcaLc: Double) -> String {
         let white = PaletteRGB(hex: "#ffffff")
         let black = PaletteRGB(hex: "#000000")
         let whiteRatio = PaletteRGB.wcagContrastRatio(white, background)
