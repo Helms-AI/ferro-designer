@@ -1,6 +1,6 @@
 # A tour of the app
 
-Four screens, and an assistant beside them.
+Six workspaces share an assistant and a design system.
 
 ## Projects
 
@@ -23,6 +23,14 @@ Your running app, with the places marked that don’t follow the system. See [Ap
 ## Asset Forge
 
 Describe an object, and see it in 2D or 3D. See [Asset Forge](asset-forge).
+
+## Brand
+
+Save a mark or wordmark for a product and check how it looks in light and dark colors. A new site can use the saved mark.
+
+## Knowledge
+
+Search lessons about typography, layout, interaction, branding and 3D work. Record which combinations of design choices you tried and what you learned.
 
 ## The assistant
 

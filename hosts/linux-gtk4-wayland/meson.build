@@ -1,4 +1,4 @@
-project('ferro-designer-linux', version: '0.3.0', license: 'MIT')
+project('ferro-designer-linux', version: '0.4.0', license: 'MIT')
 
 python = import('python').find_installation('python3', required: true)
 

@@ -4,7 +4,12 @@ All notable changes to `ferro-designer` are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] — 2027-01-01
+
 ### Added
+- Asset Forge shows a 3D draft as Claude Code streams its answer. Follow four stages from the scaffold to the finished model, move the camera, and tune the final shape. Cancelling restores the previous asset.
+- The Designer website includes an interactive motion curve editor, installation instructions and a searchable guide to the studio and its tools.
+- App Designer can place components on running pages and prepare the source changes for review. The Assistant can choose a model automatically for each task.
 - `forge_asset_export` takes `unlit`, the same scene with its lights off, and writes only the light as a mask. A page can then give the lamps of one picture any colour.
 - A design lesson: let one picture take any colour.
 - `app_accessibility` measures each line over a picture by itself, and names the words that are hardest to read. Before, it named the first of several alike, and many good labels could hide a bad one.
@@ -72,7 +77,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - The App Designer toolbar keeps its words whole in the smallest window. The repository's name is shortened in the middle instead.
 - `app_accessibility` brings words out from under a fixed bar before it measures them, so the bar no longer counts as their background.
 - New sites give links to pages with short names a full 44 pixel target.
-- `export_bundle` and `ds-export` export the chosen design system in every format. Before, seven of the twelve formats held Ferro's own colors. The result is always JSON, with the file in `content`.
+- `export_bundle` and `ds-export` now use the selected design system in all twelve formats. For a saved system, read the file from `content` in the JSON result. Template-only calls still return raw text.
 - `app_capture` waits until the page has drawn enough frames after a scroll, and warns when it has not.
 - A tool refuses an option it does not know and names the right ones. Before, it ignored the option.
 - Reloading a page for a picture no longer shows old images or scripts.

@@ -1,10 +1,10 @@
 # Known limits
 
-What version 0.3.0 doesn’t do, or does wrong.
+What to check before you use version 0.4.0.
 
-## Exports from the command
+## Streaming in Asset Forge
 
-Eight of the twelve formats hold Ferro’s default values instead of yours. [Use the app for those](export).
+Live 3D drafts require a version of Claude Code that can stream responses. With Codex or Ollama, [Asset Forge](asset-forge) displays the model when the answer finishes.
 
 ## A new system fails its own contrast check
 
@@ -14,9 +14,9 @@ Four of seven dark pairs are below the APCA limit. [Run the fix once](contrast).
 
 The repository has early versions for Windows and Linux. The plugin runs on Macs with Apple silicon only.
 
-## No download of the app
+## Mac distribution
 
-You [build it from source](install#the-app).
+The app archive has no Apple notarization. You can also [build it from source](install#the-app).
 
 ## Long answers
 
