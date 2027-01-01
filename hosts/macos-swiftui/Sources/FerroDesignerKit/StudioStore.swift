@@ -167,6 +167,12 @@ public final class StudioStore {
     public var forgeError: String? = nil
     /// View mode, camera and turntable of the 3D viewport.
     public var forgeViewport = ForgeViewportState()
+    /// The save of a 3D asset's control values that waits for the values to rest.
+    @ObservationIgnored var waitingForgeTuningSave: WaitingForgeTuningSave?
+    /// True from the start of a slider drag to its end. The values are written at the end.
+    @ObservationIgnored var isSlidingForgeTuning = false
+    /// How long control values changed without a drag must rest before they are written.
+    @ObservationIgnored var forgeTuningRest: Duration = .milliseconds(400)
 
     // Global Workshop-Style Bottom AI Assistant
     public var aiDrawerOpen: Bool = true {
@@ -1680,10 +1686,11 @@ public final class StudioStore {
         forgeViewport.turntable = scene.autoRotate
     }
 
-    /// The 3D scene the viewport shows. `nil` when there is no asset or it is shown as a 2D drawing.
+    /// The 3D scene the viewport shows: the generated scene as the asset's controls change it.
+    /// `nil` when there is no asset or it is shown as a 2D drawing.
     public var shownForgeScene: ForgeSceneSpec? {
         guard let asset = currentForgeAsset, asset.kind != .visual2d || asset.svgOrHtml == nil else { return nil }
-        return asset.scene3d
+        return asset.tunedScene
     }
 
     /// Looks at the current 3D asset from a fixed side.

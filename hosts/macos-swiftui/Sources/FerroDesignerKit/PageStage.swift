@@ -154,8 +154,10 @@ public final class WebPageStage: NSObject, PageStaging {
         let web = try openWeb()
         try await move(to: point, in: web)
         guard action == .click else { return }
+        let before = try await evaluate(PageStageScripts.releases)
         try send(.leftMouseDown, at: point, web.mouseDown)
         try send(.leftMouseUp, at: point, web.mouseUp)
+        _ = try? await evaluate(PageStageScripts.noticesRelease(after: before))
     }
 
     /// Moves the pointer and waits until the page noticed, because a busy Mac can deliver a move late.
@@ -170,6 +172,7 @@ public final class WebPageStage: NSObject, PageStaging {
     public func drag(from start: CGPoint, to end: CGPoint) async throws {
         let web = try openWeb()
         try await move(to: start, in: web)
+        let before = try await evaluate(PageStageScripts.releases)
         try send(.leftMouseDown, at: start, web.mouseDown)
         let steps = 12
         for step in 1...steps {
@@ -181,6 +184,7 @@ public final class WebPageStage: NSObject, PageStaging {
         }
         try await Task.sleep(nanoseconds: 16_000_000)
         try send(.leftMouseUp, at: end, web.mouseUp)
+        _ = try? await evaluate(PageStageScripts.noticesRelease(after: before))
     }
 
     private func openWeb() throws -> WKWebView {
@@ -303,11 +307,25 @@ public enum PageStageScripts {
         """
     }
 
+    /// How often the page has seen the button go up.
+    static let releases = "return String(window.__ferroStage?.releases ?? 0)"
+
+    /// Waits until the page has seen another release, for half a second at most. A click can also open another page,
+    /// which ends this script early.
+    static func noticesRelease(after before: String) -> String {
+        """
+        const end = performance.now() + 500;
+        while ((window.__ferroStage?.releases ?? 0) <= \(Int(before) ?? 0) && performance.now() < end) await new Promise(done => setTimeout(done, 4));
+        return 'ok';
+        """
+    }
+
     static let recorder = """
     (() => {
       if (window.__ferroStage) return;
-      const stage = window.__ferroStage = { problems: [], gpuDevices: 0, pointer: null };
+      const stage = window.__ferroStage = { problems: [], gpuDevices: 0, pointer: null, releases: 0 };
       addEventListener('pointermove', e => { stage.pointer = [e.clientX, e.clientY]; }, { capture: true, passive: true });
+      for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => { stage.releases++; }, { capture: true, passive: true });
       const add = (kind, text) => {
         text = String(text).slice(0, 600);
         const last = stage.problems.find(p => p.kind === kind && p.text === text);

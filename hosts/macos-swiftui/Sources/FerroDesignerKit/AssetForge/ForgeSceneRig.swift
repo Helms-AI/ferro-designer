@@ -94,10 +94,12 @@ public final class ForgeSceneRig {
         if let shown { show(shown.spec, viewMode: shown.viewMode) }
     }
 
-    /// Replaces the parts with those of `spec`, shaded for `viewMode`.
+    /// Replaces the parts with those of `spec`, shaded for `viewMode`, and stretches the asset as `spec` says.
     public func show(_ spec: ForgeSceneSpec, viewMode: ForgeViewMode) {
         shown = (spec, viewMode)
         let shading = viewMode.shading(ink: ink)
+        // The turntable turns the pivot about the height, so the stretch stays upright while it turns.
+        pivot.scale = SCNVector3(1, spec.drawnHeightScale, 1)
         pivot.childNodes.forEach { $0.removeFromParentNode() }
         for part in spec.parts {
             let geometry = ForgePartGeometry.make(for: part)

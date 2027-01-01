@@ -7,6 +7,7 @@ All notable changes to `ferro-designer` are documented in this file.
 ### Added
 - `app_accessibility` measures each line over a picture by itself, and names the words that are hardest to read. Before, it named the first of several alike, and many good labels could hide a bad one.
 - `app_accessibility` notices a canvas that flips between two pictures. It looked too seldom and could call it still.
+- A click, a drag and a hover wait until the page has noticed them, so a busy Mac no longer gives a picture from before the action.
 - The page stage keeps working when macOS reports its window as covered. Before, WebKit hid the page and sometimes lost pointer moves.
 - `app_interact` waits until the page has its new window size before it moves the pointer. Before, a hover straight after a size change often showed the wrong place.
 - A documentation heading named Search, Results or Content no longer shares its id with a part of the page.

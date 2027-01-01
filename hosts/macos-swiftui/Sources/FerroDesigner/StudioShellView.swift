@@ -35,6 +35,7 @@ struct StudioShellView: View {
                                 panelHeight: fitted.assistantBottomHeight,
                                 panelWidth: fitted.assistantSideWidth
                             )
+                            .readAsOneRegion(Self.assistantRegion)
                         }
 
                         Group {
@@ -52,6 +53,7 @@ struct StudioShellView: View {
                             }
                         }
                         .frame(minWidth: min(WorkspaceLayoutState.minCenterWidth, max(0, geo.size.width - 320)), maxWidth: .infinity, maxHeight: .infinity)
+                        .readAsOneRegion(store.screen.title)
 
                         if showMcpDrawer {
                             FerroSplitter(
@@ -70,6 +72,7 @@ struct StudioShellView: View {
                                 onCommit: { _ in store.persistSettings() }
                             )
                             McpEventStreamDrawer(store: store, width: fitted.mcpStreamDrawerWidth)
+                                .readAsOneRegion(Self.mcpStreamRegion)
                         }
 
                         if dockEdge == .right {
@@ -79,6 +82,7 @@ struct StudioShellView: View {
                                 panelHeight: fitted.assistantBottomHeight,
                                 panelWidth: fitted.assistantSideWidth
                             )
+                            .readAsOneRegion(Self.assistantRegion)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,6 +94,7 @@ struct StudioShellView: View {
                             panelHeight: fitted.assistantBottomHeight,
                             panelWidth: fitted.assistantSideWidth
                         )
+                        .readAsOneRegion(Self.assistantRegion)
                     }
                 }
             }
@@ -110,6 +115,20 @@ struct StudioShellView: View {
         .sheet(item: $store.activeWizardSession) { session in
             AdaptiveWizardSheet(store: store, initialSession: session)
         }
+    }
+
+    private static let assistantRegion = "Assistant"
+    private static let mcpStreamRegion = "MCP Stream"
+}
+
+private extension View {
+    /// Makes a region of the window one group for VoiceOver, with a name.
+    ///
+    /// VoiceOver goes through a window by the place of its lines. The page, the MCP Stream and the
+    /// Assistant stand side by side, so without a group each their lines are read mixed: a row of the
+    /// page, then a row of the Assistant at the same height.
+    func readAsOneRegion(_ name: String) -> some View {
+        accessibilityElement(children: .contain).accessibilityLabel(name)
     }
 }
 

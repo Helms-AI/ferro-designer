@@ -3,7 +3,10 @@ import Foundation
 
 /// Asset Forge generation, history and export.
 public enum AssetForgeTools: StudioToolModule {
-    public static let tools: [StudioTool] = [list, get, select, viewport, refine, refinements, status, cancel, attach, exportRepo, export, compare, generateImage, imageModels]
+    public static let tools: [StudioTool] = [
+        list, get, select, viewport, tune, refine, refinements, status, cancel, attach, exportRepo, export,
+        compare, generateImage, imageModels
+    ]
 
     private static let assetInput = ToolInput.text("Asset ID from forge_asset_list (default: the current asset)")
 
@@ -99,6 +102,55 @@ public enum AssetForgeTools: StudioToolModule {
             "view_mode": .string(store.forgeViewport.viewMode.rawValue),
             "camera": .text(store.forgeViewport.camera?.rawValue),
             "turntable": .bool(store.forgeViewport.turntable)
+        ]
+    }
+
+    private static func tuningInput(_ control: ForgeTuningControl, _ meaning: String) -> [String: String] {
+        ToolInput.number("\(control.range.lowerBound) to \(control.range.upperBound): \(meaning)")
+    }
+
+    private static let tune = StudioTool(describe(
+        .forgeTuningSet, verb: "tune",
+        "Set the controls of a 3D asset and save them: height, edge rounding, glow and how far the parts stand apart. The generated parts stay; exports hold the scene as tuned. With no input it reports the controls",
+        mutates: true,
+        inputs: [
+            "asset": assetInput,
+            ForgeTuningControl.profileHeight.rawValue: tuningInput(.profileHeight, "how many times as tall the asset stands (1 is as generated)"),
+            ForgeTuningControl.chamfer.rawValue: tuningInput(.chamfer, "edges of box parts, from crisp to as round as they allow (0 is as generated)"),
+            ForgeTuningControl.seamGlow.rawValue: tuningInput(.seamGlow, "glow of parts with a glow colour, from dark to brightest (0 is as generated)"),
+            ForgeTuningControl.explodeLayers.rawValue: tuningInput(.explodeLayers, "how far the parts stand apart (0 is as generated)"),
+            "reset": ToolInput.flag("True to return every control to as generated first")
+        ]
+    )) { context in
+        let store = context.store
+        let found = try asset(context)
+        guard found.kind == .scene3d, let scene = found.scene3d else {
+            throw StudioToolError.failed("'\(found.title)' is not a 3D asset; only a 3D asset has controls")
+        }
+        // Read every input before the first change, so one refused value changes nothing.
+        let saved = found.tuning ?? .neutral
+        var tuning = try context.arguments.bool("reset") == true ? ForgeSceneTuning.neutral : saved
+        for control in ForgeTuningControl.allCases {
+            guard let value = try context.arguments.double(control.rawValue, in: control.range) else { continue }
+            if let reason = scene.reasonNotTunable(control) {
+                throw StudioToolError.invalidArgument(name: control.rawValue, reason: reason)
+            }
+            tuning[control] = value
+        }
+        var tuned = found
+        if tuning != saved, let changed = store.setForgeTuning(tuning, ofAsset: found.id) {
+            store.saveForgeTuning(of: changed)
+            tuned = changed
+        }
+        let values = tuned.tuning ?? .neutral
+        var blocked: [String: ToolValue] = [:]
+        for control in ForgeTuningControl.allCases {
+            if let reason = scene.reasonNotTunable(control) { blocked[control.rawValue] = .string(reason) }
+        }
+        return [
+            "asset": .string(tuned.id),
+            "tuning": .object(Dictionary(uniqueKeysWithValues: ForgeTuningControl.allCases.map { ($0.rawValue, ToolValue.number(values[$0])) })),
+            "not_tunable": .object(blocked)
         ]
     }
 
