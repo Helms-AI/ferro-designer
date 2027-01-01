@@ -263,6 +263,28 @@ final class PageStageTests: XCTestCase {
         XCTAssertTrue(stage.shown.isEmpty)
     }
 
+    func testWithoutAPageTheToolsStayOnTheOpenPage() async throws {
+        _ = await h.call(.appCapture, ["page": "/docs/install/", "wait": 0])
+        _ = await h.call(.appCapture, ["width": 390, "motion": "reduced", "wait": 0])
+        _ = await h.call(.appInteract, ["action": "press", "key": "Tab", "wait": 0])
+        XCTAssertEqual(stage.shown.map(\.url.path), Array(repeating: URL(string: "/docs/install/")!.path, count: 3))
+        _ = await h.call(.appCapture, ["page": "/", "wait": 0])
+        XCTAssertEqual(stage.shown.last?.url.path, "/", "a path still wins")
+        h.store.liveRepoURL = URL(string: "http://localhost:4000/")
+        _ = await h.call(.appCapture, ["wait": 0])
+        XCTAssertEqual(stage.shown.last?.url.absoluteString, "http://localhost:4000/", "another site starts at its own front page")
+    }
+
+    func testStartingAnotherSiteClosesThePage() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("site-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        h.store.projects[0].repos = [LinkedRepo(fullName: "acme/web", platformTarget: "web-react", syncPath: "tokens.css", localPath: folder.path)]
+        h.store.startLiveRepoPreview(fullName: "acme/web")
+        defer { h.store.stopAppPreview() }
+        XCTAssertTrue(stage.closed, "both sites can use the same port, so the old page must go")
+    }
+
     func testStoppingThePreviewClosesThePage() {
         h.store.stopAppPreview()
         XCTAssertTrue(stage.closed)

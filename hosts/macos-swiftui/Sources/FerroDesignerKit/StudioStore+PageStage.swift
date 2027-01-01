@@ -28,7 +28,8 @@ private struct PagePoint: Decodable { let x: Double; let y: Double }
 private struct PageWords: Decodable { let ink: [Double]; let large: Bool; let boxes: [TextGround.Box] }
 
 public extension StudioStore {
-    /// The address a tool may open: the running preview, a path on it, or another page on this Mac.
+    /// The address a tool may open: a path on the running preview, or another page on this Mac.
+    /// Without a page it is the one that is open now, or the front page of the preview.
     func stageURL(page: String?) throws -> URL {
         if let page, let absolute = URL(string: page), absolute.scheme != nil {
             guard !absolute.isFileURL, LocalPreviewURLPolicy.allows(absolute) else {
@@ -39,12 +40,17 @@ public extension StudioStore {
         guard let running = liveRepoURL else {
             throw StudioToolError.failed("no page is running; call app_preview_start, then app_preview_status until it has a url")
         }
-        guard let page else { return running }
+        guard let page else {
+            guard let open = appDesigner.stage.url, Self.site(of: open) == Self.site(of: running) else { return running }
+            return open
+        }
         guard !running.isFileURL, let target = URL(string: page, relativeTo: running)?.absoluteURL, LocalPreviewURLPolicy.allows(target) else {
             throw StudioToolError.invalidArgument(name: "page", reason: "'\(page)' is not a path on the running page")
         }
         return target
     }
+
+    private static func site(of url: URL) -> String { "\(url.scheme ?? "")://\(url.host ?? ""):\(url.port ?? 0)" }
 
     /// Opens the page off screen and waits for its fonts.
     private func stage(_ page: String?, size: CGSize, reload: Bool, calm: Bool = false) async throws -> any PageStaging {

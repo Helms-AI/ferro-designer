@@ -13,7 +13,7 @@ public enum PageStageTools: StudioToolModule {
         return .point(CGPoint(x: x, y: y))
     }
 
-    private static let pageInput = ToolInput.text("A path such as /pricing, or a full address on this Mac (default: the running preview)")
+    private static let pageInput = ToolInput.text("A path such as /pricing, or a full address on this Mac (default: the page that is open now, or the front page)")
     private static let sizeInputs = [
         "width": ToolInput.integer("Page width in pixels, 320 to 2560 (default: 1440)"),
         "height": ToolInput.integer("Page height in pixels, 320 to 2560 (default: 900)"),

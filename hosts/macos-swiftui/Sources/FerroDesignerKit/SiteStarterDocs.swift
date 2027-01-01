@@ -294,6 +294,7 @@ extension SiteStarter {
     table { width: 100%; border-collapse: collapse; font-size: 1rem; line-height: 1.5; }
     th, td { padding: 10px 20px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in oklab, var(--color-border), transparent 65%); }
     td code { overflow-wrap: normal; white-space: nowrap; }
+    td > a:only-child { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
     blockquote { padding: 14px 18px; background: var(--color-elevated, var(--color-surface)); border-radius: var(--radius-sm, 4px); }
     blockquote p:first-child { margin-top: 0 !important; }
     figure img { width: 100%; height: auto; border-radius: var(--radius-sm, 4px); }
