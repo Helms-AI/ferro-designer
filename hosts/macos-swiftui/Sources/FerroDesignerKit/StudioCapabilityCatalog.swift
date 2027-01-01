@@ -241,6 +241,13 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
         self.requiresRunningApp = requiresRunningApp
         self.policyGate = policyGate
     }
+
+    /// True for a step the assistant never takes on its own, whatever its access mode: one that
+    /// needs a confirmation (a deletion, a pull request, a new repository, a release), or one
+    /// that sends data to connected storage.
+    public var waitsForThePerson: Bool {
+        requiresConfirmation || policyGate == .storageSync
+    }
 }
 
 /// JSON Schema fragments for tool inputs.

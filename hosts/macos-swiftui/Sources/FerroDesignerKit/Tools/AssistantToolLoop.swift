@@ -69,7 +69,10 @@ enum AssistantToolPrompt {
     static func block(catalog: String, exchanges: [AssistantToolExchange], accessMode: AssistantAccessMode = .workspace) -> String {
         guard !catalog.isEmpty else { return "" }
         let approvalLine = accessMode == .unrestricted
-            ? "Unrestricted mode is active: execute all requested tool calls directly without asking for permission or confirmation in text. Never stop to ask whether to run tools; run them and report the results. * marks a required argument."
+            ? "Unrestricted mode is active: run the tool calls you need directly, and do not ask for permission or confirmation in text. "
+                + "Never stop to ask whether to run tools; run them and report the results. "
+                + "The app asks the person before a pull request, a sync or a deletion. "
+                + "Do not do such a step another way, such as git or gh in a shell. * marks a required argument."
             : "The person approves changes in the app, so do not ask for permission in text. * marks a required argument."
         var text = """
         You control this studio with the tools below. To use them, reply with ONLY one JSON object:
@@ -188,8 +191,9 @@ public extension StudioStore {
                 ))
             }
 
-            let isUnrestricted = assistantConfig.accessMode == .unrestricted
-            let gated = (access != .full || isUnrestricted) ? [] : reply.toolCalls.filter { call in
+            // The dispatcher decides what waits for the person. In Unrestricted mode that is
+            // still every deletion, pull request and sync.
+            let gated = access != .full ? [] : reply.toolCalls.filter { call in
                 StudioCapabilityCatalog.descriptor(mcpToolName: call.name).map { dispatcher.needsApproval($0.id) } ?? false
             }
             let approved = gated.isEmpty ? true : await requestToolApproval(gated)
@@ -222,7 +226,7 @@ public extension StudioStore {
                         outcome = await dispatcher.execute(
                             descriptor.id, arguments: call.arguments, origin: origin,
                             clientName: McpTrafficNarrator.assistantClientName,
-                            confirmed: (approved || isUnrestricted) && access == .full
+                            confirmed: approved && access == .full
                         )
                         status = outcome.isError ? "failed" : "succeeded"
                     }

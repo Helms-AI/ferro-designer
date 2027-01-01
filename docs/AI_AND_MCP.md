@@ -59,8 +59,16 @@ Matches `ferro-capture` and `ferro-desktop` packaging with **5 harness manifests
 
 ### What needs approval
 
-- The assistant asks before each change unless auto-apply is on. Director mode always asks.
-- Applying a staged patch, deleting, unlinking, opening pull requests, creating repositories, switching GitHub accounts and cutting releases always need approval. CLI and MCP callers pass `confirm=true` after the person agrees.
+- **Some steps always wait for the person**, in every access mode of the assistant, `Unrestricted` too:
+  - opening a pull request, creating a repository, switching the GitHub account and cutting a release;
+  - deleting a project, a token, a type style, a component or a conversation, unlinking a repository, and signing out of or removing a connector;
+  - applying a staged patch to a local clone;
+  - syncing to connected storage, and retrying a sync that failed.
+
+  The assistant shows the step in the app and runs it after `Approve`. A declined step does not run, and the other calls of the same turn still do.
+- **Edits depend on the access mode.** With `Unrestricted` access the assistant makes them without asking, also in Director mode. With `Workspace` access it asks before each change unless auto-apply is on, and Director mode always asks. `Read-Only` access makes no change.
+- **CLI and MCP callers** pass `confirm=true` after the person agrees, for every step of the first three groups. Storage sync needs the Storage Sync setting or its flag (see Process-Level Safety Boundaries).
+- **A harness has its own shell.** With `Unrestricted` access the `claude` and `codex` harnesses run without their own permission checks. The assistant is told to take these steps only through the tools, so that the app can ask. The app cannot stop a command that the harness runs itself, such as `git push`.
 - No tool can change the safety policy, the assistant's access mode or auto-apply.
 
 ## 3. Quality, Accessibility & Taste Gates (`@ferro/design-gate@1`)
