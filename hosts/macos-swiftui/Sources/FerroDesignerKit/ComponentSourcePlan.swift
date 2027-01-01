@@ -192,8 +192,10 @@ public extension StudioStore {
         let target = ComponentSource.target(in: checkout, appFolder: runPlan(for: repo)?.setting.folder ?? "")
         var contents = ComponentSource.files(for: system, dialect: target.dialect, folder: target.folder, layout: target.layout)
         let notes = ComponentSource.homes(for: components, folder: target.folder, layout: target.layout).compactMap(\.reason)
+        // The files that are one component each: not the styles, the index or the storybook.
+        let shared = [ComponentSource.stylesheetName, "index.ts", "index.js", ComponentStorybook.fileName]
         let componentPaths = Set(contents.keys.filter { path in
-            !["/\(ComponentSource.stylesheetName)", "/index.ts", "/index.js"].contains { path.hasSuffix($0) }
+            !shared.contains { path == $0 || path.hasSuffix("/\($0)") }
         })
         // Without placements there is nothing to say, but an older brief must not stay as it is.
         let briefExists = FileManager.default.fileExists(atPath: checkout.appendingPathComponent(ComponentSource.placementsFileName).path)

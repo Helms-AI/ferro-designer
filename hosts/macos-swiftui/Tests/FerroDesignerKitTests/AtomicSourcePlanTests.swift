@@ -84,6 +84,7 @@ final class AtomicSourcePlanTests: XCTestCase {
             "src/design-system/SiteHeader.tsx",
             "src/design-system/components.css",
             "src/design-system/index.ts",
+            "src/design-system/storybook.html",
             "src/molecules/PricingCard.tsx",
             "src/templates/Landing.tsx"
         ])
@@ -125,7 +126,7 @@ final class AtomicSourcePlanTests: XCTestCase {
 
         plan = try h.store.componentSourcePlan(for: "acme/site")
         XCTAssertTrue(plan.pending.isEmpty, plan.pending.map(\.path).joined(separator: ", "))
-        XCTAssertEqual(plan.files.count, 7, "A component the app wrote stays in its tier's folder")
+        XCTAssertEqual(plan.files.count, 8, "A component the app wrote stays in its tier's folder")
         XCTAssertEqual(plan.notes.count, 2)
     }
 
@@ -147,7 +148,7 @@ final class AtomicSourcePlanTests: XCTestCase {
         XCTAssertEqual(plan.target.dialect, .html)
         XCTAssertEqual(plan.files.map(\.path), [
             "src/atoms/notice-banner.html", "src/design-system/components.css", "src/design-system/loose.html",
-            "src/design-system/site-header.html", "src/molecules/pricing-card.html", "src/templates/landing.html"
+            "src/design-system/site-header.html", "src/design-system/storybook.html", "src/molecules/pricing-card.html", "src/templates/landing.html"
         ])
     }
 

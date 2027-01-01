@@ -26,6 +26,7 @@ struct ComponentInspectorList: View {
     @State private var made: [String] = []
     /// The site's component being made, so that a second press does not make it twice.
     @State private var makingSiteComponent: String? = nil
+    @State private var showsStorybook = false
 
     /// Changes when the site shows another page or another app runs. The site's components are
     /// read again then.
@@ -81,6 +82,11 @@ struct ComponentInspectorList: View {
         }
         .task(id: pageOnShow) {
             await store.refreshSiteComponents()
+        }
+        .sheet(isPresented: $showsStorybook) {
+            if let system = store.projectDesignSystem {
+                ComponentStorybookSheet(store: store, system: system)
+            }
         }
     }
 
@@ -234,7 +240,13 @@ struct ComponentInspectorList: View {
 
     private func placeSection(_ model: ComponentInspectorModel, palette p: ThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("PLACE A COMPONENT", palette: p)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                sectionLabel("PLACE A COMPONENT", palette: p)
+                Spacer(minLength: 0)
+                // Every component below on one page, by tier.
+                FerroSecondaryButton(title: "Storybook", palette: p) { showsStorybook = true }
+                    .help("See every component of the design system on one page")
+            }
             if model.target != nil {
                 labelled("Position", palette: p) {
                     StudioMenuPicker(

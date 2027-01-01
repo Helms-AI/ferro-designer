@@ -67,7 +67,7 @@ final class ComponentSourceTests: XCTestCase {
         let plain = ComponentSpec(name: "Sketch", tierLabel: "Atom", states: [], collapsePx: 0, roleContract: "")
         let files = ComponentSource.files(for: system([pricingCard, plain, banner]), dialect: .reactTypeScript, folder: "src/ds")
 
-        XCTAssertEqual(files.keys.sorted(), ["src/ds/NoticeBanner.tsx", "src/ds/PricingCard.tsx", "src/ds/components.css", "src/ds/index.ts"])
+        XCTAssertEqual(files.keys.sorted(), ["src/ds/NoticeBanner.tsx", "src/ds/PricingCard.tsx", "src/ds/components.css", "src/ds/index.ts", "src/ds/storybook.html"])
         XCTAssertEqual(files["src/ds/index.ts"], """
         // Written by Ferro Designer from the Ferro Web design system. Change the components there, not here.
         export { PricingCard } from "./PricingCard";
@@ -82,9 +82,21 @@ final class ComponentSourceTests: XCTestCase {
         XCTAssertTrue(styles.contains(".fd-notice-banner { margin: 0; }"))
     }
 
+    /// The storybook is written with the components, whatever the site is written in.
+    func testTheFolderHasTheStorybookOfTheWrittenComponents() throws {
+        let plain = ComponentSpec(name: "Sketch", tierLabel: "Atom", states: [], collapsePx: 0, roleContract: "")
+        for dialect in ComponentSourceDialect.allCases {
+            let files = ComponentSource.files(for: system([pricingCard, plain]), dialect: dialect, folder: "src/ds")
+            let book = try XCTUnwrap(files["src/ds/storybook.html"], dialect.rawValue)
+            XCTAssertTrue(book.hasPrefix("<!DOCTYPE html>\n<!-- Written by Ferro Designer from the Ferro Web design system."), dialect.rawValue)
+            XCTAssertTrue(book.contains(#"id="story-pricing-card""#), dialect.rawValue)
+            XCTAssertFalse(book.contains("Sketch"), "A component without markup is not written, so it has no story")
+        }
+    }
+
     func testAReactSiteWithoutTypeScriptGetsPlainComponents() throws {
         let files = ComponentSource.files(for: system([pricingCard]), dialect: .reactJavaScript, folder: "src/ds")
-        XCTAssertEqual(files.keys.sorted(), ["src/ds/PricingCard.jsx", "src/ds/components.css", "src/ds/index.js"])
+        XCTAssertEqual(files.keys.sorted(), ["src/ds/PricingCard.jsx", "src/ds/components.css", "src/ds/index.js", "src/ds/storybook.html"])
         let code = try XCTUnwrap(files["src/ds/PricingCard.jsx"])
         XCTAssertFalse(code.contains("interface"))
         XCTAssertTrue(code.contains("export function PricingCard({ title = \"Team\", price = \"$9\", href = \"#/pricing\" }) {"))
@@ -251,7 +263,7 @@ final class ComponentSourceTests: XCTestCase {
 
     func testAnotherStackGetsTheMarkupAndTheStyles() throws {
         let files = ComponentSource.files(for: system([pricingCard]), dialect: .html, folder: "design-system")
-        XCTAssertEqual(files.keys.sorted(), ["design-system/components.css", "design-system/pricing-card.html"])
+        XCTAssertEqual(files.keys.sorted(), ["design-system/components.css", "design-system/pricing-card.html", "design-system/storybook.html"])
         let markup = try XCTUnwrap(files["design-system/pricing-card.html"])
         XCTAssertTrue(markup.hasPrefix("""
         <!-- Written by Ferro Designer from the Ferro Web design system. Change the component there, not here.

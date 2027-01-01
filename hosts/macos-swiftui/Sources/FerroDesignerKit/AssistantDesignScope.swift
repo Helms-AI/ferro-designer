@@ -45,7 +45,9 @@ public struct AssistantDesignScope: Equatable, Sendable {
                 + "once the person agrees. project_component_source shows what it would write.",
             "Give each component its tier of atomic design: atom, molecule, organism, template or page. "
                 + "In a site that has a folder for each tier, the component's code goes in the folder of its tier. "
-                + "project_site_components lists what the site already has."
+                + "project_site_components lists what the site already has.",
+            "ds_storybook lists every component that has markup, by tier; pass html=false for the list alone. "
+                + "The person sees the same page under Storybook in the Components tab."
         ]
         lines.append(pageLine)
         lines += Self.orderOfWork

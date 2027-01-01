@@ -303,6 +303,7 @@ final class UIToolCoverageTests: XCTestCase {
         "makeComponentFromPickedElement()": .tool(.appComponentFromElement),
         "makeComponent()": .tool(.appComponentFromElement),
         "refreshSiteComponents()": .tool(.appSiteComponents),
+        "storybookSite()": .excluded(readHelper),
         "removeComponentPlacements()": .tool(.appComponentRemove),
         "componentSourcePlan()": .tool(.projectComponentSource),
         "openComponentSourcePR()": .tool(.projectSyncComponents),

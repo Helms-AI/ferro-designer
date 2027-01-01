@@ -276,4 +276,13 @@ final class SiteComponentsOnPageTests: XCTestCase {
                 + "To make one a component of the design system, call app_component_from_element with its name, its tier and its anchor."),
             scope.instruction)
     }
+
+    func testTheAssistantIsToldAboutTheStorybook() throws {
+        showPage()
+        let scope = try XCTUnwrap(h.store.assistantDesignScope)
+        XCTAssertTrue(scope.instruction.contains(
+            "ds_storybook lists every component that has markup, by tier; pass html=false for the list alone. "
+                + "The person sees the same page under Storybook in the Components tab."),
+            scope.instruction)
+    }
 }
