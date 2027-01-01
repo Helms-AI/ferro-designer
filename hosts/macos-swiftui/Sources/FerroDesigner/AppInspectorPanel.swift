@@ -46,7 +46,7 @@ struct AppInspectorPanel: View {
                     switch store.appDesigner.inspectorTab {
                     case .drift: driftList(palette: p)
                     case .critique: critiqueList(palette: p)
-                    case .inspect: pickedElement(palette: p)
+                    case .inspect: InspectSelectionView(store: store, palette: p)
                     case .components: ComponentInspectorList(store: store, palette: p)
                     }
                 }
@@ -54,7 +54,9 @@ struct AppInspectorPanel: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(rgb: p.bgCanvas))
-            footer(palette: p)
+            if store.appDesigner.inspectorTab != .inspect || store.inspectedElement != nil {
+                footer(palette: p)
+            }
         }
         .sheet(item: $driftPatchRepo) { repo in
             RepoDriftPatchSheet(store: store, repo: repo)
@@ -89,13 +91,17 @@ struct AppInspectorPanel: View {
 
     private func header(palette p: ThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("Inspector", selection: Bindable(store.appDesigner).inspectorTab) {
+            let tabs = Picker("Inspector", selection: Bindable(store.appDesigner).inspectorTab) {
                 ForEach(AppInspectorTab.allCases) { tab in
                     Text(tab.label).tag(tab)
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            ViewThatFits(in: .horizontal) {
+                tabs.pickerStyle(.segmented).labelsHidden()
+                StudioActionMenu(title: "Inspector · \(store.appDesigner.inspectorTab.label)", palette: p) {
+                    tabs.pickerStyle(.inline).labelsHidden()
+                }
+            }
 
             switch store.appDesigner.inspectorTab {
             case .drift:
@@ -148,9 +154,7 @@ struct AppInspectorPanel: View {
                     }
                 }
             case .inspect:
-                Text(inspectStatus)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color(rgb: p.textMuted))
+                EmptyView()
             case .components:
                 Text(store.componentInspector.status)
                     .font(.system(size: 11))
@@ -288,114 +292,6 @@ struct AppInspectorPanel: View {
         }
     }
 
-    // MARK: - Inspect
-
-    @ViewBuilder
-    private func pickedElement(palette p: ThemePalette) -> some View {
-        if let snap = store.inspectedElement {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("<\(snap.tag)>")
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text(snap.selector)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                    if !snap.text.isEmpty {
-                        Text("\"\(snap.text)\"")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color(rgb: p.textMuted))
-                            .lineLimit(2)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    keyValue("Color", snap.computedColorHex, swatch: snap.computedColorHex, palette: p)
-                    keyValue("Background", snap.computedBackgroundHex, swatch: snap.computedBackgroundHex, palette: p)
-                    keyValue("Radius", "\(Int(snap.computedRadiusPx))px", swatch: nil, palette: p)
-                    keyValue("Padding", snap.computedPadding, swatch: nil, palette: p)
-                }
-                .padding(8)
-                .background(Color(rgb: p.bgSurface))
-                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-
-                if !snap.violatedProperties.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        sectionLabel("VIOLATIONS", color: p.warning)
-                        ForEach(snap.violatedProperties, id: \.self) { property in
-                            Text("• \(property)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.textPrimary))
-                        }
-                    }
-                }
-
-                if !snap.matchedTokens.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        sectionLabel("MATCHED TOKENS", color: p.textMuted)
-                        ForEach(snap.matchedTokens.keys.sorted(), id: \.self) { key in
-                            keyValue(key, snap.matchedTokens[key] ?? "", swatch: snap.matchedTokens[key], palette: p)
-                        }
-                    }
-                }
-
-                Divider().overlay(Color(rgb: p.borderSubtle))
-                liveOverride(palette: p)
-            }
-        } else {
-            note("A picked element shows its computed styles, its matched tokens and a live override.", color: p.textMuted)
-        }
-    }
-
-    /// One line that says what to do next, for the state the page is in.
-    private var inspectStatus: String {
-        if store.isLiveInspectMode { return "Click any element in the page." }
-        if store.liveRepoURL == nil { return "Run the app, then choose Inspect to pick an element." }
-        return "Choose Inspect in the toolbar to pick an element."
-    }
-
-    private func liveOverride(palette p: ThemePalette) -> some View {
-        let draft = store.appDesigner.overrideDraft
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("LIVE OVERRIDE", color: p.textMuted)
-            labeledField("CSS variable", palette: p) {
-                TextField(TokenOverrideDraft.defaultVariable, text: Bindable(store.appDesigner).overrideDraft.variable)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.5, design: .monospaced))
-            }
-            labeledField("Design token", palette: p) {
-                TextField(TokenOverrideDraft.defaultTokenName, text: Bindable(store.appDesigner).overrideDraft.tokenName)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.5, design: .monospaced))
-            }
-            labeledField("Value", palette: p) {
-                HStack(spacing: 6) {
-                    if draft.value.hasPrefix("#") {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color(rgb: PaletteRGB(hex: draft.value)))
-                            .frame(width: 22, height: 22)
-                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(rgb: p.borderStrong), lineWidth: 1))
-                    }
-                    // Typing changes the page. Picking an element fills the field and must not.
-                    TextField("#347cff", text: Binding(
-                        get: { store.appDesigner.overrideDraft.value },
-                        set: { store.editOverrideValue($0) }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.5, design: .monospaced))
-                }
-            }
-            if !draft.committedNote.isEmpty {
-                Text(draft.committedNote)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(Color(rgb: p.success))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
     // MARK: - Footer: what to do with the view on screen
 
     private func footer(palette p: ThemePalette) -> some View {
@@ -434,16 +330,7 @@ struct AppInspectorPanel: View {
                     }
                 }
             case .inspect:
-                FerroPrimaryButton(
-                    title: "Commit to Design System",
-                    palette: p,
-                    isDisabled: store.projectDesignSystem == nil || !store.appDesigner.overrideDraft.canCommit
-                ) {
-                    let name = store.appDesigner.overrideDraft.tokenName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let value = store.appDesigner.overrideDraft.value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    store.commitLiveTokenOverride(tokenName: name, value: value, lightMode: store.designSystemPreviewLightMode)
-                    store.appDesigner.overrideDraft.committedNote = "Committed \(name) = \(value)"
-                }
+                LiveOverrideFooter(store: store, palette: p)
             case .components:
                 FerroSecondaryButton(
                     title: "Remove All…",
@@ -461,7 +348,7 @@ struct AppInspectorPanel: View {
                     reviewsComponentSource = true
                 }
             }
-            Spacer(minLength: 0)
+            if store.appDesigner.inspectorTab != .inspect { Spacer(minLength: 0) }
         }
         .padding(12)
         .background(Color(rgb: p.bgSurface))
@@ -478,41 +365,5 @@ struct AppInspectorPanel: View {
             .foregroundStyle(Color(rgb: color))
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 8)
-    }
-
-    private func sectionLabel(_ text: String, color: PaletteRGB) -> some View {
-        Text(text)
-            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-            .foregroundStyle(Color(rgb: color))
-    }
-
-    private func labeledField<Field: View>(_ label: String, palette p: ThemePalette, @ViewBuilder field: () -> Field) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(Color(rgb: p.textSecondary))
-            field()
-        }
-    }
-
-    private func keyValue(_ key: String, _ value: String, swatch: String?, palette p: ThemePalette) -> some View {
-        HStack(spacing: 6) {
-            Text(key)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(Color(rgb: p.textMuted))
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            if let swatch, swatch.hasPrefix("#"), swatch.count >= 4 {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color(rgb: PaletteRGB(hex: swatch)))
-                    .frame(width: 11, height: 11)
-                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(rgb: p.borderStrong), lineWidth: 0.7))
-            }
-            Text(value.isEmpty ? "—" : value)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(Color(rgb: p.textPrimary))
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
     }
 }
