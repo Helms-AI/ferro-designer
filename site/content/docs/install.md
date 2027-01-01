@@ -10,17 +10,17 @@ Both are for a Mac with Apple silicon and macOS 14 or later.
 claude plugin marketplace add Helms-AI/ferro-marketplace && claude plugin install ferro-designer@ferro
 ```
 
-This gives your agent all 183 tools. It doesn’t include the app, so the tools that need an open window return an error.
+This gives your agent all 200 tools. It doesn’t include the app, so the tools that need an open window return an error.
 
 ## The app
 
-The [v0.4.0 release](https://github.com/Helms-AI/ferro-designer/releases/tag/v0.4.0) includes separate Mac app, core and plugin archives with SHA-256 checksums. The Mac app is not notarized by Apple.
+The [v0.5.0 release](https://github.com/Helms-AI/ferro-designer/releases/tag/v0.5.0) includes separate Mac app, core and plugin archives with SHA-256 checksums. The Mac app is not notarized by Apple.
 
 To build locally, install [Ferro 0.5.2](https://github.com/Helms-AI/ferro/releases/tag/v0.5.2) and Xcode. Keep the three checkouts side by side so Swift can find Ferro UI and Ferro Web.
 
 ```sh
 mkdir ferro-src && cd ferro-src
-git clone --depth 1 -b v0.4.0 https://github.com/Helms-AI/ferro-designer.git
+git clone --depth 1 -b v0.5.0 https://github.com/Helms-AI/ferro-designer.git
 git clone --depth 1 -b v0.7.3 https://github.com/Helms-AI/ferro-ui.git
 git clone --depth 1 -b v0.3.0 https://github.com/Helms-AI/ferro-web.git
 FERRO_BIN="$(command -v ferro)" CODESIGN_IDENTITY=- sh ferro-designer/scripts/bundle-macos.sh
@@ -50,7 +50,7 @@ The app’s build also leaves the command at `ferro-designer/plugin/runtime/ferr
 ferro-designer/plugin/runtime/ferro-designer --version
 ```
 
-It prints `ferro-designer 0.4.0`.
+It prints `ferro-designer 0.5.0`.
 
 ## What else it uses
 
