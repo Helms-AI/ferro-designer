@@ -1784,7 +1784,8 @@ struct AppDesignerView: View {
         store.setLiveInspectMode(next)
         if next {
             store.appDesigner.overrideDraft.committedNote = ""
-            store.appDesigner.bringInspectorForward(.inspect)
+            // On the Components tab a pick chooses a place, so that tab stays in front.
+            store.appDesigner.bringInspectorForward(store.appDesigner.pickingTab)
         }
     }
 
@@ -1837,7 +1838,7 @@ struct AppDesignerView: View {
                                 onInspectMessage: {
                                     // A click on the page asks for the element's details.
                                     if (try? store.recordInspectedElement($0)) != nil {
-                                        store.appDesigner.bringInspectorForward(.inspect)
+                                        store.appDesigner.bringInspectorForward(store.appDesigner.pickingTab)
                                     }
                                 }
                             )

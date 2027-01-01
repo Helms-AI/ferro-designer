@@ -8,14 +8,15 @@ private struct CritiquePatchTarget: Identifiable {
     let patch: RepoDriftPatch
 }
 
-/// App Designer's inspector for one repository: drift, visual critique and the picked element.
-/// It shows in its own pane, or as a tab in the Assistant's dock.
+/// App Designer's inspector for one repository: drift, visual critique, the picked element and
+/// the components placed on its pages. It shows in its own pane, or as a tab in the Assistant's dock.
 struct AppInspectorPanel: View {
     @Bindable var store: StudioStore
     let repo: LinkedRepo
 
     @State private var driftPatchRepo: LinkedRepo? = nil
     @State private var critiquePatchTarget: CritiquePatchTarget? = nil
+    @State private var asksToRemoveAllPlacements = false
 
     private var report: RepoAdherenceReport? { store.adherenceReportsByRepo[repo.fullName] }
 
@@ -33,6 +34,7 @@ struct AppInspectorPanel: View {
                     case .drift: driftList(palette: p)
                     case .critique: critiqueList(palette: p)
                     case .inspect: pickedElement(palette: p)
+                    case .components: ComponentInspectorList(store: store, palette: p)
                     }
                 }
                 .padding(12)
@@ -52,9 +54,21 @@ struct AppInspectorPanel: View {
                 titlePrefix: "Auto-Fix Visual Critique"
             )
         }
+        .confirmationDialog(
+            "Remove every placed component from \(repo.fullName)?",
+            isPresented: $asksToRemoveAllPlacements
+        ) {
+            let count = store.componentPlacements.count
+            Button("Remove \(count) Component\(count == 1 ? "" : "s")", role: .destructive) {
+                Task { _ = try? await store.removeComponentPlacements(nil) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The page goes back to the site's own content. The repository does not change.")
+        }
     }
 
-    // MARK: - Header: the three views and one status line
+    // MARK: - Header: the four views and one status line
 
     private func header(palette p: ThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -114,6 +128,11 @@ struct AppInspectorPanel: View {
                 Text(inspectStatus)
                     .font(.system(size: 11))
                     .foregroundStyle(Color(rgb: p.textMuted))
+            case .components:
+                Text(store.componentInspector.status)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(rgb: p.textMuted))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)
@@ -406,6 +425,14 @@ struct AppInspectorPanel: View {
                     let value = store.appDesigner.overrideDraft.value.trimmingCharacters(in: .whitespacesAndNewlines)
                     store.commitLiveTokenOverride(tokenName: name, value: value, lightMode: store.designSystemPreviewLightMode)
                     store.appDesigner.overrideDraft.committedNote = "Committed \(name) = \(value)"
+                }
+            case .components:
+                FerroSecondaryButton(
+                    title: "Remove All…",
+                    palette: p,
+                    isDisabled: store.componentPlacements.isEmpty
+                ) {
+                    asksToRemoveAllPlacements = true
                 }
             }
             Spacer(minLength: 0)

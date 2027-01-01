@@ -14,6 +14,17 @@ public enum ComponentPlacementPosition: String, CaseIterable, Codable, Sendable 
         case .replace: return "in place of \(anchor)"
         }
     }
+
+    /// The position as a choice in a menu, where "it" is the element the person picked.
+    public var label: String {
+        switch self {
+        case .before: return "Before it"
+        case .after: return "After it"
+        case .first: return "Inside, at the start"
+        case .last: return "Inside, at the end"
+        case .replace: return "In its place"
+        }
+    }
 }
 
 /// A component of the design system put into a page of a repository. The After side of App
@@ -22,7 +33,8 @@ public struct ComponentPlacement: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     /// The component's name in the project's design system.
     public var component: String
-    /// A CSS selector. The first element it finds on the page is the anchor.
+    /// A CSS selector. The first element it finds on the site's own page is the anchor;
+    /// placed components are not part of that page.
     public var anchor: String
     public var position: ComponentPlacementPosition
     /// Text for the component's properties. A property without one shows its example.
@@ -65,11 +77,27 @@ public enum ComponentPlacementBridge {
     }
 
     /// Returns `AnchorReply` as JSON.
+    ///
+    /// An anchor names an element of the site's own page. While After shows placed components,
+    /// the script counts on a copy of the page without them. The copy is a document of its own,
+    /// so it loads nothing and runs nothing.
     static func anchorCheckScript(_ anchor: String) -> String {
         """
         (function() {
           var \(anchorCheckMarker) = \(LiveInspectBridge.jsString(anchor));
-          try { return JSON.stringify({matches: document.querySelectorAll(\(anchorCheckMarker)).length}); }
+          function sitePage() {
+            if (!document.querySelector("[data-ferro-placement]")) return document;
+            var copy = document.implementation.createHTMLDocument("");
+            copy.replaceChild(copy.importNode(document.documentElement, true), copy.documentElement);
+            [].slice.call(copy.querySelectorAll("[data-ferro-placement]")).forEach(function(node) { node.remove(); });
+            [].slice.call(copy.querySelectorAll("[data-ferro-replaced]")).forEach(function(node) {
+              node.removeAttribute("data-ferro-replaced");
+            });
+            return copy;
+          }
+          var page;
+          try { page = sitePage(); } catch (e) { page = document; }
+          try { return JSON.stringify({matches: page.querySelectorAll(\(anchorCheckMarker)).length}); }
           catch (e) { return JSON.stringify({matches: -1}); }
         })();
         """
@@ -94,10 +122,12 @@ public extension StudioStore {
 
     /// Puts a component of the project's design system on the running page and remembers it
     /// with the repository. Refuses when the component has no markup, a value names no property,
-    /// or the anchor finds nothing on the page.
+    /// or the anchor finds nothing on the page. `whenNothingMatches` replaces the last message
+    /// for a caller whose anchor did not come from a tool.
     @discardableResult
     func placeComponent(
-        named name: String, anchor: String, position: ComponentPlacementPosition = .after, values: [String: String] = [:]
+        named name: String, anchor: String, position: ComponentPlacementPosition = .after, values: [String: String] = [:],
+        whenNothingMatches: String? = nil
     ) async throws -> ComponentPlacementResult {
         guard let system = projectDesignSystem else { throw DesignPreviewProblem.noDesignSystem }
         guard let spec = system.components.first(where: { $0.name.lowercased() == name.lowercased() }) else {
@@ -123,7 +153,8 @@ public extension StudioStore {
             throw StudioToolError.invalidArgument(name: "anchor", reason: "'\(anchor)' is not a CSS selector")
         }
         guard reply.matches > 0 else {
-            throw StudioToolError.failed("No element on the page matches \(anchor). Find a selector with app_dom_probe.")
+            throw StudioToolError.failed(
+                whenNothingMatches ?? "No element on the page matches \(anchor). Find a selector with app_dom_probe.")
         }
 
         let (project, index) = try placementRepositoryIndex()

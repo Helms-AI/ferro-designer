@@ -170,11 +170,11 @@ public enum AppDesignerTools: StudioToolModule {
             return ["variable": .string(variable), "value": .string(value)]
         },
         tool(.appInspectorSet, "inspector", "Control the App Designer inspector: tab, visibility, critique pins, selected finding, click-to-inspect. It is a tab in the Assistant's dock while that dock is open at the side", inputs: [
-            "tab": ToolInput.text("drift, critique or inspect"),
+            "tab": ToolInput.text("drift, critique, inspect or components"),
             "open": ToolInput.flag("Show the inspector, in front of the Assistant when they share a dock, or hide it"),
             "pins": ToolInput.flag("Show or hide critique pins on the page"),
             "finding": ToolInput.text("Critique finding number or ID to select"),
-            "inspect_mode": ToolInput.flag("Let the person click an element to inspect it")
+            "inspect_mode": ToolInput.flag("Let the person click an element: to inspect it, or on the components tab to choose where a component goes. The status then gives its selector as inspector.picked")
         ]) { ctx in
             let store = ctx.store
             let tab = try ctx.arguments.choice("tab", AppInspectorTab.self)
@@ -353,7 +353,9 @@ public enum AppDesignerTools: StudioToolModule {
                 "tab": .string(view.inspectorTab.rawValue),
                 "pins": .bool(view.showsCritiquePins),
                 "finding": .text(view.selectedAnnotationID),
-                "inspect_mode": .bool(store.isLiveInspectMode)
+                "inspect_mode": .bool(store.isLiveInspectMode),
+                // A selector for the element the person picked; an anchor for app_component_place.
+                "picked": .text(store.pickedElementAnchor)
             ],
             "logs": .strings(Array(store.liveRepoLogs.suffix(logLines)))
         ]
