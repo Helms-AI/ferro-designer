@@ -87,7 +87,9 @@ swift test --package-path hosts/macos-swiftui
 python3 -m unittest hosts/linux-gtk4-wayland/test_linux_host.py
 ```
 
-`swift test` needs the `ferro-ui` and `ferro-web` checkouts named under Build and run. On a Mac with saved sign-ins, run it with `FERRO_DESIGNER_SECRETS=memory`.
+`swift test` needs the `ferro-ui` and `ferro-web` checkouts named under Build and run.
+
+The Swift tests keep to throwaway folders. They do not write to your data folder, run your `gh` or open your browser. A test builds its store with `StudioStore.isolated` and starts the command line program with `ContainedCommandLine`; `TestIsolationTests` fails when a test does it another way. On a Mac with saved sign-ins, still run the tests with `FERRO_DESIGNER_SECRETS=memory`.
 
 ## License
 MIT © Helms AI
