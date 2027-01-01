@@ -88,6 +88,8 @@ public struct ForgeViewportState: Equatable, Sendable {
     /// Goes up with each choice of a preset, so the same preset again moves a camera the person has dragged away.
     public var cameraChoices: Int = 0
     public var turntable: Bool = true
+    /// The pass of the asset on show. The last pass is the asset itself; an asset new to the stage starts there.
+    public var pass: ForgePass = .binding
 
     public init() {}
 }
@@ -162,12 +164,23 @@ extension ForgeSceneSpec {
         return given
     }
 
+    /// Which way is up for a camera at `position`: the height, or the back when it looks straight down.
+    private static func up(for position: ForgeVector) -> ForgeVector {
+        abs(position.x) < 0.001 && abs(position.z) < 0.001 ? .backUp : .yUp
+    }
+
+    /// Where the camera stands so that the asset fills a small picture: on the line of the asset's
+    /// own camera, as near as holds the whole asset.
+    public var closeUpCamera: ForgeCameraPlacement {
+        let position = ownCamera.scaled(to: boundingRadius * Self.fittingDistance)
+        return ForgeCameraPlacement(position: position, up: Self.up(for: position))
+    }
+
     /// Where the camera stands for a preset, or for the asset's own camera when there is none.
     public func cameraPlacement(_ preset: ForgeCameraPreset?) -> ForgeCameraPlacement {
         let own = ownCamera
         guard let preset else {
-            let looksStraightDown = abs(own.x) < 0.001 && abs(own.z) < 0.001
-            return ForgeCameraPlacement(position: own, up: looksStraightDown ? .backUp : .yUp)
+            return ForgeCameraPlacement(position: own, up: Self.up(for: own))
         }
         let distance = max(own.length, boundingRadius * Self.fittingDistance)
         switch preset {

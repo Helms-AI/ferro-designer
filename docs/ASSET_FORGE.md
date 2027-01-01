@@ -27,6 +27,22 @@ When no harness is installed, or the answer is neither a scene nor an SVG, gener
 | **Export to Repo…** | Writes the asset into the assets folder of a linked repository's local checkout. It opens no pull request |
 | **Export** | Saves a file: SVG for a 2D asset, JSON for a 3D scene |
 
+## The four passes of a 3D asset
+
+Under the viewer, a strip shows the asset at four passes, each with a small picture. Each pass adds to the one before it. Press a pass to see the asset at it. A 2D asset has no strip.
+
+| Pass | What it shows |
+| :--- | :--- |
+| `v1` **Spatial Scaffold** | Where each part stands and how large it is. Every part is matte grey, not turned, with sharp edges |
+| `v2` **Live Geometry** | Adds the turn of each part and its rounded edges |
+| `v3` **PBR Maps** | Adds the surface of each part: colour, metal, roughness, glow and see-through. This is the asset as the model generated it |
+| `v4` **Parametric Binding** | The asset itself, as the four controls change it |
+
+- **A new asset is shown at `v4`.** So is an asset you choose from History.
+- **A pass changes how you look at the asset, not the asset.** Exports and promotion always write the whole asset.
+- **The passes are worked out from the finished asset.** The model answers in one piece (see Not built).
+- **On a Mac with no graphics device the strip shows the names without pictures.**
+
 ## The bar under a 3D asset
 
 The bar changes how the asset is shown, not the asset. A 2D asset has no bar.
@@ -53,6 +69,7 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 | **Seam Glow** | −100% to +100% | Dims or brightens every part that has a glow colour. −100% turns the glow off |
 | **Explode Layers** | 0% to 100% | Moves the parts apart from their common centre, up to 2.5 times as far |
 
+- **The controls act on `v4`.** At an earlier pass the bar says so in their place.
 - **A control with nothing to act on shows its reason in place of the slider.** For example, `Seam Glow` says "No part has a glow colour".
 - **Reset** returns all four to the asset as the model generated it.
 - **Each asset keeps its own values.** History shows an asset with the values you gave it.
@@ -61,9 +78,9 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 
 ## Not built
 
-- Staged streaming of a 3D object while it is generated.
+- Staged streaming. The model answers in one piece, and the viewer shows nothing of a 3D object until the whole answer is there. The four passes are worked out from the finished asset.
+- Branching from a pass. A follow-up prompt refines the whole asset, whatever pass is on show.
 - A `Split 2D/3D` view.
-- A version filmstrip. History is a list.
 - Mesh files. A 3D asset is a scene of basic shapes, saved as JSON. The app writes no `.glb` or `.usdz` file and runs no Blender or CadQuery.
 - Raster images. A 2D asset is always an SVG.
 
@@ -76,7 +93,7 @@ Under the bar, four sliders change the asset itself. The viewer follows a slider
 | `forge_refinements_list` | Suggests next steps for an asset |
 | `forge_status`, `forge_cancel` | Says whether an asset is being generated; stops the generation |
 | `forge_asset_list`, `forge_asset_get`, `forge_asset_select` | Lists the assets, returns one with its SVG or scene, shows one on the screen |
-| `forge_viewport_set` | Sets the view mode, the camera side and the turntable of the 3D viewport in the running app |
+| `forge_viewport_set` | Sets the view mode, the camera side, the turntable and the pass (`scaffold`, `geometry`, `materials` or `binding`) of the 3D viewport in the running app |
 | `forge_tuning_set` | Sets `profile_height`, `chamfer`, `seam_glow` and `explode_layers` of a 3D asset, or resets them. It saves the values with the asset and names each control the asset gives nothing to act on |
 | `forge_asset_attach` | Adds an asset to a design system's bundle |
 | `forge_asset_export_repo` | Writes an asset into a linked repository's local checkout |
