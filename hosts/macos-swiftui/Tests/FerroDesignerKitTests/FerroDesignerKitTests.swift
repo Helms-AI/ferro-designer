@@ -271,6 +271,28 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(store.loadForgeHistory().first?.id, "lamp-one")
     }
 
+    /// A brand or a character can use a picture that was made long ago, so the library never forgets one by itself.
+    func testTheAssetLibraryKeepsEveryAssetAndFindsForgottenOnes() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-library-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = DiskPersistenceStore(rootURL: tmp)
+        for number in 1...120 {
+            try store.saveForgeAsset(ForgeAsset(id: "a\(number)", prompt: "p", title: "t", summary: "s", providerLabel: "Test", kind: .visual2d, svgOrHtml: "<svg/>"))
+        }
+        XCTAssertEqual(store.loadForgeHistory().map(\.id), (1...120).reversed().map { "a\($0)" })
+
+        // An earlier version dropped the oldest names from the list, and left their files.
+        let list = tmp.appendingPathComponent("forge-history.json")
+        try Data(#"{"schemaVersion":1,"assetIds":["a120","a119"]}"#.utf8).write(to: list)
+        let found = store.loadForgeHistory().map(\.id)
+        XCTAssertEqual(found.count, 120)
+        XCTAssertEqual(Array(found.prefix(2)), ["a120", "a119"], "the listed assets keep their places")
+
+        try store.deleteForgeAsset(id: "a7")
+        XCTAssertFalse(store.loadForgeHistory().contains { $0.id == "a7" }, "a deleted asset stays deleted")
+        XCTAssertEqual(store.loadForgeHistory().count, 119)
+    }
+
     func testDesignSystemSaveLoadBundleAndTamperDetection() throws {
         let ds = DesignSystemModel.ferroCoreDefault()
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-ds-test-\(UUID().uuidString)")
@@ -2013,16 +2035,16 @@ final class FerroDesignerKitTests: XCTestCase {
             onExit: { _ in }
         )
         XCTAssertGreaterThan(pgid, 0)
-        try? await Task.sleep(nanoseconds: 250_000_000)
+        await until { box.snapshot().0 != nil && box.snapshot().1 != nil }
         let (foundURL, childPID) = box.snapshot()
         XCTAssertEqual(foundURL?.absoluteString, "http://127.0.0.1:4999/")
         let spawnedChild = try XCTUnwrap(childPID)
         XCTAssertEqual(kill(spawnedChild, 0), 0)
 
         await manager.stop()
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        await until { kill(pgid, 0) != 0 && kill(spawnedChild, 0) != 0 }
         XCTAssertNotEqual(kill(pgid, 0), 0, "Process group leader should be terminated")
-        XCTAssertNotEqual(kill(spawnedChild, 0), 0, "Spawned child process should be terminated without orphans")
+        XCTAssertNotEqual(kill(spawnedChild, 0), 0, "Spawned child process should be terminated without orphans: \(listing(spawnedChild))")
 
         // Verify synchronous stopSync() immediately terminates PGID + child (for willTerminate / SIGTERM)
         let syncBox = CaptureBox()
@@ -2036,13 +2058,31 @@ final class FerroDesignerKitTests: XCTestCase {
             onURLDetected: { url in syncBox.setURL(url) },
             onExit: { _ in }
         )
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        await until { syncBox.snapshot().1 != nil }
         let syncChild = try XCTUnwrap(syncBox.snapshot().1)
         XCTAssertEqual(kill(syncChild, 0), 0)
         manager.stopSync()
-        usleep(120_000)
+        await until { kill(syncPGID, 0) != 0 && kill(syncChild, 0) != 0 }
         XCTAssertNotEqual(kill(syncPGID, 0), 0, "stopSync must terminate PGID immediately")
-        XCTAssertNotEqual(kill(syncChild, 0), 0, "stopSync must terminate child process immediately")
+        XCTAssertNotEqual(kill(syncChild, 0), 0, "stopSync must terminate child process immediately: \(listing(syncChild))")
+    }
+
+    /// What the system says about a process: its parent, its state and its command.
+    private func listing(_ pid: Int32) -> String {
+        let ps = Process(), output = Pipe()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-o", "ppid=,stat=,etime=,command=", "-p", String(pid)]
+        ps.standardOutput = output
+        guard (try? ps.run()) != nil else { return "unknown" }
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        ps.waitUntilExit()
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Waits until `done` holds, for five seconds at most, because a busy Mac starts and ends processes slowly.
+    private func until(_ done: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(5)
+        while !done(), Date() < deadline { try? await Task.sleep(nanoseconds: 25_000_000) }
     }
 
     @MainActor

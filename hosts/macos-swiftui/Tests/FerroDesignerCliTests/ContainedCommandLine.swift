@@ -45,8 +45,12 @@ struct ContainedCommandLine {
         }
         try process.run()
         if let input, let inputPipe {
-            inputPipe.fileHandleForWriting.write(Data(input.utf8))
-            inputPipe.fileHandleForWriting.closeFile()
+            // Write beside the reading below. The program answers while it is being asked, and a full pipe stops it.
+            let question = inputPipe.fileHandleForWriting
+            DispatchQueue.global().async {
+                try? question.write(contentsOf: Data(input.utf8))
+                try? question.close()
+            }
         }
         let written = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()

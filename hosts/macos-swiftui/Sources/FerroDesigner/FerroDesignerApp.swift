@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installSignalHandlers()
         NSApp.setActivationPolicy(.regular)
+        guard StudioLaunch.comesToFront() else {
+            DispatchQueue.main.async { NSApp.windows.forEach { $0.orderBack(nil) } }
+            return
+        }
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
             for window in NSApp.windows {
