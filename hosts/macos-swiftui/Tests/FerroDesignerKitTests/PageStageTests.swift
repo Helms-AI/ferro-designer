@@ -144,6 +144,37 @@ final class PageStageTests: XCTestCase {
         XCTAssertGreaterThan(Int(seen["moves"]?.textValue ?? "") ?? 0, 3, seen.jsonString)
     }
 
+    func testACaptureWaitsEvenWhenItDoesNotScroll() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: "<!doctype html><html lang=en><title>Wait</title><body>Wait</body></html>")
+        defer { server.stop() }
+        h.store.liveRepoURL = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        _ = await h.call(.appCapture, ["width": 800, "height": 600, "reload": true, "wait": 0])
+        let start = Date()
+        let r = await h.call(.appCapture, ["width": 500, "height": 600, "wait": 1])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 1)
+    }
+
+    /// Frames after a click show its animation, so the first one can't come late.
+    func testFramesAfterAClickStartAtOnce() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: "<!doctype html><html lang=en><title>Click</title><body><button>Go</button></body></html>")
+        defer { server.stop() }
+        h.store.liveRepoURL = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        _ = await h.call(.appCapture, ["width": 800, "height": 600, "reload": true, "wait": 0])
+        let start = Date()
+        let r = await h.call(.appInteract, ["action": "click", "selector": "button", "width": 800, "height": 600, "frames": 2, "seconds": 0.1, "wait": 3])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.55)
+    }
+
     private func hoverPage(_ css: String, _ body: String) -> String {
         "<!doctype html><html lang=en><head><title>Hover</title><style>body{background:#0b0d12;color:#f1f5f9;font:18px sans-serif}button,label span{display:inline-block;padding:20px;border:0;background:#0b0d12;color:#f1f5f9}\(css)</style></head><body><main><h1>Hover</h1>\(body)</main></body></html>"
     }

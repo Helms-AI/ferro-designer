@@ -79,12 +79,15 @@ public extension StudioStore {
         func move(to position: PageScrollPosition) async throws -> PageScrollReport {
             let report = try Self.decodePageReply(PageScrollReport.self, try await stage.evaluate(PageStageScripts.scroll(to: position)))
             pageHeight = report.height
-            if request.wait > 0 {
-                let drawn = Int(try await stage.evaluate(PageStageScripts.draw(for: request.wait))) ?? 0
-                moves += 1
-                if drawn < PageStageScripts.neededFrames(request.wait) { late += 1 }
-            }
+            try await settle()
             return report
+        }
+
+        func settle() async throws {
+            guard request.wait > 0 else { return }
+            let drawn = Int(try await stage.evaluate(PageStageScripts.draw(for: request.wait))) ?? 0
+            moves += 1
+            if drawn < PageStageScripts.neededFrames(request.wait) { late += 1 }
         }
 
         if request.frames > 1, request.spread == .scroll {
@@ -96,6 +99,8 @@ public extension StudioStore {
             let position = request.position ?? (request.reload ? .pixels(0) : nil)
             let y: Int
             if let position { y = try await move(to: position).y } else {
+                // The page may still be reacting to a new size or a click.
+                try await settle()
                 let here = try Self.decodePageReply(PageScrollReport.self, try await stage.evaluate(
                     "const r = document.scrollingElement || document.documentElement; return JSON.stringify({ y: Math.round(scrollY), height: r.scrollHeight, visible: innerHeight });"))
                 y = here.y

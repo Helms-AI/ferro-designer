@@ -5,6 +5,7 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_capture` and `app_interact` always give the page its `wait`. Before, they skipped it unless the page scrolled or reloaded.
 - `app_accessibility` tries each hover style, and lists labels that become hard to read under the pointer.
 - A new site names only its own product's repository as a source, and asks for a check at 1024 by 768.
 - `app_capture` looks again when the page reloads itself during a capture. Before, it failed after about 20 seconds.

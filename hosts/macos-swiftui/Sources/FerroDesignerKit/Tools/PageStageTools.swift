@@ -90,7 +90,8 @@ public enum PageStageTools: StudioToolModule {
             let wait = try arguments.double("wait", in: 0...10) ?? 0.6
             let page = arguments.text("page")
             try await ctx.store.usePage(page, size: request.size, calm: request.calm, action: action)
-            if request.frames == 1 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            // Several frames film what the action starts, so they begin at once.
+            request.wait = request.frames == 1 ? wait : 0
             return output(try await ctx.store.captureStage(request))
         },
         tool(.appDiagnostics, "diagnostics", "Report the running page's console, network and GPU errors, frame rate, load time, weight, and layout problems", inputs: [
