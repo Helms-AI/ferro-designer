@@ -3,6 +3,24 @@ import XCTest
 
 @MainActor
 final class DesignerDiscoveryTests: XCTestCase {
+    func testDiscoveryDistinguishesExternalRequestsFromLocalRecords() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        for (tool, effect) in [
+            ("designer_review", "capture"),
+            ("designer_consult", "model_request"),
+            ("designer_delegate", "model_job"),
+            ("designer_converse", "optional_model_request"),
+            ("designer_brief", "local_write"),
+            ("designer_control", "job_control"),
+            ("designer_progress", "read")
+        ] {
+            let result = await h.call(.designerTools, ["query": .string(tool)], origin: .mcp)
+            let entry = try XCTUnwrap(result.body["tools"]?.arrayValue?.first)
+            XCTAssertEqual(entry["effect"], .string(effect), tool)
+        }
+    }
+
     func testConsultationCannotSwitchSourcesOrTriggerAnotherModel() async throws {
         let engine = ScriptedAssistant([
             AssistantReply(text: "", modelLabel: "Fixture", toolCalls: [

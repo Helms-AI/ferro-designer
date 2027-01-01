@@ -164,6 +164,14 @@ extension StudioCapabilityDescriptor {
         case .none: break
         }
         if requiresConfirmation { return "approval_required" }
+        switch id {
+        case .designerReview: return "capture"
+        case .designerConsult: return "model_request"
+        case .designerDelegate: return "model_job"
+        case .designerConverse: return "optional_model_request"
+        case .designerControl: return "job_control"
+        default: break
+        }
         if mutatesDisk { return "local_write" }
         switch id {
         case .studioNavigate, .appPreviewStart, .appPreviewStop, .appSourceSelect, .appCssOverride,
