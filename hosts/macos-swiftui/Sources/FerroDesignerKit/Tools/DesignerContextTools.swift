@@ -13,6 +13,8 @@ extension StudioCapabilityCatalog {
         let words = Set(prompt.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 2 })
         let category: String = switch screen {
         case .appDesigner: "app_designer"
+        case .brand: "brand"
+        case .knowledge: "knowledge"
         case .assetForge: "asset_forge"
         case .designSystem: "design_system"
         case .projects: "projects"
