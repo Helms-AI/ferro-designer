@@ -205,7 +205,9 @@ struct AssistantDockView: View {
             onSend: { send() },
             onStop: { store.cancelAssistant() },
             onSelectStarterPrompt: { selectStarterPrompt($0) },
-            onExportMarkdown: { saveMarkdownExport($0) },
+            // The file is made from the saved conversation, so it keeps each message's full time
+            // and is the same file as `/export` writes. The list on screen shows a short time.
+            onExportMarkdown: { _ in saveMarkdownExport(store.exportActiveAssistantThreadMarkdown()) },
             onClear: { store.clearAssistantThread() },
             onCopyMessage: { copy($0) },
             onRegenerate: { store.regenerateAssistantMessage(messageID: $0.id) },
@@ -308,7 +310,8 @@ struct AssistantDockView: View {
                 exportTitle: "Assistant",
                 tokens: tokens,
                 onSelectStarterPrompt: { selectStarterPrompt($0) },
-                onExportMarkdown: { saveMarkdownExport($0) },
+                // As above: the file comes from the saved conversation, not from the list on screen.
+                onExportMarkdown: { _ in saveMarkdownExport(store.exportActiveAssistantThreadMarkdown()) },
                 onClear: { store.clearAssistantThread() },
                 onCopyMessage: { copy($0) },
                 onRegenerate: { store.regenerateAssistantMessage(messageID: $0.id) },
