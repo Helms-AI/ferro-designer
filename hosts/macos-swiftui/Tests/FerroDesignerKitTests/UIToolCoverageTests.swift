@@ -279,6 +279,7 @@ final class UIToolCoverageTests: XCTestCase {
         "runCandidates()": .tool(.appPreviewStatus),
         "activePreviewTarget =": .tool(.appPreviewOptionsSet),
         "designSystemPreviewLightMode =": .tool(.appPreviewOptionsSet),
+        "designSystemPreviewVariant =": .tool(.appPreviewOptionsSet),
         "buildCritiqueFixPatch()": .tool(.appCritiqueFix),
         "isLiveInspectMode =": .tool(.appInspectElement),
         "showDesignPreviewSide()": .tool(.appDesignPreviewSet),

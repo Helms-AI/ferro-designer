@@ -97,6 +97,12 @@ public struct ResolvedDesignTokens: Sendable {
     public let layoutGrid: LayoutGridSpec
     public let guardrails: DesignGuardrailsPolicy
 
+    /// The tokens of a system in one variant. High contrast sits on a dark canvas, so `lightMode` is false for it.
+    /// This is the only place the app reads a copy shown in a variant. The copy is read here and dropped.
+    public init(system: DesignSystemModel, fallback p: ThemePalette, variant: ThemeVariant, bundleURL: URL? = nil) {
+        self.init(system: system.viewed(as: variant), fallback: p, lightMode: variant == .light, bundleURL: bundleURL)
+    }
+
     public init(system: DesignSystemModel, fallback p: ThemePalette, lightMode: Bool, bundleURL: URL? = nil) {
         self.systemId = system.id
         self.systemName = system.name

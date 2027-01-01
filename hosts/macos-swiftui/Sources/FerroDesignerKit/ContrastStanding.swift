@@ -146,11 +146,16 @@ public extension DesignSystemModel {
     /// The colours are the ones the contrast audit uses. The answer is nil when either colour is missing or is
     /// not a hex colour.
     func contrastOnItsBackground(tokenNamed name: String, lightMode: Bool) -> Double? {
+        contrastOnItsBackground(tokenNamed: name, variant: ThemeVariant(lightMode: lightMode))
+    }
+
+    /// The same ratio with the colours of one variant.
+    func contrastOnItsBackground(tokenNamed name: String, variant: ThemeVariant) -> Double? {
         let lower = name.lowercased()
         let sitsOnAccent = ["on.accent", "on-accent", "accent.fg", "accent-fg", "primary.fg"].contains { lower.contains($0) }
-        let foreground = resolvedColorHex(named: name, lightMode: lightMode, fallback: "")
+        let foreground = resolvedColorHex(named: name, variant: variant, fallback: "")
         let background = resolvedColorHex(
-            named: sitsOnAccent ? "color.accent" : "color.canvas", lightMode: lightMode, fallback: ""
+            named: sitsOnAccent ? "color.accent" : "color.canvas", variant: variant, fallback: ""
         )
         guard !foreground.isEmpty, !background.isEmpty else { return nil }
         return PaletteRGB.wcagContrastRatio(PaletteRGB(hex: foreground), PaletteRGB(hex: background))

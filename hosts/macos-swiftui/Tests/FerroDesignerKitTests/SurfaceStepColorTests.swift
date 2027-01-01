@@ -112,7 +112,7 @@ final class SurfaceStepColorTests: XCTestCase {
         let view = try String(
             contentsOf: sources.appendingPathComponent("FerroDesigner/DesignSystemCraftViews.swift"), encoding: .utf8
         )
-        XCTAssertTrue(view.contains("ds.surfaceStepColors(lightMode: lightMode)"))
+        XCTAssertTrue(view.contains("ds.surfaceStepColors(variant: variant)"))
         XCTAssertFalse(view.contains("SurfaceElevationStep.defaults"), "the section shows the levels the system has")
     }
 }
