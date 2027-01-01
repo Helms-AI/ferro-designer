@@ -35,6 +35,7 @@ final class DesignSystemInterfaceTests: XCTestCase {
         let before = h.store.activeDesignSystem
         try screen.press("Create theme…")
         let sheet = try await studio.sheet()
+        XCTAssertTrue(sheet.controls().contains("Open theme…"))
         XCTAssertFalse(try sheet.isEnabled("Review file"))
         try sheet.type("Midnight", into: "Theme name")
         try sheet.type("midnight", into: "Theme ID")

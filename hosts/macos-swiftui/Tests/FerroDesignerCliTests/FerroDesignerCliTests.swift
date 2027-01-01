@@ -1,5 +1,5 @@
 import XCTest
-import FerroDesignerKit
+@testable import FerroDesignerKit
 
 final class FerroDesignerCliTests: XCTestCase {
     func testSavedThemeExportAndContrastThroughCLI() throws {
@@ -12,11 +12,19 @@ final class FerroDesignerCliTests: XCTestCase {
         let args = ["--system", model.id, "--variant", "light", "--data-dir", root.path, "--json"]
         let result = try command.run(["ds-export", "--target", "ferro-theme", "--theme-id", "day",
                                       "--theme-name", "Day", "--version", "1.0.0"] + args)
-        XCTAssertEqual(result.status, 0, result.output)
-        let output = try XCTUnwrap(ToolValue(json: result.output)?["content"]?.textValue)
+        XCTAssertNotEqual(result.status, 0, "Inherited contrast failures must block portable export")
+        var repaired = model
+        repaired.lightTokenOverrides["color.text.primary"] = "#0f172a"
+        _ = try DiskPersistenceStore(rootURL: root).saveDesignSystem(repaired)
+        let passing = try command.run(["ds-export", "--target", "ferro-theme", "--theme-id", "day",
+                                      "--theme-name", "Day", "--version", "1.0.0"] + args)
+        XCTAssertEqual(passing.status, 0, passing.output)
+        let output = try XCTUnwrap(ToolValue(json: passing.output)?["content"]?.textValue)
         let package = try PortableTheme(reading: Data(output.utf8))
         XCTAssertEqual(package.palettes.map(\.id), [.ferroLight])
-        XCTAssertFalse(package.palettes[0].passesWCAG)
+        XCTAssertTrue(package.palettes[0].passesWCAG)
+        try ThemeEngine.validate(package.data)
+        _ = try DiskPersistenceStore(rootURL: root).saveDesignSystem(model)
         guard FerroCoreBridge.locateCoreBinary() != nil else { return }
         let check = try command.run(["gate-audit"] + args)
         XCTAssertTrue(check.output.contains("text_primary_on_bg_canvas"), check.output)

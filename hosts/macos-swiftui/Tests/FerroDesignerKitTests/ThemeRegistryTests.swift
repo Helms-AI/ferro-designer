@@ -54,6 +54,30 @@ final class ThemeRegistryTests: XCTestCase {
         } catch {}
     }
 
+    func testReviewLifecycleRejectsMalformedReceipts() async throws {
+        let stub = RegistryFixture()
+        let registry = try XCTUnwrap(ThemeRegistry(base: "https://themes.example.test", authorization: { UUID().uuidString }, transport: stub))
+        for state in ["pending", "validated", "publishing", "approved", "rejected"] {
+            await stub.answer(#"{"id":"r1","status":"\#(state)"}"#)
+            let result = try? await registry.status(id: "r1")
+            XCTAssertEqual(result?.status.rawValue, state)
+        }
+        await stub.answer(#"{"id":"r1","status":"rejected","feedback":"Colors: \"Ink\", \"Paper\"."}"#)
+        let reply = try await registry.status(id: "r1")
+        XCTAssertEqual(reply.feedback, #"Colors: "Ink", "Paper"."#)
+        for body in [#"{"id":"r1","status":"approved","extra":1}"#,
+                     #"{"id":"r1","status":"pending","feedback":null}"#,
+                     #"{"id":"r1","status":"validated","feedback":"\u0000"}"#,
+                     #"{"id":"r1","status":"unknown"}"#, #"{"status":"pending"}"#,
+                     #"{"id":"r1","status":"approved", }"#,
+                     #"{"id":"r1","status":"pending","status":"approved"}"#,
+                     #"{"id":"r1","status":"pending","feedback":41}"#] {
+            await stub.answer(body)
+            let result = try? await registry.status(id: "r1")
+            XCTAssertNil(result, body)
+        }
+    }
+
     func testRemoteFailsClosed() async throws {
         let stub = RegistryFixture()
         for base in [nil, "", "file:///tmp/catalog", "http://example.test", "https://example.test?target=x"] {

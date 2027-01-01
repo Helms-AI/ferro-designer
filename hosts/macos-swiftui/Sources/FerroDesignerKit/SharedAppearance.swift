@@ -3,6 +3,7 @@ import Foundation
 extension PortableTheme {
     public init(reading bytes: Data) throws {
         guard bytes.count <= Self.byteLimit else { throw ThemeIssue("The theme exceeds 256 KB.") }
+        try ThemeEngine.validate(bytes)
         let decoder = JSONDecoder()
         let value = try decoder.decode(ThemePayload.self, from: bytes)
         // Codable ignores extra fields. Reject any data lost in the typed round trip.
@@ -12,28 +13,46 @@ extension PortableTheme {
         try self.init(payload: value)
     }
 
-    /// The same projection drives the sheet specimen and the editor's shared appearance.
-    public var palettes: [ThemePalette] {
-        payload.variants.map { variant in
-            let base = ThemePalette.resolve(variant.base)
-            let values = (try? variant.resolved()) ?? [:] // Already validated on construction.
-            func color(_ key: String, _ fallback: PaletteRGB) -> PaletteRGB {
-                guard let hex = values[key]?.string else { return fallback }
-                return PaletteRGB(hex: hex)
-            }
-            return ThemePalette(
-                id: base.id, name: payload.name, isDark: base.isDark,
-                bgCanvas: color("bg_canvas", base.bgCanvas), bgSurface: color("bg_surface", base.bgSurface),
-                bgElevated: color("bg_elevated", base.bgElevated),
-                borderSubtle: color("border_subtle", color("border_row", base.borderSubtle)),
-                borderStrong: color("border_strong", base.borderStrong),
-                textPrimary: color("text_primary", base.textPrimary), textSecondary: color("text_secondary", base.textSecondary),
-                textMuted: color("text_muted", base.textMuted), accent: color("accent", base.accent),
-                accentFg: color("accent_fg", base.accentFg), success: color("success", base.success),
-                warning: color("warning", base.warning), danger: color("danger", base.danger),
-                radiusSm: values["radius_sm"].flatMap { Int($0.string) }.map { CGFloat($0) } ?? base.radiusSm
-            )
+    public init(file: URL) throws {
+        guard file.isFileURL, file.lastPathComponent.hasSuffix(".ferro-theme.json") else {
+            throw ThemeIssue("Choose a local .ferro-theme.json file.")
         }
+        let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
+            throw ThemeIssue("Choose a regular file.")
+        }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        try self.init(reading: handle.read(upToCount: Self.byteLimit + 1) ?? Data())
+    }
+
+    /// Preview each variant through the same engine as an installed theme.
+    public var palettes: [ThemePalette] {
+        payload.variants.compactMap { variant in
+            guard let mode = SharedAppearance.Mode(rawValue: variant.mode.rawValue) else { return nil }
+            let prefs = SharedAppearance(theme: "local." + payload.id, mode: mode)
+            return try? ThemeEngine.snapshot(prefs, source: data, systemDark: mode != .light).palette(base: variant.base)
+        }
+    }
+}
+
+extension ThemeSnapshot {
+    func palette(base: ThemePaletteID?) throws -> ThemePalette {
+        let fallback = mode.themeBases.first ?? .ferro
+        let paletteID = ThemePaletteID(rawValue: id) ?? base ?? fallback
+        func color(_ key: String) throws -> PaletteRGB {
+            guard case let .text(hex) = tokens[key] else { throw ThemeIssue("Missing color in theme snapshot.") }
+            return PaletteRGB(hex: hex)
+        }
+        guard case let .integer(radius) = tokens["radius_sm"] else { throw ThemeIssue("Missing theme radius.") }
+        return try ThemePalette(
+            id: paletteID, name: name, isDark: mode != .light,
+            bgCanvas: color("bg_canvas"), bgSurface: color("bg_surface"), bgElevated: color("bg_elevated"),
+            borderSubtle: color("border_subtle"), borderStrong: color("border_strong"),
+            textPrimary: color("text_primary"), textSecondary: color("text_secondary"), textMuted: color("text_muted"),
+            accent: color("accent"), accentFg: color("accent_fg"), success: color("success"),
+            warning: color("warning"), danger: color("danger"), radiusSm: CGFloat(radius)
+        )
     }
 }
 
@@ -83,24 +102,23 @@ public struct SharedThemeHome: Sendable {
         return saved
     }
 
-    public func palette(systemDark: Bool) throws -> ThemePalette? {
+    public func palette(systemDark: Bool, highContrast: Bool = false, reducedMotion: Bool = false) throws -> ThemePalette? {
         guard let saved = try appearance() else { return nil }
-        let mode = ThemeVariant(rawValue: saved.mode.rawValue) ?? (systemDark ? .dark : .light)
-        if let builtin = ThemePaletteID(rawValue: saved.theme) {
-            if mode.themeBases.contains(builtin) { return ThemePalette.resolve(builtin) }
-            switch mode {
-            case .dark: return ThemePalette.resolve(builtin == .cobaltLight ? .cobalt : builtin == .paper ? .obsidian : .ferro)
-            case .light: return ThemePalette.resolve(builtin == .cobalt ? .cobaltLight : builtin == .obsidian ? .paper : .ferroLight)
-            case .highContrast: return ThemePalette.resolve(.highContrast)
+        var source = Data()
+        if ThemePaletteID(rawValue: saved.theme) == nil {
+            let parts = saved.theme.components(separatedBy: ".")
+            guard parts.count == 2, parts.allSatisfy(PortableTheme.validID) else {
+                throw ThemeIssue("Invalid installed theme name.")
             }
+            let path = directory.appending(path: "themes").appending(component: saved.theme + ".ferro-theme.json")
+            source = try read(path)
+            guard !source.isEmpty else { throw ThemeIssue("Empty theme file.") }
         }
-        let parts = saved.theme.components(separatedBy: ".")
-        guard parts.count == 2, parts.allSatisfy(PortableTheme.validID) else { throw ThemeIssue("Invalid installed theme name.") }
-        let path = directory.appending(path: "themes").appending(component: saved.theme + ".ferro-theme.json")
-        let package = try PortableTheme(reading: read(path))
-        guard package.payload.id == parts[1] else { throw ThemeIssue("The installed theme ID does not match its file.") }
-        let index = package.payload.variants.firstIndex { $0.mode == mode } ?? 0
-        return package.palettes[index]
+        let result = try ThemeEngine.snapshot(saved, source: source, systemDark: systemDark, highContrast: highContrast,
+                                              reducedMotion: reducedMotion)
+        let base = source.isEmpty ? nil : try JSONDecoder().decode(ThemePayload.self, from: source)
+            .variants.first(where: { $0.mode == result.mode })?.base
+        return try result.palette(base: base)
     }
 
     /// Only an explicit “Use across apps” action updates the shared file.

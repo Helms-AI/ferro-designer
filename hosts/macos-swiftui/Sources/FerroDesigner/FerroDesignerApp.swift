@@ -67,7 +67,11 @@ struct FerroDesignerApp: App {
 
     private func refreshAppearance() {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        store.sharedPalette = try? SharedThemeHome.configured?.palette(systemDark: dark)
+        let workspace = NSWorkspace.shared
+        store.sharedPalette = try? SharedThemeHome.configured?.palette(
+            systemDark: dark, highContrast: workspace.accessibilityDisplayShouldIncreaseContrast,
+            reducedMotion: workspace.accessibilityDisplayShouldReduceMotion
+        )
     }
 
     var body: some Scene {
@@ -75,6 +79,9 @@ struct FerroDesignerApp: App {
             StudioShellView(store: store)
                 .frame(minWidth: WorkspaceLayoutState.minWindowWidth, minHeight: WorkspaceLayoutState.minWindowHeight)
                 .preferredColorScheme(store.activePalette.isDark ? .dark : .light)
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in
+                    refreshAppearance()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     refreshAppearance()
                 }

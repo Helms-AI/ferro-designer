@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "themes": [
+    {
+      "id": "ferro.ferro", "name": "Ferro", "author": "ferro", "publisher": "official",
+      "description": "The default dark palette.",
+      "license": "MIT", "version": "1.0.0", "modes": ["dark"],
+      "sha256": "856bd31aa6c539ccd0a9de70fca2b2567bd18e0b5e80c5c61b8303da0304fa99", "size": 201,
+      "path": "v1/themes/ferro/ferro/1.0.0/theme.ferro-theme.json",
+      "preview": {"bg_canvas":"#0b0d12","bg_surface":"#131720","text_primary":"#f1f5f9","accent":"#dc2626"}
+    },
+    {
+      "id": "ferro.ferro-light", "name": "Ferro Light", "author": "ferro", "publisher": "official",
+      "description": "The default light palette.",
+      "license": "MIT", "version": "1.0.0", "modes": ["light"],
+      "sha256": "e828afe42745cd26db90217579d96ebdc507a95225679e33725fd3356bab426a", "size": 220,
+      "path": "v1/themes/ferro/ferro-light/1.0.0/theme.ferro-theme.json",
+      "preview": {"bg_canvas":"#f8fafc","bg_surface":"#ffffff","text_primary":"#0f172a","accent":"#b91c1c"}
+    },
+    {
+      "id": "ferro.obsidian", "name": "Obsidian", "author": "ferro", "publisher": "official",
+      "description": "A dark palette with a near-black canvas.",
+      "license": "MIT", "version": "1.0.0", "modes": ["dark"],
+      "sha256": "61d3cb2518c8c71471105c664a4c3dfca4ad51e852670600291d21ccbef05a09", "size": 210,
+      "path": "v1/themes/ferro/obsidian/1.0.0/theme.ferro-theme.json",
+      "preview": {"bg_canvas":"#0b0f17","bg_surface":"#121826","text_primary":"#e6edf3","accent":"#38bdf8"}
+    },
+    {
+      "id": "ferro.paper", "name": "Paper", "author": "ferro", "publisher": "official",
+      "description": "A light palette with white surfaces and blue accents.",
+      "license": "MIT", "version": "1.0.0", "modes": ["light"],
+      "sha256": "9ab3a45e9049a98cf6f727a082650d149245f7f325daf2272d9346e3de1d9a13", "size": 202,
+      "path": "v1/themes/ferro/paper/1.0.0/theme.ferro-theme.json",
+      "preview": {"bg_canvas":"#f8fafc","bg_surface":"#ffffff","text_primary":"#0f172a","accent":"#1d4ed8"}
+    },
+    {
+      "id": "ferro.cobalt", "name": "Cobalt", "author": "ferro", "publisher": "official",
+      "description": "A dark palette with blue tones.",
+      "license": "MIT", "version": "1.0.0", "modes": ["dark"],
+      "sha256": "2d9fc763495ee1a42d1c25e23fc3c458ee0241c0ea9ea5f0b90a32d7fa8e03f4", "size": 204,
+      "path": "v1/themes/ferro/cobalt/1.0.0/theme.ferro-theme.json",
+      "preview": {"bg_canvas":"#090d16","bg_surface":"#111827","text_primary":"#f1f5f9","accent":"#60a5fa"}
+    },
+    {
+      "id": "ferro.cobalt-light", "name": "Cobalt Light", "author": "ferro", "publisher": "official",
+      "description": "A light palette with blue tones.",
+      "license": "MIT", "version": "1.0.0", "modes": ["light"],
+      "sha256": "6d6745b14afa0b723bdc32241ff6594b73d3a11d10c96056fa579546113b7e3c", "size": 223,
+      "path": "v1/themes/ferro/cobalt-light/1.0.0/theme.ferro-theme.json",
+      "preview": {"bg_canvas":"#f3f8ff","bg_surface":"#ffffff","text_primary":"#080f20","accent":"#1647ac"}
+    },
+    {
+      "id": "ferro.high-contrast", "name": "High Contrast", "author": "ferro", "publisher": "official",
+      "description": "A high-contrast palette for text and controls.",
+      "license": "MIT", "version": "1.0.0", "modes": ["high-contrast"],
+      "sha256": "95fa25d68682add53f73a7ad5cf6d7dfab588b1cf273afcb14da2da0cea7c8af", "size": 234,
+      "path": "v1/themes/ferro/high-contrast/1.0.0/theme.ferro-theme.json",
+      "preview": {"bg_canvas":"#000000","bg_surface":"#0a0a0a","text_primary":"#ffffff","accent":"#ffd400"}
+    },
+    {
+      "id": "ferro.midnight", "name": "Midnight", "author": "ferro", "publisher": "official",
+      "description": "Blue accents in dark, light and high-contrast modes.",
+      "license": "MIT", "version": "1.0.0", "modes": ["dark","light","high-contrast"],
+      "sha256": "6bd1271ba0ad8a235042dc364d2c07320c3e1fa8e03a26e63376bd054d6f02c2", "size": 651,
+      "path": "v1/themes/ferro/midnight/1.0.0/theme.ferro-theme.json",
+      "preview": {"bg_canvas":"#0b0d12","bg_surface":"#131720","text_primary":"#f1f5f9","accent":"#1d4ed8"}
+    }
+  ]
+}
