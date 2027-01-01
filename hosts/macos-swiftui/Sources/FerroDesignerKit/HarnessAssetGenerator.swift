@@ -785,15 +785,42 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
         else if lower.contains("haiku") { alias = "haiku" }
         else if lower.contains("fable") { alias = "fable" }
         else { alias = "sonnet" }
-        let model = ["--tools", "", "--model", alias]
 
+        // The first call loads nothing of the person's own setup and asks for the answer in pieces.
+        // An older `claude` names an option it does not know, and is asked again without it.
+        var call = ClaudeAnswerCall(modelAlias: alias)
+        while true {
+            let run = await ask(bin, call, instruction: instruction, onText: onText)
+            if run.result.timedOut { return .failure(.timeout) }
+            // The pieces of a run that failed are no answer: the person gets the run's own error.
+            if run.result.exitCode == 0, let answer = run.answer { return .success(answer) }
+            guard run.result.exitCode != 0, let smaller = call.without(refusedIn: run.result.stderr) else {
+                return .failure(Self.failure(ofClaude: run.result))
+            }
+            call = smaller
+        }
+    }
+
+    /// One run of `claude`: how it ended, and its answer when it printed one.
+    private struct ClaudeRun {
+        let result: ProcessResult
+        let answer: String?
+    }
+
+    /// Runs `claude` once as `call` says. `onText` gets each piece of an answer that is asked for in pieces.
+    private func ask(
+        _ bin: String, _ call: ClaudeAnswerCall, instruction: String, onText: @escaping @Sendable (String) -> Void
+    ) async -> ClaudeRun {
+        guard call.inPieces else {
+            let result = await processRunner.run(
+                executable: bin, args: call.arguments, stdinData: Data(instruction.utf8), cwd: nil, timeoutSeconds: timeoutSeconds
+            )
+            let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ClaudeRun(result: result, answer: out.isEmpty ? nil : out)
+        }
         let heard = HeardAnswer()
-        let streamed = await processRunner.runStreaming(
-            executable: bin,
-            args: ["-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--include-partial-messages"] + model,
-            stdinData: Data(instruction.utf8),
-            cwd: nil,
-            timeoutSeconds: timeoutSeconds
+        let result = await processRunner.runStreaming(
+            executable: bin, args: call.arguments, stdinData: Data(instruction.utf8), cwd: nil, timeoutSeconds: timeoutSeconds
         ) { line in
             let parsed = HarnessStreamLineParser.parseClaudeStreamJSONLine(line)
             if !parsed.textDelta.isEmpty {
@@ -802,33 +829,7 @@ public struct LiveHarnessAssetGenerator: AssetGenerating, Sendable {
             }
             if let answer = parsed.finalText, !answer.isEmpty { heard.end(with: answer) }
         }
-        if streamed.timedOut { return .failure(.timeout) }
-        // The pieces of a run that failed are no answer: the person gets the run's own error.
-        if streamed.exitCode == 0, let answer = heard.answer { return .success(answer) }
-        guard Self.refusedToAnswerInPieces(streamed) else {
-            return .failure(Self.failure(ofClaude: streamed))
-        }
-
-        // An older `claude` does not know the options for an answer in pieces. It is asked again for one piece.
-        let result = await processRunner.run(
-            executable: bin,
-            args: ["-p", "--no-session-persistence"] + model,
-            stdinData: Data(instruction.utf8),
-            cwd: nil,
-            timeoutSeconds: timeoutSeconds
-        )
-        if result.timedOut { return .failure(.timeout) }
-        let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard result.exitCode == 0, !out.isEmpty else {
-            return .failure(Self.failure(ofClaude: result))
-        }
-        return .success(out)
-    }
-
-    /// True when `claude` stopped because it does not know the options for an answer in pieces.
-    private static func refusedToAnswerInPieces(_ result: ProcessResult) -> Bool {
-        result.exitCode != 0
-            && ["unknown option", "include-partial-messages", "stream-json"].contains { result.stderr.contains($0) }
+        return ClaudeRun(result: result, answer: heard.answer)
     }
 
     /// Why a run of `claude` gave no answer: its own error when it failed, or else that it printed nothing.
