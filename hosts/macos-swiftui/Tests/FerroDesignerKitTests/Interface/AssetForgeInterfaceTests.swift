@@ -1,7 +1,9 @@
+import SceneKit
 import XCTest
 @testable import FerroDesignerKit
 
-/// Answers every prompt with a small 2D asset and records the prompts. No model runs.
+/// Answers every prompt with a small asset and records the prompts. No model runs.
+/// A prompt that says "3D" gets a turning 3D slab, every other prompt a 2D drawing.
 private final class RecordingForge: AssetGenerating, @unchecked Sendable {
     private let lock = NSLock()
     private var asked: [String] = []
@@ -12,6 +14,14 @@ private final class RecordingForge: AssetGenerating, @unchecked Sendable {
         prompt: String, modelID: String, providerLabel: String, palette: ThemePalette, currentAsset: ForgeAsset?
     ) async -> Result<ForgeAsset, ForgeGenerationError> {
         lock.withLock { asked.append(prompt) }
+        if prompt.contains("3D") {
+            return .success(ForgeAsset(
+                prompt: prompt, title: "Red Slab", summary: "A slab", providerLabel: providerLabel, kind: .scene3d,
+                scene3d: ForgeSceneSpec(autoRotate: true, parts: [
+                    ForgeScenePart(name: "slab", shape: .box, width: 2.0, height: 0.5, length: 1.0, colorHex: "#d01010")
+                ])
+            ))
+        }
         return .success(ForgeAsset(
             prompt: prompt, title: "Red Cube", summary: "A cube", providerLabel: providerLabel, kind: .visual2d,
             svgOrHtml: "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"8\" height=\"8\"/></svg>"
@@ -19,7 +29,7 @@ private final class RecordingForge: AssetGenerating, @unchecked Sendable {
     }
 }
 
-/// Asset Forge: describe an object, get an asset, promote it to the design system.
+/// Asset Forge: describe an object, get an asset, look at it, promote it to the design system.
 @MainActor
 final class AssetForgeInterfaceTests: XCTestCase {
     private var forge = RecordingForge()
@@ -70,5 +80,108 @@ final class AssetForgeInterfaceTests: XCTestCase {
 
         await screen.expect("Promoted to")
         XCTAssertEqual(h.store.activeDesignSystem?.assets.count, before + 1)
+    }
+
+    // MARK: - The 3D viewport
+
+    private static let viewportControls = ["PBR", "Wireframe", "Clay", "Normals", "Iso", "Front", "Top", "Turntable"]
+
+    private typealias Viewport = (asset: SCNNode, camera: SCNNode)
+
+    /// What the viewport draws now: the node that holds the parts, and the camera it looks through.
+    private var viewportNow: Viewport? {
+        guard let view = studio.nativeView(SCNView.self), let camera = view.pointOfView,
+              let asset = view.scene?.rootNode.childNode(withName: "forge.asset", recursively: false) else { return nil }
+        return (asset, camera)
+    }
+
+    private func viewport() throws -> Viewport {
+        try XCTUnwrap(viewportNow, "the 3D viewport is not on the screen")
+    }
+
+    private var slabFill: SCNFillMode? {
+        viewportNow?.asset.childNode(withName: "slab", recursively: false)?.geometry?.firstMaterial?.fillMode
+    }
+
+    private var isTurning: Bool { viewportNow?.asset.action(forKey: ForgeSceneRig.turntableKey) != nil }
+
+    func testA3DAssetShowsTheViewportControlsAndA2DAssetDoesNot() async throws {
+        try await generate("a red cube")
+        await screen.expect("History (1)")
+        XCTAssertEqual(screen.controls().filter(Self.viewportControls.contains), [])
+
+        try await generate("a 3D slab")
+        await screen.expect("History (2)")
+
+        _ = await screen.wait { Set(self.screen.controls()).isSuperset(of: Self.viewportControls) }
+        XCTAssertEqual(Set(screen.controls()).intersection(Self.viewportControls), Set(Self.viewportControls))
+        XCTAssertTrue(try screen.isOn("PBR"))
+    }
+
+    func testAViewModeChoiceShadesTheViewportAgain() async throws {
+        try await generate("a 3D slab")
+        await screen.expect("Wireframe")
+        _ = await screen.wait { self.slabFill == .fill }
+        XCTAssertEqual(slabFill, .fill)
+
+        try screen.press("Wireframe")
+
+        _ = await screen.wait { self.slabFill == .lines }
+        XCTAssertEqual(slabFill, .lines, "the viewport still draws filled faces")
+        XCTAssertEqual(h.store.forgeViewport.viewMode, .wireframe)
+        XCTAssertTrue(try screen.isOn("Wireframe"))
+
+        try screen.press("Clay")
+
+        _ = await screen.wait { self.slabFill == .fill }
+        XCTAssertEqual(slabFill, .fill)
+        XCTAssertEqual(h.store.forgeViewport.viewMode, .clay)
+    }
+
+    func testACameraButtonMovesTheViewportsCamera() async throws {
+        try await generate("a 3D slab")
+        await screen.expect("Front")
+        _ = await screen.wait { self.viewportNow?.camera.position.x ?? 0 > 1 }
+        XCTAssertGreaterThan(try viewport().camera.position.x, 1, "a new asset is seen from its own camera, off to the right")
+
+        try screen.press("Front")
+
+        _ = await screen.wait { abs(self.viewportNow?.camera.position.x ?? 9) < 0.01 }
+        var camera = try viewport().camera.position
+        XCTAssertEqual(Double(camera.x), 0, accuracy: 0.01)
+        XCTAssertEqual(Double(camera.y), 0, accuracy: 0.01)
+        XCTAssertGreaterThan(camera.z, 1)
+
+        try screen.press("Top")
+
+        _ = await screen.wait { abs(self.viewportNow?.camera.position.z ?? 9) < 0.01 }
+        camera = try viewport().camera.position
+        XCTAssertEqual(Double(camera.z), 0, accuracy: 0.01)
+        XCTAssertGreaterThan(camera.y, 1)
+
+        try screen.press("Iso")
+
+        _ = await screen.wait { self.viewportNow?.camera.position.x ?? 0 > 1 }
+        XCTAssertGreaterThan(try viewport().camera.position.x, 1)
+        XCTAssertEqual(h.store.forgeViewport.camera, .iso)
+    }
+
+    func testTheTurntableSwitchStopsAndStartsTheTurn() async throws {
+        try await generate("a 3D slab")
+        await screen.expect("Turntable")
+        _ = await screen.wait { self.isTurning }
+        XCTAssertTrue(isTurning, "the asset asks to turn")
+        XCTAssertTrue(try screen.isOn("Turntable"))
+
+        try screen.press("Turntable")
+
+        _ = await screen.wait { !self.isTurning }
+        XCTAssertFalse(isTurning)
+        XCTAssertFalse(h.store.forgeViewport.turntable)
+
+        try screen.press("Turntable")
+
+        _ = await screen.wait { self.isTurning }
+        XCTAssertTrue(isTurning)
     }
 }

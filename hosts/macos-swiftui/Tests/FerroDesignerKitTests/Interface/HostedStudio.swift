@@ -271,6 +271,19 @@ final class HostedStudio {
         return ScreenSurface(root: opened)
     }
 
+    /// The first AppKit view of a kind in the app's window, such as the 3D viewport.
+    /// For what the accessibility tree does not tell: what a native view draws.
+    func nativeView<Kind: NSView>(_ kind: Kind.Type) -> Kind? {
+        func find(in view: NSView) -> Kind? {
+            if let match = view as? Kind { return match }
+            for child in view.subviews {
+                if let match = find(in: child) { return match }
+            }
+            return nil
+        }
+        return window.contentView.flatMap(find)
+    }
+
     /// The windows SwiftUI made for this studio's sheets, oldest first.
     private func sheetWindows() -> [NSWindow] {
         NSApp.windows.filter {
