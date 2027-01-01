@@ -58,6 +58,8 @@ Use `designer_board` with the project and board ID to read the alternatives, reg
 
 Select or reject a region in Designer and record why. Decisions stay on the project board across model changes. Replacing a choice retains the earlier reason. Forgetting a region removes its decision history and keeps the alternatives. These actions leave project files, shared design lessons and other brands unchanged.
 
+To reuse a kept region in future briefs, open **My mix**, select the region and choose **Remember**. This requires the Ferro Memories CLI on the local path or in `FERRO_MEMORIES_BIN`. Designer stores the decision, reason and evidence reference in a private Ring 0 store under its own data directory, scoped by project and design system. A changed, expired or rejected choice stops informing new work. Replace a saved choice explicitly or remove it from Memories before forgetting its local history. The terminal has no authority to promote a choice.
+
 ### Where a tool runs
 
 1. **In-app assistant:** runs the tool on the open studio, reads the result, and repeats until it can answer.
@@ -81,9 +83,17 @@ The first update to an older conversation keeps its original file beside the upg
 2. Read `designer_progress` with `project` and `job_id` to get the current state, ordered checkpoints and completed text. Each job has its own cursor. Poll from the previous `next_cursor`. A disconnected terminal can read progress later. Designer also adds the finished draft to the originating conversation.
 3. Send `designer_control` the project, job ID, a new request ID and an `action` of `pause`, `resume` or `cancel`. A paused request can finish privately. Resuming shares that saved draft. Cancelling discards late results. The app must be open to start or control work.
 
-Director mode and `require_approval=true` both require a decision inside Designer. A decision covers one model request for the reviewed inputs, expires after 15 minutes and cannot be granted from a terminal. Taking over leaves the draft on hold until the user resumes or cancels it.
+Director mode and `require_approval=true` both require a decision inside Designer. A decision covers the displayed task, models and limits, expires after 15 minutes and cannot be granted from a terminal. Taking over leaves the draft on hold until the user resumes or cancels it.
 
-Jobs support only `draft` in `allowed_effects`. They permit one model request (`max_calls=1`), zero Designer tool calls (`max_tool_calls=0`) and 1 to 300 seconds (`timeout_seconds`, default 60). An optional `max_spend_usd` cap from 0.01 to 100 is passed to Claude. Other harnesses reject a dollar cap before dispatch. If Designer closes during a model call, it marks the job interrupted. Verify the earlier outcome before submitting a new request.
+Jobs support only `draft` in `allowed_effects`. A standard job permits one model request (`max_calls=1`), zero Designer tool calls (`max_tool_calls=0`) and 1 to 300 seconds (`timeout_seconds`, default 60). An optional `max_spend_usd` cap from 0.01 to 100 is passed to Claude. Other harnesses reject a dollar cap before dispatch. If Designer closes during a model call, it marks the job interrupted. Verify the earlier outcome before submitting a new request.
+
+### Ask for independent review
+
+Set `specialist` to `direction`, `brand`, `interface`, `usability`, `illustration`, `motion`, `accessibility`, `implementation` or `review`. This guides the lead without changing the person's model selection. For an independent review, select a local Ollama lead and supply `review_models` with one or two different local model IDs. The models must advertise completion support. Designer always asks for native approval before this workflow starts. Director mode keeps each request separate.
+
+Set `max_calls` to the total budget for the initial draft, all reviewers and any revisions. The maximum is nine. With one reviewer and one optional revision, four calls cover the complete run. Use `refinement_passes` from zero through two. Each reviewer receives the candidate independently. A revision only starts when the remaining budget can cover every reviewer. Missing evidence, conflicting verdicts, repeated drafts, regressions and unchanged scores stop further calls.
+
+Read `comparison` in the job progress for each candidate, evidence and stopping reason. Scores represent the reviewers' judgments. In the brief, choose **Compare drafts** to keep an earlier version. The terminal receives a feedback event linked to the job and revision. This does not authorize a source edit or release.
 
 Use `designer rollout --project <id> --json` to read job intake and local counts. The [pilot and recovery guide](DESIGNER_ROLLOUT.md) covers draining and stopping the queue, measured outcomes, supported hosts and restoring an earlier archive.
 
