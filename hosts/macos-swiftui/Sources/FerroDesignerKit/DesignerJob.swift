@@ -145,7 +145,8 @@ extension DesignerJob {
         }
         let cap = request.maxSpendUSD.map { " Spending limit of $\($0)." } ?? ""
         let summary = request.review.map { review in
-            "Local draft by \(scope.model). Review by \(review.reviewers.joined(separator: " and ")). Up to \(review.passes) revisions, \(review.calls) calls and \(request.timeout) seconds total."
+            let revisions = review.passes == 1 ? "1 revision" : "\(review.passes) revisions"
+            return "Local draft by \(scope.model). Review by \(review.reviewers.joined(separator: " and ")). Up to \(revisions), \(review.calls) calls and \(request.timeout) seconds total."
         } ?? "Send this brief and task to \(scope.model) for one read-only draft, up to \(request.timeout) seconds." + cap
         pendingApproval = DesignerJobApproval(
             id: UUID().uuidString, jobID: id,

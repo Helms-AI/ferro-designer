@@ -32,6 +32,8 @@ final class DesignerDraftReviewTests: XCTestCase {
         await host.screen.expect("Design brief")
         try host.screen.press("Design brief")
         let sheet = try await host.sheet()
+        let request = try XCTUnwrap(h.store.designerJobs.first?.pendingApproval)
+        XCTAssertTrue(request.summary.contains("1 revision, 4 calls"))
         await sheet.expect("Approve once")
         try sheet.press("Approve once")
         await sheet.expect("Theme toggle")
