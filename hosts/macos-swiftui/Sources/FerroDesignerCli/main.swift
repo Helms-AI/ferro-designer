@@ -51,7 +51,7 @@ enum FerroDesignerCLI {
         let subverb: String? = (args.count > 1 && !args[1].hasPrefix("-")) ? args[1] : nil
         if let desc = StudioCapabilityCatalog.descriptor(cliVerb: cmd, subverb: subverb),
            subverb != nil || (!["status", "tck", "router", "gate-audit", "projects"].contains(cmd)
-               && !(cmd == "ds-inspect" && templateName != nil && systemID == nil)) {
+               && !(cmd == "ds-inspect" && templateName != nil && systemID == nil && flagValue("--project") == nil)) {
             var toolArguments = StudioToolArguments(commandLine: Array(args.dropFirst(subverb == nil ? 1 : 2)), descriptor: desc)
             if let repoPath = toolArguments["repo"], desc.inputProperties["repo_path"] != nil, toolArguments["repo_path"] == nil {
                 toolArguments["repo_path"] = repoPath
