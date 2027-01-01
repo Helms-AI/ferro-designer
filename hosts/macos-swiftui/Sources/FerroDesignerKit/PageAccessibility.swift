@@ -184,18 +184,17 @@ extension PageStageScripts {
       const look = e => new Promise(done => { requestAnimationFrame(() => done(read(e))); setTimeout(() => done(read(e)), 120); });
       for (const e of document.querySelectorAll('canvas')) {
         if (!e.width || !e.height || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-        // A picture is watched until it has looked the same for 0.6 seconds and four looks, or has moved for five seconds.
-        // The looks are close together, so that a picture that flips between two states can't look still.
-        const start = performance.now(), wait = () => new Promise(done => setTimeout(done, 40));
-        let last = await look(e), pictures = new Set([last]), moved = start, same = 0;
-        for (let turn = 0; (same < 4 || performance.now() - moved < 600) && moved - start < 5000; turn++) {
-          // A hidden page gets one timer tick a second. Uneven steps keep a picture that flips on each tick from looking still.
-          await wait();
-          if (turn % 2) await wait();
-          const now = await look(e);
+        // Sample an existing 2D context in the timer callback. Waiting another frame
+        // on a throttled page can skip every second update of an alternating image.
+        const start = performance.now(), wait = ms => new Promise(done => setTimeout(done, ms));
+        const first = await look(e), flat = !!e.getContext('2d');
+        let last = first, pictures = new Set([last]), moved = start, same = 0;
+        for (let turn = 0; (same < 6 || performance.now() - moved < 600) && moved - start < 5000 && performance.now() - start < 10000; turn++) {
+          await wait([73, 139, 101, 181][turn % 4]);
+          const now = flat ? read(e) : await look(e);
           // A 3D canvas at rest can read back an earlier frame, or an empty one, so there only a new picture is movement.
           // It has drawn by then, so asking for a 2D context makes none.
-          if (now === last || (pictures.has(now) && !e.getContext('2d'))) same++; else { pictures.add(last = now); moved = performance.now(); same = 0; }
+          if (now === last || (pictures.has(now) && !flat)) same++; else { pictures.add(last = now); moved = performance.now(); same = 0; }
         }
         if (moved - start >= 5000) add(eye, 'moving picture', e, 'still moves by itself after 5 seconds', 'a pause button');
       }

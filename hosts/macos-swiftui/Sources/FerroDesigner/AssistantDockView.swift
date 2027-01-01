@@ -14,6 +14,7 @@ struct AssistantDockView: View {
     let panelWidth: Double
 
     @State private var showStagedPatchesSheet: Bool = false
+    @State private var showingDesignBrief = false
     @State private var previewPatch: StagedRepoPatch? = nil
     @State private var selectedStagedPatchID: String? = nil
     @State private var drawerFilter: Int = 0 // 0 = All, 1 = Assistant, 2 = MCP
@@ -81,6 +82,9 @@ struct AssistantDockView: View {
             } else {
                 sharedDock(palette: p, tokens: tokens)
             }
+        }
+        .sheet(isPresented: $showingDesignBrief) {
+            DesignerBriefView(store: store)
         }
         .sheet(isPresented: $showStagedPatchesSheet) {
             StagedRepoPatchSheet(
@@ -178,7 +182,7 @@ struct AssistantDockView: View {
         let proposals = proposalsByMessageID
 
         return FerroAssistantDock(
-            title: "Assistant",
+            title: store.activeDesignerBrief == nil ? "Assistant" : "Designer",
             dockEdge: dockEdgeBinding,
             pinned: pinnedBinding,
             collapsed: collapsedBinding,
@@ -224,6 +228,7 @@ struct AssistantDockView: View {
                 filterStrip(palette: p)
             },
             scopeTrailingSlot: {
+                designBriefButton
                 if !store.stagedRepoPatches.isEmpty {
                     stagedPatchesButton(palette: p)
                 }
@@ -283,6 +288,24 @@ struct AssistantDockView: View {
         }
     }
 
+    @ViewBuilder
+    private var designBriefButton: some View {
+        if store.activeDesignerBrief != nil {
+            Button { showingDesignBrief = true } label: {
+                Label("Brief", systemImage: "doc.text")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(rgb: store.activePalette.textPrimary))
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Review the design brief and share feedback")
+            .accessibilityLabel("Design brief")
+        }
+    }
+
     /// The Assistant as one panel of the tabbed dock: its conversation bar, the thread, a
     /// pending approval and the composer. The dock's own controls are in the tab bar.
     private func assistantPanel(palette p: ThemePalette, tokens: FerroThemeTokens) -> some View {
@@ -292,6 +315,7 @@ struct AssistantDockView: View {
                 scopeAndThreadMenu(palette: p, tokens: tokens)
                 Spacer(minLength: 4)
                 filterStrip(palette: p)
+                designBriefButton
                 if !store.stagedRepoPatches.isEmpty {
                     stagedPatchesButton(palette: p)
                 }

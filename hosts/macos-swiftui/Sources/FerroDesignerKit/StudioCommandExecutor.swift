@@ -589,8 +589,9 @@ public enum StudioCommandExecutor {
             ])
 
         case .assistantThreads:
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            guard let scope = Self.resolveConversationScope(arguments: arguments, persistence: persistence) else {
+                return fail("Choose an existing project or the global conversation scope.")
+            }
             let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
             let archive = convStore.loadArchive(for: scope)
             let threadRows: [[String: Any]] = archive.threads.map { t in
@@ -613,18 +614,19 @@ public enum StudioCommandExecutor {
             ])
 
         case .assistantThreadCreate:
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            guard let scope = Self.resolveConversationScope(arguments: arguments, persistence: persistence) else {
+                return fail("Choose an existing project or the global conversation scope.")
+            }
             let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
-            var archive = convStore.loadArchive(for: scope)
             let rawTitle = (arguments["title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let title = rawTitle.isEmpty ? "New conversation" : rawTitle
             let now = ConversationPersistenceStore.isoTimestamp()
             let thread = AssistantThread(id: UUID().uuidString, title: title, scope: scope, createdAt: now, updatedAt: now, messages: [])
-            archive.threads.insert(thread, at: 0)
-            archive.activeThreadID = thread.id
             do {
-                try convStore.saveArchive(archive, for: scope)
+                try convStore.updateArchive(for: scope) { archive in
+                    archive.threads.insert(thread, at: 0)
+                    archive.activeThreadID = thread.id
+                }
                 return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": thread.id, "title": thread.title])
             } catch {
                 return fail(error.localizedDescription)
@@ -634,34 +636,36 @@ public enum StudioCommandExecutor {
             guard let threadID = arguments["thread_id"], !threadID.isEmpty else {
                 return fail("missing required argument: thread_id")
             }
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
-            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
-            var archive = convStore.loadArchive(for: scope)
-            guard let found = archive.threads.first(where: { $0.id == threadID }) else {
-                return fail("thread not found: \(threadID)")
+            guard let scope = Self.resolveConversationScope(arguments: arguments, persistence: persistence) else {
+                return fail("Choose an existing project or the global conversation scope.")
             }
-            archive.activeThreadID = found.id
+            let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
             do {
-                try convStore.saveArchive(archive, for: scope)
+                let found = try convStore.updateArchive(for: scope) { archive in
+                    let index = try archive.index(of: threadID)
+                    archive.activeThreadID = threadID
+                    return archive.threads[index]
+                }
                 return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": found.id, "title": found.title, "message_count": found.messages.count])
             } catch {
                 return fail(error.localizedDescription)
             }
 
         case .assistantThreadClear:
-            let settings = persistence.loadSettings()
-            let scope = Self.resolveConversationScope(arguments: arguments, settings: settings)
+            guard let scope = Self.resolveConversationScope(arguments: arguments, persistence: persistence) else {
+                return fail("Choose an existing project or the global conversation scope.")
+            }
             let convStore = ConversationPersistenceStore(rootURL: persistence.rootURL)
-            var archive = convStore.loadArchive(for: scope)
+            let archive = convStore.loadArchive(for: scope)
             let targetID = arguments["thread_id"].flatMap { $0.isEmpty ? nil : $0 } ?? archive.activeThreadID
-            guard let targetID, let idx = archive.threads.firstIndex(where: { $0.id == targetID }) else {
+            guard let targetID else {
                 return fail("thread not found")
             }
-            archive.threads[idx].messages = []
-            archive.threads[idx].updatedAt = ConversationPersistenceStore.isoTimestamp()
             do {
-                try convStore.saveArchive(archive, for: scope)
+                try convStore.updateArchive(for: scope) { current in
+                    let index = try current.index(of: targetID)
+                    current.retireThread(at: index, delete: false)
+                }
                 return encode(["schema_version": 1, "ok": true, "scope": scope.storageKey, "thread_id": targetID])
             } catch {
                 return fail(error.localizedDescription)
@@ -886,21 +890,23 @@ public enum StudioCommandExecutor {
         }
     }
 
-    static func resolveConversationScope(arguments: [String: String], settings: AppSettings) -> ConversationScope {
-        let explicitScope = (arguments["scope"] ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if explicitScope == "global" {
-            return .global
+    private static func resolveConversationScope(
+        arguments: [String: String], persistence: DiskPersistenceStore
+    ) -> ConversationScope? {
+        let scope = (arguments["scope"] ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ["", "global", "project"].contains(scope) else { return nil }
+        if scope == "global" { return .global }
+        let settings = persistence.loadSettings()
+        let projects = persistence.loadProjects()
+        if let projectID = arguments["project"]?.trimmingCharacters(in: .whitespacesAndNewlines), !projectID.isEmpty {
+            return projects.contains { $0.id == projectID } ? .project(projectID) : nil
         }
-        if let explicitProj = arguments["project"], !explicitProj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .project(explicitProj.trimmingCharacters(in: .whitespacesAndNewlines))
+        if scope.isEmpty && settings.assistantScopePreference == .global { return .global }
+        if let active = settings.activeProjectID, projects.contains(where: { $0.id == active }) {
+            return .project(active)
         }
-        if settings.assistantScopePreference == .global {
-            return .global
-        }
-        if let activeProj = settings.activeProjectID, !activeProj.isEmpty {
-            return .project(activeProj)
-        }
-        return .global
+        if let first = projects.first { return .project(first.id) }
+        return scope.isEmpty ? .global : nil
     }
 
     /// The CSS custom properties of every variant the system has, one block per variant: dark, light, and

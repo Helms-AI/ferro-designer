@@ -32,6 +32,7 @@ public struct BrandMark: Codable, Equatable, Identifiable, Sendable {
     public var assetID: String?
     /// A product of the family; nil for the brand itself.
     public var product: String?
+    var evidence: BrandArtworkEvidence?
 }
 
 /// A figure that stands for a product in pictures. Its look and its pictures go along with every scene, so that it stays the same.

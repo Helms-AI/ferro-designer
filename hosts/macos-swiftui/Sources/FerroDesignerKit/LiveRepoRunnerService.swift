@@ -140,6 +140,11 @@ private final class LiveRepoProcessRegistry: @unchecked Sendable {
         _ = kill(-pgid, SIGKILL)
         var status: Int32 = 0
         _ = waitpid(pgid, &status, WNOHANG)
+        // A shell may exit before the system has collected its children.
+        let deadline = ContinuousClock.now + .seconds(1)
+        while kill(-pgid, 0) == 0 && ContinuousClock.now < deadline {
+            usleep(10_000)
+        }
     }
 
     func terminateAllSync() {
@@ -231,7 +236,7 @@ public actor LiveRepoSessionManager {
         }
     }
 
-    public init(quitGrace: TimeInterval = 0.4) {
+    public init(quitGrace: TimeInterval = 2) {
         self.quitGrace = quitGrace
     }
 
@@ -483,12 +488,17 @@ public actor LiveRepoSessionManager {
     public func stop() async {
         guard let app = running else {
             // Another stop is ending the app right now. Return when it is gone, like that stop.
-            if let ending { _ = await ending.wait(seconds: quitGrace + Self.forcedEndBound) }
+            if let ending { _ = await ending.wait(seconds: quitGrace + Self.forcedEndBound + 1) }
             return
         }
         running = nil
         pgidBox.set(nil)
-        ending = app.end
+        let groupEnd = ProcessEnd()
+        ending = groupEnd
+        defer {
+            groupEnd.signal()
+            if ending === groupEnd { ending = nil }
+        }
         LiveRepoProcessRegistry.shared.unregister(app.pgid)
         _ = kill(-app.pgid, SIGTERM)
         if await !app.end.wait(seconds: quitGrace) {
@@ -498,7 +508,13 @@ public actor LiveRepoSessionManager {
         // Processes the app started can outlive it; end the whole group.
         _ = kill(-app.pgid, SIGKILL)
         app.output.cancel()
-        if ending === app.end { ending = nil }
+        let deadline = ContinuousClock.now + .seconds(1)
+        while kill(-app.pgid, 0) == 0 && ContinuousClock.now < deadline {
+            // Cancellation of a client must not cancel cleanup.
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) { continuation.resume() }
+            }
+        }
     }
 }
 

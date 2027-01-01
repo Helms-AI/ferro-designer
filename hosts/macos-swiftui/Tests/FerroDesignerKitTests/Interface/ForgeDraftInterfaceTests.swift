@@ -28,7 +28,7 @@ final class ForgeDraftInterfaceTests: XCTestCase {
     private static let passes = ["v1 Spatial Scaffold", "v2 Live Geometry", "v3 PBR Maps", "v4 Parametric Binding"]
     private static let viewportControls = ["PBR", "Wireframe", "Clay", "Normals", "Iso", "Front", "Top", "Turntable"]
     private static let tuningControls = ["Profile Height", "Chamfer", "Seam Glow", "Explode Layers"]
-    private static let assetActions = ["History (1)", "Refine…", "Promote to System", "Export to Repo…", "Export"]
+    private static let assetActions = ["History (1)", "Refine…", "Promote to System", "Export to Repo…", "Export…"]
     /// The colour of a part that has no surface of its own yet.
     private static let blankSurface = [140, 145, 153]
 

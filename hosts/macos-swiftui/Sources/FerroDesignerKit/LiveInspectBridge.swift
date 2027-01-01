@@ -155,10 +155,49 @@ public enum LiveInspectBridge {
       if (window.__ferroInspectInstalled) return "already-installed";
       window.__ferroInspectInstalled = true;
       window.__ferroInspectActive = false;
-      var highlight = document.createElement("div");
-      highlight.id = "__ferro_inspect_overlay";
-      highlight.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #38bdf8;background:rgba(56,189,248,0.12);display:none;transition:all 60ms ease;";
-      document.documentElement.appendChild(highlight);
+
+      // Keep the page's styles, component paths and critique targets untouched.
+      // Each outline lives outside the body, only while it has a target.
+      function outline(border) {
+        var box = document.createElement("ferro-inspect-outline");
+        box.setAttribute("aria-hidden", "true");
+        box.style.cssText = "all:initial;position:fixed;pointer-events:none;box-sizing:border-box;" +
+          "z-index:2147483647;border:" + border + " #38bdf8;";
+        var target = null;
+        var resize = new ResizeObserver(draw);
+        function draw() {
+          if (!target) return;
+          if (!target.isConnected) return show(null);
+          var r = target.getBoundingClientRect();
+          box.style.display = r.width && r.height ? "block" : "none";
+          box.style.left = r.left + "px";
+          box.style.top = r.top + "px";
+          box.style.width = r.width + "px";
+          box.style.height = r.height + "px";
+        }
+        function show(element) {
+          if (target === element) return;
+          resize.disconnect();
+          target = element;
+          if (!target) { box.remove(); return; }
+          draw();
+          document.documentElement.appendChild(box);
+          resize.observe(target);
+        }
+        return { show, draw, get target() { return target; } };
+      }
+      var hover = outline("1px dashed");
+      var selection = outline("2px solid");
+      function clearHover() { hover.show(null); }
+      function redraw() { selection.draw(); hover.draw(); }
+      window.__ferroInspectClear = function() { clearHover(); selection.show(null); };
+      window.addEventListener("scroll", redraw, true);
+      window.addEventListener("resize", redraw);
+      window.addEventListener("blur", clearHover);
+      document.addEventListener("mouseleave", clearHover);
+      document.addEventListener("mouseout", function(e) {
+        if (!e.relatedTarget) clearHover();
+      }, true);
 
       function toHex(c) {
         if (!c) return "";
@@ -189,15 +228,8 @@ public enum LiveInspectBridge {
       \#(elementPathFunction)
 
       document.addEventListener("mousemove", function(e) {
-        if (!window.__ferroInspectActive) { highlight.style.display = "none"; return; }
-        var target = e.target;
-        if (!target || target === highlight) return;
-        var r = target.getBoundingClientRect();
-        highlight.style.display = "block";
-        highlight.style.left = r.left + "px";
-        highlight.style.top = r.top + "px";
-        highlight.style.width = r.width + "px";
-        highlight.style.height = r.height + "px";
+        if (!window.__ferroInspectActive || !(e.target instanceof Element)) return;
+        hover.show(e.target === selection.target ? null : e.target);
       }, true);
 
       document.addEventListener("click", function(e) {
@@ -205,7 +237,9 @@ public enum LiveInspectBridge {
         e.preventDefault();
         e.stopPropagation();
         var target = e.target;
-        if (!target || target === highlight) return;
+        if (!(target instanceof Element)) return;
+        clearHover();
+        selection.show(target);
         var cs = window.getComputedStyle(target);
         var payload = {
           selector: selectorFor(target),
@@ -228,7 +262,7 @@ public enum LiveInspectBridge {
 
     /// Toggles the installed click-to-inspect mode on or off.
     public static func clickInspectToggleScript(enabled: Bool) -> String {
-        "window.__ferroInspectActive = \(enabled ? "true" : "false"); if (!window.__ferroInspectActive) { var o = document.getElementById('__ferro_inspect_overlay'); if (o) o.style.display = 'none'; }"
+        "window.__ferroInspectActive = \(enabled ? "true" : "false"); if (!window.__ferroInspectActive) window.__ferroInspectClear?.();"
     }
 
     /// Sets a CSS custom property on `:root` and returns the value the page now holds.
