@@ -35,6 +35,15 @@ With `claude`, the answer for a 3D asset arrives piece by piece. The viewer show
 - **`codex` and a local Ollama answer in one piece.** The viewer then shows nothing of the new asset until the whole answer is there. So does a `claude` too old to answer in pieces, and every 2D asset.
 - **An answer that gives the parts as one list is still read.**
 
+## A call to `claude` leaves your own setup out
+
+Asset Forge asks `claude` for one answer, with no tools. The call loads nothing of your own Claude Code setup: no MCP servers, hooks, skills, plugins or `CLAUDE.md` files. Your sign-in stays.
+
+- **Why.** An asset needs none of the setup, and `claude` sends all of it to the model with every call. On a Mac with many MCP servers, one call went from about 187,000 input tokens to about 5,600, and the first part came after 2 seconds, not 8.
+- **How.** The call passes `--safe-mode` to `claude`.
+- **An older `claude`** names the option it does not know, and Asset Forge asks again without it. Without `--safe-mode`, the call passes `--strict-mcp-config` and `--disable-slash-commands`, which leave out the MCP servers and the skills. A `claude` that knows none of these gets the plain call, with your whole setup.
+- **An error that names no option is not asked again.** You see it with **Retry**.
+
 ## The buttons over the viewer
 
 | Button | What it does |

@@ -222,7 +222,7 @@ final class ForgeStagedGenerationTests: XCTestCase {
         XCTAssertTrue(launch.lineByLine)
         XCTAssertEqual(launch.arguments, [
             "-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-            "--tools", "", "--model", "sonnet"
+            "--safe-mode", "--tools", "", "--model", "sonnet"
         ])
         XCTAssertTrue(launch.input.contains("User request: a desk lamp"))
     }
@@ -355,7 +355,7 @@ final class ForgeStagedGenerationTests: XCTestCase {
 
         XCTAssertEqual(try result.get().scene3d, lamp)
         XCTAssertEqual(old.launches.map(\.lineByLine), [true, false])
-        XCTAssertEqual(old.launches.last?.arguments, ["-p", "--no-session-persistence", "--tools", "", "--model", "sonnet"])
+        XCTAssertEqual(old.launches.last?.arguments, ["-p", "--no-session-persistence", "--safe-mode", "--tools", "", "--model", "sonnet"])
         XCTAssertEqual(log.drafts, [])
     }
 
