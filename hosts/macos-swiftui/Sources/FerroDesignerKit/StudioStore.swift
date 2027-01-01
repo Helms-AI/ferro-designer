@@ -4070,7 +4070,7 @@ public final class StudioStore {
 
     public func exportActiveDesignSystem(target: String, to url: URL) throws {
         guard let ds = activeDesignSystem else { return }
-        let content = ds.exportSnapshot(for: designSystemPreviewVariant).exportTarget(target)
+        let content = StudioCommandExecutor.exportContent(for: ds, target: target, variant: designSystemPreviewVariant)
         try Data(content.utf8).write(to: url, options: .atomic)
         lastExportStatus = "Exported \(target) → \(url.lastPathComponent)"
         log("export", lastExportStatus)
