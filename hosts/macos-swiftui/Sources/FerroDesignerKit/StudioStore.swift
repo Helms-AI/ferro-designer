@@ -243,17 +243,8 @@ public final class StudioStore {
     public var mobbinSearchLoading: Bool = false
     public var mobbinSearchError: String? = nil
     private let connectorWatcher: ConnectorFileWatcher
-    public var storageProviders: [StorageProviderRecord] = [
-        StorageProviderRecord(id: "local-vault", name: "Local Vault", protocolLabel: "Filesystem", status: "Connected", isConnected: true, requiresNetwork: false, platformNote: "Zero network default"),
-        StorageProviderRecord(id: "git", name: "Git / GitHub", protocolLabel: "Git HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Configure repository"),
-        StorageProviderRecord(id: "icloud", name: "iCloud Drive", protocolLabel: "Container", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "macOS native"),
-        StorageProviderRecord(id: "google-drive", name: "Google Drive", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "drive.file scope"),
-        StorageProviderRecord(id: "onedrive", name: "OneDrive", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "App folder"),
-        StorageProviderRecord(id: "dropbox", name: "Dropbox", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Scoped access"),
-        StorageProviderRecord(id: "box", name: "Box", protocolLabel: "OAuth PKCE", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Versioned"),
-        StorageProviderRecord(id: "nextcloud-webdav", name: "Nextcloud / WebDAV", protocolLabel: "HTTPS", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "Self-hosted"),
-        StorageProviderRecord(id: "s3-compatible", name: "S3-Compatible", protocolLabel: "S3 API", status: "Not configured", isConnected: false, requiresNetwork: true, platformNote: "R2 · MinIO · AWS")
-    ]
+    /// The providers a person is offered. `storageSyncService` is the only place that decides the list.
+    public var storageProviders: [StorageProviderRecord] = []
     public var discoveredClaudeSystems: [DiscoveredDesignSystem] = []
     public var isImportingClaudeSystem: Bool = false
     public var claudeImportError: String? = nil
@@ -368,6 +359,7 @@ public final class StudioStore {
             configuredMcpServers: [],
             claudeAuth: nil
         )
+        self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
     }
 
     // MARK: - Computed State (Safe Optionals)
@@ -529,11 +521,7 @@ public final class StudioStore {
             secretStore: secretStore,
             configuredMcpServers: configuredMcpServerNames
         )
-        self.storageProviders = storageSyncService.probeProviders(
-            configs: storageConfigs,
-            secretStore: secretStore,
-            persistence: persistence
-        )
+        self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
     }
 
     public func refreshConnectorsAndStorageAsync() async {
@@ -542,11 +530,7 @@ public final class StudioStore {
             configuredMcpServers: configuredMcpServerNames,
             configs: connectorConfigs
         )
-        self.storageProviders = storageSyncService.probeProviders(
-            configs: storageConfigs,
-            secretStore: secretStore,
-            persistence: persistence
-        )
+        self.storageProviders = storageSyncService.probeProviders(configs: storageConfigs, persistence: persistence)
     }
 
     public func setRouteOverride(specialty: String, providerId: String) {

@@ -2,25 +2,34 @@
 
 Ferro Designer lets users add, edit, version, sync, and pull any `.ferro-ds/` design system across any configured **`@ferro/storage@1`** backend—mirroring the security and reliability model proven in **FerroCapture**.
 
-## 1. Nine Supported v0.1 Storage Backends
+## 1. Storage Providers in the macOS App
 
-| Provider ID | Scope / Protocol | Platform Notes |
+**Settings -> Storage** and `storage_list_providers` list only the providers that the app has code for.
+
+| Provider ID | What a sync does | Setting |
 | :--- | :--- | :--- |
-| **`local-vault`** | Local filesystem vault (default, zero network) | All platforms |
-| **`git`** | Git / GitHub Repository (branch/PR-friendly versioned `.ferro-ds/`) | All platforms |
-| **`icloud`** | Apple iCloud Drive / container path | macOS native (hidden/unavailable on non-macOS pickers) |
-| **`google-drive`** | OAuth 2.0 PKCE (`drive.file` least-privilege scope) | All platforms |
-| **`onedrive`** | Microsoft OneDrive OAuth 2.0 PKCE | All platforms |
-| **`dropbox`** | Dropbox OAuth 2.0 PKCE | All platforms |
-| **`box`** | Box OAuth 2.0 PKCE | All platforms |
-| **`nextcloud-webdav`** | WebDAV HTTPS + app password / OAuth | All platforms |
-| **`s3-compatible`** | S3 API BYO (Cloudflare R2, MinIO, AWS S3) | All platforms |
+| **`local-vault`** | Saves the `.ferro-ds` bundle in the app's own data folder. Always on, no network | None |
+| **`folder`** | Copies the `.ferro-ds` bundle into a folder you choose | `folder` |
+| **`icloud`** | Copies the `.ferro-ds` bundle into `FerroDesigner/systems` in iCloud Drive | None |
+| **`nextcloud-webdav`** | Uploads `design-system.json` to `<endpoint>/<system>/design-system.json` with an HTTPS `PUT` | `endpoint_url` |
+| **`s3-compatible`** | The same `PUT` as `nextcloud-webdav` | `endpoint_url` |
+
+- **The two endpoint providers send no credentials and do not sign the request.** They work only with an endpoint that accepts a `PUT` from anyone who can reach it. Access keys and request signing are not built.
+- **To keep a design system in Dropbox, Google Drive, OneDrive or Box,** give the `folder` provider a folder that the service's own sync app keeps.
+- Every sync but `local-vault` needs **Storage Sync** (section 4).
+
+### Providers from earlier versions
+
+Earlier versions also listed `git`, `google-drive`, `onedrive`, `dropbox` and `box`. The app never had code to sign in to them or to push to a Git repository. Each could only copy into a folder.
+
+- They are no longer offered.
+- One that already holds a folder stays on the list, because that sync works. Its row says **Folder** and shows the path. Clear the folder to take it off the list.
+- A folder saved on any other provider works the same way: the sync copies into that folder and does not call the service. The row says **Folder** while the folder is set.
 
 ## 2. Security & Secret Storage
 
-- **RFC 7636 PKCE (`S256`):** All OAuth cloud backends use system-browser PKCE login plus optional **Custom OAuth Client ID Override**.
-- **OS Secret Stores:** Credentials live strictly inside macOS Keychain, Windows Credential Manager, or Linux `libsecret` (displayed honestly as `Protected` with inline explanation, never a fake `Off` switch).
-- **Zero Leakage:** Tokens and S3 secret keys never appear in `.ferro-ds/`, logs, receipts, CLI stdout, or MCP responses.
+- **No storage provider signs in, and none keeps a credential.** Sign-in to a service is the job of the connectors (see `CONNECTORS.md`).
+- **An endpoint address carries no credentials.** `storage_configure` refuses an address with a user name, a password or a query string in it, and `storage_list_providers` hides credentials that were typed into the settings sheet.
 
 ## 3. Sync Reliability, Conflict Diff & DLQ
 

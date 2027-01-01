@@ -569,7 +569,6 @@ private extension StudioTools {
                         "id": .string(provider.id), "name": .string(provider.name), "status": .string(provider.status),
                         "is_ready": .bool(provider.isConnected), "requires_network": .bool(provider.requiresNetwork),
                         "endpoint_url": .text(config?.endpointURL.map { ToolLogRedactor.redact(text: $0) }),
-                        "repository": .text(config?.repository.map { ToolLogRedactor.redact(text: $0) }),
                         "folder": .text(config?.localFolderPath)
                     ]
                 }),
@@ -583,27 +582,27 @@ private extension StudioTools {
             mutatesDisk: true,
             inputProperties: [
                 "provider": providerInput,
-                "folder": ToolInput.text("Absolute path of an existing folder"),
-                "endpoint_url": ToolInput.text("Endpoint for nextcloud-webdav or s3-compatible, without credentials"),
-                "repository": ToolInput.text("owner/name, for git")
+                "folder": ToolInput.text("Absolute path of an existing folder, for the folder provider"),
+                "endpoint_url": ToolInput.text("Endpoint for nextcloud-webdav or s3-compatible, without credentials")
             ],
             requiredInputs: ["provider"]
         )) { context in
             let store = context.store
             let arguments = context.arguments
             let provider = try storageProvider(context, id: arguments.requiredText("provider"))
-            guard provider.id != "local-vault" else { throw StudioToolError.failed("local-vault needs no settings") }
-            let allowed: [String: Bool] = [
-                "folder": true, "repository": provider.id == "git",
-                "endpoint_url": ["nextcloud-webdav", "s3-compatible"].contains(provider.id)
-            ]
-            let given = allowed.keys.filter { arguments[$0] != nil }
-            guard !given.isEmpty else { throw StudioToolError.missingArgument("folder, endpoint_url or repository") }
-            for name in given where allowed[name] == false {
-                throw StudioToolError.invalidArgument(name: name, reason: "\(provider.id) does not use it")
-            }
             var config = store.storageConfigs[provider.id] ?? StorageProviderConfig()
-            if given.contains("folder") {
+            // Only the settings that the provider's sync reads can be set.
+            let offered = StorageProviderCatalog.kind(id: provider.id)
+                .map { StorageProviderCatalog.settings(for: $0, config: config) } ?? []
+            guard !offered.isEmpty else { throw StudioToolError.failed("\(provider.id) needs no settings") }
+            let given = StorageProviderSetting.allCases.filter { arguments[$0.rawValue] != nil }
+            guard !given.isEmpty else {
+                throw StudioToolError.missingArgument(offered.map(\.rawValue).joined(separator: " or "))
+            }
+            for setting in given where !offered.contains(setting) {
+                throw StudioToolError.invalidArgument(name: setting.rawValue, reason: "\(provider.id) does not use it")
+            }
+            if given.contains(.folder) {
                 let path = arguments.text("folder").map { NSString(string: $0).expandingTildeInPath }
                 var isDirectory: ObjCBool = false
                 if let path, !path.hasPrefix("/") || !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) || !isDirectory.boolValue {
@@ -611,17 +610,10 @@ private extension StudioTools {
                 }
                 config.localFolderPath = path
             }
-            if given.contains("endpoint_url") {
+            if given.contains(.endpoint) {
                 let endpoint = arguments.text("endpoint_url")
                 if let endpoint { try requireCleanURL("endpoint_url", endpoint, schemes: ["https", "http"]) }
                 config.endpointURL = endpoint
-            }
-            if given.contains("repository") {
-                let repository = arguments.text("repository")
-                if let repository, repository.range(of: #"^[\w.-]+/[\w.-]+$"#, options: .regularExpression) == nil {
-                    throw StudioToolError.invalidArgument(name: "repository", reason: "expected owner/name")
-                }
-                config.repository = repository
             }
             store.configureStorageProvider(id: provider.id, config: config)
             try requireSaved(store, \.storageConfigs, store.storageConfigs)
