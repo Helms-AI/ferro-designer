@@ -49,7 +49,7 @@ Every Ferro Design System is stored as a human-readable, Git-diffable, portable 
 
 ### Base Inheritance Modes (`origin.inheritance_mode`)
 - **`fork`:** Copies tokens, typography, color ramps, component specs, and guardrails into a fully independent `.ferro-ds/` bundle with no upstream diff tracking.
-- **`linked_base`:** Preserves upstream `origin` metadata so `connector_sync_diff` / `ds_diff` can preview upstream changes and perform an opt-in rebase without clobbering local Ferro overrides.
+- **`linked_base`:** Preserves upstream `origin` metadata. `ds_upstream_check` compares the system with a newer copy of its source, given by path, and `ds_upstream_apply` merges the changes. A value changed locally is kept unless you choose the upstream one.
 
 ## 3. Four New Design System Starting Points
 
@@ -87,9 +87,9 @@ Every managed `.ferro-ds/` artifact follows the **Claude Design System** anatomy
 ## 6. Cross-Repo Product Consumption
 
 Consuming products (`ferro-capture`, `ferro-desktop`, `ferro-ui`, or external apps) never receive unasked writes:
-1. **Export Packs** generated inside Ferro Designer.
-2. **Explicit Consumer Pull:** `ferro-designer pull --from <storage-backend> --system <id>@<semver> --target <format>` verifies `lock.sha256` before writing locally.
-3. **Live MCP Queries:** Coding agents call `ds_get_tokens`, `ds_get_component`, `ds_audit_screen`, `forge_mockup_2d`, and `forge_object_3d`.
+1. **Export Packs** generated inside Ferro Designer, or with `export_bundle` (CLI: `ferro-designer ds-export`).
+2. **Pull requests.** `project_sync_design` and `project_sync_components` open a pull request in a linked repository, each after a confirmation (see `PROJECTS_AND_GITHUB.md`). A command that pulls a design system from a storage provider is not built.
+3. **Live MCP Queries:** Coding agents call `ds_get` for the tokens and components, `repo_design_context` for what applies to one repository, `audit_repo` to check a repository against the system, and `forge_object_3d` for a 3D asset.
 
 ## 7. DESIGN.md Files
 

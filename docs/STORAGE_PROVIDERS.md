@@ -1,6 +1,6 @@
 # Storage Providers & Sync Specification (`@ferro/storage@1`)
 
-Ferro Designer lets users add, edit, version, sync, and pull any `.ferro-ds/` design system across any configured **`@ferro/storage@1`** backend—mirroring the security and reliability model proven in **FerroCapture**.
+Ferro Designer saves each design system as a `.ferro-ds/` bundle and syncs it to the **`@ferro/storage@1`** providers below.
 
 ## 1. Storage Providers in the macOS App
 
@@ -31,12 +31,14 @@ Earlier versions also listed `git`, `google-drive`, `onedrive`, `dropbox` and `b
 - **No storage provider signs in, and none keeps a credential.** Sign-in to a service is the job of the connectors (see `CONNECTORS.md`).
 - **An endpoint address carries no credentials.** `storage_configure` refuses an address with a user name, a password or a query string in it, and `storage_list_providers` hides credentials that were typed into the settings sheet.
 
-## 3. Sync Reliability, Conflict Diff & DLQ
+## 3. What a Sync Writes, and the Retry List
 
-- **SHA-256 Digest Verification:** Every sync verifies `receipts/lock.sha256` before and after transfer.
-- **EIP Idempotent Receiver + Dead Letter Queue (DLQ):** Failed or interrupted uploads enqueue deterministically into a local DLQ surfaced in **Storage Manager** with honest queue counts (`queued · failed`) and 1-click retry (`storage_dlq_retry`).
-- **Conflict Resolution:** When local and remote digests diverge, Ferro Designer shows a side-by-side token/component diff (`ds_diff` / `storage_conflicts`) and never silently overwrites either side.
-- **Explicit Consumer Pull:** Consuming repos run `ferro-designer pull --from <provider> --system <id>@<semver> --target <format>` to fetch a verified snapshot locally.
+A sync copies one way: from this Mac to the provider.
+
+- **A sync replaces the copy at the destination.** It does not read that copy first, so a change made only there is lost. A check for conflicts is not built. To compare before a sync, give the path of the other copy to `ds_upstream_check`.
+- **A bundle sync writes a digest.** `local-vault`, `folder` and `icloud` write `receipts/lock.sha256` with the bundle: the SHA-256 digest of the design system. The app checks it when it loads its saved systems, and does not load a bundle whose content does not match. `ds_import` reads a bundle folder without checking it. The two endpoint providers upload `design-system.json` alone, without the digest, and nothing is checked after the transfer.
+- **A failed sync waits for a retry.** It goes on a list that is saved on this Mac. **Settings -> Storage** shows the count, and each entry with its provider, its error and its number of attempts. **Retry Queued** and `storage_dlq_retry` run the waiting syncs again.
+- **Pulling is not built.** No command fetches a design system from a provider. To use a synced bundle on another Mac, import its folder with `ds_import`.
 
 ## 4. Process Policy Gate
 

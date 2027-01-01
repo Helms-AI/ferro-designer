@@ -110,7 +110,7 @@ Inside **New Design System -> Import from Claude Design**:
 2. Browse and select an existing Claude Design system in the visual picker.
 3. Choose an inheritance mode:
    - **`fork`:** Independent `.ferro-ds/` copy with no upstream tracking.
-   - **`linked_base`:** Records `origin` metadata (`connector`, `source_id`, `source_name`, `synced_at`, `inheritance_mode: "linked_base"`) in `design-system.json` so `connector_sync_diff` / `ds_diff` can preview upstream updates and run an opt-in rebase without overwriting local Ferro overrides.
+   - **`linked_base`:** Records `origin` metadata (`connector`, `source_id`, `source_name`, `synced_at`, `inheritance_mode: "linked_base"`) in `design-system.json`. To take later changes of the source, export it again and give the path to `ds_upstream_check`. It lists each difference and suggests what to take: the upstream value only where the local one has not changed. `ds_upstream_apply` merges the result. The app does not fetch the newer copy itself.
 
 ### Honest OAuth Boundary
 Claude Design has no public OAuth app for Ferro Designer. Sign-in runs through the Claude command line tool. When the tool is not installed, the app opens `claude.ai/design` in the browser, and the picker offers local Claude CLI `/design-sync` or direct export bundle import so base seeding always works.
