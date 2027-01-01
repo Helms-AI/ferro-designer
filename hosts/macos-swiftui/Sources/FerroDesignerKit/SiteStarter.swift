@@ -31,16 +31,21 @@ public struct SiteStarter: Sendable {
 
     public var files: [String: String] {
         var files = [
-            "package.json": manifest, "tsconfig.json": Self.compiler, ".gitignore": "node_modules\ndist\n.DS_Store\n",
+            "package.json": manifest, "tsconfig.json": Self.compiler, ".gitignore": "node_modules\ndist\n.DS_Store\n# Written from content/docs\n/docs\n/public/docs\n",
             "index.html": page, "SITE.md": notes, "src/main.ts": main,
-            "src/tokens.css": tokens, "src/base.css": Self.base, "src/motion.ts": Self.motion
+            "src/tokens.css": tokens, "src/base.css": Self.base, "src/motion.ts": Self.motion,
+            "src/fonts.ts": fonts.map { "import '\($0.file)';\n" }.joined(), "public/favicon.svg": favicon,
+            "content/docs/nav.json": "[\n  { \"title\": \"Start\", \"pages\": [\"install\"] }\n]\n",
+            "content/docs/install.md": "# Install\n\nHow to get \(title) and check that it works.\n\n## Before you start\n\nSay what the reader needs. Give each system its own one-line command, and run every command before you publish it.\n"
         ]
+        files.merge(Self.docsFiles) { own, _ in own }
         if kind == .scene { files["src/stage.ts"] = Self.stage }
         return files
     }
 
     private var manifest: String {
         let scene = kind == .scene ? ",\n  \"dependencies\": { \"three\": \"^0.188.0\" }" : ""
+        let packages = fonts.map { "\"\($0.package)\": \"^6.0.1\", " }.joined()
         let types = kind == .scene ? "\"@types/three\": \"^0.188.0\", " : ""
         return """
         {
@@ -49,10 +54,24 @@ public struct SiteStarter: Sendable {
           "version": "0.1.0",
           "type": "module",
           "scripts": { "dev": "vite", "build": "tsc && vite build", "preview": "vite preview" },
-          "devDependencies": { \(types)"typescript": "^7.1.0", "vite": "^8.4.0" }\(scene)
+          "devDependencies": { \(packages)\(types)"@types/node": "^26.6.12", "marked": "^18.4.5", "typescript": "^7.1.0", "vite": "^8.4.0" }\(scene)
         }
 
         """
+    }
+
+    /// Fonts of the design system that have a package. Others need one added by hand.
+    private var fonts: [(package: String, file: String)] {
+        let known = ["Syne": ("@fontsource/syne", "700"), "IBM Plex Mono": ("@fontsource/ibm-plex-mono", "400")]
+        return known.keys.sorted().compactMap { family in
+            guard tokens.contains(family), let (package, weight) = known[family] else { return nil }
+            return (package, "\(package)/\(weight).css")
+        }
+    }
+
+    /// A plain stand-in. `brand_logo_export` gives the real one.
+    private var favicon: String {
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"10\" fill=\"#0b0d12\"/><path d=\"M18 46V18h28v10H29v18z\" fill=\"#f1f5f9\"/></svg>\n"
     }
 
     private var page: String {
@@ -64,12 +83,14 @@ public struct SiteStarter: Sendable {
           <head>
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1" />
+            <meta name="application-name" content="\(name)" />
             <title>\(name)</title>
+            <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
             <script type="module" src="/src/main.ts"></script>
           </head>
           <body>\(canvas)
             <main>
-              <section data-scene><h1>\(name)</h1></section>
+              <section data-scene><h1>\(name)</h1><p><a href="docs/">Docs</a></p></section>
             </main>
           </body>
         </html>
@@ -89,11 +110,16 @@ public struct SiteStarter: Sendable {
 
         """ : ""
         return """
+        import './fonts';
         import './tokens.css';
         import './base.css';
+        import { startCopy } from './copy';
+        import { startInstall } from './install';
         import { startMotion } from './motion';
         \(scene)
         startMotion();
+        startCopy();
+        startInstall();
 
         """
     }
@@ -117,6 +143,9 @@ public struct SiteStarter: Sendable {
         - `src/tokens.css`: the brand's values. Use these variables for colour, type, space, radius and motion. `data-theme="light"` or `"dark"` on a section gives that section the other colour mode.
         - `src/motion.ts`: every `[data-scene]` gets `--progress` from 0 to 1 as it crosses the screen, and `--pin` while a tall scene holds its `[data-pin]` child. `[data-reveal]` gets `data-seen` once it is visible. The page gets `--scroll`, `--pointer-x` and `--pointer-y`.
         \(kind == .scene ? "- `src/stage.ts`: a WebGPU scene that falls back to WebGL 2. Build the scene in `compose`.\n" : "")
+        - `content/docs/*.md`: the documentation. Each file starts with `# Title`, an empty line and one summary line. `content/docs/nav.json` puts the files in groups. Link to another page by its name, such as `[Install](install#linux)`. The build fails on a link to a missing page.
+        - `src/copy.ts`: a `[data-copy]` button copies the code beside it. `src/install.ts`: `[data-install]` shows the visitor's own system first.
+
         ## Before you start
         - Install a package for each font in `src/tokens.css`. The family name must match, or the page falls back without an error.
         - On phones, give the scene its own place above the words. A fixed scene covers them.
@@ -124,8 +153,10 @@ public struct SiteStarter: Sendable {
         ## Before it is done
         - Every claim comes from a source: \(sources.isEmpty ? "the client's brief" : sources.joined(separator: ", ")). `repo_brief` names the file and line.
         - The page reads well with reduced motion, and without the 3D scene.
+        - It has an installation line for each system, run and working, real screenshots with no private data, and documentation for each thing the product does.
+        - `app_accessibility` shows no AA or AAA issues at 1920, 1440, 820 and 390 pixels, on the front page and on a documentation page.
         - `app_diagnostics` shows no problems and close to 60 frames a second.
-        - `app_capture` looks right at 1440, 820 and 390 pixels, from top to bottom.
+        - `app_capture` looks right at 1920, 1440, 820 and 390 pixels, from top to bottom, and with `motion` set to `reduced`.
 
         """
     }
@@ -139,9 +170,9 @@ public struct SiteStarter: Sendable {
     {
       "compilerOptions": {
         "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "lib": ["ES2022", "DOM", "DOM.Iterable"],
-        "types": ["vite/client"], "strict": true, "noUncheckedIndexedAccess": true, "noImplicitOverride": true, "noEmit": true, "skipLibCheck": true
+        "types": ["vite/client", "node"], "strict": true, "noUncheckedIndexedAccess": true, "noImplicitOverride": true, "noEmit": true, "skipLibCheck": true
       },
-      "include": ["src"]
+      "include": ["src", "docs-pages.ts", "vite.config.ts"]
     }
 
     """

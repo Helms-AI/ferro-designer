@@ -1,12 +1,13 @@
 import Foundation
 
 public enum DesignLessonKind: String, CaseIterable, Codable, Sendable {
-    case technique, good, bad
+    case technique, good, neutral, bad
 
     public var title: String {
         switch self {
         case .technique: return "Technique"
         case .good: return "Do"
+        case .neutral: return "It depends"
         case .bad: return "Avoid"
         }
     }

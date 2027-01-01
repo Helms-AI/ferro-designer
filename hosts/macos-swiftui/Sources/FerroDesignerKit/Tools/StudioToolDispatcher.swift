@@ -59,6 +59,11 @@ public final class StudioToolDispatcher {
         guard let descriptor else {
             return Self.failure("unknown tool: \(id.rawValue)")
         }
+        if let problem = Self.unknownOption(in: callArguments, for: descriptor) {
+            let refused = Self.failure(problem)
+            record(id, callArguments, refused, origin, clientName, started, outcome: .error)
+            return refused
+        }
         if let blocked = refusal(descriptor, origin: origin, granted: granted, confirmed: isConfirmed) {
             record(id, callArguments, blocked.result, origin, clientName, started, outcome: blocked.outcome)
             return blocked.result
@@ -99,6 +104,15 @@ public final class StudioToolDispatcher {
         if store.assistantConfig.accessMode == .unrestricted { return false }
         if d.requiresConfirmation { return true }
         return d.mutatesDisk && (store.executionMode == .director || !store.assistantConfig.autoApplyProposals)
+    }
+
+    /// Names an option that the tool does not have. Ignoring it could do something wider than the caller asked for.
+    private static func unknownOption(in arguments: StudioToolArguments, for d: StudioCapabilityDescriptor) -> String? {
+        let known = d.inputProperties.keys.sorted()
+        guard let name = arguments.values.keys.sorted().first(where: { !known.contains($0) && !StudioToolArguments.sharedOptions.contains($0) }) else { return nil }
+        guard !known.isEmpty else { return "\(d.id.rawValue) has no option \(name); it takes none" }
+        let close = known.first { $0.hasPrefix(name) || name.hasPrefix($0) }
+        return "\(d.id.rawValue) has no option \(name); " + (close.map { "did you mean \($0)?" } ?? "use \(known.joined(separator: ", "))")
     }
 
     private func refusal(

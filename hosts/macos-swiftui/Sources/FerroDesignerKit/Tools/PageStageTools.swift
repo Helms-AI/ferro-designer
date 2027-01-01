@@ -3,11 +3,13 @@ import Foundation
 /// Looking at the running page and using it, without the App Designer window.
 public enum PageStageTools: StudioToolModule {
     private enum Action: String, CaseIterable { case click, hover, type, press }
+    private enum Motion: String, CaseIterable { case full, reduced }
 
     private static let pageInput = ToolInput.text("A path such as /pricing, or a full address on this Mac (default: the running preview)")
     private static let sizeInputs = [
         "width": ToolInput.integer("Page width in pixels, 320 to 2560 (default: 1440)"),
-        "height": ToolInput.integer("Page height in pixels, 320 to 2560 (default: 900)")
+        "height": ToolInput.integer("Page height in pixels, 320 to 2560 (default: 900)"),
+        "motion": ToolInput.text("full (default), or reduced to see what a visitor gets who asked for reduced motion")
     ]
 
     public static let tools: [StudioTool] = [
@@ -24,6 +26,7 @@ public enum PageStageTools: StudioToolModule {
             let arguments = ctx.arguments
             var request = PageCaptureRequest()
             request.size = try size(arguments)
+            request.calm = try calm(arguments)
             if let scroll = arguments.text("scroll") {
                 guard let position = PageScrollPosition(scroll) else {
                     throw StudioToolError.invalidArgument(name: "scroll", reason: "use top, bottom, a percentage such as 50%, or pixels")
@@ -76,12 +79,13 @@ public enum PageStageTools: StudioToolModule {
             }
             var request = PageCaptureRequest()
             request.size = try size(arguments)
+            request.calm = try calm(arguments)
             request.frames = try arguments.int("frames", in: 1...12) ?? 1
             request.spread = .time
             request.duration = try arguments.double("seconds", in: 0.1...20) ?? 1
             let wait = try arguments.double("wait", in: 0...10) ?? 0.6
             let page = arguments.text("page")
-            try await ctx.store.usePage(page, size: request.size, action: action)
+            try await ctx.store.usePage(page, size: request.size, calm: request.calm, action: action)
             if request.frames == 1 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             return output(try await ctx.store.captureStage(request))
         },
@@ -90,9 +94,18 @@ public enum PageStageTools: StudioToolModule {
             "reload": ToolInput.flag("True to load the page again first")
         ].merging(sizeInputs) { first, _ in first }) { ctx in
             output(try await ctx.store.diagnosePage(
-                ctx.arguments.text("page"), size: try size(ctx.arguments), reload: try ctx.arguments.bool("reload") ?? false))
+                ctx.arguments.text("page"), size: try size(ctx.arguments), reload: try ctx.arguments.bool("reload") ?? false, calm: try calm(ctx.arguments)))
+        },
+        tool(.appAccessibility, "accessibility", "Check the running page against WCAG 2.2 AA and AAA: measured text contrast, names, target sizes, field edges and structure. Text over a picture is measured from the picture itself. Run it at each width and in each state of the page", inputs: [
+            "page": pageInput,
+            "reload": ToolInput.flag("True to load the page again first")
+        ].merging(sizeInputs) { first, _ in first }) { ctx in
+            output(try await ctx.store.auditPage(
+                ctx.arguments.text("page"), size: try size(ctx.arguments), reload: try ctx.arguments.bool("reload") ?? false, calm: try calm(ctx.arguments)))
         }
     ]
+
+    private static func calm(_ arguments: StudioToolArguments) throws -> Bool { try arguments.choice("motion", Motion.self) == .reduced }
 
     private static func size(_ arguments: StudioToolArguments) throws -> CGSize {
         CGSize(width: try arguments.int("width", in: 320...2560) ?? 1440, height: try arguments.int("height", in: 320...2560) ?? 900)

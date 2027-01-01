@@ -9,6 +9,8 @@ public enum PagePointerAction: String, CaseIterable, Sendable {
 /// A page that runs at any size without being on screen, so a tool can look at it and use it.
 @MainActor
 public protocol PageStaging: AnyObject {
+    /// Shows the page as a visitor sees it who asked for reduced motion. A change loads the page again.
+    var reducesMotion: Bool { get set }
     var url: URL? { get }
     /// Opens the page, or only resizes it when it is already open and `reload` is false.
     func show(_ url: URL, size: CGSize, reload: Bool) async throws
@@ -29,6 +31,13 @@ public final class WebPageStage: NSObject, PageStaging {
     private var loading: CheckedContinuation<Void, any Error>?
     private var loadTimeout: Task<Void, Never>?
     public private(set) var url: URL?
+    public var reducesMotion = false {
+        didSet {
+            guard reducesMotion != oldValue else { return }
+            if let web { install(in: web.configuration.userContentController) }
+            url = nil
+        }
+    }
     var timeout: TimeInterval = 20
 
     public override init() { super.init() }
@@ -114,11 +123,17 @@ public final class WebPageStage: NSObject, PageStaging {
         url = nil
     }
 
+    private func install(in content: WKUserContentController) {
+        content.removeAllUserScripts()
+        for source in reducesMotion ? [PageStageScripts.recorder, PageStageScripts.reducedMotion] : [PageStageScripts.recorder] {
+            content.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        }
+    }
+
     private func open(size: CGSize) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: PageStageScripts.recorder, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        install(in: configuration.userContentController)
         let frame = NSRect(origin: .zero, size: size)
         let web = WKWebView(frame: frame, configuration: configuration)
         web.navigationDelegate = self
@@ -169,6 +184,26 @@ extension WebPageStage: WKNavigationDelegate {
 }
 
 public enum PageStageScripts {
+    /// Makes the page act as if the visitor asked for reduced motion, in its scripts and its styles.
+    static let reducedMotion = """
+    (() => {
+      const calm = text => text.replace(/\\(\\s*prefers-reduced-motion\\s*(:\\s*reduce\\s*)?\\)/g, '(min-width: 0px)').replace(/\\(\\s*prefers-reduced-motion\\s*:\\s*no-preference\\s*\\)/g, '(max-width: 0px)');
+      const ask = window.matchMedia.bind(window);
+      window.matchMedia = query => ask(calm(String(query)));
+      const visit = rules => {
+        for (const rule of rules) {
+          if (rule.media && rule.media.mediaText.includes('prefers-reduced-motion')) rule.media.mediaText = calm(rule.media.mediaText);
+          if (rule.styleSheet) { try { visit(rule.styleSheet.cssRules); } catch {} }
+          if (rule.cssRules) visit(rule.cssRules);
+        }
+      };
+      const all = () => { for (const sheet of document.styleSheets) { try { visit(sheet.cssRules); } catch {} } };
+      new MutationObserver(all).observe(document, { childList: true, subtree: true, characterData: true });
+      addEventListener('load', all, true);
+      addEventListener('DOMContentLoaded', all);
+    })();
+    """
+
     /// Runs before the page's own scripts and keeps what went wrong.
     static let recorder = """
     (() => {

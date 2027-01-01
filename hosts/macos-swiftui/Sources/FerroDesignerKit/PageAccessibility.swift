@@ -1,0 +1,147 @@
+extension PageStageScripts {
+    /// Checks the running page against WCAG 2.2 and returns issues for AA, and the further ones for AAA.
+    static let accessibility = #"""
+    // A color on its way to another one is not what people read.
+    for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
+    const issues = { aa: new Map(), aaa: new Map() }, eye = new Map(), marked = window.__ferroWords = [];
+    const place = e => {
+      const parts = [];
+      for (let at = e; at && at !== document.documentElement && parts.length < 3; at = at.parentElement) {
+        if (at.id) { parts.unshift('#' + at.id); break; }
+        const name = [...at.classList].filter(c => /^[a-z][\w-]*$/i.test(c))[0];
+        parts.unshift(at.localName + (name ? '.' + name : ''));
+      }
+      return parts.join(' > ');
+    };
+    const add = (list, rule, e, found, needed, text) => {
+      const key = [rule, found, needed, e ? e.localName + e.className : ''].join('|');
+      const old = list.get(key);
+      if (old) { old.count++; return; }
+      list.set(key, { rule, where: e ? place(e) : 'page', found: String(found), needed: String(needed), count: 1, ...(text ? { text: text.trim().replace(/\s+/g, ' ').slice(0, 60) } : {}) });
+    };
+    const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+    const known = new Map();
+    // The canvas turns every CSS color notation into numbers.
+    const color = css => {
+      if (!known.has(css)) {
+        pen.clearRect(0, 0, 1, 1); pen.fillStyle = '#000'; pen.fillStyle = css; pen.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+        known.set(css, [r, g, b, a / 255]);
+      }
+      return known.get(css);
+    };
+    const over = (top, under) => [0, 1, 2].map(i => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+    const light = c => { const [r, g, b] = c.map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const contrast = (a, b) => { const x = light(a), y = light(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const shown = e => {
+      if (e.closest('[aria-hidden="true"], [inert]') || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+      return r.width > 1 && r.height > 1 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && s.clipPath !== 'inset(50%)';
+    };
+    // The solid color behind an element, and the ancestor that paints it. A picture on the way means nobody can compute it.
+    const behind = e => {
+      const layers = []; let picture = false;
+      for (let at = e; at; at = at.parentElement) {
+        const s = getComputedStyle(at), c = color(s.backgroundColor);
+        if (s.backgroundImage !== 'none') picture = true;
+        if (c[3] > 0) layers.push(c);
+        if (c[3] === 1) return { color: layers.reverse().reduce((under, c) => over(c, under)), by: at, picture };
+      }
+      return { color: layers.reverse().reduce((under, c) => over(c, under), [255, 255, 255, 1]), by: document.documentElement, picture };
+    };
+    const pictures = [...document.querySelectorAll('img, video, canvas, picture')].filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+      .map(e => ({ e, r: e.getBoundingClientRect() })).filter(p => p.r.width > 40 && p.r.height > 40);
+    const fixedOver = (e, r, by) => pictures.some(p => by.contains(p.e) && !e.contains(p.e) && r.left < p.r.right - 1 && r.right > p.r.left + 1 && r.top < p.r.bottom - 1 && r.bottom > p.r.top + 1);
+
+    for (const e of document.body.querySelectorAll('*')) {
+      const words = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' ');
+      if (!words.trim() || /^(script|style|noscript|option|title|desc)$/.test(e.localName) || e.closest(':disabled, [aria-disabled="true"]') || !shown(e)) continue;
+      const s = getComputedStyle(e), ground = behind(e);
+      const range = document.createRange(); range.selectNodeContents(e);
+      if (ground.picture || fixedOver(e, range.getBoundingClientRect(), ground.by)) { const before = eye.size; add(eye, 'text over a picture', e, 'not measured', 'AA 4.5, AAA 7', words); if (eye.size > before) { [...eye.values()].pop().mark = marked.push(e) - 1; } continue; }
+      let ink = color(s.color), alpha = ink[3];
+      if (alpha === 0) continue;
+      for (let at = e; at && at !== ground.by; at = at.parentElement) alpha *= Number(getComputedStyle(at).opacity);
+      ink = over([ink[0], ink[1], ink[2], alpha], ground.color);
+      const size = parseFloat(s.fontSize), large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700);
+      const ratio = contrast(ink, ground.color), found = (Math.floor(ratio * 100) / 100) + ':1';
+      const aa = large ? 3 : 4.5, aaa = large ? 4.5 : 7;
+      if (ratio < aa) add(issues.aa, 'text contrast', e, found, aa + ':1', words);
+      else if (ratio < aaa) add(issues.aaa, 'text contrast', e, found, aaa + ':1', words);
+    }
+
+    const nameOf = e => {
+      const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => id && document.getElementById(id)?.textContent || '').join(' ');
+      const inside = [...e.querySelectorAll('img[alt], [aria-label], svg title')].map(i => i.getAttribute('alt') || i.getAttribute('aria-label') || i.textContent).join(' ');
+      const visible = /^(input|select|textarea)$/.test(e.localName) ? (/^(submit|button|reset)$/.test(e.type) ? e.value : '') : e.textContent;
+      return [by, e.getAttribute('aria-label'), [...(e.labels || [])].map(l => l.textContent).join(' '), visible, inside, e.getAttribute('title'), e.getAttribute('alt')].find(t => t && t.trim()) || '';
+    };
+    for (const e of document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="application"], [tabindex="0"]')) {
+      const label = e.labels && e.labels[0];
+      if (!shown(e) && !(label && shown(label) && e.checkVisibility({ visibilityProperty: true }))) continue;
+      const scrollable = e.hasAttribute('tabindex') && !e.hasAttribute('role') && !/^(a|button|input|select|textarea|summary)$/.test(e.localName);
+      if (scrollable) continue;
+      if (!nameOf(e)) add(issues.aa, 'control without a name', e, 'none', 'a label');
+      const s = getComputedStyle(e);
+      if (/^(input|select|textarea)$/.test(e.localName) && !/^(range|radio|checkbox|submit|button|color|image)$/.test(e.type) && !e.disabled) {
+        const outer = behind(e.parentElement);
+        if (!outer.picture) {
+          const fill = over(color(s.backgroundColor), outer.color), edge = parseFloat(s.borderTopWidth) > 0 ? contrast(over(color(s.borderTopColor), outer.color), outer.color) : 1;
+          const best = Math.max(edge, contrast(fill, outer.color));
+          if (best < 3) add(issues.aa, 'field edge contrast', e, (Math.floor(best * 100) / 100) + ':1', '3:1');
+        }
+      }
+      const own = e.getBoundingClientRect(), box = label && /^(radio|checkbox)$/.test(e.type) ? label.getBoundingClientRect() : own;
+      const inSentence = s.display === 'inline' && e.parentElement && e.parentElement.textContent.trim().length > e.textContent.trim().length && /^(p|li|dd|td|figcaption|blockquote|span|em|strong)$/.test(e.parentElement.localName);
+      if (inSentence || (e.parentElement && /^h[1-6]$/.test(e.parentElement.localName))) continue;
+      const least = Math.round(Math.min(box.width, box.height));
+      if (least < 24) add(issues.aa, 'small target', e, least + ' px', '24 px', nameOf(e));
+      else if (least < 44) add(issues.aaa, 'small target', e, least + ' px', '44 px', nameOf(e));
+    }
+
+    const root = document.documentElement;
+    if (!root.lang) add(issues.aa, 'page language', null, 'none', 'lang on <html>');
+    if (!document.title.trim()) add(issues.aa, 'page title', null, 'none', 'a title');
+    if (!document.querySelector('main, [role="main"]')) add(issues.aa, 'main area', null, 'none', 'a <main> element');
+    if (/user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*1(\.0*)?\s*(,|$)/.test(document.querySelector('meta[name="viewport"]')?.content || '')) add(issues.aa, 'zoom', null, 'blocked', 'allowed');
+    if (root.scrollWidth > innerWidth + 1) add(issues.aa, 'sideways scrolling', null, root.scrollWidth + ' px', innerWidth + ' px');
+    for (const e of document.querySelectorAll('img:not([alt])')) add(issues.aa, 'picture without alt', e, 'none', 'alt text, or alt="" for decoration');
+    for (const e of document.querySelectorAll('canvas, svg[role="img"]')) if (!e.closest('[aria-hidden="true"]') && !nameOf(e)) add(issues.aa, 'graphic without a name', e, 'none', 'aria-label, or aria-hidden="true"');
+    for (const e of document.querySelectorAll('video[autoplay]:not([controls])')) add(eye, 'moving picture', e, 'plays by itself', 'a way to pause it after 5 seconds');
+    const heads = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')].filter(e => e.checkVisibility());
+    const firsts = heads.filter(e => e.localName === 'h1').length;
+    if (firsts !== 1) add(issues.aa, 'main heading', null, firsts + ' h1', '1 h1');
+    heads.forEach((e, i) => { const now = +e.localName[1], last = i ? +heads[i - 1].localName[1] : 0; if (i && now > last + 1) add(issues.aa, 'skipped heading level', e, 'h' + last + ' then h' + now, 'one step down', e.textContent); });
+    const ids = new Map();
+    for (const e of document.querySelectorAll('[id]')) ids.set(e.id, (ids.get(e.id) || 0) + 1);
+    for (const [id, count] of ids) if (count > 1) add(issues.aa, 'id used twice', document.getElementById(id), id, 'unique ids');
+    const list = map => [...map.values()].slice(0, 40);
+    return JSON.stringify({ aa: issues.aa.size === 0, aaa: issues.aa.size + issues.aaa.size === 0, aa_issues: list(issues.aa), aaa_issues: list(issues.aaa), check_by_eye: list(eye) });
+    """#
+
+    /// Brings marked words into view without drawing them. Returns their color and the place of each line.
+    static func showGround(of mark: Int) -> String {
+        #"""
+        const e = window.__ferroWords[\#(mark)];
+        const box = e.getBoundingClientRect();
+        scrollTo({ top: box.top + scrollY - (innerHeight - box.height) / 2, behavior: 'instant' });
+        await new Promise(done => setTimeout(done, 900));
+        const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+        const style = getComputedStyle(e);
+        pen.fillStyle = style.color; pen.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+        let seen = a / 255;
+        for (let at = e; at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity);
+        const range = document.createRange(), boxes = [];
+        for (const node of e.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); }
+        const hide = document.createElement('style'); hide.id = 'ferro-hide-words';
+        hide.textContent = '* { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; transition: none !important; caret-color: transparent !important }';
+        document.head.append(hide);
+        await new Promise(done => setTimeout(done, 120));
+        const size = parseFloat(style.fontSize);
+        return JSON.stringify({ ink: [r / 255, g / 255, b / 255, seen], large: size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700), boxes });
+        """#
+    }
+
+    static let showWords = "document.getElementById('ferro-hide-words')?.remove(); return 'ok';"
+}

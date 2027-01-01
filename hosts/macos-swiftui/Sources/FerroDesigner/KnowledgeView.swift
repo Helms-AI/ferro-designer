@@ -6,8 +6,34 @@ struct KnowledgeView: View {
     @Bindable var store: StudioStore
     @State private var query = ""
     @State private var kind: DesignLessonKind? = nil
+    @State private var shelf = Shelf.lessons
+
+    private enum Shelf: String, CaseIterable { case lessons = "Lessons", trials = "Trials" }
 
     var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("Show", selection: $shelf) { ForEach(Shelf.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 200)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(rgb: store.activePalette.bgSurface))
+            Divider()
+            switch shelf {
+            case .lessons: lessonShelf
+            case .trials: TrialShelf(store: store)
+            }
+        }
+        .onChange(of: store.knowledgeFocus, initial: true) { _, item in
+            if store.designTrials.contains(where: { $0.id == item }) { shelf = .trials } else if item != nil { shelf = .lessons }
+        }
+    }
+
+    @ViewBuilder private var lessonShelf: some View {
         let p = store.activePalette
         let lessons = store.findLessons(query: query, kind: kind)
         let open = store.designLessons.first { $0.id == store.knowledgeFocus } ?? lessons.first

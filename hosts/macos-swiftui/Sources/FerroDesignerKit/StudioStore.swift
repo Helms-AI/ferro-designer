@@ -122,6 +122,7 @@ public final class StudioStore {
     public internal(set) var forgeImagesInProgress = 0
     public internal(set) var brands: [String: BrandKit] = [:]
     public internal(set) var savedLessons: [DesignLesson] = []
+    public internal(set) var designTrials: [DesignTrial] = []
     /// The mark shown large on the Brand screen, and the open lesson on the Knowledge screen.
     public var brandFocus: String?
     public var knowledgeFocus: String?
@@ -466,6 +467,7 @@ public final class StudioStore {
         self.forgeHistory = persistence.loadForgeHistory()
         self.brands = persistence.loadBrands()
         self.savedLessons = persistence.loadDesignLessons()
+        self.designTrials = persistence.loadDesignTrials()
         self.wizardSessions = persistence.loadWizardSessions()
         self.stagedRepoPatches = persistence.loadStagedPatches()
         self.currentForgeAsset = forgeHistory.first
@@ -2796,6 +2798,11 @@ public final class StudioStore {
         let diskLessons = persistence.loadDesignLessons()
         if diskLessons != savedLessons {
             savedLessons = diskLessons
+            didChange = true
+        }
+        let diskTrials = persistence.loadDesignTrials()
+        if diskTrials != designTrials {
+            designTrials = diskTrials
             didChange = true
         }
         let diskForgeHistory = persistence.loadForgeHistory()

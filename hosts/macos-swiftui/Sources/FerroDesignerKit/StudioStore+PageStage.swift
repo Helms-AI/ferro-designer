@@ -17,12 +17,15 @@ public struct PageCaptureRequest: Sendable {
     /// How long the page gets to react after a move.
     public var wait: TimeInterval = 0.6
     public var reload = false
+    /// True for a visitor who asked for reduced motion.
+    public var calm = false
 
     public init() {}
 }
 
 private struct PageScrollReport: Decodable { let y: Int; let height: Int; let visible: Int }
 private struct PagePoint: Decodable { let x: Double; let y: Double }
+private struct PageWords: Decodable { let ink: [Double]; let large: Bool; let boxes: [TextGround.Box] }
 
 public extension StudioStore {
     /// The address a tool may open: the running preview, a path on it, or another page on this Mac.
@@ -44,9 +47,10 @@ public extension StudioStore {
     }
 
     /// Opens the page off screen and waits for its fonts.
-    private func stage(_ page: String?, size: CGSize, reload: Bool) async throws -> any PageStaging {
+    private func stage(_ page: String?, size: CGSize, reload: Bool, calm: Bool = false) async throws -> any PageStaging {
         let url = try stageURL(page: page)
         let stage = appDesigner.stage
+        if stage.reducesMotion != calm { stage.reducesMotion = calm }
         try await stage.show(url, size: size, reload: reload)
         _ = try await stage.evaluate(PageStageScripts.settle)
         return stage
@@ -54,7 +58,7 @@ public extension StudioStore {
 
     /// Looks at the page and returns one image: a single view, or a sheet of frames.
     func capturePage(_ page: String?, _ request: PageCaptureRequest) async throws -> ToolValue {
-        _ = try await stage(page, size: request.size, reload: request.reload)
+        _ = try await stage(page, size: request.size, reload: request.reload, calm: request.calm)
         return try await captureStage(request)
     }
 
@@ -115,8 +119,8 @@ public extension StudioStore {
     }
 
     /// Uses the page that the last capture left open.
-    func usePage(_ page: String?, size: CGSize, action: PageAction) async throws {
-        let stage = try await stage(page, size: size, reload: false)
+    func usePage(_ page: String?, size: CGSize, calm: Bool = false, action: PageAction) async throws {
+        let stage = try await stage(page, size: size, reload: false, calm: calm)
         switch action {
         case .pointer(let pointer, let target):
             let point: CGPoint
@@ -136,12 +140,53 @@ public extension StudioStore {
     }
 
     /// Errors, speed and weight of the page since it was loaded.
-    func diagnosePage(_ page: String?, size: CGSize, reload: Bool) async throws -> ToolValue {
-        let stage = try await stage(page, size: size, reload: reload)
+    func diagnosePage(_ page: String?, size: CGSize, reload: Bool, calm: Bool = false) async throws -> ToolValue {
+        let stage = try await stage(page, size: size, reload: reload, calm: calm)
         guard let report = ToolValue(json: try await stage.evaluate(PageStageScripts.diagnostics)), case .object = report else {
             throw StudioToolError.failed("the page returned an unreadable report")
         }
         return report
+    }
+
+    /// Contrast, names, sizes and structure, for WCAG AA and AAA.
+    func auditPage(_ page: String?, size: CGSize, reload: Bool, calm: Bool = false) async throws -> ToolValue {
+        let stage = try await stage(page, size: size, reload: reload, calm: calm)
+        guard let report = ToolValue(json: try await stage.evaluate(PageStageScripts.accessibility)), case .object(let fields) = report else {
+            throw StudioToolError.failed("the page returned an unreadable report")
+        }
+        return .object(try await measureTextOverPictures(fields, on: stage, width: Int(size.width)))
+    }
+
+    /// Hides the words, looks at what is behind them, and works out the lowest contrast.
+    private func measureTextOverPictures(_ fields: [String: ToolValue], on stage: any PageStaging, width: Int) async throws -> [String: ToolValue] {
+        var fields = fields
+        var left: [ToolValue] = [], measured: [ToolValue] = []
+        var aa = fields["aa_issues"]?.arrayValue ?? [], aaa = fields["aaa_issues"]?.arrayValue ?? []
+        for item in fields["check_by_eye"]?.arrayValue ?? [] {
+            guard case .object(var entry) = item, case .some(.number(let mark)) = entry.removeValue(forKey: "mark"), measured.count < 16 else {
+                left.append(item)
+                continue
+            }
+            let words = try Self.decodePageReply(PageWords.self, try await stage.evaluate(PageStageScripts.showGround(of: Int(mark))))
+            let picture = try await stage.capture(width: width)
+            _ = try await stage.evaluate(PageStageScripts.showWords)
+            guard let ratio = TextGround.lowestContrast(ink: words.ink, on: picture, boxes: words.boxes, pageWidth: width) else {
+                left.append(.object(entry))
+                continue
+            }
+            entry["found"] = .string(String(format: "%.2f:1", (ratio * 100).rounded(.down) / 100))
+            entry["needed"] = .string(words.large ? "AA 3, AAA 4.5" : "AA 4.5, AAA 7")
+            measured.append(.object(entry))
+            entry["rule"] = "text contrast over a picture"
+            if ratio < (words.large ? 3 : 4.5) { aa.append(.object(entry)) } else if ratio < (words.large ? 4.5 : 7) { aaa.append(.object(entry)) }
+        }
+        fields["aa_issues"] = .array(aa)
+        fields["aaa_issues"] = .array(aaa)
+        fields["aa"] = .bool(aa.isEmpty)
+        fields["aaa"] = .bool(aa.isEmpty && aaa.isEmpty)
+        fields["measured_over_pictures"] = .array(measured)
+        fields["check_by_eye"] = .array(left)
+        return fields
     }
 
     private static func decodePageReply<T: Decodable>(_ type: T.Type, _ raw: String) throws -> T {

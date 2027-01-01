@@ -12,6 +12,9 @@ final class FakeStage: PageStaging {
     private(set) var points: [(PagePointerAction, CGPoint)] = []
     private(set) var captures = 0
     private(set) var closed = false
+    var reducesMotion = false
+    /// What the accessibility audit returns.
+    var answer = "{}"
     /// Frames the page draws while a capture waits.
     var drawn = 1000
 
@@ -21,6 +24,7 @@ final class FakeStage: PageStaging {
     }
     func evaluate(_ body: String) async throws -> String {
         scripts.append(body)
+        if body.contains("aaa_issues") { return answer }
         if body.contains("getBoundingClientRect") && body.contains("x:") { return #"{"x":40,"y":50}"# }
         if body.contains("problems") { return #"{"problems":[{"kind":"gpu","text":"bad shader","count":1}],"fps":60}"# }
         if body.contains("const needed") { return String(drawn) }
@@ -171,6 +175,104 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(after, "20")
     }
 
+    private func audit(_ html: String) async throws -> ToolValue {
+        _ = NSApplication.shared
+        let file = h.root.appendingPathComponent("audit-\(UUID().uuidString).html")
+        try html.write(to: file, atomically: true, encoding: .utf8)
+        let real = WebPageStage()
+        defer { real.close() }
+        try await real.show(file, size: CGSize(width: 800, height: 600), reload: true)
+        let raw = try await real.evaluate(PageStageScripts.accessibility)
+        return try XCTUnwrap(ToolValue(json: raw))
+    }
+
+    private func rules(_ report: ToolValue, _ list: String) -> Set<String> {
+        Set((report[list]?.arrayValue ?? []).compactMap { $0["rule"]?.textValue })
+    }
+
+    func testTheAuditPassesAPageThatMeetsAAA() async throws {
+        let report = try await audit("""
+        <!doctype html><html lang="en"><head><title>Good</title></head><body style="margin:0;background:#fff;color:#111"><main><h1>Hello</h1>
+        <p>Plain text with <a href="#x" style="color:#111">a link</a> in it.</p><button style="width:120px;height:48px;color:#111;background:#eee">Go</button></main></body></html>
+        """)
+        XCTAssertEqual(report["aa"], true, report.jsonString)
+        XCTAssertEqual(report["aaa"], true, report.jsonString)
+    }
+
+    func testTheAuditFindsWhatFails() async throws {
+        let report = try await audit("""
+        <!doctype html><html><head><title>Bad</title></head><body style="margin:0;background:#fff">
+        <h1>One</h1><h3>Skipped</h3><p id="same" style="color:#aaa">Too faint</p><p id="same" style="color:#666">Only AA</p>
+        <button style="width:60px;height:30px"></button><img src="data:," width="50" height="50">
+        <input style="border:1px solid #eee;background:#fff" aria-label="Name"></body></html>
+        """)
+        XCTAssertEqual(report["aa"], false)
+        XCTAssertEqual(report["aaa"], false)
+        let needed: Set<String> = ["text contrast", "control without a name", "field edge contrast", "page language", "main area", "picture without alt", "skipped heading level", "id used twice"]
+        XCTAssertTrue(rules(report, "aa_issues").isSuperset(of: needed), report.jsonString)
+        XCTAssertTrue(rules(report, "aaa_issues").isSuperset(of: ["text contrast", "small target"]), report.jsonString)
+    }
+
+    /// Contrast on a photograph cannot be read from the styles, so it is measured from the pixels behind the words.
+    func testTextOverAPictureIsMeasured() async throws {
+        _ = NSApplication.shared
+        let html = """
+        <!doctype html><html lang="en"><head><title>Picture</title></head><body style="margin:0;background:#fff"><main>
+        <h1 style="margin:0;height:200px;color:#fff;background-image:linear-gradient(#000,#000)">Readable</h1>
+        <p style="margin:0;height:200px;color:#fff;background-image:linear-gradient(#ccc,#ccc)">Too faint</p></main></body></html>
+        """
+        let server = try CachingPictureServer(html: html)
+        defer { server.stop() }
+        let page = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = page
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.first?["found"], "21.00:1", r.body.jsonString)
+        XCTAssertEqual(r.body["aa"], false)
+        XCTAssertEqual(r.body["aa_issues"]?.arrayValue?.map { $0["text"]?.textValue }, ["Too faint"], r.body.jsonString)
+    }
+
+    func testReducedMotionReachesStylesAndScripts() async throws {
+        _ = NSApplication.shared
+        let file = h.root.appendingPathComponent("motion.html")
+        try """
+        <!doctype html><style>body { color: rgb(1, 1, 1) } @media (prefers-reduced-motion: reduce) { body { color: rgb(2, 2, 2) } }
+        @media (prefers-reduced-motion: no-preference) { body { margin: 7px } }</style><body>x
+        <script>document.title = String(matchMedia('(prefers-reduced-motion: reduce)').matches)</script></body>
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let real = WebPageStage()
+        defer { real.close() }
+        let state = "return [document.title, getComputedStyle(document.body).color, getComputedStyle(document.body).marginTop].join('|')"
+        let size = CGSize(width: 400, height: 300)
+        try await real.show(file, size: size, reload: false)
+        let full = try await real.evaluate(state)
+        real.reducesMotion = true
+        try await real.show(file, size: size, reload: false)
+        let calm = try await real.evaluate(state)
+        XCTAssertTrue(full.hasSuffix("|7px") || full.hasPrefix("true"), full)
+        XCTAssertEqual(calm, "true|rgb(2, 2, 2)|8px")
+    }
+
+    func testMotionIsPassedToThePage() async throws {
+        _ = await h.call(.appCapture, ["motion": "reduced", "wait": 0])
+        XCTAssertTrue(stage.reducesMotion)
+        _ = await h.call(.appCapture, ["wait": 0])
+        XCTAssertFalse(stage.reducesMotion)
+        let wrong = await h.call(.appCapture, ["motion": "none"])
+        XCTAssertTrue(wrong.isError)
+    }
+
+    func testTheAuditToolReturnsTheReport() async throws {
+        stage.answer = #"{"aa":true,"aaa":false,"aa_issues":[],"aaa_issues":[{"rule":"small target"}],"check_by_eye":[]}"#
+        let r = await h.call(.appAccessibility, ["width": 390, "height": 844])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(r.body["aa"], true)
+        XCTAssertEqual(r.body["aaa"], false)
+    }
+
     /// Opens a real page: scripts run, problems are recorded, a click arrives, and the picture is not blank.
     func testARealPageRunsOffScreen() async throws {
         _ = NSApplication.shared
@@ -208,7 +310,11 @@ private final class CachingPictureServer: @unchecked Sendable {
         set { lock.withLock { width = newValue } }
     }
 
-    init() throws {
+    /// A page to serve instead of the one with a picture.
+    private let html: String?
+
+    init(html: String? = nil) throws {
+        self.html = html
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -222,7 +328,7 @@ private final class CachingPictureServer: @unchecked Sendable {
                 let isPicture = String(decoding: data ?? Data(), as: UTF8.self).hasPrefix("GET /a.svg")
                 let body = isPicture
                     ? "<svg xmlns='http://www.w3.org/2000/svg' width='\(self.pictureWidth)' height='10'></svg>"
-                    : "<!doctype html><link rel=preload as=image href=/a.svg><img src=/a.svg>"
+                    : self.html ?? "<!doctype html><link rel=preload as=image href=/a.svg><img src=/a.svg>"
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: \(isPicture ? "image/svg+xml" : "text/html")\r\nCache-Control: max-age=3600\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n"
                 connection.send(content: Data((head + body).utf8), completion: .contentProcessed { _ in connection.cancel() })
             }

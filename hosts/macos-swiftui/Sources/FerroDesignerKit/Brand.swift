@@ -68,6 +68,11 @@ private struct LessonEnvelope: Codable {
     var lessons: [DesignLesson]
 }
 
+private struct TrialEnvelope: Codable {
+    var schemaVersion = 1
+    var trials: [DesignTrial]
+}
+
 extension PersistenceStoring {
     private var brandsURL: URL { rootURL.appendingPathComponent("brands.json") }
     private var lessonsURL: URL { rootURL.appendingPathComponent("design-lessons.json") }
@@ -83,6 +88,14 @@ extension PersistenceStoring {
     }
 
     func saveDesignLessons(_ lessons: [DesignLesson]) throws { try write(LessonEnvelope(lessons: lessons), to: lessonsURL) }
+
+    private var trialsURL: URL { rootURL.appendingPathComponent("design-trials.json") }
+
+    func loadDesignTrials() -> [DesignTrial] {
+        (try? JSONDecoder().decode(TrialEnvelope.self, from: Data(contentsOf: trialsURL)))?.trials ?? []
+    }
+
+    func saveDesignTrials(_ trials: [DesignTrial]) throws { try write(TrialEnvelope(trials: trials), to: trialsURL) }
 
     private func write<T: Encodable>(_ value: T, to url: URL) throws {
         let encoder = JSONEncoder()

@@ -10,10 +10,15 @@ All notable changes to `ferro-designer` are documented in this file.
 - **Pictures in Asset Forge:** `forge_image_generate` makes pictures with Astra or Nano Banana through the installed Codex and Antigravity tools. Refine a picture, export it as PNG, JPEG or AVIF, and attach it to a design system.
 - **Brand area:** keep product marks, wordmarks, lockups and app icons with the design system. `brand_board` shows them at each size on light and dark, and `brand_export` writes SVG, PNG, favicon and macOS icon files.
 - **Design knowledge base:** lessons about what works, what fails and how to build it, for web, desktop, mobile, brand, images, motion and 3D. Search with `knowledge_search`, and add with `knowledge_save`.
+- **Accessibility audit:** `app_accessibility` checks the running page against WCAG 2.2 AA and AAA. It measures text over a picture from the picture's own pixels.
+- **Reduced motion:** the page tools take `motion=reduced`, which shows the page to a visitor who asked for less motion.
+- **Documentation in new sites:** `site_create` adds Markdown pages with navigation, search, copy buttons, and installation commands for each system.
+- **Design trials:** `trial_suggest` offers combinations of layout, medium, motion, type, palette and interaction that were not tried yet. `trial_save` records whether each one was good, neutral or bad. The Knowledge screen shows them.
 - **Move to an item:** `studio_navigate` opens the Brand and Knowledge screens, and one asset, mark or lesson.
 
 ### Fixed
 - `app_capture` waits until the page has drawn enough frames after a scroll, and warns when it has not.
+- A tool refuses an option it does not know and names the right ones. Before, it ignored the option.
 - Reloading a page for a picture no longer shows old images or scripts.
 - New sites turn transitions off for reduced motion. The earlier setting could leave black text on a black page in Chrome.
 

@@ -46,7 +46,7 @@ private extension StudioTools {
             inputProperties: [
                 "screen": ToolInput.text("Screen: \(StudioScreen.allCases.map(\.rawValue).joined(separator: ", "))"),
                 "section": ToolInput.text("Design System section: \(DesignSystemSection.allCases.map(\.slug).joined(separator: ", "))"),
-                "item": ToolInput.text("What to show there: an asset ID (assetForge), mark ID (brand) or lesson ID (knowledge)")
+                "item": ToolInput.text("What to show there: an asset ID (assetForge), mark ID (brand), or lesson or trial ID (knowledge)")
             ],
             requiresRunningApp: true
         )) { context in
@@ -76,7 +76,9 @@ private extension StudioTools {
                     guard store.brand(for: store.activeDesignSystemID).marks.contains(where: { $0.id == item }) else { throw StudioToolError.notFound(kind: "mark", id: item) }
                     store.brandFocus = item
                 case .knowledge:
-                    guard store.designLessons.contains(where: { $0.id == item }) else { throw StudioToolError.notFound(kind: "lesson", id: item) }
+                    guard store.designLessons.contains(where: { $0.id == item }) || store.designTrials.contains(where: { $0.id == item }) else {
+                        throw StudioToolError.notFound(kind: "lesson or trial", id: item)
+                    }
                     store.knowledgeFocus = item
                 default: throw StudioToolError.invalidArgument(name: "item", reason: "\(screen.rawValue) has no items to open")
                 }

@@ -79,6 +79,14 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertEqual(brief.highlights.map(\.text), [claim])
     }
 
+    /// A misspelled option must not fall back to a wider result without a word.
+    func testAnUnknownOptionIsRefusedWithTheRightName() async throws {
+        let r = await h.call(.repoBrief, ["repo": "acme/anvil"])
+        XCTAssertTrue(r.isError)
+        let message = try XCTUnwrap(r.body["error"]?.textValue)
+        XCTAssertTrue(message.contains("repo") && message.contains("repos"), message)
+    }
+
     func testBriefNamesARepositoryItCannotRead() async {
         let unknown = await h.call(.repoBrief, ["repos": ["acme/none"]])
         XCTAssertTrue(unknown.isError)
@@ -111,6 +119,19 @@ final class SiteToolsTests: XCTestCase {
         let site = try XCTUnwrap(h.store.projects[0].repos.last)
         XCTAssertEqual(h.store.runPlan(for: site)?.kind, .webDevServer)
         XCTAssertEqual(try h.store.persistence.loadProjects().first?.repos.last?.fullName, "local/anvil-co")
+    }
+
+    func testNewSiteHasDocumentation() async throws {
+        let r = await h.call(.siteCreate, ["name": "Anvil"])
+        let folder = URL(fileURLWithPath: try XCTUnwrap(r.body["folder"]?.textValue))
+        func text(_ path: String) throws -> String { try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8) }
+        XCTAssertTrue(try text("content/docs/install.md").hasPrefix("# Install\n\nHow to get Anvil"))
+        XCTAssertTrue(try text("content/docs/nav.json").contains("\"install\""))
+        XCTAssertTrue(try text("docs-pages.ts").contains("export function writeDocs"))
+        XCTAssertTrue(try text("vite.config.ts").contains("writeDocs(root, site)"))
+        XCTAssertTrue(try text("src/docs.css").contains("--color-text-primary"))
+        XCTAssertTrue(try text("index.html").contains("name=\"application-name\" content=\"Anvil\""))
+        XCTAssertNotNil(ToolValue(json: try text("package.json"))?["devDependencies"]?["marked"])
     }
 
     /// A tiny transition on everything can leave inherited colours behind in Chrome, such as black text on black.

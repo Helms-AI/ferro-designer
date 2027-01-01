@@ -147,6 +147,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appCapture = "app_capture"
     case appInteract = "app_interact"
     case appDiagnostics = "app_diagnostics"
+    case appAccessibility = "app_accessibility"
     case repoBrief = "repo_brief"
     case siteCreate = "site_create"
 
@@ -172,6 +173,10 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case knowledgeSearch = "knowledge_search"
     case knowledgeSave = "knowledge_save"
     case knowledgeDelete = "knowledge_delete"
+    case trialSuggest = "trial_suggest"
+    case trialSave = "trial_save"
+    case trialList = "trial_list"
+    case trialDelete = "trial_delete"
 
     // Rest of the studio
     case studioStateGet = "studio_state_get"
