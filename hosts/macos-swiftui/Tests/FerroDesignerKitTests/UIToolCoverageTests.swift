@@ -152,6 +152,7 @@ final class UIToolCoverageTests: XCTestCase {
         "clearAssistantThread()": .tool(.assistantThreadClear),
         "deleteAssistantThread()": .tool(.assistantThreadDelete),
         "setAssistantScopePreference()": .tool(.assistantScopeSet),
+        "postDesignerFeedback()": .excluded("A person's feedback on a revision is distinct from a terminal's update."),
         "updateAssistantConfig()": .tool(.assistantConfigSet),
         "applyProposal()": .excluded("Accepts the assistant's own suggestion; each change has its own tool"),
         "resolveToolApproval()": .excluded(personOnly),
