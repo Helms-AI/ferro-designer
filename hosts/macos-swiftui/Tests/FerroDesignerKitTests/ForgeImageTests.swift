@@ -40,6 +40,17 @@ private final class FakeImageHarness: ProcessRunning, @unchecked Sendable {
     }
 }
 
+/// Gives back the next picture in a list, whatever it is asked for.
+private actor PictureQueue: ImageGenerating {
+    private var pictures: [CGImage] = []
+    func add(_ picture: CGImage) { pictures.append(picture) }
+    nonisolated func isAvailable(_ model: ForgeImageModel) -> Bool { true }
+    func generate(_ request: ForgeImageRequest) async throws -> CGImage {
+        guard !pictures.isEmpty else { throw ForgeImageError.noPicture("") }
+        return pictures.removeFirst()
+    }
+}
+
 @MainActor
 final class ForgeImageTests: XCTestCase {
     private var agentHome: URL!
@@ -207,6 +218,47 @@ final class ForgeImageTests: XCTestCase {
             XCTAssertTrue(refused.isError, crop)
             XCTAssertTrue(refused.body.jsonString.contains("400 x 200"), refused.body.jsonString)
         }
+    }
+
+    /// Two lamps glow in the second picture. A page needs their places to put buttons on them.
+    func testCompareSaysWhereTwoPicturesDiffer() async throws {
+        let pictures = PictureQueue()
+        let h = try ToolHarness(imageGenerator: pictures)
+        defer { h.cleanUp() }
+        func asset(_ title: String, _ picture: CGImage) async throws -> String {
+            await pictures.add(picture)
+            _ = await h.call(.forgeImageGenerate, ["prompt": .string(title), "title": .string(title)])
+            return try XCTUnwrap(h.store.forgeHistory.first).id
+        }
+        func scene(lit: [CGRect], width: Int = 400, height: Int = 200) throws -> CGImage {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(srgbRed: 0.3, green: 0.3, blue: 0.3, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.setFillColor(CGColor(srgbRed: 1, green: 0.2, blue: 0.1, alpha: 1))
+            lit.forEach { context.fill($0) }
+            return try XCTUnwrap(context.makeImage())
+        }
+        let cold = try await asset("cold", try scene(lit: []))
+        // Core Graphics counts up from the bottom, so the second lamp is near the top of the picture.
+        let hot = try await asset("hot", try scene(lit: [CGRect(x: 240, y: 140, width: 40, height: 40), CGRect(x: 40, y: 20, width: 80, height: 60)]))
+
+        let r = await h.call(.forgeAssetCompare, ["asset": .string(cold), "with": .string(hot)])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        let areas = r.body["areas"]?.arrayValue ?? []
+        XCTAssertEqual(areas.count, 2, r.body.jsonString)
+        func number(_ value: ToolValue?) -> Double { if case .number(let found)? = value { found } else { -1 } }
+        let expected: [[String: Double]] = [["left": 10, "top": 60, "width": 20, "height": 30], ["left": 60, "top": 10, "width": 10, "height": 20]]
+        for (area, wanted) in zip(areas, expected) {
+            for (key, value) in wanted { XCTAssertEqual(number(area[key]), value, accuracy: 0.6, "\(key) \(r.body.jsonString)") }
+        }
+
+        let same = await h.call(.forgeAssetCompare, ["asset": .string(cold), "with": .string(cold)])
+        XCTAssertEqual(same.body["areas"]?.arrayValue?.count, 0, same.body.jsonString)
+        let square = try await asset("square", try scene(lit: [], width: 200, height: 200))
+        let refused = await h.call(.forgeAssetCompare, ["asset": .string(cold), "with": .string(square)])
+        XCTAssertTrue(refused.isError, "pictures of another shape can't line up")
+        XCTAssertTrue(refused.body.jsonString.contains("400 x 200"), refused.body.jsonString)
     }
 
     func testPictureExportsToSizeAndJoinsTheDesignSystem() async throws {

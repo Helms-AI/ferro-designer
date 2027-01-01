@@ -162,6 +162,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case forgeAssetAttach = "forge_asset_attach"
     case forgeAssetExportRepo = "forge_asset_export_repo"
     case forgeAssetExport = "forge_asset_export"
+    case forgeAssetCompare = "forge_asset_compare"
     case forgeImageGenerate = "forge_image_generate"
     case forgeImageModels = "forge_image_models"
     case brandGet = "brand_get"

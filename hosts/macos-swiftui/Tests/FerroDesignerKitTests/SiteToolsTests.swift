@@ -178,6 +178,7 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertTrue(try text("src/docs.css").contains("--color-text-primary"))
         XCTAssertTrue(try text("src/docs.css").contains(".code { position: relative; padding-right: 96px;"), "the copy button has its own space")
         XCTAssertTrue(try text("src/docs.css").contains(".docs main img { max-width: 100%; height: auto; }"))
+        XCTAssertFalse(try text("src/docs.css").contains(".docs-search label { position: absolute"), "the search box keeps its visible label on phones")
         XCTAssertTrue(try text("src/docs.css").contains("main :is(td, li) > a:only-child { display: inline-flex; align-items: center; min-height: 44px"), "a link that stands alone is easy to hit")
         XCTAssertTrue(try text("index.html").contains("name=\"application-name\" content=\"Anvil\""))
         XCTAssertNotNil(ToolValue(json: try text("package.json"))?["devDependencies"]?["marked"])

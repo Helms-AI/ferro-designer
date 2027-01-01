@@ -1,8 +1,9 @@
+import CoreGraphics
 import Foundation
 
 /// Asset Forge generation, history and export.
 public enum AssetForgeTools: StudioToolModule {
-    public static let tools: [StudioTool] = [list, get, select, refine, refinements, status, cancel, attach, exportRepo, export, generateImage, imageModels]
+    public static let tools: [StudioTool] = [list, get, select, refine, refinements, status, cancel, attach, exportRepo, export, compare, generateImage, imageModels]
 
     private static let assetInput = ToolInput.text("Asset ID from forge_asset_list (default: the current asset)")
 
@@ -195,6 +196,27 @@ public enum AssetForgeTools: StudioToolModule {
             crop: context.arguments.text("crop"), cutOut: try context.arguments.bool("cut_out") ?? false
         )
         return ["format": .string(format.rawValue), "paths": .strings([url.path])]
+    }
+
+    private static let compare = StudioTool(describe(
+        .forgeAssetCompare, verb: "compare",
+        "Say where two pictures of one scene differ, as percentages of the picture, to place buttons, labels or a mask on the part that changes",
+        inputs: ["asset": assetInput, "with": ToolInput.text("Asset ID of the other version of the scene")], required: ["with"]
+    )) { context in
+        @MainActor func picture(_ asset: ForgeAsset) throws -> CGImage {
+            guard let file = context.store.forgeImageURL(asset) else { throw StudioToolError.failed("'\(asset.title)' is not a picture") }
+            return try PictureFile.read(file)
+        }
+        let other = try context.arguments.requiredText("with")
+        guard let second = context.store.forgeHistory.first(where: { $0.id.lowercased() == other.lowercased() }) else {
+            throw StudioToolError.notFound(kind: "asset", id: other)
+        }
+        let areas = try PictureDifference.areas(try picture(try asset(context)), try picture(second))
+        func rounded(_ value: Double) -> ToolValue { .number((value * 100).rounded() / 100) }
+        return ["areas": .array(areas.map {
+            ["left": rounded($0.left), "top": rounded($0.top), "width": rounded($0.width), "height": rounded($0.height),
+             "center": rounded($0.left + $0.width / 2)]
+        })]
     }
 
     @MainActor

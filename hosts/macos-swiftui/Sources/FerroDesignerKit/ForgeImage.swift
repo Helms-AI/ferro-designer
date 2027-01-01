@@ -74,6 +74,7 @@ public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
     case cannotEncode(String)
     case noGreenBackground
     case badCrop(String, width: Int, height: Int)
+    case differentShapes(String, String)
 
     public var errorDescription: String? {
         switch self {
@@ -85,6 +86,8 @@ public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
         case .cannotEncode(let format): return "this Mac cannot write \(format) pictures"
         case .badCrop(let crop, let width, let height):
             return "crop '\(crop)' does not fit; give left,top,width,height in pixels inside this \(width) x \(height) picture"
+        case .differentShapes(let first, let second):
+            return "one picture is \(first) and the other is \(second); compare two versions of one scene, made with forge_asset_refine"
         case .noGreenBackground:
             return "cut_out needs a picture on a flat green background; ask the model for 'one perfectly flat pure green (#00ff00) background with no shadow'"
         }

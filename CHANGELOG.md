@@ -5,6 +5,9 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `forge_asset_compare` says where two versions of a picture differ, in percent, to place buttons, labels or a mask there.
+- The search box in a new site's documentation keeps its visible label on phones.
+- Three design lessons: heat only the chosen part, pair each hotspot with a list, and check that a command does what it says.
 - `app_diagnostics` lists `cut_off_words`: text that runs under the edge of the page or of a box, where nobody can scroll to it.
 - `app_accessibility` checks only the dialog when a modal dialog is open. Before, it reported the dimmed page behind it.
 - Hover in `app_interact` reaches the page without a click first, so lamps, menus and tooltips that follow the pointer can be seen. Before, the page received nothing.
