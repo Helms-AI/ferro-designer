@@ -30,6 +30,7 @@ final class DesignerJobTests: XCTestCase {
 
 @MainActor
 private final class JobThreadFixture: DesignerJobThreads {
+    var direction = "Keep the switch"
     var decision = 0
     var revision = 1
     var deleted = false
@@ -37,7 +38,7 @@ private final class JobThreadFixture: DesignerJobThreads {
 
     func brief(store: StudioStore, project: String, thread: String) throws -> DesignerJobBrief {
         guard !deleted, project == "demo", thread == "header" else { throw StudioToolError.failed("Missing thread") }
-        return DesignerJobBrief(revision: revision, decision: decision, instructions: "Keep the switch")
+        return DesignerJobBrief(revision: revision, decision: decision, instructions: direction)
     }
 
     func publish(_ job: DesignerJob, in store: StudioStore) throws {
@@ -174,6 +175,16 @@ final class DesignerJobRuntimeTests: XCTestCase {
         }
         XCTAssertTrue(threads.delivered.isEmpty)
         XCTAssertTrue(h.store.designerJobs.contains(where: { $0.state == .interrupted }))
+    }
+
+    func testApprovalCannotBeReusedWhenSavedDirectionChangesWithoutANewBrief() async throws {
+        _ = try await start("scope", approval: true)
+        let pending = try XCTUnwrap(h.store.designerJobs.first?.pendingApproval)
+        threads.direction = "Keep the switch on the left"
+        XCTAssertThrowsError(try h.store.decideDesignerJob(pending, approve: true))
+        XCTAssertEqual(h.store.designerJobs.first?.state, .interrupted)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 0)
     }
 
     func testApprovalMustMatchCurrentRevisionAndCanOnlyRunOnce() async throws {

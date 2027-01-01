@@ -30,12 +30,16 @@ extension StudioStore {
             throw StudioToolError.failed("Choose Claude for a model request with a dollar limit.")
         }
         context.draftBudget = DesignerDraftBudget(maxSpendUSD: request.maxSpendUSD)
+        let remembered = brandDirectionNotes(projectID: request.project, systemID: system.id)
+        let digest = try designerDigest([DesignerIdentity.current.instructions, brief.instructions, remembered,
+                                         request.specialist?.focus ?? "", run.effort ?? "", activePalette.id.rawValue])
         let scope = DesignerJobScope(
+            instructionsDigest: digest,
             systemID: system.id, systemVersion: system.computeLockSha256(), decision: brief.decision,
             model: run.modelID, harness: run.harness.rawValue, directorReview: executionMode == .director)
         let prompt = """
         \(brief.instructions)
-        \(brandDirectionNotes(projectID: request.project, systemID: system.id))
+        \(remembered)
         \(request.specialist?.focus ?? "")
         Write a single design draft in plain text. Do not invoke tools, apply changes or issue actions.
         Task

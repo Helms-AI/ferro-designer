@@ -84,6 +84,7 @@ public struct DesignerJobApproval: Identifiable, Codable, Equatable, Sendable {
 }
 
 struct DesignerJobScope: Codable, Equatable, Sendable {
+    var instructionsDigest: String? = nil
     let systemID: String
     let systemVersion: String
     let decision: Int

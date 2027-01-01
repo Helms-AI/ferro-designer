@@ -70,7 +70,7 @@ extension StudioStore {
             }
             job.approved = approval
             job.pendingApproval = nil
-            job.record(.queued, "Approved for one model request.")
+            job.record(.queued, job.request.review == nil ? "Approved for one model request." : "Approved for the displayed local review limits.")
         }
         if job.state == .interrupted { throw StudioToolError.failed(job.message) }
         scheduleDesignerJob(job)
