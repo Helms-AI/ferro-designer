@@ -31,6 +31,8 @@ public struct AssistantContext: Sendable {
     /// The harness, model and effort this request runs, when a harness reported the model.
     /// Without it the engine places the model by its name.
     public var modelRun: AssistantModelRun?
+    public var designerBrief: DesignerBrief?
+    public var designerFeedback: String?
 
     public init(
         screen: StudioScreen,
@@ -283,7 +285,7 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         var historyBlock = ""
         if !context.conversationHistory.isEmpty {
             let formattedTurns = context.conversationHistory.suffix(12).map { msg -> String in
-                let role = msg.isUser ? "User" : "Assistant"
+                let role = msg.isUser ? (msg.author == "You" ? "User" : "Terminal") : "Assistant"
                 let snippet = msg.text.count > 1200 ? String(msg.text.prefix(1200)) + "…" : msg.text
                 return "\(role): \(snippet)"
             }
@@ -297,7 +299,9 @@ public struct LiveAssistantEngine: AssistantServing, Sendable {
         )
 
         return """
-        You are the Ferro Designer assistant embedded in a native cross-platform design studio.
+        \(DesignerIdentity.current.instructions)
+        \(context.designerBrief?.summary ?? "")
+        \(context.designerFeedback.map { "Latest direction from the person in the app — \($0)" } ?? "")
         \(modeGuidance)
         \(surfaceLines.joined(separator: "\n"))
         \(historyBlock)

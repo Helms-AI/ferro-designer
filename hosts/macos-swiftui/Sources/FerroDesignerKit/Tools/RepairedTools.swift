@@ -183,83 +183,13 @@ public enum RepairedTools: StudioToolModule {
             "prompt": ToolInput.text("Design question or instruction"),
             "system": ToolInput.system,
             "scope": ToolInput.text("Conversation to use: global or project"),
-            "project": ToolInput.text("Project ID when scope is project")
+            "project": ToolInput.text("Project ID when scope is project"),
+            "thread_id": ToolInput.text("Explicit conversation ID in the chosen scope"),
+            "request_id": ToolInput.text("Optional stable retry ID")
         ],
         requiredInputs: ["prompt"]
     )) { context in
-        guard context.origin.isExternal else {
-            throw StudioToolError.failed("you are the assistant; answer directly")
-        }
-        let store = context.store
-        let prompt = try context.arguments.requiredText("prompt")
-        let system = context.arguments.text("system") == nil ? store.activeDesignSystem : try context.designSystem()
-        let project = context.arguments.text("project") == nil ? store.activeProject : try context.project()
-        let scope = StudioCommandExecutor.resolveConversationScope(
-            arguments: context.arguments.flattened, settings: store.persistence.loadSettings()
-        )
-        await context.ensureHarnesses()
-        let specialty = CapabilityDispatchResolver.classify(prompt: prompt, screen: .designSystem).first ?? .uiDesignEye
-        let target = store.assistantTargets(for: [specialty]).first ?? store.resolvedDispatchTarget(for: specialty)
-
-        var archive = store.conversationStore.loadArchive(for: scope)
-        let threadID = ConversationPersistenceStore.ensureActiveThread(in: &archive, scope: scope).id
-        let history = archive.threads.first { $0.id == threadID }?.messages ?? []
-        let question = AssistantContext(
-            screen: .designSystem,
-            executionMode: store.executionMode,
-            palette: store.activePalette,
-            project: project,
-            designSystem: system,
-            routes: store.routes,
-            routedSpecialty: specialty,
-            accessMode: .readOnly,
-            conversationHistory: Array(history.suffix(store.assistantConfig.maxHistoryTurns)),
-            timeoutSeconds: TimeInterval(store.assistantConfig.timeoutSeconds)
-        )
-        let reply: AssistantReply
-        switch await store.respondUsingTools(
-            engine: store.assistantEngine, prompt: prompt, target: target, context: question,
-            access: .readOnly(caller: context.origin, isLiveApp: context.isLiveApp)
-        ) {
-        case .success(let answer): reply = answer
-        case .failure(let error): throw StudioToolError.failed(error.errorDescription ?? "the assistant did not answer")
-        }
-
-        try save(prompt: prompt, reply: reply, threadID: threadID, scope: scope, in: store)
-        return [
-            "design_system_id": .text(system?.id),
-            "scope": .string(scope.storageKey),
-            "thread_id": .string(threadID),
-            "prompt": .string(prompt),
-            "summary": .string(reply.text),
-            "model": .string(reply.modelLabel),
-            "proposal": try reply.proposal.map { try ToolValue(encoding: $0) } ?? .null
-        ]
-    }
-
-    /// Reads the thread again, because it may have grown while the model was answering.
-    @MainActor
-    private static func save(prompt: String, reply: AssistantReply, threadID: String, scope: ConversationScope, in store: StudioStore) throws {
-        var archive = store.conversationStore.loadArchive(for: scope)
-        if !archive.threads.contains(where: { $0.id == threadID }) {
-            let now = ConversationPersistenceStore.isoTimestamp()
-            archive.threads.insert(AssistantThread(
-                id: threadID, title: "New conversation", scope: scope, createdAt: now, updatedAt: now, messages: []
-            ), at: 0)
-            archive.activeThreadID = threadID
-        }
-        guard let index = archive.threads.firstIndex(where: { $0.id == threadID }) else { return }
-        let now = ConversationPersistenceStore.isoTimestamp()
-        if archive.threads[index].messages.isEmpty, archive.threads[index].title == "New conversation" {
-            archive.threads[index].title = ConversationPersistenceStore.deriveThreadTitle(from: prompt)
-        }
-        archive.threads[index].messages += [
-            AssistantMessage(id: UUID().uuidString, isUser: true, author: "CLI/MCP", modelLabel: "External", text: prompt, timestamp: now),
-            AssistantMessage(id: UUID().uuidString, isUser: false, author: "Ferro Assistant", modelLabel: reply.modelLabel, text: reply.text, proposal: reply.proposal, timestamp: now)
-        ]
-        archive.threads[index].updatedAt = now
-        try store.conversationStore.saveArchive(archive, for: scope)
-        if scope == store.effectiveConversationScope { store.loadConversationsForEffectiveScope() }
+        try await DesignerConversationTools.perform(.assistantAsk, context)
     }
 
     // MARK: Wizard

@@ -37,6 +37,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **Design System** | `ds_assets`, `ds_update_token`, `ds_create`, `ds_select`, `ds_get`, `ds_upsert_component`, `ds_list`, `ds_files_list`, `ds_principles_update`, `ds_token_delete`, `ds_tonal_ramp_apply`, `ds_theme_twins_derive`, `ds_contrast_audit`, `ds_contrast_autofix`, `ds_type_style_upsert`, `ds_type_style_delete`, `ds_density_set`, `ds_layout_grid_set`, `ds_z_layers_set`, `ds_interaction_states_set`, `ds_guardrails_set`, `ds_motion_set`, `ds_microcopy_rules_set`, `ds_iconography_set`, `ds_dataviz_set`, `ds_dataviz_regenerate`, `ds_component_delete`, `pattern_list`, `ds_asset_add`, `ds_reference_attach`, `ds_reference_remove`, `ds_import_sources`, `ds_import`, `ds_directions_explore`, `ds_directions_apply`, `design_md_library`, `design_md_plan`, `design_md_apply`, `ds_upstream_check`, `ds_upstream_apply`, `ds_visual_regression` |
 | **Studio navigation and undo** | `studio_set_palette`, `layout_panel_set`, `studio_state_get`, `studio_navigate`, `studio_undo`, `studio_redo` |
 | **Design checks** | `design_critique_diff`, `design_guardrails`, `design_suggest_copy`, `design_scaffold_pattern`, `design_extract_repo`, `design_extract_reference_dna` |
+| **Shared conversations** | `designer_brief`, `designer_consult`, `designer_converse`, `designer_progress` |
 | **Assistant** | `assistant_threads`, `assistant_thread_create`, `assistant_thread_select`, `assistant_thread_clear`, `assistant_ask`, `assistant_thread_delete`, `assistant_scope_set`, `assistant_config_set` |
 | **Connectors** | `connector_list`, `connector_add_custom`, `connector_discover_oauth`, `mobbin_search`, `connector_connect`, `connector_configure`, `connector_disconnect`, `connector_remove_custom`, `connector_account_set_default` |
 | **Releases** | `release_cut`, `release_preview`, `release_history` |
@@ -50,6 +51,17 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 1. **In-app assistant:** runs the tool on the open studio, reads the result, and repeats until it can answer.
 2. **CLI or MCP with the app open:** sends the call to the app over a private socket for that data folder. The change shows at once.
 3. **CLI or MCP with the app closed:** loads the saved data, runs the tool, and saves. App Designer, undo and other tools that need the open app return an error.
+
+### Continue a conversation from a terminal
+
+1. Use `designer_brief` with `project`, `request_id` and an `outcomes` list. Include `constraints`, `references` or `open_questions` as needed. Keep the returned `thread_id`. Passing it to a subsequent brief revises that thread.
+2. Call `designer_converse` with the project, thread, a fresh request ID and a `message` to post a terminal update. Send both `artifact_id` and `revision` to anchor the note. A message calls a model only when `reply` is true.
+3. Ask `designer_consult` a `question` for a read-only recommendation. Designer records the request before invoking the chosen model. If the call loses its connection, reuse the same request ID and input to retrieve its status or result. A different payload with that ID is rejected.
+4. Read `designer_progress` with the project and thread. Pass the previous `next_cursor` as `cursor` for the next page. History is available offline. A cleared conversation retains its cursor position and retires its old request IDs.
+
+Two terminal sessions can supply distinct, stable `participant` labels on writes. A label identifies a contributor and never grants approval. The CLI uses `designer brief`, `designer converse`, `designer consult` and `designer progress`. Pass array arguments as quoted JSON.
+
+The first update to an older conversation keeps its original file beside the upgraded archive with the suffix `.v1-backup`. To roll back, close Designer and terminal clients, preserve the updated file separately and restore a copy of the backup at the original path.
 
 ### Which design system the assistant changes
 
