@@ -2,13 +2,15 @@
 
 Ferro Designer is a macOS app that keeps a design system, syncs it to GitHub repositories by pull request, runs a linked app to show the design on it, and generates 2D and 3D assets. It works with the AI command line tools already on your Mac and needs no API key of its own. It is built on **Ferro** and **Ferro UI**, without Electron.
 
-This README describes version 0.3.0 as it is. Where you would expect a feature that is missing, it says **not built**.
+Version 0.4.0 adds live 3D drafts, Brand and Knowledge, and tools for building sites from linked repositories. See the [release downloads](https://github.com/Helms-AI/ferro-designer/releases/tag/v0.4.0) and [known limits](#not-built).
 
 ## What the app does
 
 | Screen | What you can do |
 | :--- | :--- |
-| **Projects** | Bind one design system to many GitHub repositories. Link, clone or create a repository. See how far each repository's tokens differ from the system, review the change, and open a sync pull request |
+| **Projects** | Bind one design system to many GitHub repositories. Link, clone or create a repository. Review token differences and open a sync pull request |
+| **Brand** | Save marks, wordmarks, app icons and character references with the design system. Check them at different sizes on light and dark backgrounds |
+| **Knowledge** | Search design lessons and keep a record of the choices you tried |
 | **Design System** | Edit a design system in 17 sections, from colours and typography to components, guardrails and microcopy. Tokens have three tiers (primitive, semantic, component) and light and dark values. Check contrast against the system's WCAG and APCA limits, cut a versioned release, and export to 12 formats |
 | **App Designer** | Run a linked repository's web app inside the tab. Switch between the site as it is (`Before`) and the site with the project's design system applied (`After`). Inspect elements, place components on a page, and write the components into the repository by pull request |
 | **Asset Forge** | Describe a 3D object or a 2D visual to the Assistant. A model returns a scene of basic shapes or an SVG, and the viewer shows it. With `claude`, a 3D asset is built in the viewer while the answer arrives, part by part and stage by stage. Look at a 3D asset as `PBR`, `Wireframe`, `Clay` or `Normals`, from the `Iso`, `Front` or `Top` camera, on a turntable. Step through its four passes, `v1` to `v4`, from the bare scaffold to the finished asset. Change its height, edge rounding, glow and the spread of its parts with four sliders. Refine it, keep it in the design system, or export it |

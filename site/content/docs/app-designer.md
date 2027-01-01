@@ -8,6 +8,12 @@ Your own running app, checked against the system.
 
 Choose a linked repository and press Run. App Designer finds the command, such as `npm run dev`, or shows a plain `index.html`. Look at 1440, 820 and 390 pixels wide.
 
+## Start a new site
+
+Ask your agent to run `repo_brief` on the project’s local repositories. Check the files and lines behind the proposed copy. Then ask for `site_create` with a name and the `story` or `scene` starter. Both use your design system. The scene starter adds a WebGPU stage.
+
+The new site appears as a local repository. Read its `SITE.md`, edit the pages and run it in App Designer. Use `app_capture` to compare several viewport sizes and `app_accessibility` to check contrast and motion.
+
 ## Critique
 
 **Visual Critique** reads the page and puts a number on each finding:

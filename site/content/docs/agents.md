@@ -30,4 +30,4 @@ Good first calls are `studio_state_get`, `project_list` and `ds_get`. Pass `sect
 - A result with `"confirmation_required": true` waits for your yes.
 - An unknown name is an error. The tools don’t guess.
 
-There is one exception: [exporting](export) in 0.3.0.
+To [export](export) a specific design system, give its ID to `export_bundle`.
