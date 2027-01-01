@@ -29,7 +29,7 @@ public struct WebConnectorRegistryBridge: Sendable {
         configDirectory: URL = FerroWebConnectorsInfo.defaultConfigDirectory(),
         mdmPolicyURL: URL? = URL(fileURLWithPath: "/Library/Managed Preferences/ai.ferro.web.connectors.json"),
         projectRootURL: URL? = nil,
-        vault: any SecretVault = KeychainSecretVault(),
+        vault: any SecretVault = SecretStorage.process.vault,
         discoveryClient: FerroWebConnectorsOAuth.OAuthDiscoveryClient = FerroWebConnectorsOAuth.OAuthDiscoveryClient()
     ) {
         self.configDirectory = configDirectory

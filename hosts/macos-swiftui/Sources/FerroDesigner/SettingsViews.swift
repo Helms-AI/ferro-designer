@@ -159,7 +159,7 @@ struct ConnectorsView: View {
                         Text("Connectors")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("\(store.connectors.count) services · \(connectedCount) connected · Shared Keychain registry")
+                        Text("\(store.connectors.count) services · \(connectedCount) connected · \(SecretStorage.process.summary)")
                             .font(.system(size: 12))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
