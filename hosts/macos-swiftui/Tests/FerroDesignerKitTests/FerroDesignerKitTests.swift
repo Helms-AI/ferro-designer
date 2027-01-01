@@ -31,13 +31,16 @@ private struct MockHarnessDiscovery: HarnessDiscovering {
 
 private struct MockAssistantEngine: AssistantServing {
     let result: Result<AssistantReply, AssistantError>
+    /// How long the reply takes. Tests must wait for the turn to finish, not for a fixed time.
+    var delay: Duration = .zero
     func respond(
         prompt: String,
         modelID: String,
         modelLabel: String,
         context: AssistantContext
     ) async -> Result<AssistantReply, AssistantError> {
-        result
+        try? await Task.sleep(for: delay)
+        return result
     }
 }
 
@@ -339,7 +342,7 @@ final class FerroDesignerKitTests: XCTestCase {
     }
 
     @MainActor
-    func testStudioStoreBootstrapCleanStateUndoRedoAndAssistant() async {
+    func testStudioStoreBootstrapCleanStateUndoRedoAndAssistant() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-store-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let mockAsset = ForgeAsset(
@@ -376,7 +379,7 @@ final class FerroDesignerKitTests: XCTestCase {
             persistence: DiskPersistenceStore(rootURL: tmp),
             harnessDiscovery: MockHarnessDiscovery(snapshot: snap),
             assetGenerator: MockAssetGenerator(result: .success(mockAsset)),
-            assistantEngine: MockAssistantEngine(result: .success(reply)),
+            assistantEngine: MockAssistantEngine(result: .success(reply), delay: .milliseconds(240)),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -405,7 +408,11 @@ final class FerroDesignerKitTests: XCTestCase {
         // Assistant proposal on non-forge screen
         store.aiInput = "Suggest a lighter palette"
         store.submitAssistantPrompt()
-        try? await Task.sleep(nanoseconds: 80_000_000)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while store.isAssisting && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(store.isAssisting, "The assistant did not finish its turn")
         XCTAssertEqual(store.messages.last?.proposal?.id, "p1")
         store.applyProposal("p1")
         XCTAssertEqual(store.paletteID, .ferroLight)
@@ -414,7 +421,7 @@ final class FerroDesignerKitTests: XCTestCase {
         store.navigate(to: .assetForge)
         store.aiInput = "Generate a brass desk lamp"
         store.submitAssistantPrompt()
-        try? await Task.sleep(nanoseconds: 80_000_000)
+        _ = try await XCTUnwrap(store.forgeTask).value.get()
         XCTAssertEqual(store.currentForgeAsset?.id, "gen-lamp-1")
         XCTAssertEqual(store.forgeHistory.count, 1)
         XCTAssertFalse(store.isForging)
