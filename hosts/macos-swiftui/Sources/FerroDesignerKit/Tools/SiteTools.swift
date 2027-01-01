@@ -30,11 +30,11 @@ public enum SiteTools: StudioToolModule {
             },
         StudioTool(StudioCapabilityDescriptor(
             id: .siteCreate, cliVerb: "site", cliSubverb: "create", category: "projects",
-            summary: "Create a website in a new local folder and link it to the project, with the design system's values, a scroll engine and, for scene, a WebGPU stage. Edit its files, then run it with app_preview_start. Nothing is sent to GitHub",
+            summary: "Create a website or the design of an app screen in a new local folder and link it to the project, with the design system's values. A website gets a scroll engine and documentation pages. Edit its files, then run it with app_preview_start. Nothing is sent to GitHub",
             mutatesDisk: true,
             inputProperties: [
                 "name": ToolInput.text("Name of the site, such as Acme Launch"),
-                "starter": ToolInput.text("story for scroll-driven HTML and CSS (default), or scene to add WebGPU 3D"),
+                "starter": ToolInput.text("story for scroll-driven HTML and CSS (default), scene to add WebGPU 3D, or app for one screen of a desktop or mobile app"),
                 "system": ToolInput.text("Design system ID (default: the project's)"),
                 "project": ToolInput.project,
                 "parent_dir": ToolInput.text("Absolute folder for the new site folder (default: Ferro Designer's sites folder)")
