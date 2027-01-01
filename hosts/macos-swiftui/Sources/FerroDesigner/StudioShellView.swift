@@ -9,265 +9,21 @@ struct StudioShellView: View {
     var body: some View {
         let p = store.activePalette
         VStack(spacing: 0) {
-            // Single clean top bar
-            HStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    BezierBrandMark(palette: p)
-                    HStack(spacing: 0) {
-                        Text("FERRO")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color(rgb: p.textPrimary))
-                        Text("DESIGNER")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color(rgb: p.accent))
-                    }
-                }
+            // The top bar lives in StudioTopBar.swift.
+            StudioTopBar(store: store)
 
-                // Projects Dropdown
-                Menu {
-                    if store.projects.isEmpty {
-                        Text("No projects yet")
-                    } else {
-                        ForEach(store.projects) { proj in
-                            Button(proj.name) {
-                                store.selectProject(id: proj.id)
-                                store.navigate(to: .projects)
-                            }
-                        }
-                    }
-                    Divider()
-                    Button("+ New Project") { store.showNewProjectSheet = true }
-                    Button("Guided New Project…") {
-                        Task {
-                            _ = await store.startWizard(
-                                flow: .newProjectOnboarding,
-                                goal: "Set up a new project and bind repositories"
-                            )
-                        }
-                    }
-                    Button("Link GitHub Repo…") { store.showLinkRepoSheet = true }
-                        .disabled(store.activeProject == nil)
-                } label: {
-                    Text("\(store.activeProject?.name ?? "No Project")")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-
-                // Design System Dropdown
-                Menu {
-                    if let notice = store.projectSystemAlignment.notice {
-                        Text(notice)
-                        if case .differs(let mismatch) = store.projectSystemAlignment {
-                            Button("Open \(mismatch.systemName)") {
-                                store.selectDesignSystem(id: mismatch.systemID)
-                            }
-                        }
-                        Divider()
-                    }
-                    if store.designSystems.isEmpty {
-                        Text("No design systems yet")
-                    } else {
-                        ForEach(store.designSystems) { ds in
-                            Button(ds.name) {
-                                store.selectDesignSystem(id: ds.id)
-                                store.navigate(to: .designSystem)
-                            }
-                        }
-                    }
-                    Divider()
-                    Button("New Blank System") {
-                        let name = "Design System \(store.designSystems.count + 1)"
-                        store.createBlankDesignSystem(name: name)
-                        store.navigate(to: .designSystem)
-                    }
-                    Button("Guided New System…") {
-                        Task {
-                            _ = await store.startWizard(
-                                flow: .newDesignSystem,
-                                goal: "Create a cohesive design system tailored to this product"
-                            )
-                        }
-                    }
-                    Button("Start from Ferro Core Template") {
-                        let name = store.designSystems.contains(where: { $0.id == "ferro-core" })
-                            ? "Ferro Core \(store.designSystems.count + 1)" : "Ferro Core"
-                        store.createDesignSystemFromTemplate(name: name)
-                        store.navigate(to: .designSystem)
-                    }
-                    Button("Import from Claude Design…") { store.showClaudeImportSheet = true }
-                    Divider()
-                    ForEach(ThemePaletteID.allCases) { tid in
-                        Button("Palette: \(ThemePalette.resolve(tid).name)") {
-                            store.setPalette(tid)
-                        }
-                    }
-                } label: {
-                    Text("\(store.activeDesignSystem?.name ?? "No System")")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-
-                if let notice = store.projectSystemAlignment.notice {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(rgb: p.warning))
-                        .help(notice)
-                        .accessibilityLabel(notice)
-                }
-
-                Spacer()
-
-                // Primary Workspace Tabs
-                HStack(spacing: 4) {
-                    ForEach(StudioScreen.allCases.filter(\.isPrimaryTab)) { tab in
-                        Button {
-                            store.navigate(to: tab)
-                        } label: {
-                            Text(tab.title)
-                                .font(.system(size: 12.5, weight: store.screen == tab ? .semibold : .medium))
-                                .foregroundStyle(store.screen == tab ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .overlay(alignment: .bottom) {
-                                    if store.screen == tab {
-                                        Rectangle()
-                                            .fill(Color(rgb: p.accent))
-                                            .frame(height: 2)
-                                    }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Spacer()
-
-                // GitHub identity menu (zero orgs listed here) + Settings menu
-                HStack(spacing: 8) {
-                    if let syncNotice = store.lastLiveSyncNotice, !syncNotice.isEmpty {
-                        Button {
-                            store.toggleMcpStreamDrawer()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(Color(rgb: store.policy.pauseExternalMcpWrites ? p.warning : p.success))
-                                    .frame(width: 6, height: 6)
-                                Text(syncNotice)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(Color(rgb: p.textSecondary))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: 220, alignment: .leading)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(rgb: p.bgElevated))
-                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Open Live MCP Stream")
-                    }
-
-                    Button {
-                        store.toggleMcpStreamDrawer()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "waveform.path.ecg")
-                                .font(.system(size: 11))
-                            Text(store.unreadMcpEventCount > 0 && !store.isMcpStreamDrawerOpen ? "MCP Stream (\(store.unreadMcpEventCount))" : "MCP Stream")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .foregroundStyle(Color(rgb: store.isMcpStreamDrawerOpen ? p.accent : p.textSecondary))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(rgb: p.bgElevated))
-                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: store.isMcpStreamDrawerOpen ? p.accent : p.borderSubtle), lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .help("Toggle Live MCP Stream drawer")
-
-                    Menu {
-                        if store.githubUser.isEmpty {
-                            Text("Not signed in to GitHub")
-                        } else {
-                            Text("Signed in as @\(store.githubUser)")
-                        }
-                        if store.githubAccounts.count > 1 {
-                            Menu("Switch Account") {
-                                ForEach(store.githubAccounts) { acct in
-                                    Button {
-                                        Task { await store.switchGitHubAccount(login: acct.login) }
-                                    } label: {
-                                        if acct.login.lowercased() == store.githubUser.lowercased() {
-                                            Label("@\(acct.login)", systemImage: "checkmark")
-                                        } else {
-                                            Text("@\(acct.login)")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Divider()
-                        Button("Refresh GitHub") {
-                            Task { await store.refreshGitHub() }
-                        }
-                        Button("Open Projects") {
-                            store.navigate(to: .projects)
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: store.githubUser.isEmpty ? "person.crop.circle.badge.exclamationmark" : "person.crop.circle.fill")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color(rgb: store.githubUser.isEmpty ? p.warning : p.textSecondary))
-                            Text(store.githubUser.isEmpty ? "GitHub: signed out" : "@\(store.githubUser)")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(rgb: p.bgElevated))
-                        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-
-                    Menu {
-                        Button("Capability Router") { store.navigate(to: .router) }
-                        Button("Connectors") { store.navigate(to: .connectors) }
-                        Button("Storage") { store.navigate(to: .storage) }
-                        Button("CLI / MCP & Audit") { store.navigate(to: .cliMcp) }
-                    } label: {
-                        Text("Settings")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Color(rgb: p.bgSurface))
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
-            }
-
-            // Active workspace surface + dockable/pinnable/resizable Assistant & Live MCP Stream
+            // The page, with the Assistant and the MCP Stream drawer beside or below it.
             GeometryReader { geo in
-                let clamped = store.workspaceLayout.clamped(
+                // The drawer is shown whenever the store says it is open, so the top bar's button
+                // never says "open" over a missing drawer. `fitted` makes the room for it.
+                let showMcpDrawer = store.isMcpStreamDrawerOpen
+                let fitted = store.workspaceLayout.fitted(
                     viewportWidth: Double(geo.size.width),
-                    viewportHeight: Double(geo.size.height)
+                    viewportHeight: Double(geo.size.height),
+                    sideAssistantOpen: store.aiDrawerOpen,
+                    mcpStreamOpen: showMcpDrawer
                 )
-                let dockEdge = clamped.assistantDockEdge
-                let showSideAssistant = dockEdge != .bottom
-                let showMcpDrawer = store.isMcpStreamDrawerOpen && geo.size.width >= (showSideAssistant && store.aiDrawerOpen ? 1140 : 920)
+                let dockEdge = fitted.assistantDockEdge
                 let showBottomAssistant = dockEdge == .bottom
 
                 VStack(spacing: 0) {
@@ -276,8 +32,8 @@ struct StudioShellView: View {
                             AssistantDockView(
                                 store: store,
                                 dockEdge: .left,
-                                panelHeight: clamped.assistantBottomHeight,
-                                panelWidth: clamped.assistantSideWidth
+                                panelHeight: fitted.assistantBottomHeight,
+                                panelWidth: fitted.assistantSideWidth
                             )
                         }
 
@@ -299,8 +55,10 @@ struct StudioShellView: View {
                             FerroSplitter(
                                 orientation: .vertical,
                                 inverted: true,
+                                // A drag starts from the width on screen, which is narrower than the
+                                // saved width while the drawer shares the window with the Assistant.
                                 value: Binding(
-                                    get: { store.workspaceLayout.mcpStreamDrawerWidth },
+                                    get: { fitted.mcpStreamDrawerWidth },
                                     set: { store.workspaceLayout.mcpStreamDrawerWidth = $0 }
                                 ),
                                 range: WorkspaceLayoutState.mcpWidthRange,
@@ -309,15 +67,15 @@ struct StudioShellView: View {
                                 accessibilityLabel: "Resize MCP Stream drawer width",
                                 onCommit: { _ in store.persistSettings() }
                             )
-                            McpEventStreamDrawer(store: store, width: clamped.mcpStreamDrawerWidth)
+                            McpEventStreamDrawer(store: store, width: fitted.mcpStreamDrawerWidth)
                         }
 
                         if dockEdge == .right {
                             AssistantDockView(
                                 store: store,
                                 dockEdge: .right,
-                                panelHeight: clamped.assistantBottomHeight,
-                                panelWidth: clamped.assistantSideWidth
+                                panelHeight: fitted.assistantBottomHeight,
+                                panelWidth: fitted.assistantSideWidth
                             )
                         }
                     }
@@ -327,8 +85,8 @@ struct StudioShellView: View {
                         AssistantDockView(
                             store: store,
                             dockEdge: .bottom,
-                            panelHeight: clamped.assistantBottomHeight,
-                            panelWidth: clamped.assistantSideWidth
+                            panelHeight: fitted.assistantBottomHeight,
+                            panelWidth: fitted.assistantSideWidth
                         )
                     }
                 }

@@ -20,7 +20,7 @@ struct McpEventStreamDrawer: View {
                 Circle()
                     .fill(Color(rgb: store.policy.pauseExternalMcpWrites ? p.warning : p.success))
                     .frame(width: 7, height: 7)
-                Text("Live MCP Stream")
+                Text(McpStreamButton.label)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color(rgb: p.textPrimary))
                     .lineLimit(1)
@@ -53,7 +53,8 @@ struct McpEventStreamDrawer: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("Close Live MCP Stream")
+                .help("Hide the \(McpStreamButton.label)")
+                .accessibilityLabel("Hide the \(McpStreamButton.label)")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
