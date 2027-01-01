@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 import AppKit
 import Network
@@ -201,10 +202,11 @@ final class PageStageTests: XCTestCase {
     }
 
     /// A page measures its parts when the pointer moves, so it must have its new size by then.
+    /// The page doesn't scroll, because a classic scroll bar would take some of its width.
     func testThePointerMovesOnlyAfterThePageHasItsNewSize() async throws {
         _ = NSApplication.shared
         let server = try CachingPictureServer(html: """
-        <!doctype html><html lang="en"><head><title>Size</title><style>body{margin:0}main{height:3000px}</style></head><body><main>Size</main><script>
+        <!doctype html><html lang="en"><head><title>Size</title><style>body{margin:0}</style></head><body><main>Size</main><script>
         window.seen = []; addEventListener('pointermove', () => seen.push(innerWidth + ' ' + document.querySelector('main').getBoundingClientRect().width));</script></body></html>
         """)
         defer { server.stop() }
@@ -841,6 +843,29 @@ final class PageStageTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         let left = try await real.evaluate("return getComputedStyle(b).opacity")
         XCTAssertEqual(left, "1", "the style goes when the pointer leaves")
+    }
+
+    /// macOS can report the stage's window as covered at any time. WebKit then hides the page and holds back every move after the first.
+    func testThePointerWorksWhenTheWindowIsCovered() async throws {
+        _ = NSApplication.shared
+        let file = h.root.appendingPathComponent("covered.html")
+        try """
+        <!doctype html><style>b{position:fixed;left:0;top:0;width:200px;height:100px}</style><body><b id=b>go</b>
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let real = WebPageStage()
+        defer { real.close() }
+        try await real.show(file, size: CGSize(width: 800, height: 600), reload: true)
+        let window = try XCTUnwrap(NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.contentView is WKWebView })
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertFalse(window.occlusionState.contains(.visible), "the test needs a window that macOS counts as covered")
+        for (x, over) in [(50, "true"), (500, "false"), (60, "true"), (510, "false")] {
+            try await real.point(.hover, at: CGPoint(x: x, y: 50))
+            try await Task.sleep(nanoseconds: 200_000_000)
+            let state = try await real.evaluate("return String(b.matches(':hover')) + ' ' + document.hidden")
+            XCTAssertEqual(state, over + " false", "at \(x)")
+        }
     }
 
     /// Opens a real page: scripts run, problems are recorded, a click arrives, and the picture is not blank.

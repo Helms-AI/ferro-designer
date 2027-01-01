@@ -40,6 +40,13 @@ private final class StageWindow: NSWindow {
 }
 
 private extension WKWebView {
+    /// Keeps the page running when macOS reports its window as covered. WebKit would hide the page, slow it down and
+    /// hold back pointer moves. WebKit has no public switch for this, so an older or newer one without it changes nothing.
+    func ignoreCoveredWindow() {
+        guard responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")) else { return }
+        setValue(false, forKey: "windowOcclusionDetectionEnabled")
+    }
+
     /// WebKit listens for moves through the owner of its tracking area, and ignores `mouseMoved` on the view itself.
     func pointerMoved(with event: NSEvent) {
         let move = #selector(NSResponder.mouseMoved(with:))
@@ -145,15 +152,24 @@ public final class WebPageStage: NSObject, PageStaging {
 
     public func point(_ action: PagePointerAction, at point: CGPoint) async throws {
         let web = try openWeb()
-        try send(.mouseMoved, at: point, web.pointerMoved)
+        try await move(to: point, in: web)
         guard action == .click else { return }
         try send(.leftMouseDown, at: point, web.mouseDown)
         try send(.leftMouseUp, at: point, web.mouseUp)
     }
 
+    /// Moves the pointer and waits until the page noticed, because a busy Mac can deliver a move late.
+    /// A page that can't tell, such as one with a frame under the pointer, costs about half a second.
+    private func move(to point: CGPoint, in web: WKWebView) async throws {
+        for _ in 1...15 {
+            try send(.mouseMoved, at: point, web.pointerMoved)
+            if try await evaluate(PageStageScripts.noticesPointer(at: point)) == "yes" { return }
+        }
+    }
+
     public func drag(from start: CGPoint, to end: CGPoint) async throws {
         let web = try openWeb()
-        try send(.mouseMoved, at: start, web.pointerMoved)
+        try await move(to: start, in: web)
         try send(.leftMouseDown, at: start, web.mouseDown)
         let steps = 12
         for step in 1...steps {
@@ -207,6 +223,7 @@ public final class WebPageStage: NSObject, PageStaging {
         let frame = NSRect(origin: .zero, size: size)
         let web = WKWebView(frame: frame, configuration: configuration)
         web.navigationDelegate = self
+        web.ignoreCoveredWindow()
         let window = StageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = web
@@ -277,10 +294,20 @@ public enum PageStageScripts {
     """
 
     /// Runs before the page's own scripts and keeps what went wrong.
+    /// Says "yes" as soon as the page has seen the pointer at `point`, or "no" after 32 milliseconds.
+    static func noticesPointer(at point: CGPoint) -> String {
+        """
+        const there = () => { const at = window.__ferroStage?.pointer; return at && Math.abs(at[0] - \(Double(point.x))) <= 1 && Math.abs(at[1] - \(Double(point.y))) <= 1; };
+        for (let turn = 0; turn < 8 && !there(); turn++) await new Promise(done => setTimeout(done, 4));
+        return there() ? 'yes' : 'no';
+        """
+    }
+
     static let recorder = """
     (() => {
       if (window.__ferroStage) return;
-      const stage = window.__ferroStage = { problems: [], gpuDevices: 0 };
+      const stage = window.__ferroStage = { problems: [], gpuDevices: 0, pointer: null };
+      addEventListener('pointermove', e => { stage.pointer = [e.clientX, e.clientY]; }, { capture: true, passive: true });
       const add = (kind, text) => {
         text = String(text).slice(0, 600);
         const last = stage.problems.find(p => p.kind === kind && p.text === text);

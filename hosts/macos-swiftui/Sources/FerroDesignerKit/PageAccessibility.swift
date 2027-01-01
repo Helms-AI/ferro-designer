@@ -184,10 +184,11 @@ extension PageStageScripts {
       const look = e => new Promise(done => { requestAnimationFrame(() => done(read(e))); setTimeout(() => done(read(e)), 120); });
       for (const e of document.querySelectorAll('canvas')) {
         if (!e.width || !e.height || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-        // A picture that moves is watched until it has looked the same four times in a row, or has moved for five seconds.
-        const start = performance.now(), wait = () => new Promise(done => setTimeout(done, 90));
+        // A picture is watched until it has looked the same for 0.6 seconds and four looks, or has moved for five seconds.
+        // The looks are close together, so that a picture that flips between two states can't look still.
+        const start = performance.now(), wait = () => new Promise(done => setTimeout(done, 40));
         let last = await look(e), pictures = new Set([last]), moved = start, same = 0;
-        for (let turn = 0; same < 4 && moved - start < 5000; turn++) {
+        for (let turn = 0; (same < 4 || performance.now() - moved < 600) && moved - start < 5000; turn++) {
           // A hidden page gets one timer tick a second. Uneven steps keep a picture that flips on each tick from looking still.
           await wait();
           if (turn % 2) await wait();
