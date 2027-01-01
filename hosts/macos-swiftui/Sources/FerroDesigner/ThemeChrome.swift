@@ -82,6 +82,23 @@ struct StatusTag: View {
     }
 }
 
+/// The contrast standing of a design system as one tag. Hovering names the pair behind the grade.
+struct ContrastStandingTag: View {
+    let standing: ContrastStanding
+    let palette: ThemePalette
+
+    private var tone: PaletteRGB {
+        if standing.meetsTarget { return palette.success }
+        return standing.isAudited ? palette.warning : palette.textMuted
+    }
+
+    var body: some View {
+        StatusTag(standing.label, tone: Color(rgb: tone), cornerRadius: palette.radiusSm)
+            .help(standing.detail)
+            .accessibilityLabel("\(standing.label). \(standing.detail)")
+    }
+}
+
 struct FerroPrimaryButton: View {
     let title: String
     let palette: ThemePalette
@@ -165,13 +182,15 @@ struct StudioMenuPicker<T: Hashable>: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color(rgb: palette.textPrimary))
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(.middle)
                 .padding(.leading, 10)
                 .padding(.trailing, 24)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .menuStyle(.borderlessButton)
+        // The plain button style lays the label out in the given width, so a long name is shortened before the arrow.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .background(Color(rgb: palette.bgElevated))
         .overlay(alignment: .trailing) {
@@ -180,6 +199,7 @@ struct StudioMenuPicker<T: Hashable>: View {
                 .foregroundStyle(Color(rgb: palette.textMuted))
                 .padding(.trailing, 9)
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .overlay(
             RoundedRectangle(cornerRadius: palette.radiusSm + 2)

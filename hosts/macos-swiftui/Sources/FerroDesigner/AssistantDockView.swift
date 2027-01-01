@@ -1,9 +1,11 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import FerroDesignerKit
+import FerroUIKit
+import FerroUIAssistant
 
-// MARK: - Dockable, Pinnable & Resizable AI Assistant Dock
-// Mirrors Helms-AI/ferro-ui AssistantDock (DockablePanelContainer + ConversationScopeBar + SplitterHandle + ChatThread).
+// MARK: - Dockable, Pinnable & Resizable AI Assistant Dock (Powered by Helms-AI/ferro-ui)
 
 struct AssistantDockView: View {
     @Bindable var store: StudioStore
@@ -39,44 +41,45 @@ struct AssistantDockView: View {
         return "Global"
     }
 
+    private var starterPromptsForScreen: [String] {
+        switch store.screen {
+        case .designSystem:
+            return [
+                "Audit active design system contrast and guardrails",
+                "Explain any off-token drift across linked repos",
+                "Show available slash commands with /help"
+            ]
+        case .appDesigner:
+            return [
+                StudioStore.designPageStarter,
+                "Inspect the active repo preview for token drift",
+                "Suggest a patch to align buttons with the design system"
+            ]
+        case .assetForge:
+            return [
+                "Minimal dark-mode geometric brand emblem SVG",
+                "Explain how to promote a generated asset"
+            ]
+        default:
+            return [
+                "Audit the active design system contrast",
+                "Summarize linked repository adherence",
+                "Show available assistant tools"
+            ]
+        }
+    }
+
     var body: some View {
         let p = store.activePalette
+        let tokens = p.ferroThemeTokens
+
         Group {
-            if isSideDocked {
-                if store.aiDrawerOpen {
-                    VStack(spacing: 0) {
-                        headerBar(palette: p, compact: true)
-                        transcriptBody(palette: p)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        composerBar(palette: p, compact: true)
-                    }
-                    .frame(width: panelWidth)
-                    .frame(maxHeight: .infinity)
-                    .background(Color(rgb: p.bgSurface))
-                } else {
-                    FerroEdgeTabHandle(
-                        title: "Assistant",
-                        count: store.messages.count,
-                        vertical: true,
-                        palette: p
-                    ) {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            store.aiDrawerOpen = true
-                        }
-                    }
-                    .padding(.vertical, 6)
-                    .background(Color(rgb: p.bgCanvas))
-                }
+            if dockEdge == .bottom && !isExpanded {
+                collapsedBottomBar(palette: p, tokens: tokens)
+            } else if store.inspectorSharesAssistantDock, let repo = store.appPreviewRepo {
+                tabbedDock(repo: repo, palette: p, tokens: tokens)
             } else {
-                VStack(spacing: 0) {
-                    if isExpanded {
-                        headerBar(palette: p, compact: false)
-                        transcriptBody(palette: p)
-                            .frame(height: panelHeight)
-                    }
-                    composerBar(palette: p, compact: false)
-                }
-                .background(Color(rgb: p.bgSurface))
+                sharedDock(palette: p, tokens: tokens)
             }
         }
         .sheet(isPresented: $showStagedPatchesSheet) {
@@ -88,181 +91,518 @@ struct AssistantDockView: View {
         }
     }
 
-    // MARK: - Scope, Thread, Dock & Pin Header
+    // MARK: - Collapsed Bottom Quick Composer (Shared FerroPromptComposer)
 
-    @ViewBuilder
-    private func headerBar(palette p: ThemePalette, compact: Bool) -> some View {
-        VStack(spacing: compact ? 6 : 0) {
-            HStack(spacing: 8) {
-                // Scope & Persisted Thread Picker
-                Menu {
-                    Section("Conversation Scope") {
-                        if let proj = store.activeProject {
-                            Button {
-                                store.setAssistantScopePreference(.activeProject)
-                            } label: {
-                                if store.assistantScopePreference == .activeProject {
-                                    Label("Project · \(proj.name)", systemImage: "checkmark")
-                                } else {
-                                    Text("Project · \(proj.name)")
-                                }
-                            }
-                        }
-                        Button {
-                            store.setAssistantScopePreference(.global)
-                        } label: {
-                            if store.effectiveConversationScope.isGlobal {
-                                Label("Global (No Project)", systemImage: "checkmark")
-                            } else {
-                                Text("Global (No Project)")
-                            }
-                        }
-                    }
-
-                    Section("Threads in \(scopeShortLabel)") {
-                        ForEach(store.assistantThreads) { thread in
-                            Button {
-                                store.selectAssistantThread(id: thread.id)
-                            } label: {
-                                let countSuffix = thread.messages.isEmpty ? "" : " (\(thread.messages.count))"
-                                if thread.id == store.activeAssistantThreadID {
-                                    Label("\(thread.title)\(countSuffix)", systemImage: "checkmark")
-                                } else {
-                                    Text("\(thread.title)\(countSuffix)")
-                                }
-                            }
-                        }
-                    }
-
-                    Divider()
-                    Button("New Thread") {
-                        _ = store.createAssistantThread()
-                    }
-                    if !store.messages.isEmpty {
-                        Button("Clear Thread") {
-                            store.clearAssistantThread()
-                        }
-                    }
-                    if store.assistantThreads.count > 1, let activeID = store.activeAssistantThread?.id {
-                        Button("Delete Thread", role: .destructive) {
-                            store.deleteAssistantThread(id: activeID)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: store.effectiveConversationScope.isGlobal ? "globe" : "folder")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(rgb: p.textMuted))
-                        Text(compact ? activeThreadTitle : "\(scopeShortLabel) · \(activeThreadTitle)")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color(rgb: p.textPrimary))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: compact ? 150 : 240, alignment: .leading)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(Color(rgb: p.textMuted))
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color(rgb: p.bgElevated))
-                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                }
-                .menuStyle(.borderlessButton)
-                .frame(minWidth: 64, maxWidth: compact ? 150 : 240, alignment: .leading)
-                .layoutPriority(0)
-
-                if !compact {
-                    filterStrip(palette: p)
-                }
-
-                Spacer(minLength: 4)
-
-                if !compact && !store.stagedRepoPatches.isEmpty {
-                    stagedPatchesButton(palette: p)
-                }
-
-                FerroExecutionAccessBadge(mode: store.assistantConfig.accessMode, palette: p) {
-                    store.navigate(to: .cliMcp)
-                }
-                .fixedSize()
-                .layoutPriority(1)
-
-                // Dock Edge Menu
-                Menu {
-                    ForEach(AssistantDockEdge.allCases) { edge in
-                        Button {
-                            store.setAssistantDockEdge(edge)
-                        } label: {
-                            if edge == dockEdge {
-                                Label("Dock \(edge.label)", systemImage: "checkmark")
-                            } else {
-                                Text("Dock \(edge.label)")
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: dockIconName(for: dockEdge))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                        .frame(width: 22, height: 22)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Move assistant dock position (Bottom, Left, Right)")
-
-                // Pin / Unpin Toggle
-                Button {
-                    store.toggleAssistantPinned()
-                } label: {
-                    Image(systemName: store.workspaceLayout.assistantPinned ? "pin.fill" : "pin")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color(rgb: store.workspaceLayout.assistantPinned ? p.accent : p.textSecondary))
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.plain)
-                .help(store.workspaceLayout.assistantPinned ? "Unpin assistant (collapses when switching tabs)" : "Pin assistant open across all tabs")
-
-                // Collapse Button
+    private func collapsedBottomBar(palette p: ThemePalette, tokens: FerroThemeTokens) -> some View {
+        FerroPromptComposer(
+            draft: $store.aiInput,
+            placeholder: store.screen == .assetForge ? "Describe an object to generate…" : "Ask anything…",
+            isBusy: store.isBusy,
+            isExpanded: false,
+            hasDrawerContent: hasDrawerContent,
+            isCompact: false,
+            slashCommands: store.designerSlashCommands,
+            modelOptions: store.composerModelOptions,
+            effortOptions: store.composerEffortOptions,
+            modeOptions: store.screen == .assetForge ? [] : store.composerModeOptions,
+            tokens: tokens,
+            onSend: { store.submitAssistantPrompt() },
+            onStop: { store.cancelAssistant() },
+            onSelectSlashCommand: { handleSlashCommand($0) },
+            onSelectModel: { selectModelOption($0) },
+            onSelectEffort: { store.setModelEffort($0.id) },
+            onSelectMode: { selectModeOption($0) },
+            leadingSlot: {
                 Button {
                     withAnimation(.easeOut(duration: 0.16)) {
-                        store.aiDrawerOpen = false
+                        store.aiDrawerOpen = true
                     }
                 } label: {
-                    Image(systemName: dockEdge == .left ? "chevron.left" : (dockEdge == .right ? "chevron.right" : "chevron.down"))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                        .frame(width: 22, height: 22)
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(rgb: hasDrawerContent ? p.textSecondary : p.textMuted).opacity(hasDrawerContent ? 1.0 : 0.45))
+                        .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("Collapse assistant")
-            }
-
-            if compact {
-                HStack(spacing: 8) {
-                    filterStrip(palette: p)
-                    Spacer()
+                .disabled(!hasDrawerContent)
+                .help(hasDrawerContent ? "Expand conversation" : "No messages yet")
+                .accessibilityLabel("Expand conversation")
+            },
+            trailingSlot: {
+                HStack(spacing: 6) {
                     if !store.stagedRepoPatches.isEmpty {
                         stagedPatchesButton(palette: p)
                     }
-                    Button {
-                        _ = store.createAssistantThread()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
+                    FerroExecutionAccessBadge(level: store.assistantConfig.accessMode.ferroAccessLevel, tokens: tokens) {
+                        store.navigate(to: .cliMcp)
                     }
-                    .buttonStyle(.plain)
-                    .help("New conversation thread")
+                    FerroActionMenu(
+                        title: "",
+                        systemImage: dockIconName(for: dockEdge),
+                        accessibilityLabel: "Dock position",
+                        tokens: tokens,
+                        isCompact: true
+                    ) {
+                        ForEach(AssistantDockEdge.allCases) { edge in
+                            Button("Dock \(edge.label)") {
+                                store.setAssistantDockEdge(edge)
+                            }
+                        }
+                    }
+                    .help("Dock assistant Left, Right, or Bottom")
+                }
+            }
+        )
+    }
+
+    // MARK: - Expanded / Side-Docked Shared FerroAssistantDock
+
+    private func sharedDock(palette p: ThemePalette, tokens: FerroThemeTokens) -> some View {
+        let dockEdgeBinding = Binding<FerroDockEdge>(
+            get: { dockEdge.ferroDockEdge },
+            set: { store.setAssistantDockEdge($0.designerDockEdge) }
+        )
+        let pinnedBinding = Binding<Bool>(
+            get: { store.workspaceLayout.assistantPinned },
+            set: { newValue in
+                if newValue != store.workspaceLayout.assistantPinned {
+                    store.toggleAssistantPinned()
+                }
+            }
+        )
+        let collapsedBinding = Binding<Bool>(
+            get: { !store.aiDrawerOpen },
+            set: { store.aiDrawerOpen = !$0 }
+        )
+
+        let proposals = proposalsByMessageID
+
+        return FerroAssistantDock(
+            title: "Assistant",
+            dockEdge: dockEdgeBinding,
+            pinned: pinnedBinding,
+            collapsed: collapsedBinding,
+            size: sizeBinding,
+            sizeRange: isSideDocked ? WorkspaceLayoutState.sideWidthRange : WorkspaceLayoutState.bottomHeightRange,
+            defaultSize: isSideDocked ? Self.defaultSideWidth : 260,
+            accessLevel: store.assistantConfig.accessMode.ferroAccessLevel,
+            messages: displayedMessages,
+            pendingApprovals: approvalItems,
+            draft: $store.aiInput,
+            placeholder: composerPlaceholder,
+            isBusy: store.isBusy,
+            emptyTitle: emptyTitle,
+            emptySubtitle: emptySubtitle,
+            starterPrompts: drawerFilter == 2 ? [] : starterPromptsForScreen,
+            slashCommands: store.designerSlashCommands,
+            modelOptions: store.composerModelOptions,
+            effortOptions: store.composerEffortOptions,
+            modeOptions: store.screen == .assetForge ? [] : store.composerModeOptions,
+            tokens: tokens,
+            onCommitSize: { _ in store.persistSettings() },
+            onAccessSettings: { store.navigate(to: .cliMcp) },
+            onApproveTools: { store.resolveToolApproval(approved: true) },
+            onDeclineTools: { store.resolveToolApproval(approved: false) },
+            onSend: { send() },
+            onStop: { store.cancelAssistant() },
+            onSelectStarterPrompt: { selectStarterPrompt($0) },
+            // The file is made from the saved conversation, so it keeps each message's full time
+            // and is the same file as `/export` writes. The list on screen shows a short time.
+            onExportMarkdown: { _ in saveMarkdownExport(store.exportActiveAssistantThreadMarkdown()) },
+            onClear: { store.clearAssistantThread() },
+            onCopyMessage: { copy($0) },
+            onRegenerate: { store.regenerateAssistantMessage(messageID: $0.id) },
+            onFeedback: { giveFeedback($1, on: $0) },
+            onSelectSlashCommand: { handleSlashCommand($0) },
+            onSelectModel: { selectModelOption($0) },
+            onSelectEffort: { store.setModelEffort($0.id) },
+            onSelectMode: { selectModeOption($0) },
+            scopeSlot: {
+                scopeAndThreadMenu(palette: p, tokens: tokens)
+            },
+            filterSlot: {
+                filterStrip(palette: p)
+            },
+            scopeTrailingSlot: {
+                if !store.stagedRepoPatches.isEmpty {
+                    stagedPatchesButton(palette: p)
+                }
+            },
+            messageAttachment: { proposalCard(for: $0, in: proposals, palette: p) },
+            trailingFeed: { mcpFeed(palette: p) },
+            composerLeadingSlot: { EmptyView() },
+            composerTrailingSlot: { EmptyView() }
+        )
+    }
+
+    // MARK: - Side Dock Shared With App Designer's Inspector
+
+    /// The dock at the window's side while App Designer shows a repository: the Assistant and
+    /// the inspector are tabs of one dock, so the page keeps the room of a second pane.
+    private func tabbedDock(repo: LinkedRepo, palette p: ThemePalette, tokens: FerroThemeTokens) -> some View {
+        let panel = store.appDesigner.dockPanel
+        let width = min(max(panelWidth, WorkspaceLayoutState.sideWidthRange.lowerBound), WorkspaceLayoutState.sideWidthRange.upperBound)
+        let splitter = FerroSplitter(
+            orientation: .vertical,
+            inverted: dockEdge == .right,
+            value: sizeBinding,
+            range: WorkspaceLayoutState.sideWidthRange,
+            defaultValue: Self.defaultSideWidth,
+            tokens: tokens,
+            accessibilityLabel: "Resize dock width",
+            onCommit: { _ in store.persistSettings() }
+        )
+        return HStack(spacing: 0) {
+            if dockEdge == .right { splitter }
+            VStack(spacing: 0) {
+                DockTabBar(
+                    panels: DockPanel.allCases,
+                    selection: panel,
+                    dockEdge: dockEdge,
+                    isPinned: store.workspaceLayout.assistantPinned,
+                    palette: p,
+                    onSelect: { store.selectDockPanel($0) },
+                    onSelectDockEdge: { store.setAssistantDockEdge($0) },
+                    onTogglePin: { store.toggleAssistantPinned() },
+                    onCollapse: { store.collapseSideDock() }
+                ) {
+                    if panel == .assistant {
+                        accessIndicator(palette: p, tokens: tokens)
+                    }
+                }
+                switch panel {
+                case .assistant:
+                    assistantPanel(palette: p, tokens: tokens)
+                case .inspector:
+                    AppInspectorPanel(store: store, repo: repo)
+                }
+            }
+            .frame(width: CGFloat(width))
+            .background(tokens.bgCanvasColor)
+            if dockEdge == .left { splitter }
+        }
+    }
+
+    /// The Assistant as one panel of the tabbed dock: its conversation bar, the thread, a
+    /// pending approval and the composer. The dock's own controls are in the tab bar.
+    private func assistantPanel(palette p: ThemePalette, tokens: FerroThemeTokens) -> some View {
+        let proposals = proposalsByMessageID
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                scopeAndThreadMenu(palette: p, tokens: tokens)
+                Spacer(minLength: 4)
+                filterStrip(palette: p)
+                if !store.stagedRepoPatches.isEmpty {
+                    stagedPatchesButton(palette: p)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(tokens.bgSurfaceColor)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(tokens.borderSubtleColor).frame(height: 1)
+            }
+
+            FerroChatThread(
+                messages: displayedMessages,
+                emptyTitle: emptyTitle,
+                emptySubtitle: emptySubtitle,
+                starterPrompts: drawerFilter == 2 ? [] : starterPromptsForScreen,
+                exportTitle: "Assistant",
+                tokens: tokens,
+                onSelectStarterPrompt: { selectStarterPrompt($0) },
+                // As above: the file comes from the saved conversation, not from the list on screen.
+                onExportMarkdown: { _ in saveMarkdownExport(store.exportActiveAssistantThreadMarkdown()) },
+                onClear: { store.clearAssistantThread() },
+                onCopyMessage: { copy($0) },
+                onRegenerate: { store.regenerateAssistantMessage(messageID: $0.id) },
+                onFeedback: { giveFeedback($1, on: $0) },
+                messageAttachment: { proposalCard(for: $0, in: proposals, palette: p) },
+                trailingFeed: { mcpFeed(palette: p) }
+            )
+
+            if !approvalItems.isEmpty {
+                FerroToolApprovalCard(
+                    items: approvalItems,
+                    tokens: tokens,
+                    onApprove: { store.resolveToolApproval(approved: true) },
+                    onDecline: { store.resolveToolApproval(approved: false) }
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(tokens.bgCanvasColor)
+            }
+
+            FerroPromptComposer(
+                draft: $store.aiInput,
+                placeholder: composerPlaceholder,
+                isBusy: store.isBusy,
+                isExpanded: false,
+                hasDrawerContent: !approvalItems.isEmpty,
+                isCompact: true,
+                slashCommands: store.designerSlashCommands,
+                modelOptions: store.composerModelOptions,
+                effortOptions: store.composerEffortOptions,
+                modeOptions: store.composerModeOptions,
+                tokens: tokens,
+                onSend: { send() },
+                onStop: { store.cancelAssistant() },
+                onSelectSlashCommand: { handleSlashCommand($0) },
+                onSelectModel: { selectModelOption($0) },
+                onSelectEffort: { store.setModelEffort($0.id) },
+                onSelectMode: { selectModeOption($0) },
+                leadingSlot: { EmptyView() },
+                trailingSlot: { EmptyView() }
+            )
+        }
+    }
+
+    /// The Assistant's access level in the tab bar, in the fullest form the bar has room for:
+    /// the badge with its settings button, the badge alone, the level as quiet text, or its
+    /// color alone. The narrower forms open the access settings themselves.
+    private func accessIndicator(palette p: ThemePalette, tokens: FerroThemeTokens) -> some View {
+        let level = store.assistantConfig.accessMode.ferroAccessLevel
+        return ViewThatFits(in: .horizontal) {
+            FerroExecutionAccessBadge(level: level, tokens: tokens) {
+                store.navigate(to: .cliMcp)
+            }
+            FerroExecutionAccessBadge(level: level, tokens: tokens)
+            accessSettingsButton(level: level, showsLabel: true, palette: p)
+            accessSettingsButton(level: level, showsLabel: false, palette: p)
+        }
+    }
+
+    private func accessSettingsButton(level: FerroExecutionAccessLevel, showsLabel: Bool, palette p: ThemePalette) -> some View {
+        Button {
+            store.navigate(to: .cliMcp)
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color(rgb: Self.color(for: level, palette: p)))
+                    .frame(width: 7, height: 7)
+                if showsLabel {
+                    Text(level.label)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .lineLimit(1)
+                }
+            }
+            .frame(minWidth: 22, minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Execution access: \(level.label). \(level.shortDescription)")
+        .accessibilityLabel("Execution access: \(level.label). Configure execution access")
+    }
+
+    private static func color(for level: FerroExecutionAccessLevel, palette p: ThemePalette) -> PaletteRGB {
+        switch level {
+        case .readOnly: return p.success
+        case .workspace: return p.warning
+        case .unrestricted: return p.danger
+        }
+    }
+
+    // MARK: - What Both Docks Show
+
+    private static var defaultSideWidth: Double { 360 }
+
+    private var sizeBinding: Binding<Double> {
+        Binding(
+            get: { isSideDocked ? panelWidth : panelHeight },
+            set: { newSize in
+                if isSideDocked {
+                    store.workspaceLayout.assistantSideWidth = newSize
+                } else {
+                    store.workspaceLayout.assistantBottomHeight = newSize
+                }
+            }
+        )
+    }
+
+    private var displayedMessages: [FerroChatMessage] {
+        drawerFilter == 2 ? [] : store.messages.map { $0.toFerroChatMessage() }
+    }
+
+    /// Looked up once for each redraw, so a long conversation stays quick to draw.
+    private var proposalsByMessageID: [String: DesignProposal] {
+        Dictionary(store.messages.compactMap { message in message.proposal.map { (message.id, $0) } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var approvalItems: [FerroToolApprovalItem] {
+        store.pendingToolApproval?.toFerroApprovalItems() ?? []
+    }
+
+    private var composerPlaceholder: String {
+        store.screen == .assetForge ? "Describe an object…" : "Ask anything…"
+    }
+
+    private var emptyTitle: String {
+        drawerFilter == 2 ? "MCP Stream" : store.effectiveConversationScopeLabel
+    }
+
+    private var emptySubtitle: String {
+        drawerFilter == 2
+            ? "Showing live MCP traffic only."
+            : "Conversations in this scope save automatically to disk."
+    }
+
+    private func send() {
+        let trimmed = store.aiInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "/export" {
+            store.aiInput = ""
+            saveMarkdownExport(store.exportActiveAssistantThreadMarkdown())
+        } else if trimmed.hasPrefix("/"),
+                  store.designerSlashCommands.contains(where: { $0.command == trimmed.lowercased() }) {
+            store.handleAssistantSlashCommand(trimmed)
+        } else {
+            store.submitAssistantPrompt()
+        }
+    }
+
+    private func selectStarterPrompt(_ prompt: String) {
+        if prompt == StudioStore.designPageStarter {
+            // The same run as /design-page, with its check that a page is on show.
+            store.startDesignPageRun()
+        } else if prompt.hasPrefix("/") {
+            store.handleAssistantSlashCommand(prompt)
+        } else {
+            store.aiInput = prompt
+            store.submitAssistantPrompt()
+        }
+    }
+
+    private func copy(_ message: FerroChatMessage) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(message.bodyMarkdown, forType: .string)
+    }
+
+    private func giveFeedback(_ feedback: FerroMessageFeedback, on message: FerroChatMessage) {
+        let slug: String?
+        switch feedback {
+        case .up: slug = "up"
+        case .down: slug = "down"
+        case .none: slug = nil
+        }
+        store.setAssistantMessageFeedback(messageID: message.id, feedback: slug)
+    }
+
+    /// The proposal a reply carries, shown under that reply.
+    @ViewBuilder
+    private func proposalCard(for message: FerroChatMessage, in proposals: [String: DesignProposal], palette p: ThemePalette) -> some View {
+        if let proposal = proposals[message.id] {
+            ProposalCardView(
+                store: store,
+                proposal: proposal,
+                palette: p,
+                onInspectPatch: { patch, isPersisted in
+                    previewPatch = isPersisted ? nil : patch
+                    selectedStagedPatchID = patch.id
+                    showStagedPatchesSheet = true
+                }
+            )
+        }
+    }
+
+    /// The latest MCP traffic, shown after the conversation.
+    @ViewBuilder
+    private func mcpFeed(palette p: ThemePalette) -> some View {
+        if drawerFilter != 1 && !store.mcpTrafficClusters.isEmpty {
+            ForEach(store.mcpTrafficClusters.suffix(8)) { cluster in
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(cluster.clientName)\(cluster.clientName == McpTrafficNarrator.assistantClientName ? "" : " · MCP") · \(cluster.totalDurationMs)ms")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color(rgb: p.textMuted))
+                        HStack(spacing: 8) {
+                            Text(cluster.summary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color(rgb: p.textPrimary))
+                                .textSelection(.enabled)
+                            if let jump = cluster.jumpTarget {
+                                Button(jump.label) {
+                                    store.jumpToMcpTarget(jump)
+                                }
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(rgb: p.accent))
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(9)
+                        .background(Color(rgb: p.bgCanvas))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    Spacer(minLength: isSideDocked ? 16 : 80)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color(rgb: p.bgSurface))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+    }
+
+    // MARK: - Scope & Thread Picker
+
+    private func scopeAndThreadMenu(palette p: ThemePalette, tokens: FerroThemeTokens) -> some View {
+        let label = isSideDocked ? activeThreadTitle : "\(scopeShortLabel) · \(activeThreadTitle)"
+        return FerroActionMenu(
+            title: label,
+            systemImage: store.effectiveConversationScope.isGlobal ? "globe" : "folder",
+            accessibilityLabel: "Conversation scope and thread",
+            tokens: tokens,
+            isCompact: true
+        ) {
+            Section("Conversation Scope") {
+                if let proj = store.activeProject {
+                    Button {
+                        store.setAssistantScopePreference(.activeProject)
+                    } label: {
+                        if store.assistantScopePreference == .activeProject {
+                            Label("Project · \(proj.name)", systemImage: "checkmark")
+                        } else {
+                            Text("Project · \(proj.name)")
+                        }
+                    }
+                }
+                Button {
+                    store.setAssistantScopePreference(.global)
+                } label: {
+                    if store.effectiveConversationScope.isGlobal {
+                        Label("Global (No Project)", systemImage: "checkmark")
+                    } else {
+                        Text("Global (No Project)")
+                    }
+                }
+            }
+            Divider()
+            Section("Threads") {
+                Button("New Conversation") {
+                    _ = store.createAssistantThread()
+                }
+                ForEach(store.assistantThreads) { thread in
+                    Button {
+                        store.selectAssistantThread(id: thread.id)
+                    } label: {
+                        if thread.id == store.activeAssistantThreadID {
+                            Label(thread.title, systemImage: "checkmark")
+                        } else {
+                            Text(thread.title)
+                        }
+                    }
+                }
+            }
+            if let activeID = store.activeAssistantThread?.id {
+                Divider()
+                Button("Clear Thread") {
+                    store.clearAssistantThread()
+                }
+                if store.assistantThreads.count > 1 {
+                    Button("Delete Thread", role: .destructive) {
+                        store.deleteAssistantThread(id: activeID)
+                    }
+                }
+            }
         }
+        .frame(maxWidth: isSideDocked ? 160 : 240, alignment: .leading)
     }
 
     private func filterStrip(palette p: ThemePalette) -> some View {
@@ -280,6 +620,7 @@ struct AssistantDockView: View {
                 .buttonStyle(.plain)
             }
         }
+        .fixedSize()
     }
 
     private func stagedPatchesButton(palette p: ThemePalette) -> some View {
@@ -305,341 +646,37 @@ struct AssistantDockView: View {
             .buttonStyle(.plain)
             .help("Dismiss all staged patches")
         }
-    }
-
-    // MARK: - Conversation Transcript
-
-    private func transcriptBody(palette p: ThemePalette) -> some View {
-        Group {
-            if store.messages.isEmpty && (drawerFilter == 1 || store.mcpTrafficClusters.isEmpty) {
-                VStack(spacing: 6) {
-                    Text(store.effectiveConversationScopeLabel)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text("Conversations in this scope save automatically to disk.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(rgb: p.textMuted))
-                        .multilineTextAlignment(.center)
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(rgb: p.bgSurface))
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            if drawerFilter != 2 {
-                                ForEach(store.messages) { msg in
-                                    HStack {
-                                        if msg.isUser { Spacer(minLength: isSideDocked ? 20 : 80) }
-                                        VStack(alignment: msg.isUser ? .trailing : .leading, spacing: 5) {
-                                            Text(messageHeaderText(msg))
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(Color(rgb: p.textMuted))
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
-                                            Text(msg.text)
-                                                .font(.system(size: 12.5))
-                                                .foregroundStyle(Color(rgb: p.textPrimary))
-                                                .textSelection(.enabled)
-                                                .padding(10)
-                                                .background(msg.isUser ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
-                                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                                            if let prop = msg.proposal {
-                                                ProposalCardView(
-                                                    store: store,
-                                                    proposal: prop,
-                                                    palette: p,
-                                                    onInspectPatch: { patch, isPersisted in
-                                                        if isPersisted {
-                                                            previewPatch = nil
-                                                            selectedStagedPatchID = patch.id
-                                                        } else {
-                                                            previewPatch = patch
-                                                            selectedStagedPatchID = patch.id
-                                                        }
-                                                        showStagedPatchesSheet = true
-                                                    }
-                                                )
-                                            }
-                                        }
-                                        if !msg.isUser { Spacer(minLength: isSideDocked ? 20 : 80) }
-                                    }
-                                    .id(msg.id)
-                                }
-                            }
-                            if drawerFilter != 1 && !store.mcpTrafficClusters.isEmpty {
-                                ForEach(store.mcpTrafficClusters.suffix(8)) { cluster in
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text("\(cluster.clientName)\(cluster.clientName == McpTrafficNarrator.assistantClientName ? "" : " · MCP") · \(cluster.totalDurationMs)ms")
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(Color(rgb: p.textMuted))
-                                            HStack(spacing: 8) {
-                                                Text(cluster.summary)
-                                                    .font(.system(size: 12))
-                                                    .foregroundStyle(Color(rgb: p.textPrimary))
-                                                    .textSelection(.enabled)
-                                                if let jump = cluster.jumpTarget {
-                                                    Button(jump.label) {
-                                                        store.jumpToMcpTarget(jump)
-                                                    }
-                                                    .font(.system(size: 10.5, weight: .semibold))
-                                                    .foregroundStyle(Color(rgb: p.accent))
-                                                    .buttonStyle(.plain)
-                                                }
-                                            }
-                                            .padding(9)
-                                            .background(Color(rgb: p.bgCanvas))
-                                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                                        }
-                                        Spacer(minLength: isSideDocked ? 16 : 80)
-                                    }
-                                    .id("mcp-\(cluster.id)")
-                                }
-                            }
-                        }
-                        .padding(12)
-                    }
-                    .onChange(of: store.pendingToolApproval?.id) { _, id in
-                        // The card takes room from the list, so bring the request back into view.
-                        if id != nil, let lastID = store.messages.last?.id {
-                            DispatchQueue.main.async { proxy.scrollTo(lastID, anchor: .bottom) }
-                        }
-                    }
-                    .onChange(of: store.messages.count) { _, _ in
-                        if let lastID = store.messages.last?.id {
-                            withAnimation(.easeOut(duration: 0.15)) {
-                                proxy.scrollTo(lastID, anchor: .bottom)
-                            }
-                        }
-                    }
-                }
-                .background(Color(rgb: p.bgSurface))
-
-                if let approval = store.pendingToolApproval {
-                    ToolApprovalCard(store: store, approval: approval, palette: p)
-                        .padding(12)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .background(Color(rgb: p.bgSurface))
-                }
-            }
-        }
-    }
-
-    // MARK: - Responsive Composer Bar (Wide Bottom vs Narrow Side Rail)
-
-    @ViewBuilder
-    private func composerBar(palette p: ThemePalette, compact: Bool) -> some View {
-        Group {
-            if compact {
-                VStack(spacing: 8) {
-                    TextField(
-                        "",
-                        text: $store.aiInput,
-                        prompt: Text(store.screen == .assetForge ? "Describe an object…" : "Ask anything…")
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Color(rgb: p.textPrimary))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Color(rgb: p.bgCanvas))
-                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                    .onSubmit { store.submitAssistantPrompt() }
-
-                    HStack(spacing: 6) {
-                        modelPicker(palette: p)
-                        if store.screen != .assetForge {
-                            executionModePicker(palette: p)
-                        }
-                        Spacer()
-                        sendOrStopButton(palette: p)
-                    }
-                }
-            } else {
-                HStack(spacing: 10) {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            store.aiDrawerOpen.toggle()
-                        }
-                    } label: {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.up")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color(rgb: hasDrawerContent ? p.textSecondary : p.textMuted).opacity(hasDrawerContent ? 1.0 : 0.45))
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!hasDrawerContent)
-                    .help(hasDrawerContent ? (isExpanded ? "Collapse conversation" : "Expand conversation") : "No messages yet")
-
-                    TextField(
-                        "",
-                        text: $store.aiInput,
-                        prompt: Text(store.screen == .assetForge ? "Describe an object to generate…" : "Ask anything…")
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Color(rgb: p.textPrimary))
-                    .onSubmit { store.submitAssistantPrompt() }
-
-                    if !store.stagedRepoPatches.isEmpty && !store.aiDrawerOpen {
-                        stagedPatchesButton(palette: p)
-                    }
-
-                    if !isExpanded {
-                        FerroExecutionAccessBadge(mode: store.assistantConfig.accessMode, palette: p) {
-                            store.navigate(to: .cliMcp)
-                        }
-                        Menu {
-                            ForEach(AssistantDockEdge.allCases) { edge in
-                                Button("Dock \(edge.label)") {
-                                    store.setAssistantDockEdge(edge)
-                                }
-                            }
-                        } label: {
-                            Image(systemName: dockIconName(for: dockEdge))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                                .frame(width: 22, height: 22)
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .help("Dock assistant Left, Right, or Bottom")
-                    }
-
-                    modelPicker(palette: p)
-
-                    if !store.selectedModelEffortOptions.isEmpty {
-                        Menu {
-                            ForEach(store.selectedModelEffortOptions, id: \.self) { eff in
-                                Button(eff.capitalized) {
-                                    store.setModelEffort(eff)
-                                }
-                            }
-                        } label: {
-                            Text("\(store.aiEffort.isEmpty ? "Effort" : store.aiEffort.capitalized)")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color(rgb: p.textSecondary))
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 4)
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                    }
-
-                    if store.screen != .assetForge {
-                        executionModePicker(palette: p)
-                    }
-
-                    sendOrStopButton(palette: p)
-                }
-            }
-        }
-        .padding(.horizontal, compact ? 10 : 14)
-        .padding(.vertical, compact ? 10 : 9)
-        .background(Color(rgb: p.bgSurface))
-        .overlay(alignment: .top) {
-            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
-        }
-    }
-
-    private func modelPicker(palette p: ThemePalette) -> some View {
-        Menu {
-            if store.providerGroups.isEmpty {
-                Text("No harnesses detected")
-            } else {
-                ForEach(store.providerGroups) { group in
-                    Section(group.provider) {
-                        ForEach(group.models) { model in
-                            Button {
-                                store.selectModel(model)
-                            } label: {
-                                let suffix = model.tag.isEmpty ? "" : " · \(model.tag)"
-                                Text("\(model.label)\(suffix)")
-                            }
-                        }
-                    }
-                }
-            }
-            Divider()
-            Button("Refresh Harnesses") {
-                Task { await store.refreshHarnesses() }
-            }
-        } label: {
-            Text("\(store.selectedModelDisplay)")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Color(rgb: p.textSecondary))
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color(rgb: p.bgElevated))
-                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-        }
-        .menuStyle(.borderlessButton)
         .fixedSize()
     }
 
-    private func executionModePicker(palette p: ThemePalette) -> some View {
-        Menu {
-            ForEach(ExecutionMode.allCases) { md in
-                Button {
-                    store.setExecutionMode(md)
-                } label: {
-                    if md == store.executionMode {
-                        Label(md.label, systemImage: "checkmark")
-                    } else {
-                        Text(md.label)
-                    }
-                }
-            }
-        } label: {
-            Text(store.executionMode.label)
-                .font(.system(size: 11.5, weight: store.executionMode == .director ? .semibold : .medium))
-                .foregroundStyle(Color(rgb: store.executionMode == .director ? p.textPrimary : p.textSecondary))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(store.executionMode == .director ? Color(rgb: p.bgElevated) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-    }
+    // MARK: - Helpers
 
-    @ViewBuilder
-    private func sendOrStopButton(palette p: ThemePalette) -> some View {
-        if store.isBusy {
-            Button {
-                store.cancelAssistant()
-            } label: {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color(rgb: p.accentFg))
-                    .frame(width: 26, height: 26)
-                    .background(Color(rgb: p.accent))
-                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-            }
-            .buttonStyle(.plain)
-            .help("Stop generation")
+    private func handleSlashCommand(_ cmd: FerroSlashCommand) {
+        if cmd.command == "/export" {
+            store.aiInput = ""
+            saveMarkdownExport(store.exportActiveAssistantThreadMarkdown())
         } else {
-            Button {
-                store.submitAssistantPrompt()
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Color(rgb: p.accentFg))
-                    .frame(width: 26, height: 26)
-                    .background(Color(rgb: p.accent).opacity(store.aiInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1.0))
-                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-            }
-            .buttonStyle(.plain)
-            .disabled(store.aiInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            store.handleAssistantSlashCommand(cmd.command)
+        }
+    }
+
+    private func selectModelOption(_ opt: FerroComposerOption) {
+        store.chooseModelMenuEntry(id: opt.id)
+    }
+
+    private func selectModeOption(_ opt: FerroComposerOption) {
+        if let mode = ExecutionMode(rawValue: opt.id) {
+            store.setExecutionMode(mode)
+        }
+    }
+
+    private func saveMarkdownExport(_ markdown: String) {
+        let panel = NSSavePanel()
+        panel.title = "Export Conversation Transcript"
+        panel.allowedContentTypes = [UTType.plainText]
+        panel.nameFieldStringValue = "assistant-transcript.md"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? markdown.write(to: url, atomically: true, encoding: .utf8)
         }
     }
 
@@ -649,13 +686,5 @@ struct AssistantDockView: View {
         case .left: return "rectangle.leadingthird.inset.filled"
         case .right: return "rectangle.trailingthird.inset.filled"
         }
-    }
-
-    private func messageHeaderText(_ msg: AssistantMessage) -> String {
-        if msg.modelLabel.isEmpty { return msg.author }
-        if msg.author.isEmpty || msg.modelLabel.hasPrefix(msg.author) {
-            return msg.modelLabel
-        }
-        return "\(msg.author) · \(msg.modelLabel)"
     }
 }

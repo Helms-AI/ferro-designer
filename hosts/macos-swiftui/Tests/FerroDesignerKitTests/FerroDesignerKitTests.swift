@@ -43,7 +43,7 @@ private struct MockAssistantEngine: AssistantServing {
 
 private struct EmptyProcessRunner: ProcessRunning {
     func resolveExecutable(_ name: String) -> String? { nil }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         ProcessResult(exitCode: 127, stdout: "", stderr: "not installed")
     }
 }
@@ -51,7 +51,7 @@ private struct EmptyProcessRunner: ProcessRunning {
 private struct FakeGitHubProcessRunner: ProcessRunning {
     let responses: [String: ProcessResult]
     func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         let key = args.prefix(2).joined(separator: " ")
         return responses[key] ?? ProcessResult(exitCode: 0, stdout: "[]", stderr: "")
     }
@@ -79,7 +79,7 @@ private struct MockClaudeAuthProcessRunner: ProcessRunning {
     let loginExitCode: Int32
     let loginOutput: String
     func resolveExecutable(_ name: String) -> String? { name == "claude" ? "/usr/local/bin/claude" : nil }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         if args == ["auth", "status"] {
             return ProcessResult(exitCode: 0, stdout: statusJSON, stderr: "")
         }
@@ -347,7 +347,7 @@ final class FerroDesignerKitTests: XCTestCase {
             modelLabel: "Claude Opus · Auto-Parallel",
             proposal: DesignProposal(id: "p1", title: "Apply Ferro Light", detail: "Light mode", targetPalette: .ferroLight)
         )
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -361,9 +361,16 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertTrue(store.projects.isEmpty)
         XCTAssertTrue(store.designSystems.isEmpty)
         XCTAssertNil(store.currentForgeAsset)
-        XCTAssertEqual(store.selectedModelID, "claude-opus-5-6")
-        XCTAssertEqual(store.aiEffort, "high")
-        XCTAssertEqual(store.storageProviders.count, 9)
+        // A clean install chooses no model for the person: the menu says Auto and the Router picks.
+        XCTAssertEqual(store.selectedModelID, "")
+        XCTAssertEqual(store.selectedModelDisplay, "Auto")
+        XCTAssertEqual(store.aiEffort, "")
+        XCTAssertEqual(store.resolvedDispatchTarget(for: .tokenArchitecture).modelID, "claude-opus-5-6")
+        // Only the providers the app has code for. The five it could never sign in to are not offered.
+        XCTAssertEqual(
+            store.storageProviders.map(\.id),
+            ["local-vault", "folder", "icloud", "nextcloud-webdav", "s3-compatible"]
+        )
 
         store.navigate(to: .designSystem)
         store.setPalette(.obsidian)
@@ -400,7 +407,7 @@ final class FerroDesignerKitTests: XCTestCase {
             "api user": ProcessResult(exitCode: 0, stdout: #"{"login":"octocat"}"#, stderr: ""),
             "api --paginate": ProcessResult(exitCode: 0, stdout: #"{"login":"acme-org"}"# + "\n" + #"{"login":"beta-org"}"#, stderr: ""),
         ])
-        let svc = LiveGitHubService(processRunner: fakeRunner)
+        let svc = LiveGitHubService(processRunner: fakeRunner, searchRoots: [])
         let user = await svc.currentUser()
         XCTAssertEqual(user, .success("octocat"))
         let orgs = await svc.listOrgs()
@@ -424,7 +431,7 @@ final class FerroDesignerKitTests: XCTestCase {
             }
             return ProcessResult(exitCode: 0, stdout: "[]", stderr: "")
         })
-        let multiSvc = LiveGitHubService(processRunner: ndjsonRunner)
+        let multiSvc = LiveGitHubService(processRunner: ndjsonRunner, searchRoots: [])
         let allRepos = try await multiSvc.listRepos(owner: nil).get()
         XCTAssertEqual(allRepos.count, 3)
         XCTAssertEqual(Set(allRepos.map(\.owner)), Set(["octocat", "acme-org", "partner"]))
@@ -461,7 +468,7 @@ final class FerroDesignerKitTests: XCTestCase {
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 
         let secrets = InMemorySecretStore()
-        let svc = LiveConnectorService(registry: WebConnectorRegistryBridge(configDirectory: tmp, mdmPolicyURL: nil, vault: InMemorySecretVault()))
+        let svc = LiveConnectorService(processRunner: EmptyProcessRunner(), registry: .isolated(in: tmp), urlOpener: RecordedPageOpener())
         let unauth = svc.probeConnectors(secretStore: secrets, configuredMcpServers: ["mobbin"])
         XCTAssertEqual(unauth.first(where: { $0.id == "claude-design" })?.isConnected, false)
         XCTAssertEqual(unauth.first(where: { $0.id == "figma" })?.isConnected, false)
@@ -543,64 +550,78 @@ final class FerroDesignerKitTests: XCTestCase {
     }
 
     func testConnectorAsyncProbeDetectsClaudeAuthStatus() async {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-conn-probe-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
         let runner = MockClaudeAuthProcessRunner(
             statusJSON: #"{"loggedIn":true,"email":"alice@example.com","authMethod":"claude.ai"}"#,
             loginExitCode: 0,
             loginOutput: ""
         )
-        let svc = LiveConnectorService(processRunner: runner)
+        let svc = LiveConnectorService(processRunner: runner, registry: .isolated(in: tmp), urlOpener: RecordedPageOpener())
         let records = await svc.probeConnectorsAsync(secretStore: InMemorySecretStore(), configuredMcpServers: [], configs: [:])
         let claude = records.first(where: { $0.id == "claude-design" })
         XCTAssertEqual(claude?.isConnected, true)
         XCTAssertEqual(claude?.status, "Connected · alice@example.com")
     }
 
-    func testConnectorBrowserPKCEFlowForFigmaAndClaude() async {
+    func testConnectorBrowserPKCEFlowForAnAddedServiceAndClaude() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-conn-pkce-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         let isolatedRegistry = WebConnectorRegistryBridge(configDirectory: tmp, mdmPolicyURL: nil, vault: InMemorySecretVault())
         let secrets = InMemorySecretStore()
         let opted = ProcessPolicy(readOnlyDefault: false, allowStorageSync: false, allowConnectorNetwork: true, allowLocal3dTools: false)
-
-        // 1. Figma without clientId -> honest missingClientConfiguration error
-        let figmaSvc = LiveConnectorService(
-            processRunner: EmptyProcessRunner(),
-            tokenExchanger: MockTokenExchanger(result: .success("figd_mock_token_123")),
-            registry: isolatedRegistry
+        _ = try isolatedRegistry.addCustomService(
+            id: "acme", displayName: "Acme", issuerURL: "https://acme.example.com",
+            authorizeURL: "https://acme.example.com/authorize", tokenURL: "https://acme.example.com/token", scopes: ["read"]
         )
-        let missingRes = await figmaSvc.authenticate(connectorId: "figma", config: nil, policy: opted, secretStore: secrets, urlOpener: MockURLOpener())
-        XCTAssertEqual(missingRes, .failure(.missingClientConfiguration("figma")))
 
-        // 2. Figma with clientId -> opens browser PKCE URL, receives loopback callback, exchanges token, saves in Keychain
+        // 1. A service the person added, without clientId -> honest missingClientConfiguration error
+        let catalogSignIn = StubConnectorAccess()
+        let ownSvc = LiveConnectorService(
+            processRunner: EmptyProcessRunner(),
+            tokenExchanger: MockTokenExchanger(result: .success("acme_mock_token_123")),
+            registry: isolatedRegistry,
+            access: catalogSignIn
+        )
+        let missingRes = await ownSvc.authenticate(connectorId: "acme", config: nil, policy: opted, secretStore: secrets, urlOpener: MockURLOpener())
+        XCTAssertEqual(missingRes, .failure(.missingClientConfiguration("acme")))
+
+        // 2. With the person's own clientId -> opens browser PKCE URL, receives loopback callback, exchanges token, saves the sign-in once
         let opener = MockURLOpener()
         opener.onOpen = { url in
             let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
             let q = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-            XCTAssertEqual(url.host, "www.figma.com")
+            XCTAssertEqual(url.host, "acme.example.com")
+            XCTAssertEqual(q["client_id"], "test-own-client")
             XCTAssertEqual(q["code_challenge_method"], "S256")
             XCTAssertFalse((q["code_challenge"] ?? "").isEmpty)
             XCTAssertFalse((q["state"] ?? "").isEmpty)
             if let redir = q["redirect_uri"], let state = q["state"],
-               let cbURL = URL(string: "\(redir)?code=figma_code_99&state=\(state)") {
+               let cbURL = URL(string: "\(redir)?code=acme_code_99&state=\(state)") {
                 Task { _ = try? await URLSession.shared.data(from: cbURL) }
             }
         }
-        let figmaRes = await figmaSvc.authenticate(
-            connectorId: "figma",
-            config: ConnectorOAuthConfig(clientId: "test-figma-client"),
-            policy: opted,
-            secretStore: secrets,
-            urlOpener: opener
-        )
-        if case .success(let outcome) = figmaRes {
-            XCTAssertEqual(outcome.connectorId, "figma")
+        let ownClient = ConnectorOAuthConfig(clientId: "test-own-client")
+        let ownRes = await ownSvc.authenticate(connectorId: "acme", config: ownClient, policy: opted, secretStore: secrets, urlOpener: opener)
+        if case .success(let outcome) = ownRes {
+            XCTAssertEqual(outcome.connectorId, "acme")
         } else {
-            XCTFail("Expected Figma browser PKCE success, got \(figmaRes)")
+            XCTFail("Expected browser PKCE success, got \(ownRes)")
         }
-        XCTAssertEqual(secrets.load(account: "connector.figma"), "figd_mock_token_123")
-        let probed = figmaSvc.probeConnectors(secretStore: secrets, configuredMcpServers: [])
-        XCTAssertEqual(probed.first(where: { $0.id == "figma" })?.status, "Connected · Keychain")
+        XCTAssertTrue(catalogSignIn.requested.isEmpty, "a service the person added signs in with their own client ID")
+        XCTAssertFalse(secrets.hasSecret(account: "connector.acme"), "the sign-in is saved once, in the vault")
+        let account = try XCTUnwrap(isolatedRegistry.loadAccounts().first { $0.providerID == "acme" })
+        let grant = try XCTUnwrap(try isolatedRegistry.grantVault.loadGrant(for: AccountHandleID(value: account.accountHandleID)))
+        XCTAssertEqual(grant.accessToken.exposeUTF8(), "acme_mock_token_123")
+        XCTAssertEqual(grant.clientID, "test-own-client")
+        XCTAssertEqual(grant.tokenEndpoint.absoluteString, "https://acme.example.com/token")
+        let probed = ownSvc.probeConnectors(secretStore: secrets, configuredMcpServers: [])
+        XCTAssertEqual(probed.first(where: { $0.id == "acme" })?.status, "Connected · Keychain")
+
+        // Signing in again replaces the saved sign-in of the same account.
+        _ = await ownSvc.authenticate(connectorId: "acme", config: ownClient, policy: opted, secretStore: secrets, urlOpener: opener)
+        XCTAssertEqual(isolatedRegistry.loadAccounts().filter { $0.providerID == "acme" }.count, 1)
 
         // 3. Claude Design via `claude auth login --claudeai`
         let claudeRunner = MockClaudeAuthProcessRunner(
@@ -608,7 +629,7 @@ final class FerroDesignerKitTests: XCTestCase {
             loginExitCode: 0,
             loginOutput: "Opening https://claude.ai/oauth/authorize?code=true"
         )
-        let claudeSvc = LiveConnectorService(processRunner: claudeRunner, registry: isolatedRegistry)
+        let claudeSvc = LiveConnectorService(processRunner: claudeRunner, registry: isolatedRegistry, urlOpener: RecordedPageOpener())
         let claudeRes = await claudeSvc.authenticate(
             connectorId: "claude-design",
             config: nil,
@@ -1186,7 +1207,7 @@ final class FerroDesignerKitTests: XCTestCase {
         _ = try store1.saveDesignSystem(darkDS)
         _ = try store1.saveDesignSystem(lightDS)
 
-        let app1 = StudioStore(
+        let app1 = StudioStore.isolated(
             persistence: store1,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: [], configuredMcpServerNames: [], providerGroups: [], ollamaReachable: false)),
             processRunner: EmptyProcessRunner()
@@ -1200,7 +1221,7 @@ final class FerroDesignerKitTests: XCTestCase {
         app1.setDesignSystemPreviewLightMode(false)
 
         // Simulate app reopen
-        let app2 = StudioStore(
+        let app2 = StudioStore.isolated(
             persistence: DiskPersistenceStore(rootURL: tmp),
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: [], configuredMcpServerNames: [], providerGroups: [], ollamaReachable: false)),
             processRunner: EmptyProcessRunner()
@@ -1310,7 +1331,7 @@ final class FerroDesignerKitTests: XCTestCase {
 
         // 6. StudioStore owner filters, dedup link, auto-local attach, rebind, unlink, delete project
         let storeRoot = tmp.appendingPathComponent("store", isDirectory: true)
-        let app = StudioStore(
+        let app = StudioStore.isolated(
             persistence: DiskPersistenceStore(rootURL: storeRoot),
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: [], configuredMcpServerNames: [], providerGroups: [], ollamaReachable: false)),
             githubService: svc,
@@ -1395,7 +1416,7 @@ final class FerroDesignerKitTests: XCTestCase {
         }
 
         // StudioStore auto-detects without specifying platformTarget
-        let app = StudioStore(
+        let app = StudioStore.isolated(
             persistence: DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true)),
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot(detectedHarnessIDs: [], configuredMcpServerNames: [], providerGroups: [], ollamaReachable: false)),
             githubService: svc,
@@ -1680,7 +1701,7 @@ final class FerroDesignerKitTests: XCTestCase {
 
         let assistant = RecordingAssistant()
         let forge = RecordingForge()
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -1709,6 +1730,7 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(forge.recordedModelIDs, ["gpt-6-astra", "qwen3:8b"])
 
         // Auto-Parallel fans out concurrently across multiple capabilities with deterministic order
+        store.assistantConfig.accessMode = .workspace
         store.navigate(to: .designSystem)
         store.executionMode = .autoParallel
         store.aiInput = "Update color token and design a 3D chrome torus"
@@ -1747,7 +1769,7 @@ final class FerroDesignerKitTests: XCTestCase {
             kind: .scene3d,
             scene3d: ForgeSceneSpec(parts: [ForgeScenePart(name: "core", shape: .sphere)])
         )
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -1940,7 +1962,7 @@ final class FerroDesignerKitTests: XCTestCase {
         let viteDir = try makeDir("vite", files: ["package.json": #"{"scripts":{"dev":"vite"}}"#])
         let viteCmd = LiveRepoCommandDetector.detect(repoURL: viteDir, platformTarget: "web-react")
         XCTAssertEqual(viteCmd.kind, .webDevServer)
-        XCTAssertEqual(viteCmd.args, ["run", "dev"])
+        XCTAssertEqual(viteCmd.setting.start, "npm run dev")
 
         let htmlDir = try makeDir("html", files: ["index.html": "<html></html>"])
         let htmlCmd = LiveRepoCommandDetector.detect(repoURL: htmlDir, platformTarget: "web-react")
@@ -2042,7 +2064,7 @@ final class FerroDesignerKitTests: XCTestCase {
         }
 
         let assistant = CapturingAssistant()
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -2150,7 +2172,7 @@ final class FerroDesignerKitTests: XCTestCase {
         try fm.createDirectory(at: fallbackRepoDir, withIntermediateDirectories: true)
 
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -2253,7 +2275,7 @@ final class FerroDesignerKitTests: XCTestCase {
             }
         }
 
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -2389,7 +2411,7 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(decodedLegacy.references, [])
 
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -2422,7 +2444,7 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(ReleaseManagerService.bumpVersion("1.2.3", by: .major), "2.0.0")
 
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -2702,7 +2724,7 @@ final class FerroDesignerKitTests: XCTestCase {
         }
 
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
@@ -3000,13 +3022,13 @@ final class FerroDesignerKitTests: XCTestCase {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave1-store-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -3298,13 +3320,13 @@ final class FerroDesignerKitTests: XCTestCase {
         try Data(":root { --color-accent: #dc2626; }\n".utf8).write(to: repoDir.appendingPathComponent("index.html"))
 
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -3415,14 +3437,14 @@ final class FerroDesignerKitTests: XCTestCase {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave3-art-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: MockFailingAssistant(),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -3524,13 +3546,13 @@ final class FerroDesignerKitTests: XCTestCase {
 
         // Adopt in StudioStore persists & binds to active project
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -3573,14 +3595,14 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertTrue(CGImageDestinationFinalize(dest))
 
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: MockFailingAssistant(),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -3761,13 +3783,13 @@ final class FerroDesignerKitTests: XCTestCase {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4a-store-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -3835,14 +3857,14 @@ final class FerroDesignerKitTests: XCTestCase {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4b-wizard-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: MockFailingAssistant(),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -3916,14 +3938,14 @@ final class FerroDesignerKitTests: XCTestCase {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-wave4b-flows-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let persistence = DiskPersistenceStore(rootURL: tmp.appendingPathComponent("store", isDirectory: true))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: MockFailingAssistant(),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -4042,14 +4064,14 @@ final class FerroDesignerKitTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let dataDir = tmp.appendingPathComponent("store", isDirectory: true)
         let persistence = DiskPersistenceStore(rootURL: dataDir)
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: dataDir.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: MockFailingAssistant(),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -4113,14 +4135,14 @@ final class FerroDesignerKitTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let dataDir = tmp.appendingPathComponent("store", isDirectory: true)
         let persistence = DiskPersistenceStore(rootURL: dataDir)
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: dataDir.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: MockFailingAssistant(),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -4162,14 +4184,14 @@ final class FerroDesignerKitTests: XCTestCase {
         try Data("/* clean */\n".utf8).write(to: repoDir.appendingPathComponent("src/app.tsx"))
 
         let persistence = DiskPersistenceStore(rootURL: dataDir)
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: dataDir.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: MockFailingAssistant(),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -4500,13 +4522,13 @@ final class FerroDesignerKitTests: XCTestCase {
 
         let persistence = DiskPersistenceStore(rootURL: tmp)
         let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: auditLogger,
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -4555,14 +4577,14 @@ final class FerroDesignerKitTests: XCTestCase {
         let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
         let engine = CapturingMockAssistant()
 
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: auditLogger,
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: engine,
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -4600,14 +4622,14 @@ final class FerroDesignerKitTests: XCTestCase {
         store.persistActiveConversationScope(autoTitleFrom: "Global note")
 
         // Reboot a brand-new StudioStore and verify all 3 scopes survived restart
-        let store2 = StudioStore(
+        let store2 = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: auditLogger,
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
             assistantEngine: engine,
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store2.bootstrap()
@@ -4687,13 +4709,13 @@ final class FerroDesignerKitTests: XCTestCase {
 
         let persistence = DiskPersistenceStore(rootURL: tmp)
         let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: auditLogger,
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -4752,13 +4774,13 @@ final class FerroDesignerKitTests: XCTestCase {
 
         let persistence = DiskPersistenceStore(rootURL: tmp)
         let auditLogger = AuditLogger(fileURL: tmp.appendingPathComponent("audit.jsonl"))
-        let store = StudioStore(
+        let store = StudioStore.isolated(
             coreBridge: FerroCoreBridge(binaryURL: nil),
             secretStore: InMemorySecretStore(),
             auditLogger: auditLogger,
             persistence: persistence,
             harnessDiscovery: MockHarnessDiscovery(snapshot: HarnessDiscoverySnapshot()),
-            githubService: LiveGitHubService(processRunner: EmptyProcessRunner()),
+            githubService: LiveGitHubService(processRunner: EmptyProcessRunner(), searchRoots: []),
             processRunner: EmptyProcessRunner()
         )
         await store.bootstrap()
@@ -4834,7 +4856,7 @@ private final class CapturedProcessBox: @unchecked Sendable {
 private struct CapturingProcessRunner: ProcessRunning {
     let handler: @Sendable (String, [String], Data?, URL?) -> ProcessResult
     func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         handler(executable, args, stdinData, cwd)
     }
 }
@@ -4854,7 +4876,7 @@ private struct MockFailingAssistant: AssistantServing, Sendable {
 private struct MultiArgMockProcessRunner: ProcessRunning {
     let handler: @Sendable (String, [String]) -> ProcessResult
     func resolveExecutable(_ name: String) -> String? { "/usr/bin/\(name)" }
-    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+    func run(executable: String, args: [String], environment: [String: String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
         handler(executable, args)
     }
 }

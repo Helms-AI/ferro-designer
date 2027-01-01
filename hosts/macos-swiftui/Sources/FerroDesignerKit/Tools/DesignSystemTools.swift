@@ -2,7 +2,7 @@ import Foundation
 
 /// Design System studio.
 public enum DesignSystemTools: StudioToolModule {
-    public static let tools: [StudioTool] = (foundationTools + behaviorTools + inventoryTools + lifecycleTools)
+    public static let tools: [StudioTool] = (foundationTools + behaviorTools + inventoryTools + lifecycleTools + designMarkdownTools)
         .map(checkingSystemFirst)
 
     /// A wrong `system` is reported before any other argument problem.
@@ -25,13 +25,14 @@ public enum DesignSystemTools: StudioToolModule {
         required: [String] = [],
         confirm: Bool = false,
         needsApp: Bool = false,
-        hasSystem: Bool = true
+        hasSystem: Bool = true,
+        gate: StudioToolPolicyGate = .none
     ) -> StudioCapabilityDescriptor {
         var properties = inputs
         if hasSystem { properties["system"] = ToolInput.system }
         return StudioCapabilityDescriptor(
             id: id, cliVerb: verb, cliSubverb: subverb, category: category, summary: summary, mutatesDisk: writes,
-            inputProperties: properties, requiredInputs: required, requiresConfirmation: confirm, requiresRunningApp: needsApp
+            inputProperties: properties, requiredInputs: required, requiresConfirmation: confirm, requiresRunningApp: needsApp, policyGate: gate
         )
     }
 }
@@ -45,6 +46,22 @@ enum ThemeModeSelection: String, CaseIterable {
         case .dark: return [false]
         case .light: return [true]
         case .both: return [false, true]
+        }
+    }
+}
+
+/// The variants a contrast check reads. "both" stays dark and light, so a caller that never asks for the
+/// high-contrast variant gets the answer it always got.
+enum ContrastAuditScope: String, CaseIterable {
+    case dark, light, both
+    case highContrast = "high-contrast"
+
+    var variants: [ThemeVariant] {
+        switch self {
+        case .dark: [.dark]
+        case .light: [.light]
+        case .both: [.dark, .light]
+        case .highContrast: [.highContrast]
         }
     }
 }

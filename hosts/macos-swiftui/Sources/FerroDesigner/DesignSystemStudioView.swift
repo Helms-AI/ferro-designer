@@ -3,6 +3,7 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 import FerroDesignerKit
+import FerroUIAssistant
 
 // MARK: - Cubic-Bezier Curve Parser Helper
 
@@ -143,9 +144,10 @@ struct DesignSystemStudioView: View {
         if let ds = store.activeDesignSystem {
             let bundleURL = store.persistence.bundleDirectoryURL(for: ds.id)
             let bundleFiles = store.bundleFiles(for: ds.id)
-            let isLight = store.designSystemPreviewLightMode
-            let tokens = ResolvedDesignTokens(system: ds, fallback: p, lightMode: isLight, bundleURL: bundleURL)
-            let stagePalette = Self.makeStagePalette(system: ds, fallback: p, tokens: tokens, lightMode: isLight)
+            let variant = store.designSystemPreviewVariant
+            let isLight = variant == .light
+            let tokens = ResolvedDesignTokens(system: ds, fallback: p, variant: variant, bundleURL: bundleURL)
+            let stagePalette = Self.makeStagePalette(system: ds, fallback: p, tokens: tokens, variant: variant)
             let isSearching = !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
             let stageSpacing = CGFloat(max(14, Int(round(24.0 * tokens.density.spacingMultiplier))))
             let stagePadding = CGFloat(max(18, Int(round(28.0 * tokens.density.spacingMultiplier))))
@@ -258,19 +260,23 @@ struct DesignSystemStudioView: View {
 
                     Divider().overlay(Color(rgb: p.borderSubtle)).padding(.vertical, 4)
 
-                    // Dark / Light preview toggle for this design system
+                    // The variant this design system is shown in. High contrast is offered only when the system has it.
                     VStack(alignment: .leading, spacing: 6) {
                         Text("THEME PREVIEW")
                             .font(.system(size: 10, weight: .semibold))
                             .tracking(0.8)
                             .foregroundStyle(Color(rgb: p.textMuted))
                             .padding(.horizontal, 6)
-                        Picker("Preview Theme", selection: $store.designSystemPreviewLightMode) {
-                            Text("Dark").tag(false)
-                            Text("Light").tag(true)
+                        // Three segments do not fit a narrow sidebar, so the same choice falls back to a menu
+                        // before a label clips.
+                        ViewThatFits(in: .horizontal) {
+                            previewVariantPicker(ds: ds)
+                                .pickerStyle(.segmented)
+                                .fixedSize()
+                            previewVariantPicker(ds: ds)
+                                .pickerStyle(.menu)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
                     }
                     .padding(.bottom, 4)
@@ -280,7 +286,7 @@ struct DesignSystemStudioView: View {
                 .background(Color(rgb: p.bgSurface))
 
                 FerroSplitter(
-                    orientation: .horizontal,
+                    orientation: .vertical,
                     inverted: false,
                     value: Binding(
                         get: { store.workspaceLayout.designSystemSidebarWidth },
@@ -288,8 +294,9 @@ struct DesignSystemStudioView: View {
                     ),
                     range: WorkspaceLayoutState.dsSidebarWidthRange,
                     defaultValue: 228,
-                    palette: p,
-                    onCommit: { store.persistSettings() }
+                    tokens: p.ferroThemeTokens,
+                    accessibilityLabel: "Resize Design System sidebar width",
+                    onCommit: { _ in store.persistSettings() }
                 )
 
                 // Right rendered editorial stage (fully themed to active Dark/Light preview)
@@ -338,24 +345,19 @@ struct DesignSystemStudioView: View {
                                             )
                                         }
                                     }
-                                } else if let domainTag = Self.craftDomainTag(for: activeSectionID) {
-                                    Button("Refine \(domainTag)…") {
+                                } else if let domain = CraftDomain(sectionID: activeSectionID) {
+                                    Button("Refine \(domain.label)…") {
                                         Task {
                                             _ = await store.startWizard(
                                                 flow: .refineCraftDomain,
-                                                goal: "Refine \(domainTag) for \(ds.name)",
-                                                domainTag: domainTag
+                                                goal: "Refine \(domain.label) for \(ds.name)",
+                                                domainTag: domain.rawValue
                                             )
                                         }
                                     }
                                 }
                                 Button("Explore Directions…") {
-                                    Task {
-                                        _ = await store.startWizard(
-                                            flow: .creativeDirection,
-                                            goal: "Explore an evolved visual direction for \(ds.name)"
-                                        )
-                                    }
+                                    showArtDirectionSheet = true
                                 }
                                 if ds.origin?.inheritanceMode == .linkedBase {
                                     Button("Check Upstream Drift…") {
@@ -367,17 +369,9 @@ struct DesignSystemStudioView: View {
                                     showCutReleaseSheet = true
                                 }
                             }
-                            let contrastAudits = ColorScience.auditContrastMatrix(for: ds, lightMode: isLight)
-                            let failingPairs = contrastAudits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
-                            let passingPairs = contrastAudits.count - failingPairs
-                            StatusTag(
-                                failingPairs > 0
-                                    ? "\(passingPairs)/\(contrastAudits.count) contrast"
-                                    : tokens.contrastGrade,
-                                tone: failingPairs > 0
-                                    ? Color(rgb: stagePalette.warning)
-                                    : (tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning)),
-                                cornerRadius: stagePalette.radiusSm
+                            ContrastStandingTag(
+                                standing: ContrastStanding(designSystem: ds, variant: variant),
+                                palette: stagePalette
                             )
                             .fixedSize()
                             FerroPrimaryButton(title: "Save Bundle", palette: p) {
@@ -387,8 +381,8 @@ struct DesignSystemStudioView: View {
                         }
 
                         switch activeSectionID {
-                        case 0: overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
-                        case 1: colorsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
+                        case 0: overviewSection(ds: ds, tokens: tokens, palette: stagePalette, variant: variant)
+                        case 1: colorsSection(ds: ds, tokens: tokens, palette: stagePalette, variant: variant)
                         case 2: typographySection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 3: spacingSection(ds: ds, tokens: tokens, palette: stagePalette)
                         case 4: radiusSection(ds: ds, tokens: tokens, palette: stagePalette)
@@ -398,7 +392,7 @@ struct DesignSystemStudioView: View {
                                 ds: ds,
                                 tokens: tokens,
                                 palette: stagePalette,
-                                lightMode: isLight,
+                                variant: variant,
                                 shadowTokensContent: AnyView(shadowsSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight))
                             )
                         case 6, 7:
@@ -421,7 +415,7 @@ struct DesignSystemStudioView: View {
                         case 17:
                             PagePatternsStudioView(store: store, ds: ds, palette: stagePalette)
                         default:
-                            overviewSection(ds: ds, tokens: tokens, palette: stagePalette, lightMode: isLight)
+                            overviewSection(ds: ds, tokens: tokens, palette: stagePalette, variant: variant)
                         }
                     }
                     .padding(stagePadding)
@@ -439,7 +433,7 @@ struct DesignSystemStudioView: View {
                 )
             }
             .sheet(isPresented: $showMultiRepoBatchSheet) {
-                MultiRepoDiffBatchSheet(store: store)
+                SyncReviewSheet(store: store)
             }
             .sheet(isPresented: $showCutReleaseSheet) {
                 CutReleaseSheet(store: store)
@@ -532,7 +526,17 @@ struct DesignSystemStudioView: View {
 
     // MARK: - Section 0: Overview (Adaptive Editorial Cover Hero + At a Glance + Themes + Voice & Rules)
 
-    private func overviewSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, lightMode: Bool) -> some View {
+    /// The choice of preview variant. The caller sets the picker style.
+    private func previewVariantPicker(ds: DesignSystemModel) -> some View {
+        Picker("Preview Theme", selection: $store.designSystemPreviewVariant) {
+            ForEach(ds.themeVariants) { variant in
+                Text(variant.label).tag(variant)
+            }
+        }
+        .labelsHidden()
+    }
+
+    private func overviewSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, variant: ThemeVariant) -> some View {
         VStack(alignment: .leading, spacing: 26) {
             // Adaptive Editorial Cover Hero (height: 288) — 100% generic across any imported system
             AdaptiveCoverHero(ds: ds, tokens: t)
@@ -574,25 +578,20 @@ struct DesignSystemStudioView: View {
                 }
             }
 
-            // Themes notes + clickable Dark/Light tiles
+            // Themes notes + one clickable tile per variant the system has
             VStack(alignment: .leading, spacing: 12) {
                 Text("Themes")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color(rgb: p.textPrimary))
                 HStack(spacing: 12) {
-                    themeMiniTile(
-                        title: "Dark",
-                        tokens: ResolvedDesignTokens(system: ds, fallback: p, lightMode: false),
-                        active: !lightMode
-                    ) {
-                        store.designSystemPreviewLightMode = false
-                    }
-                    themeMiniTile(
-                        title: "Light",
-                        tokens: ResolvedDesignTokens(system: ds, fallback: p, lightMode: true),
-                        active: lightMode
-                    ) {
-                        store.designSystemPreviewLightMode = true
+                    ForEach(ds.themeVariants) { tile in
+                        themeMiniTile(
+                            title: tile.label,
+                            tokens: ResolvedDesignTokens(system: ds, fallback: p, variant: tile),
+                            active: tile == variant
+                        ) {
+                            store.designSystemPreviewVariant = tile
+                        }
                     }
                 }
                 let themeBullets = ds.themesNotes.filter { matches($0) }
@@ -661,7 +660,7 @@ struct DesignSystemStudioView: View {
 
     // MARK: - Section 1: Colors (Semantically Grouped + Dark/Light Hex + Live WCAG + Usage + Copy)
 
-    private func colorsSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, lightMode: Bool) -> some View {
+    private func colorsSection(ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, variant: ThemeVariant) -> some View {
         let colorTokens = ds.tokens.filter {
             $0.dtcgType == "color" && matches($0.name, $0.cssVar, $0.value, $0.usage, $0.group)
         }
@@ -669,8 +668,15 @@ struct DesignSystemStudioView: View {
 
         return VStack(alignment: .leading, spacing: 20) {
             if normalizedQuery.isEmpty {
-                OklchTonalGeneratorCard(store: store, ds: ds, tokens: t, palette: p, lightMode: lightMode)
-                ContrastMatrixHeatmapView(store: store, ds: ds, palette: p, lightMode: lightMode)
+                // The generator starts from the accent of the seed variant, never from a high-contrast accent.
+                OklchTonalGeneratorCard(
+                    store: store,
+                    ds: ds,
+                    tokens: ResolvedDesignTokens(system: ds, fallback: p, variant: variant.seedVariant),
+                    palette: p,
+                    lightMode: variant == .light
+                )
+                ContrastMatrixHeatmapView(store: store, ds: ds, palette: p, variant: variant)
             }
 
             if colorTokens.isEmpty {
@@ -692,7 +698,7 @@ struct DesignSystemStudioView: View {
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
                         ForEach(section.tokens) { tok in
-                            colorTokenCard(tok, ds: ds, tokens: t, palette: p, lightMode: lightMode)
+                            colorTokenCard(tok, ds: ds, tokens: t, palette: p, variant: variant)
                         }
                     }
                 }
@@ -701,15 +707,19 @@ struct DesignSystemStudioView: View {
         }
     }
 
-    private func colorTokenCard(_ tok: DesignToken, ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, lightMode: Bool) -> some View {
-        let activeHex = ds.resolvedColorHex(named: tok.name, lightMode: lightMode, fallback: tok.value)
-        let darkHex = ds.resolvedColorHex(named: tok.name, lightMode: false, fallback: tok.value)
-        let lightHex = ds.resolvedColorHex(named: tok.name, lightMode: true, fallback: tok.value)
-        let lowerName = tok.name.lowercased()
-        let contrastBg = (lowerName.contains("on.accent") || lowerName.contains("on-accent") || lowerName.contains("accent.fg") || lowerName.contains("accent-fg") || lowerName.contains("primary.fg"))
-            ? t.accentRGB
-            : t.canvasRGB
-        let ratio = activeHex.hasPrefix("#") ? PaletteRGB.wcagContrastRatio(PaletteRGB(hex: activeHex), contrastBg) : 0
+    private func colorTokenCard(_ tok: DesignToken, ds: DesignSystemModel, tokens t: ResolvedDesignTokens, palette p: ThemePalette, variant: ThemeVariant) -> some View {
+        let activeHex = ds.resolvedColorHex(named: tok.name, variant: variant, fallback: tok.value)
+        let darkHex = ds.resolvedColorHex(named: tok.name, variant: .dark, fallback: tok.value)
+        let lightHex = ds.resolvedColorHex(named: tok.name, variant: .light, fallback: tok.value)
+        // A colour without a high-contrast value of its own reads its dark value, so it gets no third chip.
+        let highContrastHex = ds.hasHighContrastColors
+            ? ds.resolvedColorHex(named: tok.name, variant: .highContrast, fallback: tok.value)
+            : darkHex
+        let differsInHighContrast = highContrastHex.lowercased() != darkHex.lowercased()
+        // The score is the one the contrast audit gives this colour. A system that names its canvas another way
+        // is scored against the canvas of the preview.
+        let ratio = ds.contrastOnItsBackground(tokenNamed: tok.name, variant: variant)
+            ?? (activeHex.hasPrefix("#") ? PaletteRGB.wcagContrastRatio(PaletteRGB(hex: activeHex), t.canvasRGB) : 0)
         let cssName = tok.cssVar.isEmpty ? "--\(tok.name.replacingOccurrences(of: ".", with: "-"))" : tok.cssVar
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -718,10 +728,13 @@ struct DesignSystemStudioView: View {
                     .fill(activeHex.hasPrefix("#") ? Color(rgb: PaletteRGB(hex: activeHex)) : Color(rgb: p.bgElevated))
                     .frame(height: 68)
                     .overlay(alignment: .bottomLeading) {
-                        if darkHex.lowercased() != lightHex.lowercased() {
+                        if darkHex.lowercased() != lightHex.lowercased() || differsInHighContrast {
                             HStack(spacing: 4) {
                                 swatchMiniChip(label: "D", hex: darkHex)
                                 swatchMiniChip(label: "L", hex: lightHex)
+                                if differsInHighContrast {
+                                    swatchMiniChip(label: "HC", hex: highContrastHex)
+                                }
                             }
                             .padding(6)
                         }
@@ -763,9 +776,9 @@ struct DesignSystemStudioView: View {
                         .foregroundStyle(Color(rgb: p.textSecondary))
                     Spacer()
                     if ratio > 0 {
-                        Text(String(format: "%.1f:1", ratio))
+                        Text(ContrastLevel.ratioText(ratio))
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(ratio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.textMuted))
+                            .foregroundStyle(ContrastLevel(ratio: ratio).meetsAA ? Color(rgb: p.success) : Color(rgb: p.textMuted))
                     }
                 }
                 if !tok.usage.isEmpty {
@@ -1672,7 +1685,7 @@ struct DesignSystemStudioView: View {
                 Circle().fill(t.accent).frame(width: 14, height: 14)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(t.textPrimary)
-                    Text("\(t.canvasRGB.hexString) · \(String(format: "%.1f:1", t.contrastRatio))")
+                    Text("\(t.canvasRGB.hexString) · text \(ContrastLevel.ratioText(t.textContrastRatio))")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(t.textSecondary)
                 }
@@ -1723,11 +1736,12 @@ struct DesignSystemStudioView: View {
         system: DesignSystemModel,
         fallback p: ThemePalette,
         tokens t: ResolvedDesignTokens,
-        lightMode: Bool
+        variant: ThemeVariant
     ) -> ThemePalette {
+        let lightMode = variant == .light
         func hex(_ names: [String], _ def: String) -> PaletteRGB {
             for n in names {
-                let raw = system.resolvedColorHex(named: n, lightMode: lightMode, fallback: "")
+                let raw = system.resolvedColorHex(named: n, variant: variant, fallback: "")
                 if raw.hasPrefix("#"), raw.count >= 4 {
                     return PaletteRGB(hex: raw)
                 }
@@ -1760,19 +1774,6 @@ struct DesignSystemStudioView: View {
             danger: hex(["color.danger", "rose", "danger"], defDanger),
             radiusSm: t.prefersSquareGeometry ? 0 : min(6, t.radiusControl)
         )
-    }
-
-    private static func craftDomainTag(for sectionID: Int) -> String? {
-        switch sectionID {
-        case 1: return "colors"
-        case 2: return "typography"
-        case 6, 7: return "motion"
-        case 14: return "iconography"
-        case 15: return "dataviz"
-        case 16: return "microcopy"
-        case 17: return "patterns"
-        default: return nil
-        }
     }
 
     private static func humanInheritanceLabel(_ mode: InheritanceMode) -> String {
@@ -2219,225 +2220,6 @@ private struct BundleAssetThumbnail: View {
     }
 }
 
-private struct MultiRepoDiffBatchSheet: View {
-    @Bindable var store: StudioStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedRepoNames: Set<String> = []
-    @State private var focusedRepoName: String? = nil
-    @State private var isSyncing: Bool = false
-    @State private var outcomesByRepo: [String: BatchSyncOutcome] = [:]
-
-    private var affected: [RepoDiffResult] {
-        store.rippleSummary.affectedRepos
-    }
-
-    private var focusedRepo: RepoDiffResult? {
-        if let focusedRepoName, let match = affected.first(where: { $0.fullName == focusedRepoName }) {
-            return match
-        }
-        return affected.first
-    }
-
-    private var canSyncPR: Bool {
-        !store.policy.readOnlyDefault && store.policy.allowStorageSync
-    }
-
-    var body: some View {
-        let p = store.activePalette
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Multi-Repo Sync Batch")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text("\(affected.count) affected repo\(affected.count == 1 ? "" : "s") · \(store.rippleSummary.totalChangedLines) changed lines")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                }
-                Spacer()
-                FerroSecondaryButton(title: "Close", palette: p) { dismiss() }
-            }
-
-            if !canSyncPR {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.shield")
-                        .foregroundStyle(Color(rgb: p.warning))
-                    Text("Read-only policy is active. Enable Storage Sync in Settings → CLI / MCP & Audit to open pull requests.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color(rgb: p.textSecondary))
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(rgb: p.bgCanvas))
-                .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-            }
-
-            if affected.isEmpty {
-                Text("All linked repositories match the active design system.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Color(rgb: p.textSecondary))
-                    .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(rgb: p.bgCanvas))
-                    .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-            } else {
-                HStack(alignment: .top, spacing: 12) {
-                    // Left repo selector with checkboxes
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            Button("Select All") {
-                                selectedRepoNames = Set(affected.map(\.fullName))
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.accent))
-                            Text("·")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color(rgb: p.textMuted))
-                            Button("None") {
-                                selectedRepoNames.removeAll()
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            Spacer()
-                        }
-
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 6) {
-                                ForEach(affected, id: \.fullName) { repo in
-                                    let isChecked = selectedRepoNames.contains(repo.fullName)
-                                    let isFocused = focusedRepo?.fullName == repo.fullName
-                                    let outcome = outcomesByRepo[repo.fullName]
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Button {
-                                            if isChecked {
-                                                selectedRepoNames.remove(repo.fullName)
-                                            } else {
-                                                selectedRepoNames.insert(repo.fullName)
-                                            }
-                                        } label: {
-                                            Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                                                .font(.system(size: 13))
-                                                .foregroundStyle(Color(rgb: isChecked ? p.accent : p.textMuted))
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        Button {
-                                            focusedRepoName = repo.fullName
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(repo.fullName)
-                                                    .font(.system(size: 11.5, weight: isFocused ? .semibold : .medium, design: .monospaced))
-                                                    .foregroundStyle(Color(rgb: p.textPrimary))
-                                                    .lineLimit(1)
-                                                    .truncationMode(.middle)
-                                                Text(repo.summary)
-                                                    .font(.system(size: 10.5))
-                                                    .foregroundStyle(Color(rgb: p.textMuted))
-                                                    .lineLimit(1)
-                                                if let outcome {
-                                                    if outcome.succeeded, let num = outcome.prNumber {
-                                                        Text("PR #\(num) opened")
-                                                            .font(.system(size: 10.5, weight: .medium))
-                                                            .foregroundStyle(Color(rgb: p.success))
-                                                    } else if outcome.succeeded {
-                                                        Text("Synced")
-                                                            .font(.system(size: 10.5, weight: .medium))
-                                                            .foregroundStyle(Color(rgb: p.success))
-                                                    } else if let err = outcome.error {
-                                                        Text(err)
-                                                            .font(.system(size: 10.5))
-                                                            .foregroundStyle(Color(rgb: p.danger))
-                                                            .lineLimit(2)
-                                                    }
-                                                }
-                                            }
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                    .padding(8)
-                                    .background(isFocused ? Color(rgb: p.bgElevated) : Color(rgb: p.bgCanvas))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: p.radiusSm)
-                                            .stroke(isFocused ? Color(rgb: p.accent) : Color(rgb: p.borderSubtle), lineWidth: 1)
-                                    )
-                                    .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                                }
-                            }
-                        }
-                    }
-                    .frame(width: 268)
-
-                    // Right diff preview pane
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let focused = focusedRepo {
-                            HStack {
-                                Text(focused.fullName)
-                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(Color(rgb: p.textPrimary))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer()
-                                Text(focused.summary)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(Color(rgb: p.textMuted))
-                            }
-                            ScrollView([.vertical, .horizontal]) {
-                                Text(focused.diffPreview.isEmpty ? "No unified diff available." : focused.diffPreview)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(Color(rgb: p.textPrimary))
-                                    .textSelection(.enabled)
-                                    .padding(12)
-                                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color(rgb: p.bgCanvas))
-                            .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm + 2))
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(height: 360)
-            }
-
-            HStack(spacing: 10) {
-                Text("\(selectedRepoNames.count) selected")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(Color(rgb: p.textMuted))
-                Spacer()
-                FerroPrimaryButton(
-                    title: isSyncing ? "Opening PRs…" : "Open Sync PRs",
-                    palette: p,
-                    isDisabled: !canSyncPR || selectedRepoNames.isEmpty,
-                    isLoading: isSyncing
-                ) {
-                    let targets = affected.map(\.fullName).filter { selectedRepoNames.contains($0) }
-                    Task {
-                        isSyncing = true
-                        let results = await store.openBatchSyncPRs(repoFullNames: targets)
-                        for res in results {
-                            outcomesByRepo[res.repoFullName] = res
-                        }
-                        isSyncing = false
-                    }
-                }
-            }
-        }
-        .padding(20)
-        .frame(width: 820)
-        .background(Color(rgb: p.bgSurface))
-        .onAppear {
-            selectedRepoNames = Set(affected.map(\.fullName))
-            focusedRepoName = affected.first?.fullName
-        }
-    }
-}
-
 private struct ReferenceSheetTarget: Identifiable {
     let scope: String
     let title: String
@@ -2863,14 +2645,9 @@ struct DesignReferencesSheet: View {
                         .foregroundStyle(Color(rgb: p.textSecondary))
                     StudioMenuPicker(
                         selection: $mobbinPlatform,
-                        options: ["web", "ios", "android"],
-                        label: { id in
-                            switch id {
-                            case "ios": return "iOS"
-                            case "android": return "Android"
-                            default: return "Web"
-                            }
-                        },
+                        // Mobbin's search covers these two. It has no Android screens to search.
+                        options: ["web", "ios"],
+                        label: { id in id == "ios" ? "iOS" : "Web" },
                         palette: p
                     )
                     .frame(width: 112)
@@ -2910,7 +2687,7 @@ struct DesignReferencesSheet: View {
                     Text("Search real app screens via Mobbin")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text("Uses your connected Mobbin MCP bridge or OAuth account.")
+                    Text("Searches as the Mobbin account you connected in Settings.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color(rgb: p.textSecondary))
                 }
@@ -3131,7 +2908,7 @@ struct DesignReferencesSheet: View {
                         }
                     }
                     HStack(spacing: 8) {
-                        Text("\(report.isDarkDominant ? "Dark dominant" : "Light dominant") · \(String(format: "%.1f:1", report.suggestedContrastRatio)) · \(report.aiModelLabel)")
+                        Text("\(report.isDarkDominant ? "Dark dominant" : "Light dominant") · \(ContrastLevel.ratioText(report.suggestedContrastRatio)) · \(report.aiModelLabel)")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                         Spacer()
@@ -3411,8 +3188,8 @@ private struct ArtDirectionExplorerSheet: View {
     }
 
     private func candidateCard(_ candidate: ArtDirectionCandidate, isSelected: Bool, chrome p: ThemePalette) -> some View {
-        let lightMode = store.designSystemPreviewLightMode
-        let tokens = ResolvedDesignTokens(system: candidate.designSystem, fallback: p, lightMode: lightMode)
+        // A direction is shown in the variant the tab previews. One without high-contrast colours shows its dark ones.
+        let tokens = ResolvedDesignTokens(system: candidate.designSystem, fallback: p, variant: store.designSystemPreviewVariant)
         let btnSpec = ComponentSpec(name: "Button", tierLabel: "atom", states: [], collapsePx: 220, roleContract: "button", group: "Actions", ferroUIControlId: "UiButton")
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -3488,8 +3265,8 @@ private struct ArtDirectionExplorerSheet: View {
 
             // Honest metrics strip
             HStack(spacing: 10) {
-                metricPill("WCAG", String(format: "%.1f:1", candidate.wcagMinRatio), ok: candidate.wcagMinRatio >= 4.5, palette: p)
-                metricPill("APCA", String(format: "Lc %.0f", abs(candidate.apcaMinLc)), ok: abs(candidate.apcaMinLc) >= 60, palette: p)
+                metricPill("WCAG", ContrastLevel.ratioText(candidate.wcagMinRatio), ok: ContrastLevel(ratio: candidate.wcagMinRatio).meetsAA, palette: p)
+                metricPill("APCA", ContrastLevel.lcText(candidate.apcaMinLc), ok: abs(candidate.apcaMinLc) >= 60, palette: p)
                 Spacer()
                 Text("Score \(candidate.guardrailScore)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))

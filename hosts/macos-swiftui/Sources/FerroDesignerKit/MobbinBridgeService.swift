@@ -1,186 +1,100 @@
 import Foundation
 import FerroWebConnectorsKit
 import FerroWebConnectorsMobbin
+import FerroWebConnectorsOAuth
 
-// MARK: - Live Mobbin Reference Browser Bridge
+// MARK: - Mobbin reference search
 
-public struct LiveMobbinTransport: MobbinTransporting, Sendable {
-    public let registry: WebConnectorRegistryBridge
+/// Stands in when the catalog names no Mobbin server to search.
+private struct NoMobbinServer: MobbinTransporting {
+    private static let unavailable = MobbinClientError.transportError("Mobbin search is not available in this setup.")
 
-    public init(registry: WebConnectorRegistryBridge = WebConnectorRegistryBridge()) {
-        self.registry = registry
-    }
-
-    public func searchScreens(
-        query: MobbinSearchQuery,
-        accountHandle: AccountHandleID,
-        mode: MobbinTransportMode
+    func searchScreens(
+        query: MobbinSearchQuery, accountHandle: AccountHandleID, mode: MobbinTransportMode
     ) async throws -> [MobbinScreen] {
-        switch mode {
-        case .oauthLease:
-            guard let base = ProcessInfo.processInfo.environment["FERRO_MOBBIN_API_BASE"],
-                  !base.isEmpty,
-                  let baseURL = URL(string: base),
-                  baseURL.scheme == "https" else {
-                throw MobbinClientError.transportError("Mobbin OAuth API endpoint not configured. Connect Mobbin via MCP or configure FERRO_MOBBIN_API_BASE.")
-            }
-            guard let tokenBuf = registry.vault.loadSecret(accountHandle: accountHandle) else {
-                throw MobbinClientError.transportError("No Mobbin OAuth token found in Keychain for this account. Sign in from Settings → Connectors.")
-            }
-            let tokenString = tokenBuf.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
-            guard var comps = URLComponents(url: baseURL.appendingPathComponent("screens/search"), resolvingAgainstBaseURL: false) else {
-                throw MobbinClientError.transportError("Invalid Mobbin API URL.")
-            }
-            comps.queryItems = [
-                URLQueryItem(name: "query", value: query.query),
-                URLQueryItem(name: "platform", value: query.platform.rawValue),
-                URLQueryItem(name: "limit", value: String(query.limit)),
-            ]
-            guard let url = comps.url else {
-                throw MobbinClientError.transportError("Failed to build Mobbin search URL.")
-            }
-            var req = URLRequest(url: url, timeoutInterval: 15)
-            req.setValue("Bearer \(tokenString)", forHTTPHeaderField: "Authorization")
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: req)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                throw MobbinClientError.transportError("Mobbin API returned HTTP \(http.statusCode).")
-            }
-            return try Self.parseScreensResponse(data: data, fallbackPlatform: query.platform)
-
-        case .mcpBridge:
-            guard let mcpCmd = ProcessInfo.processInfo.environment["FERRO_MOBBIN_MCP_CMD"],
-                  !mcpCmd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw MobbinClientError.transportError("Connect Mobbin in Settings → Connectors (or set FERRO_MOBBIN_MCP_CMD) to search live Mobbin screens.")
-            }
-            return try await runLocalMcpSearch(command: mcpCmd, query: query)
-        }
+        throw Self.unavailable
     }
 
-    public func listFlows(
-        query: MobbinSearchQuery,
-        accountHandle: AccountHandleID,
-        mode: MobbinTransportMode
+    func listFlows(
+        query: MobbinSearchQuery, accountHandle: AccountHandleID, mode: MobbinTransportMode
     ) async throws -> [MobbinFlow] {
-        throw MobbinClientError.transportError("Mobbin flow browsing requires an active Mobbin MCP or OAuth connection.")
+        throw Self.unavailable
     }
 
-    public func listCollections(
-        accountHandle: AccountHandleID,
-        mode: MobbinTransportMode
-    ) async throws -> [MobbinCollection] {
-        throw MobbinClientError.transportError("Mobbin collection browsing requires an active Mobbin MCP or OAuth connection.")
-    }
-
-    private func runLocalMcpSearch(command: String, query: MobbinSearchQuery) async throws -> [MobbinScreen] {
-        let parts = command.split(separator: " ").map(String.init)
-        guard let exe = parts.first else {
-            throw MobbinClientError.transportError("Empty FERRO_MOBBIN_MCP_CMD.")
-        }
-        let args = Array(parts.dropFirst())
-        let reqPayload: [String: Any] = [
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": [
-                "name": "search_screens",
-                "arguments": [
-                    "query": query.query,
-                    "platform": query.platform.rawValue,
-                    "limit": query.limit,
-                ],
-            ],
-        ]
-        let reqData = try JSONSerialization.data(withJSONObject: reqPayload)
-        var lineData = reqData
-        lineData.append(0x0A)
-        let runner = LiveProcessRunner()
-        let result = await runner.run(executable: exe, args: args, stdinData: lineData, cwd: nil, timeoutSeconds: 20)
-        guard result.exitCode == 0 else {
-            let safe = FerroWebConnectorsKit.SecretRedactor.redact(result.stderr)
-            throw MobbinClientError.transportError("Mobbin MCP exited \(result.exitCode): \(safe.prefix(160))")
-        }
-        return try Self.parseScreensResponse(data: Data(result.stdout.utf8), fallbackPlatform: query.platform)
-    }
-
-    static func parseScreensResponse(data: Data, fallbackPlatform: MobbinPlatform) throws -> [MobbinScreen] {
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw MobbinClientError.transportError("Invalid JSON response from Mobbin.")
-        }
-        let items: [[String: Any]]
-        if let direct = root["screens"] as? [[String: Any]] {
-            items = direct
-        } else if let direct = root["data"] as? [[String: Any]] {
-            items = direct
-        } else if let result = root["result"] as? [String: Any],
-                  let content = result["content"] as? [[String: Any]],
-                  let text = content.first?["text"] as? String,
-                  let inner = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-                  let list = (inner["screens"] as? [[String: Any]]) ?? (inner["data"] as? [[String: Any]]) {
-            items = list
-        } else {
-            items = []
-        }
-
-        return items.compactMap { item in
-            guard let id = (item["id"] as? String) ?? (item["screen_id"] as? String) else { return nil }
-            let appName = (item["app_name"] as? String) ?? (item["appName"] as? String) ?? "App"
-            let title = (item["title"] as? String) ?? (item["name"] as? String) ?? id
-            let rawPlat = ((item["platform"] as? String) ?? fallbackPlatform.rawValue).lowercased()
-            let platform = MobbinPlatform(rawValue: rawPlat) ?? fallbackPlatform
-            let imgStr = (item["image_url"] as? String) ?? (item["imageURL"] as? String) ?? (item["thumbnail_url"] as? String)
-            return MobbinScreen(
-                id: id,
-                appName: appName,
-                title: title,
-                platform: platform,
-                imageURL: imgStr.flatMap(URL.init(string:))
-            )
-        }
+    func listCollections(accountHandle: AccountHandleID, mode: MobbinTransportMode) async throws -> [MobbinCollection] {
+        throw Self.unavailable
     }
 }
 
+/// Searches Mobbin as the account a person signed in with under Settings → Connectors.
 public struct MobbinBridgeService: Sendable {
+    public static let providerID = "mobbin"
+
     public let registry: WebConnectorRegistryBridge
     public let transport: any MobbinTransporting
 
+    /// `tokens` lends the access token of a saved sign-in and renews it. `http` carries the requests to Mobbin.
     public init(
         registry: WebConnectorRegistryBridge = WebConnectorRegistryBridge(),
-        transport: (any MobbinTransporting)? = nil
+        transport: (any MobbinTransporting)? = nil,
+        tokens: (any AccessTokenProviding)? = nil,
+        http: any HTTPTransport = URLSessionHTTPTransport()
     ) {
         self.registry = registry
-        self.transport = transport ?? LiveMobbinTransport(registry: registry)
+        self.transport = transport ?? Self.signedInTransport(registry: registry, tokens: tokens, http: http)
     }
 
-    public func resolveActiveSession(configuredMcpServers: [String]) -> (handle: AccountHandleID, mode: MobbinTransportMode)? {
-        let accounts = registry.loadAccounts().filter { $0.providerID == "mobbin" }
-        if let active = accounts.first(where: \.isDefault) ?? accounts.first,
-           let handle = try? AccountHandleID(value: active.accountHandleID) {
-            let mode: MobbinTransportMode = active.authSource.contains("mcp") ? .mcpBridge : .oauthLease
-            return (handle, mode)
+    /// Mobbin's own MCP server, as the catalog names it, with the saved sign-in's access token on every call.
+    private static func signedInTransport(
+        registry: WebConnectorRegistryBridge,
+        tokens: (any AccessTokenProviding)?,
+        http: any HTTPTransport
+    ) -> any MobbinTransporting {
+        guard case .mcpAuthorization(let server)? = registry.providerSpec(for: providerID)?.signIn else {
+            return NoMobbinServer()
         }
-        let hasMobbinMcp = configuredMcpServers.contains { $0.lowercased().contains("mobbin") }
-        if hasMobbinMcp, let handle = try? AccountHandleID(value: "acct_mobbin_mcp_1") {
-            return (handle, .mcpBridge)
-        }
-        return nil
+        return MCPMobbinTransport(
+            serverURL: server.serverURL,
+            tokens: tokens ?? registry.signInCoordinator(transport: http),
+            transport: http
+        )
     }
 
+    /// What a tool tells its caller when a search fails. It names the tool that connects Mobbin,
+    /// where the app's own message points a person at Settings.
+    public static func toolMessage(for error: any Error) -> String {
+        switch error as? MobbinClientError {
+        case .notConnected?:
+            return "Connect Mobbin first (`connector_connect connector=mobbin`). Mobbin needs a Pro, Team or Enterprise plan."
+        case .signInExpired?:
+            return "Your Mobbin sign-in has expired. Connect Mobbin again (`connector_connect connector=mobbin`)."
+        default:
+            return error.localizedDescription
+        }
+    }
+
+    /// The Mobbin account a search runs as: the default one, or else the first.
+    public func activeAccount() -> AccountHandleID? {
+        let accounts = registry.loadAccounts().filter { $0.providerID == Self.providerID }
+        guard let active = accounts.first(where: \.isDefault) ?? accounts.first else { return nil }
+        return try? AccountHandleID(value: active.accountHandleID)
+    }
+
+    /// Throws a `MobbinClientError`. Without a Mobbin sign-in it throws `.notConnected` and asks Mobbin nothing.
     public func searchScreens(
         query: String,
         platform: String = "web",
-        limit: Int = 12,
-        configuredMcpServers: [String] = []
+        limit: Int = 12
     ) async throws -> [MobbinScreenSummary] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw MobbinClientError.emptyQuery
         }
-        let resolved = resolveActiveSession(configuredMcpServers: configuredMcpServers)
-        let handle = try resolved?.handle ?? AccountHandleID(value: "acct_mobbin_mcp_1")
-        let mode = resolved?.mode ?? .mcpBridge
+        guard let account = activeAccount() else {
+            throw MobbinClientError.notConnected
+        }
         let mobbinPlatform = MobbinPlatform(rawValue: platform.lowercased()) ?? .web
-        let client = MobbinClient(accountHandle: handle, transportMode: mode, transport: transport)
+        let client = MobbinClient(accountHandle: account, transportMode: .oauthLease, transport: transport)
         let screens = try await client.searchScreens(MobbinSearchQuery(query: trimmed, platform: mobbinPlatform, limit: limit))
         return screens.map { s in
             MobbinScreenSummary(

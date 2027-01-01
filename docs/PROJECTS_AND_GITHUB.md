@@ -1,59 +1,108 @@
-# GitHub Authentication, Organizations & Multi-Repo Projects
+# Projects and GitHub Repositories
 
-**Ferro Designer** treats **Projects** as the primary organizing unit tying one managed **`.ferro-ds/` Design System** to **many GitHub repositories** across desktop, web, mobile, and Ferro UI targets.
+A **project** binds one design system to many GitHub repositories. Each repository has a stack the app detected, a token file the design system syncs to, and a local checkout when it is cloned.
 
-## 1. Direct GitHub Authentication
+## 1. GitHub Sign-In and Repositories
 
-- **User-Initiated OAuth / Device Flow:** Users sign in with GitHub directly inside Ferro Designer (system browser or device code).
-- **OS-Native Secret Storage:** OAuth tokens live exclusively inside macOS Keychain, Windows Credential Manager, or Linux Secret Service (`libsecret`). Tokens never appear in prompts, logs, receipts, CLI stdout, or MCP responses.
-- **Instant Organization & Repository Access:** Immediately upon login, Ferro Designer queries the user's accessible GitHub organizations, repositories, and org/repo creation permissions (showing `Admin` / `Can create repos` vs. `Read-only`).
-- **Permission-Gated Repo Creation:** Users can create new repositories inside their personal account or any organization where they have creation rights directly from the Project view (`+ Create Repo`).
-- **Anytime Repo Linking + Local Clone Prompt:** From **`Projects ▾ -> Link GitHub Repo…`** (or inside any Project), users can link any accessible GitHub repository at any time. If the repository is **not yet cloned locally**, Ferro Designer prompts for the clone destination (defaulting to `~/GitHub/<org>/<repo>`), clones it, records the local path, and attaches it to the active Project.
+- **Sign-in goes through `gh`.** Ferro Designer reaches GitHub only through the GitHub command line tool. You sign in with `gh auth login` in Terminal. The app has no GitHub sign-in of its own and stores no GitHub token (see GitHub follows the `gh` tool in `CONNECTORS.md`).
+- **Accounts.** `github_auth_status` names the account `gh` is signed in to and the other accounts it holds. `github_account_switch` changes the active one and asks first.
+- **Linking a repository.** **Link GitHub Repository** has two tabs:
+  - **Link Existing** lists the repositories the account can use. A repository that is already on this Mac shows its local checkout. For one that is not, you choose the folder to clone into. `repo_clone` never overwrites a folder.
+  - **Create New Repo** takes an owner, a name, a description and the visibility. It needs the Storage Sync setting, and the tool `github_repo_create` asks first.
+- **The stack is detected.** A linked repository is marked as one of `ferro-ui`, `macos-swiftui`, `windows-winui3`, `linux-gtk4`, `web-react`, `tailwind-v4` or `ios-android`, with the path of its token file. `repo_redetect_stack` detects it again.
+- **Not built:** a sign-in to GitHub in the browser, and a list of your organizations with what you may do in each.
 
-## 2. Project Schema (`project.json`)
+## 2. How a Project Is Saved (`projects.json`)
+
+The app keeps all projects in `projects.json` in its data folder. One project:
 
 ```json
 {
-  "schema_version": 1,
-  "id": "ferro-suite",
-  "name": "Ferro Suite",
-  "design_system_ref": {
-    "id": "ferro-core",
-    "version": "1.2.0",
-    "storage": "git"
-  },
+  "id": "acme-suite",
+  "name": "Acme Suite",
+  "designSystemId": "acme-product",
+  "previewSource": "acme/website",
   "repos": [
     {
-      "full_name": "Helms-AI/ferro-capture",
-      "platform_target": "macos-swiftui",
-      "sync_path": "hosts/macos-swiftui/Sources/DesignTokens.swift",
-      "sync_mode": "pr"
-    },
-    {
-      "full_name": "Helms-AI/ferro-ui",
-      "platform_target": "ferro-ui",
-      "sync_path": "src/ui/themes.ferro",
-      "sync_mode": "pr"
+      "fullName": "acme/website",
+      "platformTarget": "web-react",
+      "syncPath": "src/styles/tokens.css",
+      "localPath": "/Users/you/GitHub/acme/website",
+      "syncStatus": "In Sync",
+      "syncMode": "pr"
     }
   ]
 }
 ```
 
+- `designSystemId` names the design system by its ID. A project does not pin a version of it.
+- `previewSource` is the repository App Designer shows. Without it, the first cloned repository shows.
+- A repository entry also keeps its default branch, its open sync pull request, a changed run setting and the components placed on its pages.
+
 ## 3. Multi-Repo Design System Synchronization
 
-- **One Source, Many Targets:** Updating a Design System token, theme, or component calculates exact per-repo deltas across every linked repository (`In Sync`, `N token diffs`, `PR #M Open`).
-- **PR-Based Sync (Respects Branch Protection):** Clicking **`Sync Design to Repos`** compiles each repo's target format (`ferro-ui`, `macos-swiftui`, `windows-winui3`, `linux-gtk4`, `web-react`, `ios-android`) and opens a reviewable pull request per repository — never force-pushing or bypassing required CI checks.
+- **One source, many targets:** Each linked repository is compared with the project's design system by token name. The status counts the lines a sync would change (`In Sync`, `2 diffs`, `PR #7`). The same values in another layout, order or letter case are not a difference.
+- **The repository's file keeps its layout:** In a CSS or SCSS token file, a sync replaces the values that differ where they stand and adds missing tokens to each theme block. Comments, order, selectors and the repository's own declarations stay. A stylesheet with no token block gets the system's tokens added at its end. A repository with no token file gets the export for its target (`ferro-ui`, `macos-swiftui`, `windows-winui3`, `linux-gtk4`, `web-react`, `ios-android`). Other formats are replaced by that export.
+- **Review before every sync:** **`Sync Design to Repos…`** and a row's **`Review Sync…`** open a review first. It lists what changes, and names the branch (`design-sync/<system>-v<version>`) and the two files written beside the token file (`DESIGN_AGENT.md`, `llms.txt`). Pull requests open only for the repositories left checked, after **`Open Sync PR`**. Nothing is force-pushed, and required CI checks are not bypassed. The local checkout stays on the sync branch.
+- **A failed sync leaves the checkout as it was:** If the commit or the push fails, the written files, the new branch and the branch switch are undone. A sync does not start when the working tree has uncommitted changes, or when the base branch holds another version of the token file.
+- **Deleting a project asks first.** The question says what is kept: the repositories, their local checkouts and the design system.
 
-## 4. 1:1 CLI == stdio MCP Surface
+### Components as code
 
-| Tool | Side Effects | Description |
+A component of the design system is HTML, CSS and properties (see Component Definitions in `DESIGN_SYSTEM_SPEC.md`). **`Write to Repo…`** in App Designer's `Components` tab writes every component that has markup into the repository, in the repository's own stack:
+
+| The repository | What is written |
+| :--- | :--- |
+| Has `react` in its `package.json`, and TypeScript | `Name.tsx` for each component, with its properties as typed props and each example as the default; `index.ts`; `components.css` |
+| Has `react`, without TypeScript | `Name.jsx`, `index.js`, `components.css` |
+| Anything else | `name.html` with the markup and its `{{name}}` properties; `components.css` |
+
+- **Where the files go:** `design-system` inside the first of `src/components`, `components` and `src` that the app has, or at the root. The app's folder is the one its run setting names.
+- **The markup keeps its meaning.** Attributes get the names React uses (`className`, `htmlFor`, `strokeWidth`), a space between two parts of a line of text is kept, and an example that is a link which runs code becomes `#`. A component file loads `components.css` itself. The styles use the design system's custom properties, so sync the tokens too.
+- **`DESIGN_PLACEMENTS.md`** is written at the repository's root when components are placed on the site's pages. It lists each placement by page: the component, the element's CSS selector, the position and the code that uses the component. It is for the person or the coding agent who puts the components into the site's own code. The pull request itself changes no page.
+- **Review first.** The sheet lists every file as `New file`, `Changes` or `No change` and shows its content or its diff. **`Open PR`** writes the files that change on a new branch, `design-components/<system>-<digest>`, and opens the pull request. The same files give the same branch. The rules of a sync apply: the working tree must be clean, the base branch must hold the same copy of each file, a failed attempt is undone, and the checkout stays on the new branch.
+- **The files are written, never read back.** A change made by hand in one of them shows as `Changes` in the next review and is replaced by the next pull request. Change the component in the design system. A component removed from the design system leaves its file in the repository.
+- **Tools:** `project_component_source` lists the files and what changes, and gives one file's content with `file`. `project_sync_components` opens the pull request and needs a confirmation.
+
+## 4. App Designer Runs a Linked Repository
+
+App Designer opens on the project's first cloned repository and remembers the source you choose. **`Run`** starts the app and shows it in the tab.
+
+- **What runs is detected:** the repository root and two folder levels below it are searched for a web app (`package.json` scripts `dev`, `start`, `serve`, `preview`, run with npm, pnpm, yarn or bun by lockfile), a page file (`index.html`), a Swift package executable, an Xcode app or a Ferro workspace. The best match for the repository's platform target is used. Templates, examples, tests and build output are skipped.
+- **`Run Setting…` changes it:** the folder, the install, build and start commands and the page to open. A saved setting is kept with the linked repository; **`Use Detected`** drops it. The folder must be inside the repository, and a page must be on this Mac (`localhost` or `127.0.0.1`).
+- **The run shows each step:** `Installing`, `Building`, `Starting`, then `Running`. Install is skipped while `node_modules` is present. A step that fails stops the run, names the command and its exit status, and keeps the log. **`Show Log`** opens the log under the page.
+- **Commands run in a login shell** in the chosen folder, so they find the same tools as in Terminal. A dev server is told not to open a browser.
+- **Viewport widths are real:** `1440`, `820` and `390` set the width the page lays out at. A pane narrower than the width scales the page down and says so (`1440px at 61%`).
+- **Stop asks the app to quit first.** A dev server gets the quit signal and can shut down in its own way. An app that still runs after 0.4 seconds is ended by force, together with every process it started. When a named page never answers, the app is stopped before the failure shows.
+- **The inspector shares the Assistant's dock.** While the Assistant is open at the left or right, `Drift`, `Critique`, `Inspect` and `Components` are the `Inspector` tab of that dock. It uses the dock's pin, side and width, and collapsing the dock hides both. `Rescan`, `Visual Critique` and `Inspect` bring the `Inspector` tab forward; a prompt you send or an approval that waits brings `Assistant` forward. With the Assistant closed or docked at the bottom, the inspector has its own pane and the toolbar button `Inspector` shows or hides it.
+- **Before and After.** A page from a repository has a `Before | After` switch centred over it. `Before` is the site as it runs. `After` is the same page with the project's design system applied: the app adds one stylesheet with the system's custom properties to the running page and changes no file. `After` follows the design system, so a token you or the Assistant change shows on the page at once. The note beside the switch says how many properties the system changes, for example `Ferro Web v1.1.0 changes 4 properties`, or that the system matches the site. A site that defines none of the system's properties looks the same on both sides, and the note says so. The Assistant, CLI and MCP use `app_design_preview_set`, and `app_preview_status` lists each changed property with its value before and after.
+- **The assistant changes the design system, not the repository.** While App Designer shows a repository, the assistant's design tools act on the project's design system, also when another system is open in the title bar, so each change shows on the After side. The assistant is told not to edit the repository, the `claude` harness cannot use its file-editing tools inside it, and `codex` runs read-only. If files in the repository changed during a turn anyway, the conversation lists them.
+- **Components on the page.** `app_component_place` puts a component of the project's design system next to an element of the running page: `before`, `after`, as its `first` or `last` child, or in its place (`replace`). The component must have markup (see Component Definitions in `DESIGN_SYSTEM_SPEC.md`). `After` shows it; `Before` and the repository stay as they are. A placement is stored with the repository in the project, so it is there again when the page reloads, and it is refused when its anchor finds nothing on the page. If the site draws its page again and drops a placed component, the app puts it back. `app_component_placements` lists what is placed and what can be placed. `app_component_remove` takes a placement off. The bar over the page counts what After adds, such as "changes 26 properties and adds 1 component".
+- **Design this page.** With the app running, type `/design-page` in the Assistant, or choose the starter prompt `Design this page with its components`. The assistant looks at the page on show, says what it lacks, builds or reuses components of the project's design system, places them and checks the result. The order of work is in `AI_AND_MCP.md` under Designing a page. The repository does not change.
+- **Placing a component by hand.** The inspector's `Components` tab lists the components that can be placed and the ones that are placed. To place one:
+  1. Turn on `Inspect` and click an element of the page. The tab stays in front and shows the element and its path.
+  2. Choose a `Position`: before it, after it, inside at the start, inside at the end, or in its place.
+  3. Choose where it shows: `This page` or `Every page`.
+  4. Press `Place` on a component.
+
+  `Remove` takes one placement off. `Remove All…` asks first, and says how many of the components are on other pages. `Write to Repo…` opens the review of the components as code (see Components as code). A path counts only the site's own elements, so a placed component does not shift the path of an element beside it, and a placed component is not a place for another one. `app_inspector_set` with `tab=components` opens the tab, and `app_preview_status` gives the picked element's path as `inspector.picked`.
+- **A placed component belongs to a page.** A component shows on the page it was placed on, and not on other pages of the site where its anchor also finds an element. The page has the site's own name: its path, such as `/pricing`, and the route after `#` when the site keeps its pages there, such as `/#/pricing`. When the site shows another page, with or without a load, the app shows that page's components, and a picked element is dropped, because its path could find a different element there. The `Components` tab lists the components of other pages apart, each with its page, so you can remove them from any page. `Every page`, or `every_page=true` on `app_component_place`, shows a component on each page where its anchor finds an element; on a page where it finds none, the tab says so. A placement stored before pages existed counts as every page. `app_component_placements` gives the page on show and each placement's `page` and `on_this_page`.
+- **Picking an element does not change the page.** `Inspect` fills the live override with the element's variable and value. The page changes when you edit the value, and `Commit to Design System` saves it as a token.
+- **Apps with their own window** (Swift, Xcode, Ferro) start and stop from the tab. Showing their window inside the tab is not built yet.
+
+## 5. The Project and GitHub Tools
+
+| Tool | Asks first | Description |
 | :--- | :--- | :--- |
-| `github_auth_status` | `read_only` | Signed-in user & accessible org count (never returns tokens) |
-| `github_orgs_list` | `network_read` | List organizations and `can_create_repo` flags |
-| `github_repos_list` | `network_read` | List accessible repos across orgs |
-| `github_repo_create` | `network_write` | Create a new repo in an allowed org/account |
-| `github_repo_clone_and_link` | `local_write` | Clone an uncloned GitHub repo to chosen path and link to a Project |
-| `project_list` | `read_only` | List local/synced Projects and bound design systems |
-| `project_create` | `local_write` | Create a new Project bound to a Design System |
-| `project_add_repo` | `local_write` | Attach a GitHub repo and platform target to a Project |
-| `project_sync_design` | `network_write` | Open design-sync PRs across linked repos |
+| `github_auth_status` | No | The signed-in GitHub account and the other available accounts. Never returns a token |
+| `github_repos_list` | No | List the repositories the signed-in account can use. `owner` keeps one user or organization |
+| `github_repo_create` | Yes | Create a repository, link it to a project and optionally clone it |
+| `repo_clone` | No | Clone a repository into a new folder and link it, or link a folder that is already cloned. Never overwrites a folder |
+| `project_list` | No | List the projects and their design systems |
+| `project_create` | No | Create a project bound to a design system |
+| `project_link_repos` | No | Link one or more repositories to a project |
+| `project_sync_design` | Yes | Open design-sync pull requests in the linked repositories |
+| `project_component_source` | No | List the files the components become in a repository, and what changes |
+| `project_sync_components` | Yes | Open a pull request with the components as code in the repository's stack |
+
+No tool lists the organizations of an account. `AI_AND_MCP.md` lists every tool and says which steps ask first.

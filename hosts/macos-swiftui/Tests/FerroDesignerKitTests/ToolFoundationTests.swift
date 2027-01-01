@@ -46,6 +46,7 @@ final class ToolFoundationTests: XCTestCase {
             let engine = ScriptedAssistant([reply("Switching", [call]), reply("Finished")])
             let h = try ToolHarness(assistantEngine: engine)
             defer { h.cleanUp() }
+            h.store.assistantConfig.accessMode = .workspace
             h.store.screen = .designSystem
             h.store.aiInput = "Use the obsidian palette"
             h.store.submitAssistantPrompt()
@@ -62,6 +63,7 @@ final class ToolFoundationTests: XCTestCase {
         let call = AssistantToolCall(name: "studio_set_palette", arguments: StudioToolArguments(["palette": "obsidian"]))
         let h = try ToolHarness(assistantEngine: ScriptedAssistant([reply("Switching", [call])]))
         defer { h.cleanUp() }
+        h.store.assistantConfig.accessMode = .workspace
         h.store.screen = .designSystem
         h.store.aiInput = "Use the obsidian palette"
         h.store.submitAssistantPrompt()
@@ -95,7 +97,8 @@ final class ToolFoundationTests: XCTestCase {
         h.store.startToolBridge()
         let arguments = StudioToolArguments(["palette": "cobalt", "data_dir": .string(h.root.path)])
         let live = await StudioToolRouter.execute(
-            .studioSetPalette, arguments: arguments, origin: .mcp, clientName: "t", allowances: .init(), bridge: h.store.coreBridge
+            .studioSetPalette, arguments: arguments, origin: .mcp, clientName: "t", allowances: .init(),
+            bridge: h.store.coreBridge, headless: IsolatedHeadlessStudio()
         )
         XCTAssertFalse(live.isError, live.json)
         XCTAssertEqual(h.store.paletteID, .cobalt, "the open app must change without waiting for its file watcher")
@@ -104,7 +107,8 @@ final class ToolFoundationTests: XCTestCase {
         let request = StudioBridgeRequest(tool: .dsGet, arguments: .init(), origin: .mcp, clientName: "t", allowances: .init())
         XCTAssertNil(StudioBridgeClient.send(request, rootURL: h.root))
         let headless = await StudioToolRouter.execute(
-            .dsGet, arguments: StudioToolArguments(["data_dir": .string(h.root.path)]), origin: .mcp, clientName: "t", allowances: .init(), bridge: h.store.coreBridge
+            .dsGet, arguments: StudioToolArguments(["data_dir": .string(h.root.path)]), origin: .mcp, clientName: "t", allowances: .init(),
+            bridge: h.store.coreBridge, headless: IsolatedHeadlessStudio()
         )
         XCTAssertFalse(headless.isError, headless.json)
     }

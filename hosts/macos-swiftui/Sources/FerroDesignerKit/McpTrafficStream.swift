@@ -337,8 +337,11 @@ public enum McpTrafficNarrator {
                 McpJumpTarget(label: "Open App Designer", screen: .appDesigner, repoFullName: repoRaw)
             )
         case .wizardStart:
+            // The feed names the session as its sheet does. A flow id is never shown.
+            let session = arguments["flow"].flatMap(WizardFlowKind.init(rawValue:))?
+                .sessionTitle(domainTag: arguments["domain_tag"])
             return (
-                "Started guided \(arguments["flow"] ?? "studio") session.",
+                "Started \(session ?? "a guided session").",
                 McpJumpTarget(label: "Open System", screen: .designSystem)
             )
         case .wizardStep:

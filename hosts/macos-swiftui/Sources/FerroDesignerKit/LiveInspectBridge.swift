@@ -14,6 +14,9 @@ public struct InspectedElementSnapshot: Codable, Equatable, Sendable {
     public let violatedProperties: [String]
     public let suggestedTokenName: String?
     public let suggestedCssVar: String?
+    /// A CSS selector that finds this element and no other. Empty when the page sent none.
+    /// `selector` is short and may match many elements, so a placement uses this one.
+    public let path: String
 
     public init(
         selector: String,
@@ -26,8 +29,10 @@ public struct InspectedElementSnapshot: Codable, Equatable, Sendable {
         matchedTokens: [String: String] = [:],
         violatedProperties: [String] = [],
         suggestedTokenName: String? = nil,
-        suggestedCssVar: String? = nil
+        suggestedCssVar: String? = nil,
+        path: String = ""
     ) {
+        self.path = path
         self.selector = selector
         self.tag = tag
         self.text = text
@@ -102,6 +107,48 @@ public enum LiveInspectBridge {
     })();
     """#
 
+    /// JavaScript source of `elementPath(el)`: a CSS selector that finds `el` and no other.
+    ///
+    /// It walks up from the element and stops at the nearest ancestor with an id that only one
+    /// element has, at `body`, or at `html`. Each step below that names the tag and its number
+    /// among siblings of the same tag. An id that is not a plain name is matched as an attribute.
+    ///
+    /// The path names an element of the site's own page. A component the preview placed is not
+    /// part of that page: it is not counted among siblings, and it and everything in it get an
+    /// empty path.
+    public static let elementPathFunction: String = #"""
+    function elementPath(el) {
+      var hasDocument = typeof document !== "undefined" && !!document.querySelectorAll;
+      function isPlaced(node) { return !!node.hasAttribute && node.hasAttribute("data-ferro-placement"); }
+      for (var up = el; up && up.nodeType === 1; up = up.parentElement) {
+        if (isPlaced(up)) return "";
+      }
+      function idSelector(id) {
+        if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) return "#" + id;
+        return '[id="' + id.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]';
+      }
+      function isOnlyMatch(selector) {
+        if (!hasDocument) return true;
+        try { return document.querySelectorAll(selector).length === 1; } catch (e) { return false; }
+      }
+      var steps = [];
+      for (var cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        var tag = cur.tagName.toLowerCase();
+        if (tag === "html" || tag === "body") { steps.unshift(tag); break; }
+        if (cur.id) {
+          var byId = idSelector(cur.id);
+          if (isOnlyMatch(byId)) { steps.unshift(byId); break; }
+        }
+        var number = 1;
+        for (var before = cur.previousElementSibling; before; before = before.previousElementSibling) {
+          if (before.tagName === cur.tagName && !isPlaced(before)) number++;
+        }
+        steps.unshift(tag + ":nth-of-type(" + number + ")");
+      }
+      return steps.join(" > ");
+    }
+    """#
+
     /// Localhost-only interactive click-to-inspect overlay script posting snapshots to `ferroInspect`.
     public static let ClickInspectScript: String = #"""
     (function() {
@@ -139,6 +186,7 @@ public enum LiveInspectBridge {
         }
         return "";
       }
+      \#(elementPathFunction)
 
       document.addEventListener("mousemove", function(e) {
         if (!window.__ferroInspectActive) { highlight.style.display = "none"; return; }
@@ -166,7 +214,8 @@ public enum LiveInspectBridge {
           computedColorHex: toHex(cs.color),
           computedBackgroundHex: resolveBg(target),
           computedRadiusPx: parseFloat(cs.borderRadius) || 0,
-          computedPadding: cs.padding || "0px"
+          computedPadding: cs.padding || "0px",
+          path: elementPath(target)
         };
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ferroInspect) {
           window.webkit.messageHandlers.ferroInspect.postMessage(JSON.stringify(payload));
@@ -197,6 +246,7 @@ public enum LiveInspectBridge {
             if (!m || (m[4] !== undefined && parseFloat(m[4]) === 0)) return "";
             return "#" + [m[1], m[2], m[3]].map(function(v) { return parseInt(v, 10).toString(16).padStart(2, "0"); }).join("");
           }
+          \(elementPathFunction)
           var selector = \(jsString(selector)), el;
           try { el = document.querySelector(selector); } catch (e) { return JSON.stringify({error: "not a valid CSS selector"}); }
           if (!el) return JSON.stringify({error: "no element matches this selector"});
@@ -210,7 +260,8 @@ public enum LiveInspectBridge {
             computedColorHex: toHex(cs.color),
             computedBackgroundHex: bg,
             computedRadiusPx: parseFloat(cs.borderRadius) || 0,
-            computedPadding: cs.padding || "0px"
+            computedPadding: cs.padding || "0px",
+            path: elementPath(el)
           });
         })();
         """
@@ -236,6 +287,7 @@ public enum LiveInspectBridge {
         let radiusPx = (dict["computedRadiusPx"] as? Double)
             ?? Double(dict["computedRadiusPx"] as? Int ?? 0)
         let padding = (dict["computedPadding"] as? String) ?? (dict["padding"] as? String) ?? "0px"
+        let path = ((dict["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         var colorEntries: [(name: String, cssVar: String, hex: String)] = []
         for tok in designSystem.tokens {
@@ -312,7 +364,8 @@ public enum LiveInspectBridge {
             matchedTokens: matchedTokens,
             violatedProperties: violatedProperties,
             suggestedTokenName: suggestedTokenName,
-            suggestedCssVar: suggestedCssVar
+            suggestedCssVar: suggestedCssVar,
+            path: path
         )
     }
 
@@ -324,7 +377,7 @@ public enum LiveInspectBridge {
     }
 
     /// Quotes text as a JavaScript string literal. Everything except plain characters is \\u-escaped.
-    private static func jsString(_ raw: String) -> String {
+    static func jsString(_ raw: String) -> String {
         let body = raw.utf16.map { unit -> String in
             let isPlain = (0x20...0x7E).contains(unit) && ![0x22, 0x27, 0x3C, 0x5C].contains(unit)
             return isPlain ? String(UnicodeScalar(UInt8(unit))) : String(format: "\\u%04x", Int(unit))

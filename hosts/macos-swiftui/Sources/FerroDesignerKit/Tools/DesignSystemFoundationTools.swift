@@ -75,7 +75,7 @@ extension DesignSystemTools {
                 return ["stops": .array(ColorScience.generateTonalRamp(seedHex: seed).map { ["step": .int($0.step), "hex": .string($0.hex)] })]
             }
         },
-        StudioTool(descriptor(.dsThemeTwinsDerive, "theme-twins", "Derive matching dark and light semantic colors from a brand color and save them", inputs: [
+        StudioTool(descriptor(.dsThemeTwinsDerive, "theme-twins", "Derive matching dark, light and high-contrast semantic colors from a brand color and save them", inputs: [
             "brand": ToolInput.text("Brand color, #rrggbb"),
             "neutral": ToolInput.text("Optional neutral seed color, #rrggbb")
         ], required: ["brand"])) { context in
@@ -85,15 +85,22 @@ extension DesignSystemTools {
             return try context.editDesignSystem { ds in
                 context.store.applyDerivedThemeTwins(brandHex: brand, neutralSeedHex: neutral, in: ds.id)
                 let twins = ColorScience.deriveThemeTwins(brandHex: brand, neutralSeedHex: neutral)
-                return ["dark": .object(twins.dark.mapValues(ToolValue.string)), "light": .object(twins.light.mapValues(ToolValue.string))]
+                return [
+                    "dark": .object(twins.dark.mapValues(ToolValue.string)),
+                    "light": .object(twins.light.mapValues(ToolValue.string)),
+                    "high_contrast": .object(twins.highContrast.mapValues(ToolValue.string))
+                ]
             }
         },
         StudioTool(descriptor(.dsContrastAudit, "contrast", "Check text and background token pairs against the system's WCAG and APCA limits", writes: false, inputs: [
-            "mode": ToolInput.text("dark, light or both (default: both)")
+            "mode": ToolInput.text("dark, light, both or high-contrast (default: both, which is dark and light)")
         ])) { context in
             let ds = try context.designSystem()
-            let mode = try context.arguments.choice("mode", ThemeModeSelection.self) ?? .both
-            return contrastReport(ds, mode: mode)
+            let scope = try context.arguments.choice("mode", ContrastAuditScope.self) ?? .both
+            guard scope != .highContrast || ds.hasHighContrastColors else {
+                throw StudioToolError.failed("\(ds.id) has no high-contrast colors; derive them with ds_theme_twins_derive")
+            }
+            return contrastReport(ds, variants: scope.variants)
         },
         StudioTool(descriptor(.dsContrastAutofix, "fix-contrast", "Adjust failing text colors until they meet the system's contrast limits", inputs: [
             "mode": ToolInput.text("dark, light or both (default: both)")
@@ -102,7 +109,7 @@ extension DesignSystemTools {
             return try context.editDesignSystem { ds in
                 let fixed = mode.lightModes.map { context.store.autoFixContrastMatrix(lightMode: $0, in: ds.id) }.reduce(0, +)
                 let after = context.store.designSystem(withID: ds.id) ?? ds
-                var output = contrastReport(after, mode: mode)
+                var output = contrastReport(after, variants: mode.lightModes.map(ThemeVariant.init(lightMode:)))
                 if fixed == 0, output.fields["failing"] != 0 {
                     throw StudioToolError.failed("could not fix the failing pairs automatically; change the tokens with ds_update_token")
                 }
@@ -233,15 +240,15 @@ extension DesignSystemTools {
         }
     ]
 
-    private static func contrastReport(_ ds: DesignSystemModel, mode: ThemeModeSelection) -> StudioToolOutput {
+    private static func contrastReport(_ ds: DesignSystemModel, variants: [ThemeVariant]) -> StudioToolOutput {
         var failing = 0
         var pairs: [ToolValue] = []
-        for light in mode.lightModes {
-            for audit in ColorScience.auditContrastMatrix(for: ds, lightMode: light) {
+        for variant in variants {
+            for audit in ColorScience.auditContrastMatrix(for: ds, variant: variant) {
                 let passes = audit.passesWCAG && audit.passesAPCA
                 if !passes { failing += 1 }
                 pairs.append([
-                    "mode": light ? "light" : "dark",
+                    "mode": .string(variant.rawValue),
                     "foreground": .string(audit.foregroundToken), "foreground_hex": .string(audit.foregroundHex),
                     "background": .string(audit.backgroundToken), "background_hex": .string(audit.backgroundHex),
                     "wcag_ratio": .number(audit.wcagRatio), "apca_lc": .number(audit.apcaLc),

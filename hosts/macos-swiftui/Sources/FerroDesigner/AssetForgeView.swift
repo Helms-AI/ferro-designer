@@ -5,11 +5,52 @@ import AppKit
 import UniformTypeIdentifiers
 import FerroDesignerKit
 
+/// What the pictures of the pass filmstrip are drawn from. They are drawn again when it changes.
+private struct PassPictureSubject: Equatable {
+    /// What stands on the stage.
+    var stage: ForgeStageKey
+    /// The asset on show when it is a 3D scene, with its control values. Nil while a draft is on show.
+    var asset: ForgeAsset?
+    /// The stage that arrives in the draft on show. Each stage before it is complete and gets its picture.
+    var arriving: ForgePass?
+    var ink: ForgeSceneInk
+}
+
+/// The small pictures of the passes of what stands on the stage.
+private struct PassPictures {
+    /// What stood on the stage when they were drawn. Pictures of something else are not shown.
+    let stage: ForgeStageKey
+    /// The generated scene of the asset they show. Nil for the pictures of a draft.
+    let generated: ForgeSceneSpec?
+    let byPass: [ForgePass: CGImage]
+}
+
+/// How much a cell of the pass filmstrip shows. A narrower stage takes a smaller form.
+private enum PassCellForm: CaseIterable {
+    /// The picture, the version and the name of the pass.
+    case named
+    /// The picture with the version beside it.
+    case brief
+    /// A smaller picture with the version under it.
+    case small
+
+    /// The size of a picture in the two larger forms. The pictures are drawn at this size.
+    static let fullPictureSize = CGSize(width: 64, height: 40)
+
+    var pictureSize: CGSize {
+        self == .small ? CGSize(width: 48, height: 30) : Self.fullPictureSize
+    }
+}
+
 struct AssetForgeView: View {
     @Bindable var store: StudioStore
     @State private var showHistory = false
     @State private var showRepoExportPopover = false
     @State private var actionNotice: (message: String, isError: Bool)? = nil
+    @State private var passPictures: PassPictures?
+    @State private var passSnapshotter: ForgeSceneSnapshotter?
+    /// True on a machine with no graphics device: the filmstrip then shows no picture slot.
+    @State private var cannotDrawPassPictures = false
 
     private var clonedRepos: [LinkedRepo] {
         (store.activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
@@ -17,14 +58,407 @@ struct AssetForgeView: View {
 
     var body: some View {
         let p = store.activePalette
+        let shown = store.shownForgeScene
+        let isDrafting = store.isShowingForgeDraft
+        let pictured = PassPictureSubject(
+            stage: store.forgeStageKey,
+            asset: shown != nil && !isDrafting ? store.currentForgeAsset : nil,
+            arriving: isDrafting ? store.forgeDraft?.stage : nil,
+            ink: ForgeSceneInk(palette: p)
+        )
 
+        VStack(spacing: 0) {
+            stage(palette: p)
+            if let shown {
+                passStrip(palette: p)
+                viewportBar(palette: p)
+                // While a draft is on show, the bar is laid out for the draft: it then tells how far the answer is.
+                if let generated = isDrafting ? shown : store.currentForgeAsset?.scene3d {
+                    tuningBar(generated: generated, palette: p)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(rgb: p.bgCanvas))
+        .onAppear {
+            if store.currentForgeAsset != nil {
+                Task { await store.refreshAssetForgeRefinements() }
+            }
+        }
+        .onChange(of: store.currentForgeAsset?.id) { _, newID in
+            if newID != nil {
+                Task { await store.refreshAssetForgeRefinements() }
+            }
+        }
+        .task(id: pictured) { await drawPassPictures(of: pictured) }
+    }
+
+    // MARK: - The pass filmstrip
+
+    /// Draws the pictures of the filmstrip.
+    ///
+    /// For an asset that is all four, once the asset has rested for a moment: a slider changes the
+    /// asset many times a second, and each picture is a drawing of the whole scene.
+    /// For a draft it is the picture of each stage that is complete, drawn once when the next stage begins.
+    private func drawPassPictures(of subject: PassPictureSubject) async {
+        guard !cannotDrawPassPictures else { return }
+        var scenes: [ForgePass: ForgeSceneSpec] = [:]
+        var drawn: [ForgePass: CGImage] = [:]
+        if let asset = subject.asset, asset.scene3d != nil {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            for pass in ForgePass.allCases { scenes[pass] = asset.scene(at: pass) }
+        } else if let arriving = subject.arriving, let draft = store.forgeDraft?.wholeScene {
+            // A stage that already has its picture keeps it.
+            if let earlier = passPictures, earlier.stage == subject.stage { drawn = earlier.byPass }
+            for pass in ForgePass.allCases where pass < arriving && drawn[pass] == nil { scenes[pass] = draft.at(pass) }
+        }
+        guard !scenes.isEmpty else { return }
+        let snapshotter = passSnapshotter ?? ForgeSceneSnapshotter(ink: subject.ink)
+        guard let snapshotter else {
+            cannotDrawPassPictures = true
+            return
+        }
+        passSnapshotter = snapshotter
+        snapshotter.apply(ink: subject.ink)
+        for (pass, scene) in scenes {
+            drawn[pass] = snapshotter.picture(of: scene, size: PassCellForm.fullPictureSize, scale: 2)
+        }
+        passPictures = PassPictures(stage: subject.stage, generated: subject.asset?.scene3d, byPass: drawn)
+    }
+
+    /// The picture of a pass, when one is drawn for what stands on the stage now.
+    private func picture(of pass: ForgePass) -> CGImage? {
+        guard let pictures = passPictures, pictures.stage == store.forgeStageKey else { return nil }
+        if store.isShowingForgeDraft {
+            // Only a stage that is complete has a picture.
+            guard let arriving = store.forgeDraft?.stage, pass < arriving else { return nil }
+            return pictures.byPass[pass]
+        }
+        // An asset that took the place of its draft keeps the draft's pictures until its own are drawn.
+        guard pictures.generated == nil || pictures.generated == store.currentForgeAsset?.scene3d else { return nil }
+        return pictures.byPass[pass]
+    }
+
+    /// The four passes of the 3D asset on show, each with a small picture. A press shows the asset
+    /// at that pass. Docked under the viewer, so it covers none of the asset.
+    ///
+    /// While the answer for an asset arrives, the strip marks the stage that arrives. The passes
+    /// cannot be chosen then: the viewer follows the answer.
+    private func passStrip(palette p: ThemePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            passCells(.named, palette: p)
+            passCells(.brief, palette: p)
+            passCells(.small, palette: p)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+        }
+    }
+
+    private func passCells(_ form: PassCellForm, palette p: ThemePalette) -> some View {
+        HStack(spacing: form == .named ? 18 : 12) {
+            ForEach(ForgePass.allCases) { pass in
+                passCell(pass, form: form, palette: p)
+            }
+        }
+    }
+
+    private func passCell(_ pass: ForgePass, form: PassCellForm, palette p: ThemePalette) -> some View {
+        let isDrafting = store.isShowingForgeDraft
+        let onShow = store.forgePassOnShow
+        let isChosen = onShow == pass
+        let version = Text(pass.version)
+            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(Color(rgb: isChosen ? p.accent : p.textMuted))
+        return Button {
+            store.forgeViewport.pass = pass
+        } label: {
+            Group {
+                switch form {
+                case .named:
+                    HStack(spacing: 8) {
+                        passPicture(pass, size: form.pictureSize, isChosen: isChosen, palette: p)
+                        VStack(alignment: .leading, spacing: 2) {
+                            version
+                            Text(pass.title)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(rgb: isChosen ? p.textPrimary : p.textSecondary))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                case .brief:
+                    HStack(spacing: 6) {
+                        passPicture(pass, size: form.pictureSize, isChosen: isChosen, palette: p)
+                        version
+                    }
+                case .small:
+                    VStack(spacing: 3) {
+                        passPicture(pass, size: form.pictureSize, isChosen: isChosen, palette: p)
+                        version
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDrafting)
+        // A stage the answer has not reached yet stands back.
+        .opacity(isDrafting && pass > onShow ? 0.45 : 1)
+        .accessibilityLabel("\(pass.version) \(pass.title)")
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .help(isDrafting ? "The passes can be chosen once the asset is complete." : pass.summary)
+    }
+
+    /// The picture of the asset at a pass. Until it is drawn, its place shows the viewer's backdrop.
+    /// A machine that cannot draw pictures gets no place for one.
+    @ViewBuilder
+    private func passPicture(_ pass: ForgePass, size: CGSize, isChosen: Bool, palette p: ThemePalette) -> some View {
+        if !cannotDrawPassPictures {
+            let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+            let current = picture(of: pass)
+            ZStack {
+                Color(rgb: p.bgCanvas)
+                if let current {
+                    Image(decorative: current, scale: 2).resizable()
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color(rgb: isChosen ? p.accent : p.borderSubtle), lineWidth: isChosen ? 1.5 : 1))
+        }
+    }
+
+    /// View mode, camera and turntable of the 3D viewport. Docked under it, so it covers none of the asset.
+    private func viewportBar(palette p: ThemePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) {
+                viewModeChoice(palette: p)
+                Spacer(minLength: 12)
+                cameraControls(palette: p)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                viewModeChoice(palette: p)
+                cameraControls(palette: p)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+        }
+    }
+
+    private func viewportBarLabel(_ text: String, palette p: ThemePalette) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Color(rgb: p.textMuted))
+    }
+
+    private func viewModeChoice(palette p: ThemePalette) -> some View {
+        HStack(spacing: 8) {
+            viewportBarLabel("View", palette: p)
+            Picker("View mode", selection: $store.forgeViewport.viewMode) {
+                ForEach(ForgeViewMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            // Its own width, not a set one. A picture of the filmstrip that is drawn while the screen
+            // opens leaves the choice at its own width, and a narrower place then lets it run over the label.
+            .fixedSize()
+        }
+    }
+
+    private func cameraControls(palette p: ThemePalette) -> some View {
+        HStack(spacing: 8) {
+            viewportBarLabel("Camera", palette: p)
+            ForEach(ForgeCameraPreset.allCases) { preset in
+                FerroSecondaryButton(title: preset.label, palette: p) {
+                    store.chooseForgeCamera(preset)
+                }
+            }
+            // The label is its own text: a switch that shows its label has none for VoiceOver.
+            Text("Turntable")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .padding(.leading, 10)
+            Toggle("Turntable", isOn: $store.forgeViewport.turntable)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+    }
+
+    /// The four controls of the 3D asset, and the way back to the asset as generated.
+    /// All four in a row where the stage has the width, two to a row in a narrower stage, and one to a row in the narrowest.
+    ///
+    /// The controls act on the asset itself, which the last pass shows. At a pass before it the bar
+    /// keeps its height and says so in their place, so that the viewer does not jump from pass to pass.
+    /// While the answer for an asset arrives, the bar keeps its height too, and tells how far the answer is.
+    private func tuningBar(generated: ForgeSceneSpec, palette p: ThemePalette) -> some View {
+        let controls = ViewThatFits(in: .horizontal) {
+            tuningRows(of: 4, generated: generated, palette: p)
+            tuningRows(of: 2, generated: generated, palette: p)
+            tuningRows(of: 1, generated: generated, palette: p)
+        }
+        return Group {
+            if store.isShowingForgeDraft {
+                controls.hidden().accessibilityHidden(true).overlay(alignment: .leading) {
+                    draftProgress(palette: p)
+                }
+            } else if store.forgeViewport.pass == .binding {
+                controls
+            } else {
+                // Hidden only here: a modifier that un-hides would also bring back the names that the sliders say themselves.
+                controls.hidden().accessibilityHidden(true).overlay(alignment: .leading) {
+                    Text("The controls change the asset itself. Choose \(ForgePass.binding.version) to use them.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+        }
+    }
+
+    /// How far the answer for the asset on the stage is, and the way to stop it.
+    /// It stands where the controls will be, under the viewer: the asset that is built stays free.
+    private func draftProgress(palette p: ThemePalette) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text(store.forgeProgressLine ?? "Generating…")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            FerroSecondaryButton(title: "Cancel", palette: p) {
+                store.cancelForge()
+            }
+        }
+    }
+
+    /// The controls, `count` to a row. Reset ends the last row. The rows above it keep its place free,
+    /// so that the controls stand in columns.
+    private func tuningRows(of count: Int, generated: ForgeSceneSpec, palette p: ThemePalette) -> some View {
+        let controls = ForgeTuningControl.allCases
+        let starts = Array(stride(from: 0, to: controls.count, by: count))
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(starts, id: \.self) { start in
+                HStack(alignment: .top, spacing: 18) {
+                    ForEach(controls[start..<min(start + count, controls.count)]) { control in
+                        tuningControl(control, blocked: generated.reasonNotTunable(control), palette: p)
+                    }
+                    // The controls take the width first. What they leave moves Reset to the end of the row.
+                    Spacer(minLength: 0).layoutPriority(-1)
+                    if start == starts.last {
+                        tuningReset(palette: p)
+                    } else {
+                        tuningReset(palette: p).hidden().accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func tuningReset(palette p: ThemePalette) -> some View {
+        FerroSecondaryButton(title: "Reset", palette: p, isDisabled: store.forgeTuning.isNeutral) {
+            store.resetForgeTuning()
+        }
+        .help(store.forgeTuning.isNeutral ? "Every control is as generated." : "Return every control to the asset as generated.")
+    }
+
+    /// One control: its name, its value and a slider. A control with nothing to act on in this asset
+    /// shows the reason where its slider would be.
+    private func tuningControl(_ control: ForgeTuningControl, blocked: String?, palette p: ThemePalette) -> some View {
+        let value = Binding(
+            get: { store.forgeTuning[control] },
+            set: { store.tuneForgeScene(control, to: $0) }
+        )
+        return Group {
+            if let blocked {
+                VStack(alignment: .leading, spacing: 4) {
+                    tuningName(control, value: nil, palette: p)
+                    Text(blocked)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(1)
+                        .frame(minHeight: Self.tuningSliderHeight, alignment: .leading)
+                }
+                // VoiceOver reads a control with no slider as one line: its name with its reason.
+                .accessibilityElement(children: .combine)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    // The slider says the name and the value itself. VoiceOver must not read them twice.
+                    tuningName(control, value: control.valueLabel(value.wrappedValue), palette: p)
+                        .accessibilityHidden(true)
+                    // The name is its own text above: a slider that shows its label has none for VoiceOver.
+                    Slider(value: value, in: control.range) {
+                        Text(control.label)
+                    } onEditingChanged: { isSliding in
+                        // A drag is written once, at its end. A change without a drag is written by the store.
+                        if isSliding { store.beginForgeTuningSlide() } else { store.saveForgeTuning() }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityValue(control.valueLabel(value.wrappedValue))
+                    .frame(minHeight: Self.tuningSliderHeight)
+                }
+            }
+        }
+        // Wide enough for the longest name with its value, and for the longest reason.
+        .frame(minWidth: 148, idealWidth: 148, maxWidth: 240)
+    }
+
+    /// The name of a control, and its value at the end of the line when it has one.
+    private func tuningName(_ control: ForgeTuningControl, value: String?, palette p: ThemePalette) -> some View {
+        HStack(spacing: 6) {
+            Text(control.label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(rgb: value == nil ? p.textMuted : p.textSecondary))
+            Spacer(minLength: 6)
+            if let value {
+                Text(value)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Color(rgb: p.textMuted))
+            }
+        }
+        .lineLimit(1)
+    }
+
+    /// A reason takes the height of a slider, so that a row of controls keeps one height.
+    private static let tuningSliderHeight: CGFloat = 16
+
+    private func stage(palette p: ThemePalette) -> some View {
         ZStack {
-            // Pure full-bleed interactive viewer
-            if let asset = store.currentForgeAsset {
+            // Pure full-bleed interactive viewer. A 3D scene is an asset, or the draft of one whose answer arrives.
+            if let spec = store.shownForgeScene {
+                ForgeSceneViewport(stageKey: store.forgeStageKey, spec: spec, palette: p, viewport: store.forgeViewport)
+            } else if let asset = store.currentForgeAsset {
                 if asset.kind == .visual2d, let svg = asset.svgOrHtml {
                     LiveAssetWebView(html: Self.wrapVisualHTML(svg, palette: p))
-                } else if let spec = asset.scene3d {
-                    DynamicSceneKitViewport(assetID: asset.id, spec: spec, palette: p)
+                } else if let file = store.forgeImageURL(asset), let picture = NSImage(contentsOf: file) {
+                    Image(nsImage: picture)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel(asset.title)
                 } else {
                     Color(rgb: p.bgCanvas)
                 }
@@ -34,79 +468,32 @@ struct AssetForgeView: View {
 
             // Minimal top chrome: quiet conditioning caption on left, compact action strip on right
             VStack {
-                HStack(alignment: .center, spacing: 8) {
-                    if let ds = store.activeDesignSystem {
-                        Text("Conditioned on \(ds.name) · \(store.designSystemPreviewLightMode ? "Light" : "Dark")")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(rgb: p.bgCanvas).opacity(0.78))
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                    }
-                    Spacer()
-                    if !store.forgeHistory.isEmpty || store.currentForgeAsset != nil {
-                        HStack(spacing: 8) {
-                            if !store.forgeHistory.isEmpty {
-                                forgeBarButton(title: "History (\(store.forgeHistory.count))", palette: p) {
-                                    showHistory.toggle()
-                                }
-                                .popover(isPresented: $showHistory) {
-                                    historyPopover(palette: p)
-                                }
-                            }
-                            if let asset = store.currentForgeAsset {
-                                forgeBarButton(title: "Refine…", palette: p) {
-                                    Task {
-                                        _ = await store.startWizard(
-                                            flow: .refineAssetForge,
-                                            goal: "Refine \(asset.title) to align with \(store.activeDesignSystem?.name ?? "the active system")"
-                                        )
-                                    }
-                                }
-                                forgeBarButton(
-                                    title: "Promote to System",
-                                    palette: p,
-                                    isDisabled: store.activeDesignSystem == nil
-                                ) {
-                                    promoteCurrentAsset()
-                                }
-                                .help(store.activeDesignSystem == nil
-                                      ? "Select or create a design system first."
-                                      : "Save this asset into the active design system's assets/ folder.")
-
-                                forgeBarButton(title: "Export to Repo…", palette: p) {
-                                    showRepoExportPopover.toggle()
-                                }
-                                .popover(isPresented: $showRepoExportPopover) {
-                                    repoExportPopover(palette: p)
-                                }
-
-                                forgeBarButton(title: "Export", palette: p) {
-                                    exportAsset(asset)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(14)
+                actionStrip(palette: p)
+                    .padding(14)
                 Spacer()
             }
 
-            // Subtle progress + cancel pill while generating
-            if store.isForging {
+            // Subtle progress + cancel pill while an asset is generated or a picture is made. Once a draft
+            // is on show, the bar under the viewer tells the progress of the asset and has Cancel, so that
+            // nothing of it lies over the asset that is built.
+            let waitsForFirstPart = store.isForging && !store.isShowingForgeDraft
+            if waitsForFirstPart || store.forgeImagesInProgress > 0 {
                 HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Generating with \(store.selectedModelDisplay)…")
+                    Text(waitsForFirstPart
+                         ? (store.forgeProgressLine ?? "Generating…")
+                         : "Making \(store.forgeImagesInProgress == 1 ? "a picture" : "\(store.forgeImagesInProgress) pictures")…")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(rgb: p.textPrimary))
-                    Button("Cancel") {
-                        store.cancelForge()
+                    if waitsForFirstPart {
+                        Button("Cancel") {
+                            store.cancelForge()
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color(rgb: p.accent))
+                        .buttonStyle(.plain)
                     }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color(rgb: p.accent))
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -181,7 +568,8 @@ struct AssetForgeView: View {
             if store.currentForgeAsset != nil && !store.isForging && !store.assetForgeRefinements.isEmpty && store.forgeError == nil && actionNotice == nil {
                 VStack {
                     Spacer()
-                    HStack(spacing: 8) {
+                    // A narrow stage moves a whole chip to the next row.
+                    WrappingRow(spacing: 8, lineSpacing: 8, alignment: .center) {
                         ForEach(store.assetForgeRefinements.prefix(3)) { chip in
                             forgeBarButton(title: chip.label, palette: p) {
                                 switch chip.actionKind {
@@ -201,23 +589,102 @@ struct AssetForgeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(rgb: p.bgCanvas))
-        .onAppear {
-            if store.currentForgeAsset != nil {
-                Task { await store.refreshAssetForgeRefinements() }
+    }
+
+    /// The caption and the asset's actions over the viewer. They share one row when it fits.
+    /// Otherwise the caption sits above, and the actions take as many rows as they need.
+    private func actionStrip(palette p: ThemePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 8) {
+                conditioningCaption(palette: p)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) { stageActions(palette: p) }
             }
-        }
-        .onChange(of: store.currentForgeAsset?.id) { _, newID in
-            if newID != nil {
-                Task { await store.refreshAssetForgeRefinements() }
+            VStack(alignment: .leading, spacing: 8) {
+                conditioningCaption(palette: p)
+                WrappingRow(spacing: 8, lineSpacing: 8, alignment: .trailing) { stageActions(palette: p) }
             }
         }
     }
 
+    @ViewBuilder
+    private func conditioningCaption(palette p: ThemePalette) -> some View {
+        if let ds = store.activeDesignSystem {
+            Text("Conditioned on \(ds.name) · \(store.designSystemPreviewLightMode ? "Light" : "Dark")")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color(rgb: p.bgCanvas).opacity(0.78))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+        }
+    }
+
+    /// Why the actions of an asset wait while the draft of the next asset is on show.
+    private static let draftReason = "Available once the new asset is complete."
+
+    /// What a person can do with the asset on the stage, and the way to the older assets.
+    ///
+    /// While the draft of a new asset is on show, the actions wait: they act on the asset before it,
+    /// which the stage no longer shows.
+    @ViewBuilder
+    private func stageActions(palette p: ThemePalette) -> some View {
+        let isDrafting = store.isShowingForgeDraft
+        if !store.forgeHistory.isEmpty {
+            forgeBarButton(title: "History (\(store.forgeHistory.count))", palette: p, isDisabled: isDrafting) {
+                showHistory.toggle()
+            }
+            .help(isDrafting ? Self.draftReason : "")
+            .popover(isPresented: $showHistory) {
+                historyPopover(palette: p)
+            }
+        }
+        if let asset = store.currentForgeAsset {
+            forgeBarButton(title: "Refine…", palette: p, isDisabled: isDrafting) {
+                Task {
+                    _ = await store.startWizard(
+                        flow: .refineAssetForge,
+                        goal: "Refine \(asset.title) to align with \(store.activeDesignSystem?.name ?? "the active system")"
+                    )
+                }
+            }
+            .help(isDrafting ? Self.draftReason : "")
+            forgeBarButton(
+                title: "Promote to System",
+                palette: p,
+                isDisabled: isDrafting || store.activeDesignSystem == nil
+            ) {
+                promoteCurrentAsset()
+            }
+            .help(isDrafting ? Self.draftReason
+                  : store.activeDesignSystem == nil
+                  ? "Select or create a design system first."
+                  : "Save this asset into the active design system's assets/ folder.")
+
+            forgeBarButton(title: "Export to Repo…", palette: p, isDisabled: isDrafting) {
+                showRepoExportPopover.toggle()
+            }
+            .help(isDrafting ? Self.draftReason : "")
+            .popover(isPresented: $showRepoExportPopover) {
+                repoExportPopover(palette: p)
+            }
+
+            forgeBarButton(title: "Export", palette: p, isDisabled: isDrafting) {
+                exportAsset(asset)
+            }
+            .help(isDrafting ? Self.draftReason : "")
+        }
+    }
+
+    /// A small button on the stage. Its title stays on one line at its full width.
     private func forgeBarButton(title: String, palette p: ThemePalette, isDisabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(Color(rgb: p.textSecondary).opacity(isDisabled ? 0.45 : 1.0))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -329,7 +796,7 @@ struct AssetForgeView: View {
                                 .foregroundStyle(Color(rgb: p.textMuted))
                         }
                         Spacer()
-                        Text(item.kind == .scene3d ? "3D" : "2D")
+                        Text(item.kind == .scene3d ? "3D" : item.kind == .image ? "Picture" : "2D")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                     }
@@ -351,6 +818,9 @@ struct AssetForgeView: View {
         if asset.kind == .visual2d {
             panel.allowedContentTypes = [.svg, .json]
             panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).svg"
+        } else if asset.kind == .image {
+            panel.allowedContentTypes = [.png, .jpeg]
+            panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).png"
         } else {
             panel.allowedContentTypes = [.json]
             panel.nameFieldStringValue = "\(PathValidator.slugify(asset.title)).json"
@@ -380,7 +850,7 @@ struct AssetForgeView: View {
     }
 }
 
-private struct LiveAssetWebView: NSViewRepresentable {
+struct LiveAssetWebView: NSViewRepresentable {
     let html: String
 
     final class Coordinator {
@@ -405,144 +875,54 @@ private struct LiveAssetWebView: NSViewRepresentable {
     }
 }
 
-private struct DynamicSceneKitViewport: NSViewRepresentable {
-    let assetID: String
+/// Shows a 3D asset. The scene comes from `ForgeSceneRig`; this view adds the drag to orbit
+/// and follows the viewport state.
+private struct ForgeSceneViewport: NSViewRepresentable {
+    /// What stands on the stage. The camera is placed anew when it changes, and not while a draft grows
+    /// or when the finished asset takes the draft's place.
+    let stageKey: ForgeStageKey
     let spec: ForgeSceneSpec
     let palette: ThemePalette
+    let viewport: ForgeViewportState
 
+    @MainActor
     final class Coordinator {
-        var lastAssetID: String?
-        let rootNode = SCNNode()
-        let cameraNode = SCNNode()
+        let rig: ForgeSceneRig
+        var shown: (spec: ForgeSceneSpec, viewMode: ForgeViewMode)?
+        var placed: (stageKey: ForgeStageKey, cameraChoices: Int)?
+
+        init(ink: ForgeSceneInk) {
+            rig = ForgeSceneRig(ink: ink)
+        }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(ink: ForgeSceneInk(palette: palette)) }
 
     func makeNSView(context: Context) -> SCNView {
         let view = SCNView()
-        let scene = SCNScene()
-        scene.background.contents = NSColor(rgb: palette.bgCanvas)
-
-        let cam = SCNCamera()
-        cam.zNear = 0.05
-        cam.zFar = 200
-        context.coordinator.cameraNode.camera = cam
-        context.coordinator.cameraNode.position = SCNVector3(4.0, 2.6, 4.6)
-        context.coordinator.cameraNode.look(at: SCNVector3(0, 0, 0))
-        scene.rootNode.addChildNode(context.coordinator.cameraNode)
-
-        let keyLight = SCNNode()
-        keyLight.light = SCNLight()
-        keyLight.light?.type = .directional
-        keyLight.light?.intensity = 1350
-        keyLight.light?.castsShadow = true
-        keyLight.eulerAngles = SCNVector3(-0.72, 0.72, 0)
-        scene.rootNode.addChildNode(keyLight)
-
-        let fillLight = SCNNode()
-        fillLight.light = SCNLight()
-        fillLight.light?.type = .directional
-        fillLight.light?.intensity = 520
-        fillLight.eulerAngles = SCNVector3(-0.2, -1.3, 0)
-        scene.rootNode.addChildNode(fillLight)
-
-        let rimLight = SCNNode()
-        rimLight.light = SCNLight()
-        rimLight.light?.type = .directional
-        rimLight.light?.intensity = 650
-        rimLight.light?.color = NSColor(rgb: palette.accent)
-        rimLight.eulerAngles = SCNVector3(0.4, -2.2, 0)
-        scene.rootNode.addChildNode(rimLight)
-
-        let ambient = SCNNode()
-        ambient.light = SCNLight()
-        ambient.light?.type = .ambient
-        ambient.light?.intensity = palette.isDark ? 340 : 760
-        scene.rootNode.addChildNode(ambient)
-
-        scene.rootNode.addChildNode(context.coordinator.rootNode)
-        view.scene = scene
+        view.scene = context.coordinator.rig.scene
         view.allowsCameraControl = true
         view.autoenablesDefaultLighting = false
         view.antialiasingMode = .multisampling4X
-        view.pointOfView = context.coordinator.cameraNode
+        view.pointOfView = context.coordinator.rig.cameraNode
         return view
     }
 
     func updateNSView(_ view: SCNView, context: Context) {
-        view.scene?.background.contents = NSColor(rgb: palette.bgCanvas)
         let coord = context.coordinator
-        guard coord.lastAssetID != assetID else { return }
-        coord.lastAssetID = assetID
+        let rig = coord.rig
+        rig.apply(ink: ForgeSceneInk(palette: palette))
 
-        coord.rootNode.removeAllActions()
-        coord.rootNode.eulerAngles = SCNVector3(0, 0, 0)
-        coord.rootNode.childNodes.forEach { $0.removeFromParentNode() }
-
-        for part in spec.parts {
-            let geom = makeGeometry(for: part)
-            let mat = SCNMaterial()
-            mat.lightingModel = .physicallyBased
-            mat.diffuse.contents = NSColor(rgb: PaletteRGB(hex: part.colorHex))
-            mat.metalness.contents = CGFloat(max(0.0, min(1.0, part.metalness)))
-            mat.roughness.contents = CGFloat(max(0.04, min(1.0, part.roughness)))
-            mat.transparency = CGFloat(max(0.05, min(1.0, part.opacity)))
-            if let emissiveHex = part.emissiveHex, part.emissiveIntensity > 0 {
-                mat.emission.contents = NSColor(rgb: PaletteRGB(hex: emissiveHex))
-                mat.emission.intensity = CGFloat(part.emissiveIntensity)
-            }
-            geom.materials = [mat]
-
-            let node = SCNNode(geometry: geom)
-            node.name = part.name
-            node.position = vec3(part.position, fallback: (0, 0, 0))
-            let rot = vec3(part.rotationDeg, fallback: (0, 0, 0))
-            node.eulerAngles = SCNVector3(
-                rot.x * .pi / 180.0,
-                rot.y * .pi / 180.0,
-                rot.z * .pi / 180.0
-            )
-            coord.rootNode.addChildNode(node)
+        if coord.shown?.spec != spec || coord.shown?.viewMode != viewport.viewMode {
+            rig.show(spec, viewMode: viewport.viewMode)
+            coord.shown = (spec, viewport.viewMode)
         }
-
-        let camPos = vec3(spec.cameraPosition, fallback: (4.0, 2.6, 4.6))
-        coord.cameraNode.position = camPos
-        coord.cameraNode.look(at: SCNVector3(0, 0, 0))
-
-        if spec.autoRotate {
-            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 14.0))
-            coord.rootNode.runAction(spin, forKey: "orbit")
+        if coord.placed?.stageKey != stageKey || coord.placed?.cameraChoices != viewport.cameraChoices {
+            rig.place(spec.cameraPlacement(viewport.camera))
+            // A drag may have left the view looking through a camera of its own.
+            view.pointOfView = rig.cameraNode
+            coord.placed = (stageKey, viewport.cameraChoices)
         }
-    }
-
-    private func makeGeometry(for part: ForgeScenePart) -> SCNGeometry {
-        let w = CGFloat(max(0.02, part.width))
-        let h = CGFloat(max(0.02, part.height))
-        let l = CGFloat(max(0.02, part.length))
-        let r = CGFloat(max(0.02, part.radius))
-        let ch = CGFloat(max(0.0, part.chamfer))
-        switch part.shape {
-        case .box:
-            return SCNBox(width: w, height: h, length: l, chamferRadius: min(ch, min(w, min(h, l)) * 0.45))
-        case .sphere:
-            return SCNSphere(radius: r)
-        case .cylinder:
-            return SCNCylinder(radius: r, height: h)
-        case .cone:
-            return SCNCone(topRadius: 0, bottomRadius: r, height: h)
-        case .torus:
-            return SCNTorus(ringRadius: r, pipeRadius: max(0.02, min(r * 0.25, ch > 0 ? ch : 0.08)))
-        case .pyramid:
-            return SCNPyramid(width: w, height: h, length: l)
-        case .capsule:
-            return SCNCapsule(capRadius: r, height: max(h, r * 2.0))
-        case .plane:
-            return SCNPlane(width: w, height: l)
-        }
-    }
-
-    private func vec3(_ arr: [Double], fallback: (CGFloat, CGFloat, CGFloat)) -> SCNVector3 {
-        guard arr.count >= 3 else { return SCNVector3(fallback.0, fallback.1, fallback.2) }
-        return SCNVector3(CGFloat(arr[0]), CGFloat(arr[1]), CGFloat(arr[2]))
+        rig.setTurntable(viewport.turntable)
     }
 }

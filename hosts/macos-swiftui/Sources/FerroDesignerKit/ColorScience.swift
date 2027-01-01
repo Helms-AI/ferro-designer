@@ -418,7 +418,9 @@ public enum ColorScience {
         return DerivedThemeTwins(dark: dark, light: light, highContrast: highContrast)
     }
 
-    private static func preferredOnAccent(background: PaletteRGB, minWcag: Double, minApcaLc: Double) -> String {
+    /// White or black, whichever reads on an accent: white when it meets both floors, else black when it does,
+    /// else the one with the higher ratio.
+    static func preferredOnAccent(background: PaletteRGB, minWcag: Double, minApcaLc: Double) -> String {
         let white = PaletteRGB(hex: "#ffffff")
         let black = PaletteRGB(hex: "#000000")
         let whiteRatio = PaletteRGB.wcagContrastRatio(white, background)
@@ -562,13 +564,18 @@ public enum ColorScience {
 
     /// Audits semantic foreground/background token pairs against the design system's guardrail thresholds.
     public static func auditContrastMatrix(for ds: DesignSystemModel, lightMode: Bool) -> [ContrastPairAudit] {
+        auditContrastMatrix(for: ds, variant: ThemeVariant(lightMode: lightMode))
+    }
+
+    /// Audits the same pairs with the colours of one variant.
+    public static func auditContrastMatrix(for ds: DesignSystemModel, variant: ThemeVariant) -> [ContrastPairAudit] {
         let minWcag = ds.guardrails.minWcagContrast
         let minApca = ds.guardrails.minApcaBodyLc
 
         var results: [ContrastPairAudit] = []
         for pair in auditedPairs {
-            let fgHex = ds.resolvedColorHex(named: pair.fg, lightMode: lightMode, fallback: "")
-            let bgHex = ds.resolvedColorHex(named: pair.bg, lightMode: lightMode, fallback: "")
+            let fgHex = ds.resolvedColorHex(named: pair.fg, variant: variant, fallback: "")
+            let bgHex = ds.resolvedColorHex(named: pair.bg, variant: variant, fallback: "")
             guard !fgHex.isEmpty, !bgHex.isEmpty else { continue }
 
             let fgRGB = PaletteRGB(hex: fgHex)

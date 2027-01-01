@@ -382,6 +382,7 @@ public enum RepoDesignExtractorService {
             tokens: tokens,
             lightTokenOverrides: twins.light,
             darkTokenOverrides: twins.dark,
+            highContrastTokenOverrides: twins.highContrast,
             typeScale: typeScale,
             components: compSpecs
         )
@@ -399,13 +400,13 @@ public enum RepoDesignExtractorService {
         var patchedFiles: [String] = []
         var diffSections: [String] = []
 
-        // 1. Generated valid deduplicated token file
-        let expectedCSS = designSystem.expectedTokenFileContent(platformTarget: platformTarget, syncPath: syncPath)
-        let existingSync = sourceContents.first(where: { $0.relPath == syncPath })?.content ?? ""
-        if !syncPath.isEmpty && existingSync != expectedCSS {
-            fileReplacements[syncPath] = expectedCSS
+        // 1. The token file: a new one, or the repository's own with the extracted values.
+        let existingSync = sourceContents.first(where: { $0.relPath == syncPath })?.content
+        let sync = designSystem.tokenFileSync(platformTarget: platformTarget, syncPath: syncPath, current: existingSync)
+        if !syncPath.isEmpty && sync.hasChanges {
+            fileReplacements[syncPath] = sync.content
             patchedFiles.append(syncPath)
-            diffSections.append(UnifiedDiff.make(path: syncPath, old: existingSync, new: expectedCSS))
+            diffSections.append(UnifiedDiff.make(path: syncPath, old: existingSync ?? "", new: sync.content))
         }
 
         // 2. Replace non-canonical duplicate hex literals with their cluster representative

@@ -215,7 +215,7 @@ public enum VisualCritiqueService {
                         yPct: m.yPct,
                         severity: .error,
                         category: "contrast",
-                        title: "Low contrast (\(String(format: "%.1f", wcag)):1 · Lc \(Int(abs(apca).rounded())))",
+                        title: "Low contrast (\(ContrastLevel.ratioText(wcag)) · \(ContrastLevel.lcText(apca)))",
                         detail: "\(fgHex) on \(bgHex) inside \(m.selector) falls below WCAG \(String(format: "%.1f", minWcag)):1 or APCA Lc \(Int(minApca)).",
                         cssSelector: m.selector,
                         suggestedToken: "color.text.primary",
@@ -377,7 +377,7 @@ public enum VisualCritiqueService {
                     lightMode: lightMode,
                     designSystem: designSystem
                 )
-                let ctx = AssistantContext(
+                var ctx = AssistantContext(
                     screen: .appDesigner,
                     executionMode: .autoParallel,
                     palette: ThemePalette.resolve(ThemePaletteID(rawValue: designSystem.defaultTheme) ?? .ferro),
@@ -388,6 +388,7 @@ public enum VisualCritiqueService {
                     routes: routes,
                     routedSpecialty: .uiDesignEye
                 )
+                ctx.modelRun = target.modelRun
                 let result = await assistantEngine.respond(
                     prompt: prompt,
                     modelID: target.modelID,
@@ -437,10 +438,6 @@ public enum VisualCritiqueService {
         var patchedFiles: [String] = []
         var diffSections: [String] = []
 
-        let expectedTokens = repo.syncPath.isEmpty
-            ? designSystem.exportTarget(repo.platformTarget)
-            : designSystem.expectedTokenFileContent(platformTarget: repo.platformTarget, syncPath: repo.syncPath)
-
         guard let localPath = repo.localPath, !localPath.isEmpty else {
             return RepoDriftPatch(
                 repoFullName: repo.fullName,
@@ -458,11 +455,12 @@ public enum VisualCritiqueService {
         if !repo.syncPath.isEmpty {
             let syncURL = repoRoot.appendingPathComponent(repo.syncPath)
             if PathValidator.isContained(child: syncURL, within: repoRoot) {
-                let existing = (try? String(contentsOf: syncURL, encoding: .utf8)) ?? ""
-                if existing != expectedTokens {
-                    fileReplacements[repo.syncPath] = expectedTokens
+                let existing = try? String(contentsOf: syncURL, encoding: .utf8)
+                let sync = designSystem.tokenFileSync(platformTarget: repo.platformTarget, syncPath: repo.syncPath, current: existing)
+                if sync.hasChanges {
+                    fileReplacements[repo.syncPath] = sync.content
                     patchedFiles.append(repo.syncPath)
-                    diffSections.append(UnifiedDiff.make(path: repo.syncPath, old: existing, new: expectedTokens))
+                    diffSections.append(UnifiedDiff.make(path: repo.syncPath, old: existing ?? "", new: sync.content))
                 }
             }
         }

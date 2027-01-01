@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What promoting an asset wrote and listed.
@@ -10,6 +11,11 @@ struct PromotedForgeAsset {
 public enum ForgeExportFormat: String, CaseIterable, Sendable {
     case svg
     case json
+    case png
+    case jpg
+    case avif
+
+    var picture: PictureFormat? { PictureFormat(rawValue: rawValue) }
 }
 
 public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
@@ -17,6 +23,9 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
     case notAllowed(String)
     case invalidPath(String)
     case noSVG(String)
+    case notAPicture(String)
+    case noTransparency(String)
+    case cutOutOrLight
 
     public var errorDescription: String? {
         switch self {
@@ -24,7 +33,188 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
         case .notAllowed(let path):
             return "cannot write to \(path); use the exports folder, Desktop, Documents, Downloads or a linked repository's checkout"
         case .invalidPath(let reason): return reason
-        case .noSVG(let title): return "'\(title)' is a 3D scene and has no SVG; export it as json"
+        case .noSVG(let title): return "'\(title)' has no SVG; export a picture as png and a 3D scene as json"
+        case .notAPicture(let title): return "'\(title)' is not a picture; export it as svg or json"
+        case .noTransparency(let format): return "a cut-out or a light mask needs transparency, which \(format) doesn't have; use png or avif"
+        case .cutOutOrLight: return "give cut_out or unlit, not both"
+        }
+    }
+}
+
+/// A save of one asset's control values that waits for the values to rest.
+struct WaitingForgeTuningSave {
+    let assetID: String
+    let wait: Task<Void, Never>
+}
+
+/// Numbers the drafts of one generation in the order the generator reports them.
+final class ForgeDraftCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
+    }
+}
+
+/// Names what stands on the Asset Forge stage. The viewport places its camera anew when the name changes.
+public enum ForgeStageKey: Hashable, Sendable {
+    case nothing
+    /// An asset, by its ID.
+    case asset(String)
+    /// The draft of a generation, and the asset that takes the draft's place when the answer ends.
+    case generation(Int)
+}
+
+/// The asset that took the place of its draft on the stage.
+struct ForgeDraftedAsset: Equatable, Sendable {
+    let assetID: String
+    let generation: Int
+}
+
+/// The draft of a 3D asset while its answer arrives.
+extension StudioStore {
+    /// What stands on the stage now. An asset that took the place of its draft keeps the draft's key,
+    /// so that the viewport leaves its camera where the person has it.
+    public var forgeStageKey: ForgeStageKey {
+        if isShowingForgeDraft { return .generation(forgeGeneration) }
+        guard let asset = currentForgeAsset else { return .nothing }
+        if let drafted = forgeDraftedAsset, drafted.assetID == asset.id { return .generation(drafted.generation) }
+        return .asset(asset.id)
+    }
+
+    /// True while the viewport shows the draft of the asset that is being generated: from its first part on.
+    public var isShowingForgeDraft: Bool { forgeDraft?.scene != nil }
+
+    /// The pass the filmstrip marks: the stage of the draft on show, or else the pass chosen for the asset.
+    public var forgePassOnShow: ForgePass {
+        isShowingForgeDraft ? forgeDraft?.stage ?? forgeViewport.pass : forgeViewport.pass
+    }
+
+    /// One line on how far the generation is: the model, then the stage once the answer names one.
+    /// Nil when nothing is generated.
+    public var forgeProgressLine: String? {
+        guard isForging else { return nil }
+        let model = activeForgeModelLabel
+        if let progress = forgeDraft?.progress {
+            return model.isEmpty ? progress : "\(model) · \(progress)"
+        }
+        return model.isEmpty ? "Generating…" : "Generating with \(model)…"
+    }
+
+    /// Takes a draft from the generator. A draft of a generation that is over is left out, and so is a draft
+    /// that arrives after a later one.
+    ///
+    /// - Parameters:
+    ///   - number: The place of the draft among the drafts of its generation, from 1.
+    ///   - generation: The generation the draft belongs to.
+    func takeForgeDraft(_ draft: ForgeDraft, number: Int, ofGeneration generation: Int) {
+        guard isForging, generation == forgeGeneration, number > lastForgeDraftNumber else { return }
+        lastForgeDraftNumber = number
+        let comesOnShow = !isShowingForgeDraft
+        forgeDraft = draft
+        // The first part puts the draft on show. It is seen as the asset will ask to be seen:
+        // from its own camera, and turning when it asks to. The view mode stays.
+        if comesOnShow, let scene = draft.scene {
+            forgeViewport.camera = nil
+            forgeViewport.turntable = scene.autoRotate
+        }
+    }
+}
+
+/// The four controls of a 3D asset.
+extension StudioStore {
+    /// The control values of the asset on show. Neutral when it has none.
+    public var forgeTuning: ForgeSceneTuning { currentForgeAsset?.tuning ?? .neutral }
+
+    /// Sets one control of the 3D asset on show. The viewport follows at once.
+    ///
+    /// The value is written once it rests, not at each step: the app reloads its files when one
+    /// changes, and a reload in the middle of a change would fight it. Inside a drag that is the
+    /// end of the drag. A change without a drag (the arrow keys, VoiceOver) is written after `forgeTuningRest`.
+    public func tuneForgeScene(_ control: ForgeTuningControl, to value: Double) {
+        guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
+        var tuning = forgeTuning
+        tuning[control] = value
+        _ = setForgeTuning(tuning, ofAsset: asset.id)
+        if !isSlidingForgeTuning { saveForgeTuningOnceItRests(ofAsset: asset.id) }
+    }
+
+    /// Marks the start of a slider drag. `saveForgeTuning()` ends it.
+    public func beginForgeTuningSlide() {
+        isSlidingForgeTuning = true
+        settleWaitingForgeTuningSave(before: currentForgeAsset?.id)
+    }
+
+    /// Ends a drag and writes the control values of the asset on show to its file.
+    public func saveForgeTuning() {
+        isSlidingForgeTuning = false
+        settleWaitingForgeTuningSave(before: currentForgeAsset?.id)
+        guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
+        saveForgeTuning(of: asset)
+    }
+
+    /// Returns the asset on show to its generated scene and saves that.
+    public func resetForgeTuning() {
+        settleWaitingForgeTuningSave(before: currentForgeAsset?.id)
+        guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
+        if let reset = setForgeTuning(.neutral, ofAsset: asset.id) { saveForgeTuning(of: reset) }
+    }
+
+    /// Starts the wait for the values of this asset to rest. Each new change starts it again.
+    private func saveForgeTuningOnceItRests(ofAsset id: String) {
+        settleWaitingForgeTuningSave(before: id)
+        let rest = forgeTuningRest
+        let wait = Task { [weak self] in
+            try? await Task.sleep(for: rest)
+            guard !Task.isCancelled, let self else { return }
+            self.waitingForgeTuningSave = nil
+            self.saveForgeTuning(ofAsset: id)
+        }
+        waitingForgeTuningSave = WaitingForgeTuningSave(assetID: id, wait: wait)
+    }
+
+    /// Ends the waiting save before the asset with `nextID` is changed or written.
+    /// A save that waits for another asset is written now, so that it is not lost.
+    /// A save that waits for the same asset is dropped: the caller writes that asset, or will.
+    private func settleWaitingForgeTuningSave(before nextID: String?) {
+        guard let waiting = waitingForgeTuningSave else { return }
+        waiting.wait.cancel()
+        waitingForgeTuningSave = nil
+        if waiting.assetID != nextID { saveForgeTuning(ofAsset: waiting.assetID) }
+    }
+
+    /// Writes the asset with this ID as it stands now, on the stage or in the history.
+    private func saveForgeTuning(ofAsset id: String) {
+        let onStage = currentForgeAsset.flatMap { $0.id == id ? $0 : nil }
+        guard let asset = onStage ?? forgeHistory.first(where: { $0.id == id }) else { return }
+        saveForgeTuning(of: asset)
+    }
+
+    /// Gives the asset with this ID new control values, on the stage and in the history. Writes nothing.
+    /// An asset with every control neutral carries no tuning at all.
+    @discardableResult
+    func setForgeTuning(_ tuning: ForgeSceneTuning, ofAsset id: String) -> ForgeAsset? {
+        let held: ForgeSceneTuning? = tuning.isNeutral ? nil : tuning
+        var changed: ForgeAsset?
+        if let index = forgeHistory.firstIndex(where: { $0.id == id }) {
+            forgeHistory[index].tuning = held
+            changed = forgeHistory[index]
+        }
+        if currentForgeAsset?.id == id {
+            currentForgeAsset?.tuning = held
+            changed = currentForgeAsset
+        }
+        return changed
+    }
+
+    /// Writes a changed asset to its file. Its place in the history stays.
+    func saveForgeTuning(of asset: ForgeAsset) {
+        do { try persistence.updateForgeAsset(asset) } catch {
+            log("asset_forge_error", "Could not save the controls of '\(asset.title)': \(error.localizedDescription)")
         }
     }
 }
@@ -34,9 +224,22 @@ extension StudioStore {
     /// Default folder for exports that name no path.
     var forgeExportsDirectory: URL { persistence.rootURL.appendingPathComponent("exports", isDirectory: true) }
 
+    /// Folders that exports may write to.
+    var exportRoots: [URL] {
+        let personal: [FileManager.SearchPathDirectory] = [.desktopDirectory, .documentDirectory, .downloadsDirectory]
+        let checkouts = projects.flatMap(\.repos).compactMap(\.localPath).filter { !$0.isEmpty }
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        return [forgeExportsDirectory] + personal.flatMap { FileManager.default.urls(for: $0, in: .userDomainMask) } + checkouts
+    }
+
     /// Exports to `path`, or to the exports folder when nil. Only known folders are writable.
-    func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool) throws -> URL {
+    func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool, width: Int? = nil, crop: String? = nil, cutOut: Bool = false,
+                          unlit: ForgeAsset? = nil) throws -> URL {
         if format == .svg, asset.kind != .visual2d || asset.svgOrHtml == nil { throw ForgeExportError.noSVG(asset.title) }
+        if format.picture != nil, asset.kind != .image { throw ForgeExportError.notAPicture(asset.title) }
+        if cutOut, unlit != nil { throw ForgeExportError.cutOutOrLight }
+        if cutOut || unlit != nil, format != .png, format != .avif { throw ForgeExportError.noTransparency(format.rawValue) }
+        if crop != nil, format.picture == nil { throw ForgeExportError.notAPicture(asset.title) }
         let fm = FileManager.default
         let requested: URL
         if let path {
@@ -59,17 +262,13 @@ extension StudioStore {
             throw ForgeExportError.invalidPath("folder does not exist: \(requestedFolder.path)")
         }
         let folder = requestedFolder.resolvingSymlinksInPath().standardizedFileURL
-        let personal: [FileManager.SearchPathDirectory] = [.desktopDirectory, .documentDirectory, .downloadsDirectory]
-        let checkouts = projects.flatMap(\.repos).compactMap(\.localPath).filter { !$0.isEmpty }
-            .map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let roots = [forgeExportsDirectory] + personal.flatMap { fm.urls(for: $0, in: .userDomainMask) } + checkouts
-        guard roots.contains(where: {
+        guard exportRoots.contains(where: {
             $0.resolvingSymlinksInPath().standardizedFileURL.path == folder.path || PathValidator.isContained(child: folder, within: $0)
         }) else { throw ForgeExportError.notAllowed(requested.path) }
 
         let destination = folder.appendingPathComponent(requested.lastPathComponent)
         guard overwrite || !fm.fileExists(atPath: destination.path) else { throw ForgeExportError.fileExists(destination.path) }
-        try writeForgeAsset(asset, to: destination)
+        try writeForgeAsset(asset, to: destination, width: width, crop: crop, cutOut: cutOut, unlit: unlit)
         lastExportStatus = "Exported '\(asset.title)' to \(destination.lastPathComponent)"
         log("asset_forge", lastExportStatus)
         return destination
@@ -93,13 +292,25 @@ extension StudioStore {
     }
 
     /// Writes sanitized SVG for a 2D asset at an `.svg` path; otherwise the full asset as JSON.
-    func writeForgeAsset(_ asset: ForgeAsset, to url: URL) throws {
-        if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
+    /// The JSON holds a 3D scene as the viewport shows it, with the controls worked in.
+    func writeForgeAsset(_ asset: ForgeAsset, to url: URL, width: Int? = nil, crop: String? = nil, cutOut: Bool = false, unlit: ForgeAsset? = nil) throws {
+        if let format = PictureFormat(fileExtension: url.pathExtension), let file = forgeImageURL(asset) {
+            func part(_ file: URL) throws -> CGImage {
+                let whole = try PictureFile.read(file)
+                return try crop.map { try PictureFile.cropped(whole, to: $0) } ?? whole
+            }
+            var picture = try part(file)
+            if let unlit {
+                guard let dark = forgeImageURL(unlit) else { throw ForgeExportError.notAPicture(unlit.title) }
+                picture = try PictureDifference.light(of: picture, without: try part(dark))
+            }
+            try PictureFile.write(cutOut ? try PictureFile.cutOut(picture) : picture, to: url, format: format, width: width)
+        } else if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
             try Data(SVGSanitizer.sanitize(svg).utf8).write(to: url, options: .atomic)
         } else {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(asset)
+            let data = try encoder.encode(asset.asShown)
             try data.write(to: url, options: .atomic)
         }
         log("asset_forge", "Exported '\(asset.title)' to \(url.lastPathComponent)")
@@ -116,11 +327,13 @@ extension StudioStore {
     }
 
     /// Copies the asset into the system's bundle and lists it in the system's assets.
+    /// A 3D asset goes in as the viewport shows it, with the controls worked into its scene.
     func promoteForgeAsset(
-        _ asset: ForgeAsset,
+        _ generated: ForgeAsset,
         toDesignSystem ds: DesignSystemModel,
         variant: String?
     ) -> Result<PromotedForgeAsset, Error> {
+        let asset = generated.asShown
 
         let baseSlug = PathValidator.slugify(asset.title).isEmpty ? PathValidator.slugify(asset.id) : PathValidator.slugify(asset.title)
         let safeBase = baseSlug.isEmpty ? "forge-asset" : baseSlug
@@ -145,6 +358,15 @@ extension StudioStore {
                     relativePath: rel,
                     mimeType: "image/svg+xml",
                     category: "visual2d"
+                )
+            } else if let picture = forgeImageURL(asset) {
+                let rel = "assets/\(fullSlug).png"
+                let destURL = try PathValidator.ensureContained(child: bundleRoot.appendingPathComponent(rel), within: bundleRoot)
+                try Data(contentsOf: picture).write(to: destURL, options: .atomic)
+                written = [destURL]
+                entry = DesignAssetEntry(
+                    id: fullSlug, name: variantSlug.map { "\(asset.title) (\($0.capitalized))" } ?? asset.title,
+                    relativePath: rel, mimeType: "image/png", category: "image"
                 )
             } else {
                 let jsonRel = "assets/\(fullSlug).json"
@@ -225,7 +447,7 @@ extension StudioStore {
         do {
             let containedDir = try PathValidator.ensureContained(child: targetDir, within: repoRoot)
             try FileManager.default.createDirectory(at: containedDir, withIntermediateDirectories: true)
-            let fileExtension = asset.kind == .visual2d && asset.svgOrHtml != nil ? "svg" : "json"
+            let fileExtension = asset.kind == .visual2d && asset.svgOrHtml != nil ? "svg" : asset.kind == .image ? "png" : "json"
             let destURL = try PathValidator.ensureContained(
                 child: containedDir.appendingPathComponent("\(safeSlug).\(fileExtension)"), within: repoRoot
             )

@@ -53,22 +53,20 @@ public enum ProjectTools: StudioToolModule {
             ]
         },
         tool(.projectHealDrift, "project", "heal-drift",
-             "Build drift fixes for every cloned repository in a project and stage them for review. No repository file changes", writes: true,
-             inputs: ["project": ToolInput.project]) { ctx in
+             "Build drift fixes for one or every cloned repository in a project and stage them for review. No repository file changes", writes: true,
+             inputs: ["project": ToolInput.project, "repo": ToolInput.text("Only this repository (owner/name)")]) { ctx in
             let project = try ctx.project()
             _ = try boundSystem(ctx, project)
-            let (cloned, skipped) = split(project)
-            guard !cloned.isEmpty else { throw StudioToolError.failed("no repository in \(project.id) is cloned; use repo_clone first") }
-            let patches = ctx.store.healAllProjectDrift(projectID: project.id)
-            let names = Set(patches.map { $0.repoFullName.lowercased() })
+            let healed = try heal(ctx, project)
+            let names = Set(healed.patches.map { $0.repoFullName.lowercased() })
             let staged = ctx.store.stagedRepoPatches.filter { names.contains($0.repoFullName.lowercased()) }
             return [
                 "project_id": .string(project.id),
-                "message": .string(StudioStore.healSummary(for: patches)),
+                "message": .string(healed.message),
                 "staged_patches": .array(staged.map { patch in
                     ["id": .string(patch.id), "repo": .string(patch.repoFullName), "file": .string(patch.relativePath), "summary": .string(patch.summary)]
                 }),
-                "skipped": .array(skipped)
+                "skipped": .array(healed.skipped)
             ]
         },
         tool(.projectSyncDesign, "project", "sync-design",
@@ -93,6 +91,37 @@ public enum ProjectTools: StudioToolModule {
                 })
             ]
             if succeeded == 0 { output.fields["error"] = "no pull request was opened; see repos for each reason" }
+            return output
+        },
+        tool(.projectComponentSource, "project", "component-source",
+             "List the files the design system's components become in a cloned repository, in the repository's own stack, and what changes in each. Writes nothing",
+             inputs: [
+                "project": ToolInput.project, "repo": ToolInput.repo,
+                "file": ToolInput.text("Path of one listed file, to get its content and its diff")
+             ], required: ["repo"]) { ctx in
+            let plan = try ctx.store.componentSourcePlan(for: ctx.linkedRepo().fullName, projectID: ctx.project().id)
+            var output = componentSource(plan)
+            if let path = ctx.arguments.text("file") {
+                guard let file = plan.files.first(where: { $0.path == path }) else {
+                    throw StudioToolError.notFound(kind: "file", id: path)
+                }
+                output.fields["file"] = [
+                    "path": .string(file.path), "change": .string(file.change.rawValue), "content": .string(file.content), "diff": .string(file.diff)
+                ]
+            }
+            return output
+        },
+        tool(.projectSyncComponents, "project", "sync-components",
+             "Commit the design system's components to a branch of a cloned repository, as code in its own stack, and open a GitHub pull request. "
+                + "Also writes DESIGN_PLACEMENTS.md, which says where each placed component goes. Does not change a page",
+             writes: true, confirm: true, inputs: ["project": ToolInput.project, "repo": ToolInput.repo], required: ["repo"]) { ctx in
+            let project = try ctx.project()
+            let repo = try ctx.linkedRepo()
+            let plan = try ctx.store.componentSourcePlan(for: repo.fullName, projectID: project.id)
+            let pr = try await ctx.store.openComponentSourcePR(for: repo.fullName, projectID: project.id).get()
+            var output = componentSource(plan)
+            output.fields["pr_url"] = .string(pr.url)
+            output.fields["pr_number"] = pr.number > 0 ? .int(pr.number) : .null
             return output
         },
         tool(.dsAdoptFromRepo, "project", "adopt-system",
@@ -148,9 +177,21 @@ public enum ProjectTools: StudioToolModule {
             _ = try cloneURL(repo)
             guard !repo.syncPath.isEmpty else { throw StudioToolError.failed("\(repo.fullName) has no sync path; use repo_redetect_stack or repo_update") }
             let diff = ctx.store.pendingSyncDiff(for: repo, designSystem: system)
+            let sync = system.tokenFileSync(for: repo)
+            let plan = system.syncPullRequestPlan
             return [
                 "repo": .string(repo.fullName), "sync_path": .string(repo.syncPath), "has_changes": .bool(diff.hasChanges),
-                "changed_lines": .int(diff.changedLines), "summary": .string(diff.summary), "diff": .string(diff.diffPreview)
+                "changed_lines": .int(diff.changedLines), "summary": .string(diff.summary),
+                "layout": .string(sync.layout.rawValue), "effect": .string(sync.effect),
+                "changes": .array(sync.changes.map { change in
+                    ["name": .string(change.name), "scope": .string(change.scope), "current": .text(change.current), "expected": .string(change.expected)]
+                }),
+                "repository_only": .array(sync.repositoryOnly.map(ToolValue.string)),
+                "pull_request": [
+                    "branch": .string(plan.branch), "title": .string(plan.title),
+                    "also_writes": .array(plan.companionFiles.map(ToolValue.string))
+                ],
+                "diff": .string(diff.diffPreview)
             ]
         },
         tool(.repoClone, "repo", "clone",
@@ -365,6 +406,16 @@ public enum ProjectTools: StudioToolModule {
         }
     }
 
+    private static func componentSource(_ plan: ComponentSourcePlan) -> StudioToolOutput {
+        [
+            "repo": .string(plan.repoFullName), "design_system": .string(plan.systemName),
+            "stack": .string(plan.target.dialect.label), "folder": .string(plan.target.folder),
+            "components": .strings(plan.components), "summary": .string(plan.summary),
+            "files": .array(plan.files.map { ["path": .string($0.path), "change": .string($0.change.rawValue)] }),
+            "pull_request": ["branch": .string(plan.branch), "title": .string(plan.title)]
+        ]
+    }
+
     @MainActor
     private static func boundSystem(_ ctx: StudioToolContext, _ project: GitHubProject) throws -> DesignSystemModel {
         guard let system = ctx.store.designSystem(forProject: project.id) else {
@@ -444,6 +495,31 @@ public enum ProjectTools: StudioToolModule {
                 ]
             })
         ]
+    }
+
+    /// What a heal run staged: the patches built, the repositories left out and one sentence for the person.
+    private struct HealOutcome {
+        let patches: [RepoDriftPatch]
+        let skipped: [ToolValue]
+        let message: String
+    }
+
+    /// Heals the named `repo`, or every cloned repository of the project when none is named.
+    @MainActor
+    private static func heal(_ ctx: StudioToolContext, _ project: GitHubProject) throws -> HealOutcome {
+        if ctx.arguments.text("repo") != nil {
+            let repo = try ctx.linkedRepo()
+            _ = try cloneURL(repo)
+            let patch = ctx.store.healRepoDrift(fullName: repo.fullName, projectID: project.id)
+            return HealOutcome(
+                patches: patch.map { [$0] } ?? [], skipped: [],
+                message: StudioStore.healSummary(forRepository: repo.fullName, patch: patch)
+            )
+        }
+        let (cloned, skipped) = split(project)
+        guard !cloned.isEmpty else { throw StudioToolError.failed("no repository in \(project.id) is cloned; use repo_clone first") }
+        let patches = ctx.store.healAllProjectDrift(projectID: project.id)
+        return HealOutcome(patches: patches, skipped: skipped, message: StudioStore.healSummary(for: patches))
     }
 
     private static func split(_ project: GitHubProject) -> (cloned: [LinkedRepo], skipped: [ToolValue]) {

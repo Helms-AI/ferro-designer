@@ -3,23 +3,6 @@ import JavaScriptCore
 @testable import FerroDesignerKit
 
 @MainActor
-private final class FakePreviewSurface: AppPreviewSurface {
-    var isPageLoaded = true
-    var renderedSize: CGSize? = CGSize(width: 1200, height: 800)
-    var png: Data? = Data([0x89, 0x50, 0x4E, 0x47])
-    var replies: [String: String] = [:]
-    private(set) var scripts: [String] = []
-
-    /// The first reply whose key appears in the script wins.
-    func evaluate(_ script: String) async throws -> String {
-        scripts.append(script)
-        return replies.first { script.contains($0.key) }?.value ?? "ok"
-    }
-
-    func capturePNG() async -> Data? { png }
-}
-
-@MainActor
 final class AppDesignerToolsTests: XCTestCase {
     private var h: ToolHarness!
     private var repoURL: URL!
@@ -53,6 +36,43 @@ final class AppDesignerToolsTests: XCTestCase {
 
     private func message(_ body: ToolValue) -> String { body["error"]?.textValue ?? "" }
 
+    // MARK: - Live override in the Inspect tab
+
+    /// Picking an element fills the override fields. Only an edit by the person changes the page.
+    func testPickingAnElementFillsTheOverrideButLeavesThePageAlone() throws {
+        let surface = FakePreviewSurface()
+        showPage(surface)
+        try h.store.recordInspectedElement("""
+        {"selector":"#buy","tag":"button","text":"Buy","computedColorHex":"#112233","computedBackgroundHex":"#445566","computedRadiusPx":4,"computedPadding":"8px"}
+        """)
+        XCTAssertEqual(h.store.appDesigner.overrideDraft.value, "#112233")
+        XCTAssertTrue(surface.scripts.isEmpty)
+    }
+
+    func testEditingTheOverrideValueShowsItOnThePage() async throws {
+        let surface = FakePreviewSurface()
+        surface.replies = ["--color-accent": "#ff0000"]
+        showPage(surface)
+        _ = await h.store.editOverrideValue("#ff0000")?.value
+        XCTAssertEqual(h.store.appDesigner.overrideDraft.value, "#ff0000")
+        XCTAssertEqual(surface.scripts.count, 1)
+        XCTAssertTrue(surface.scripts.first?.contains("--color-accent") ?? false)
+    }
+
+    func testAnOverrideThePageCannotTakeStaysInTheField() async throws {
+        let surface = FakePreviewSurface()
+        showPage(surface)
+        XCTAssertNil(h.store.editOverrideValue("   "), "an empty value is not sent")
+        h.store.appDesigner.overrideDraft.variable = "color-accent"
+        XCTAssertNil(h.store.editOverrideValue("#ff0000"), "only a CSS variable can be changed on the page")
+        XCTAssertEqual(h.store.appDesigner.overrideDraft.value, "#ff0000")
+        h.store.appDesigner.overrideDraft.variable = "--color-accent"
+        h.store.liveRepoURL = nil
+        XCTAssertNil(h.store.editOverrideValue("#00ff00"), "no page is showing")
+        XCTAssertTrue(surface.scripts.isEmpty)
+    }
+
+
     private func metricsJSON() throws -> String {
         let metric = DOMElementMetric(
             selector: "#buy", tag: "button", text: "Buy", xPct: 10, yPct: 10, widthPx: 12, heightPx: 12,
@@ -60,10 +80,11 @@ final class AppDesignerToolsTests: XCTestCase {
         return String(decoding: try JSONEncoder().encode([metric]), as: UTF8.self)
     }
 
-    func testAllThirteenToolsAreRegisteredAndNeedTheApp() async {
+    func testAllEighteenToolsAreRegisteredAndNeedTheApp() async {
         let ids: Set<StudioCapabilityID> = [
-            .appSourceSelect, .appPreviewStart, .appPreviewStop, .appPreviewStatus, .appViewportSet, .appPreviewOptionsSet,
-            .appSnapshot, .appDomProbe, .appCritiqueRun, .appCritiqueFix, .appInspectElement, .appCssOverride, .appInspectorSet
+            .appSourceSelect, .appPreviewStart, .appPreviewStop, .appPreviewStatus, .appRunSettingSet, .appViewportSet, .appPreviewOptionsSet,
+            .appSnapshot, .appDomProbe, .appCritiqueRun, .appCritiqueFix, .appInspectElement, .appCssOverride, .appInspectorSet, .appDesignPreviewSet,
+            .appComponentPlace, .appComponentRemove, .appComponentPlacements
         ]
         XCTAssertEqual(Set(AppDesignerTools.tools.map(\.descriptor.id)), ids)
         XCTAssertTrue(AppDesignerTools.tools.allSatisfy(\.descriptor.requiresRunningApp))
@@ -80,14 +101,17 @@ final class AppDesignerToolsTests: XCTestCase {
         res = await h.call(.appSourceSelect, ["source": "Example-Org/Sample"])
         XCTAssertFalse(res.isError)
         XCTAssertEqual(h.store.appPreviewRepo?.fullName, repoName)
-        XCTAssertEqual(h.store.activeDetectedRunCommand?.kind, .localHTML)
+        XCTAssertEqual(h.store.activeRunPlan?.kind, .localHTML)
         res = await h.call(.appSourceSelect, ["source": "sandbox"])
         XCTAssertFalse(res.isError)
         XCTAssertNil(h.store.appPreviewRepo)
     }
 
     func testPreviewStartStatusAndStop() async {
-        var res = await h.call(.appPreviewStart)
+        // A project opens on its cloned repository, so "no source" now means the sandbox was chosen.
+        var res = await h.call(.appSourceSelect, ["source": "sandbox"])
+        XCTAssertFalse(res.isError)
+        res = await h.call(.appPreviewStart)
         XCTAssertTrue(res.isError, "no source selected")
         res = await h.call(.appPreviewStart, ["repo": .string(repoName)])
         XCTAssertFalse(res.isError, message(res.body))
@@ -128,6 +152,7 @@ final class AppDesignerToolsTests: XCTestCase {
     }
 
     func testWebToolsExplainWhyThePageIsUnavailable() async {
+        h.store.selectedPreviewRepoFullName = nil
         var res = await h.call(.appSnapshot)
         XCTAssertTrue(message(res.body).contains("app_source_select"))
         h.store.selectedPreviewRepoFullName = repoName

@@ -26,15 +26,9 @@ private struct FixedAssetGenerator: AssetGenerating {
 /// A headless call from another process on the same data directory, with offline services.
 @MainActor
 func externalToolCall(_ id: StudioCapabilityID, _ arguments: [String: String], root: URL) async -> StudioCommandResult {
-    let store = StudioStore(
-        coreBridge: FerroCoreBridge(binaryURL: nil),
-        secretStore: InMemorySecretStore(),
-        auditLogger: AuditLogger(fileURL: root.appendingPathComponent("audit.jsonl")),
+    let store = StudioStore.isolated(
         persistence: DiskPersistenceStore(rootURL: root),
-        harnessDiscovery: OfflineHarnessDiscovery(),
-        assistantEngine: ScriptedAssistant([AssistantReply(text: "Reply", modelLabel: "Test")]),
-        githubService: LiveGitHubService(processRunner: OfflineProcessRunner()),
-        processRunner: OfflineProcessRunner()
+        assistantEngine: ScriptedAssistant([AssistantReply(text: "Reply", modelLabel: "Test")])
     )
     store.loadPersistedState()
     return await StudioToolDispatcher(store: store, isLiveApp: false)
@@ -232,11 +226,31 @@ final class RepairedToolsTests: XCTestCase {
         XCTAssertTrue(back.isError)
     }
 
+    func testHealingDriftHasNoWizard() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        let refused = await h.call(.wizardStart, ["flow": "healAppDrift"])
+        XCTAssertTrue(refused.isError)
+        XCTAssertEqual(refused.body["error"]?.textValue?.contains("project_heal_drift"), true, "the refusal names the tool that heals drift")
+        XCTAssertTrue(h.store.wizardSessions.isEmpty, "a refused flow starts no session")
+
+        XCTAssertFalse(WizardFlowKind.startable.contains(.healAppDrift))
+        XCTAssertEqual(WizardFlowKind.startable.count, WizardFlowKind.allCases.count - 1)
+        let offered = try XCTUnwrap(StudioCapabilityCatalog.descriptor(for: .wizardStart)?.inputProperties["flow"]?["description"])
+        XCTAssertFalse(offered.contains("healAppDrift"), offered)
+        XCTAssertTrue(offered.contains("refineCraftDomain"), offered)
+
+        // A session saved before this change still decodes.
+        let saved = try JSONDecoder().decode(WizardFlowKind.self, from: Data("\"healAppDrift\"".utf8))
+        XCTAssertEqual(saved, .healAppDrift)
+    }
+
     // MARK: Release
 
     func testReleaseCutSyncsStorageAndNeedsConfirmation() async throws {
         let h = try ToolHarness()
         defer { h.cleanUp() }
+        h.store.assistantConfig.accessMode = .workspace
         let before = try XCTUnwrap(h.store.activeDesignSystem?.version)
         let asked = await h.call(.releaseCut, ["bump": "minor"])
         XCTAssertEqual(asked.body["confirmation_required"], true)
@@ -282,7 +296,8 @@ final class RepairedToolsTests: XCTestCase {
         XCTAssertTrue(missing.isError)
         let neither = await h.call(.repoPatchDismiss)
         XCTAssertTrue(neither.isError)
-        _ = await h.call(.repoPatchDismiss, ["all": true])
+        // Dismissing every patch needs the person's agreement: UnrestrictedApprovalTests.
+        _ = await h.call(.repoPatchDismiss, ["all": true], confirmed: true)
         XCTAssertTrue(h.store.stagedRepoPatches.isEmpty)
     }
 
@@ -340,6 +355,7 @@ final class RepairedToolsTests: XCTestCase {
         defer { h.cleanUp() }
         h.store.projects[0].repos = [LinkedRepo(fullName: "o/r", platformTarget: "web-react", syncPath: "tokens.css", localPath: git.checkout.path)]
         h.store.policy = ProcessPolicy(readOnlyDefault: false, allowStorageSync: true)
+        h.store.assistantConfig.accessMode = .workspace
         var res = await h.call(.repoPatchOpenPR, ["repo": "o/r"])
         XCTAssertEqual(res.body["confirmation_required"], true)
         res = await h.call(.repoPatchOpenPR, ["repo": "o/r", "source": "critique"], confirmed: true)
@@ -367,6 +383,7 @@ final class RepairedToolsTests: XCTestCase {
 
         let edit = stage("app.css", UnifiedDiff.make(path: "app.css", old: original, new: "a { color: blue; }\n"))
         let create = stage("src/new.css", UnifiedDiff.make(path: "src/new.css", old: "", new: "b {}\n"))
+        h.store.assistantConfig.accessMode = .workspace
         var res = await h.call(.repoPatchApply, ["patch_id": .string(edit)])
         XCTAssertEqual(res.body["confirmation_required"], true)
         XCTAssertEqual(file("app.css"), original)
@@ -418,50 +435,41 @@ final class RepairedToolsTests: XCTestCase {
         XCTAssertEqual(try git.run("status", "--porcelain"), "")
         XCTAssertFalse(try git.run("branch", "-r").contains("design-fix"))
     }
-}
 
-/// A checkout with a local bare remote. `gh` is a stub, so nothing leaves the machine.
-private struct GitFixture {
-    struct Runner: ProcessRunning {
-        let live = LiveProcessRunner()
-        func resolveExecutable(_ name: String) -> String? { name == "gh" ? "/stub/gh" : live.resolveExecutable(name) }
-        func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
-            guard executable != "/stub/gh" else { return ProcessResult(exitCode: 0, stdout: "https://example.test/o/r/pull/7\n", stderr: "") }
-            return await live.run(executable: executable, args: args, stdinData: stdinData, cwd: cwd, timeoutSeconds: timeoutSeconds)
+    // MARK: export_bundle
+
+    /// A changed color must reach every export. Most of them used to hold Ferro's own colors instead.
+    func testEveryExportHoldsTheChosenSystem() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var system = DesignSystemModel.ferroCoreDefault()
+        system.id = "harbor"
+        system.name = "Harbor"
+        for index in system.tokens.indices {
+            if system.tokens[index].name == "color.accent" { system.tokens[index].value = "#0ea5e9" }
+            if system.tokens[index].name == "color.canvas" { system.tokens[index].value = "#102a3c" }
         }
-    }
-
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-git-\(UUID().uuidString)", isDirectory: true)
-    let runner = Runner()
-    var checkout: URL { root.appendingPathComponent("checkout", isDirectory: true) }
-
-    init() throws {
-        try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: true)
-        _ = try run("init", "-q", "-b", "main")
-        _ = try run("init", "-q", "--bare", "-b", "main", "../remote.git")
-        for (key, value) in ["user.name": "Test", "user.email": "test@example.test", "commit.gpgsign": "false", "core.hooksPath": "/dev/null"] {
-            _ = try run("config", key, value)
+        _ = try DiskPersistenceStore(rootURL: root).saveDesignSystem(system)
+        func export(_ target: String) throws -> (isError: Bool, body: [String: Any]) {
+            let result = StudioCommandExecutor.execute(
+                capabilityID: .exportBundle, arguments: ["system": "harbor", "target": target, "data_dir": root.path],
+                bridge: FerroCoreBridge(binaryURL: nil), allowStorage: false, allowConnector: false, allowLocal3d: false)
+            return (result.isError, try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(result.json.utf8)) as? [String: Any]))
         }
-        _ = try run("remote", "add", "origin", "../remote.git")
-        try Data("a { color: red; }\n".utf8).write(to: checkout.appendingPathComponent("app.css"))
-        _ = try run("add", "app.css")
-        _ = try run("commit", "-qm", "init")
-        _ = try run("push", "-q", "-u", "origin", "main")
-    }
 
-    func cleanUp() { try? FileManager.default.removeItem(at: root) }
+        for target in ["ferro-ui", "dtcg-json", "dtcg-2025", "web-css", "llms-txt", "tailwind-v4", "react-ts", "swiftui", "three-3d"] {
+            let (isError, body) = try export(target)
+            XCTAssertFalse(isError, "\(target): \(body)")
+            XCTAssertEqual(body["design_system_id"] as? String, "harbor", target)
+            XCTAssertTrue((body["content"] as? String ?? "").lowercased().contains("0ea5e9"), "\(target) lost the accent color: \(body)")
+        }
+        XCTAssertTrue((try export("html-pdf").body["content"] as? String ?? "").contains("#102a3c"))
+        for target in ["design-agent-md", "widget-catalog"] {
+            XCTAssertTrue((try export(target).body["content"] as? String ?? "").lowercased().contains("harbor"), target)
+        }
 
-    func run(_ arguments: String...) throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = arguments
-        process.currentDirectoryURL = checkout
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw StudioToolError.failed("git \(arguments.joined(separator: " "))") }
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let unknown = try export("figma")
+        XCTAssertTrue(unknown.isError)
+        XCTAssertTrue((unknown.body["error"] as? String ?? "").contains("swiftui"), "the answer names the formats that exist")
     }
 }

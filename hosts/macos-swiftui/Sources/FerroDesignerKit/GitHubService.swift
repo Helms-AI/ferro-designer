@@ -90,6 +90,62 @@ public struct GitHubOwnerFilter: Identifiable, Equatable, Sendable {
     }
 }
 
+/// What a sync pull request does to a repository besides changing its token file.
+public struct SyncPullRequestPlan: Equatable, Sendable {
+    /// The branch the pull request is opened from. The checkout stays on it.
+    public let branch: String
+    public let title: String
+    /// Files the pull request writes next to the token file, sorted by path.
+    public let companionFiles: [String]
+
+    public init(branch: String, title: String, companionFiles: [String]) {
+        self.branch = branch
+        self.title = title
+        self.companionFiles = companionFiles
+    }
+}
+
+public extension DesignSystemModel {
+    var syncPullRequestPlan: SyncPullRequestPlan {
+        SyncPullRequestPlan(
+            branch: "design-sync/\(PathValidator.slugify(id))-v\(PathValidator.slugify(version))",
+            title: "feat(design): sync \(name) v\(version)",
+            companionFiles: SyncCompanionFile.allCases.map(\.rawValue).sorted()
+        )
+    }
+}
+
+/// Files for a new branch of a repository, and the pull request that carries them.
+public struct RepoChangeSet: Equatable, Sendable {
+    public let branch: String
+    public let title: String
+    public let body: String
+    /// Each file's path from the repository's root, and its whole new content.
+    public let files: [String: String]
+
+    public init(branch: String, title: String, body: String, files: [String: String]) {
+        self.branch = branch
+        self.title = title
+        self.body = body
+        self.files = files
+    }
+}
+
+/// A file every sync pull request writes for coding agents that work in the repository.
+enum SyncCompanionFile: String, CaseIterable {
+    case designAgent = "DESIGN_AGENT.md"
+    case llms = "llms.txt"
+
+    func content(for designSystem: DesignSystemModel, lockSha256: String) -> String {
+        switch self {
+        case .designAgent:
+            return DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha256)
+        case .llms:
+            return DesignAgentContractGenerator.generateLLMsTxt(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha256)
+        }
+    }
+}
+
 public struct RepoDiffResult: Equatable, Sendable {
     public let fullName: String
     public let changedLines: Int
@@ -178,6 +234,13 @@ public protocol GitHubServing: Sendable {
         designSystem: DesignSystemModel,
         policy: ProcessPolicy
     ) async -> Result<GitHubPRSummary, GitHubServiceError>
+    /// Writes the change set's files on its branch and opens a pull request. The files must be
+    /// the same in the checkout and on the base branch, so the pull request shows what was reviewed.
+    func createChangeSetPR(
+        repo: LinkedRepo,
+        changeSet: RepoChangeSet,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError>
 }
 
 public extension GitHubServing {
@@ -188,6 +251,14 @@ public extension GitHubServing {
         policy: ProcessPolicy
     ) async -> Result<GitHubPRSummary, GitHubServiceError> {
         .failure(.commandFailed("This GitHub service can't open patch pull requests."))
+    }
+
+    func createChangeSetPR(
+        repo: LinkedRepo,
+        changeSet: RepoChangeSet,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        .failure(.commandFailed("This GitHub service can't open pull requests for a set of files."))
     }
 }
 
@@ -649,30 +720,17 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         if existing == exportedContent {
             return RepoDiffResult(fullName: repo.fullName, changedLines: 0, summary: "In Sync", hasChanges: false, diffPreview: "")
         }
-        let oldLines = existing.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let maxCount = max(oldLines.count, newLines.count)
-        var changed = 0
-        var preview: [String] = ["--- a/\(repo.syncPath)", "+++ b/\(repo.syncPath)"]
-        for idx in 0..<maxCount {
-            let a = idx < oldLines.count ? oldLines[idx] : nil
-            let b = idx < newLines.count ? newLines[idx] : nil
-            if a != b {
-                changed += 1
-                if preview.count < 200 {
-                    if let a { preview.append("-\(a)") }
-                    if let b { preview.append("+\(b)") }
-                }
-            }
-        }
-        if preview.count >= 200 {
-            preview.append("... (truncated to 200 lines)")
-        }
+        let preview = UnifiedDiff.make(path: repo.syncPath, old: existing, new: exportedContent)
+        let changed = UnifiedDiff.changeCount(in: preview)
+        let shown = preview.split(separator: "\n", omittingEmptySubsequences: false)
         return RepoDiffResult(
             fullName: repo.fullName,
             changedLines: changed,
             summary: "\(changed) diff\(changed == 1 ? "" : "s")",
             hasChanges: true,
-            diffPreview: preview.joined(separator: "\n")
+            diffPreview: shown.count > 400
+                ? shown.prefix(400).joined(separator: "\n") + "\n... (\(shown.count - 400) more lines)"
+                : preview
         )
     }
 
@@ -723,17 +781,20 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             return .failure(.invalidInput("Repository \(repo.fullName) is already in sync with \(designSystem.name)."))
         }
         let lockSha = designSystem.computeLockSha256()
+        let plan = designSystem.syncPullRequestPlan
         var files = [repo.syncPath: exportedContent]
-        files["llms.txt"] = DesignAgentContractGenerator.generateLLMsTxt(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
-        files["DESIGN_AGENT.md"] = DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: designSystem, releaseVersion: designSystem.version, lockSha256: lockSha)
+        for file in SyncCompanionFile.allCases {
+            files[file.rawValue] = file.content(for: designSystem, lockSha256: lockSha)
+        }
         return await publish(
             files: files,
             to: repo,
             localPath: localPath,
-            branch: "design-sync/\(PathValidator.slugify(designSystem.id))-v\(PathValidator.slugify(designSystem.version))",
-            title: "feat(design): sync \(designSystem.name) v\(designSystem.version)",
+            branch: plan.branch,
+            title: plan.title,
             body: "Automated design system sync from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`, lock `\(lockSha)`).",
-            requiresUnchangedBase: false
+            // The token file keeps the checkout's layout. The two generated files do not depend on it.
+            builtFromCheckout: [repo.syncPath]
         )
     }
 
@@ -763,11 +824,40 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             branch: "design-fix/\(PathValidator.slugify(designSystem.id))-\(digest)",
             title: "fix(design): align with \(designSystem.name) v\(designSystem.version)",
             body: "Targeted design fixes from Ferro Designer (`\(designSystem.id)@\(designSystem.version)`).\n\n\(paths)",
-            requiresUnchangedBase: true
+            builtFromCheckout: Set(patch.fileReplacements.keys)
+        )
+    }
+
+    public func createChangeSetPR(
+        repo: LinkedRepo,
+        changeSet: RepoChangeSet,
+        policy: ProcessPolicy
+    ) async -> Result<GitHubPRSummary, GitHubServiceError> {
+        guard !policy.readOnlyDefault && policy.allowStorageSync else {
+            return .failure(.policyDenied("Pull requests require enabling Storage Sync in Settings → CLI / MCP & Audit."))
+        }
+        guard let localPath = repo.localPath, !localPath.isEmpty else {
+            return .failure(.invalidInput("Repository \(repo.fullName) is not cloned locally."))
+        }
+        guard !changeSet.files.isEmpty else {
+            return .failure(.invalidInput("The change set for \(repo.fullName) has no files."))
+        }
+        return await publish(
+            files: changeSet.files,
+            to: repo,
+            localPath: localPath,
+            branch: changeSet.branch,
+            title: changeSet.title,
+            body: changeSet.body,
+            // The person reviewed each file against the checkout's copy.
+            builtFromCheckout: Set(changeSet.files.keys)
         )
     }
 
     /// Writes `files` on a fresh branch from the base branch, pushes it and opens a pull request.
+    /// An attempt that fails before the branch reaches the remote leaves the checkout as it was.
+    /// - Parameter builtFromCheckout: Files whose new content was made from the checkout's copy.
+    ///   The base branch must hold the same copy, or publishing would undo someone else's work.
     private func publish(
         files: [String: String],
         to repo: LinkedRepo,
@@ -775,7 +865,7 @@ public struct LiveGitHubService: GitHubServing, Sendable {
         branch: String,
         title: String,
         body: String,
-        requiresUnchangedBase: Bool
+        builtFromCheckout: Set<String>
     ) async -> Result<GitHubPRSummary, GitHubServiceError> {
         let validatedRepo: String
         do {
@@ -795,8 +885,12 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             return .failure(.invalidInput("\(path) escapes repository root."))
         }
 
+        // A failed attempt is undone with a hard reset, which is only safe on a tree known to be clean.
         let status = await processRunner.run(executable: git, args: ["status", "--porcelain"], cwd: repoURL, timeoutSeconds: 10)
-        if status.exitCode == 0 && !status.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        guard status.exitCode == 0 else {
+            return .failure(.commandFailed(SecretRedactor.redact(status.stderr.trimmingCharacters(in: .whitespacesAndNewlines))))
+        }
+        guard status.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .failure(.invalidInput("Working tree has uncommitted changes. Commit or stash them before creating a Sync PR."))
         }
 
@@ -811,12 +905,20 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             }
         }
 
-        // The replacements were built from the files in the checkout. If the base branch holds
-        // other versions, publishing them would undo someone else's work.
         func currentContents() -> [String: Data] {
-            files.keys.reduce(into: [:]) { $0[$1] = try? Data(contentsOf: repoURL.appendingPathComponent($1)) }
+            builtFromCheckout.reduce(into: [:]) { $0[$1] = try? Data(contentsOf: repoURL.appendingPathComponent($1)) }
         }
         let contentsBefore = currentContents()
+
+        func gitOutput(_ args: String...) async -> String? {
+            let result = await processRunner.run(executable: git, args: args, cwd: repoURL, timeoutSeconds: 10)
+            let text = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            return result.exitCode == 0 && !text.isEmpty ? text : nil
+        }
+        // Where the checkout is now: its branch, or its commit when no branch is checked out.
+        let start = await gitOutput("symbolic-ref", "--short", "-q", "HEAD")
+        let startCommit = await gitOutput("rev-parse", "--verify", "-q", "HEAD")
+        let branchExisted = await gitOutput("rev-parse", "--verify", "-q", "refs/heads/\(branch)") != nil
 
         _ = await processRunner.run(executable: git, args: ["fetch", "origin", baseBranch], cwd: repoURL, timeoutSeconds: 30)
         let checkoutRemote = await processRunner.run(executable: git, args: ["checkout", "-B", branch, "origin/\(baseBranch)"], cwd: repoURL, timeoutSeconds: 15)
@@ -827,32 +929,50 @@ public struct LiveGitHubService: GitHubServing, Sendable {
             }
         }
 
-        if requiresUnchangedBase, currentContents() != contentsBefore {
-            _ = await processRunner.run(executable: git, args: ["checkout", "-"], cwd: repoURL, timeoutSeconds: 15)
-            return .failure(.invalidInput("The checkout differs from origin/\(baseBranch) in the patched files. Update it, then build the patch again."))
+        let created = files.keys.filter { !FileManager.default.fileExists(atPath: repoURL.appendingPathComponent($0).path) }
+
+        /// Undoes an attempt that did not reach the remote: the files it wrote, the switch to the
+        /// new branch, and the branch itself. The working tree was clean when the attempt began,
+        /// so every change in it is this attempt's.
+        func abandon(_ error: GitHubServiceError) async -> Result<GitHubPRSummary, GitHubServiceError> {
+            _ = await processRunner.run(executable: git, args: ["reset", "-q", "--hard"], cwd: repoURL, timeoutSeconds: 15)
+            for path in created {
+                try? FileManager.default.removeItem(at: repoURL.appendingPathComponent(path))
+            }
+            if let origin = start ?? startCommit, origin != branch {
+                let back = await processRunner.run(executable: git, args: ["checkout", "-q", origin], cwd: repoURL, timeoutSeconds: 15)
+                if back.exitCode == 0 && !branchExisted {
+                    _ = await processRunner.run(executable: git, args: ["branch", "-q", "-D", branch], cwd: repoURL, timeoutSeconds: 15)
+                }
+            }
+            return .failure(error)
+        }
+
+        if currentContents() != contentsBefore {
+            return await abandon(.invalidInput("The checkout differs from origin/\(baseBranch) in the files to change. Update the checkout, then try again."))
         }
 
         for (path, content) in files {
             let target = repoURL.appendingPathComponent(path)
-            guard PathValidator.isContained(child: target, within: repoURL) else {
-                return .failure(.invalidInput("\(path) escapes repository root."))
-            }
             do {
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(content.utf8).write(to: target, options: .atomic)
             } catch {
-                return .failure(.commandFailed("Failed to write \(path): \(error.localizedDescription)"))
+                return await abandon(.commandFailed("Failed to write \(path): \(error.localizedDescription)"))
             }
         }
 
         let add = await processRunner.run(executable: git, args: ["add", "--"] + files.keys.sorted(), cwd: repoURL, timeoutSeconds: 15)
-        guard add.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(add.stderr))) }
+        guard add.exitCode == 0 else { return await abandon(.commandFailed(SecretRedactor.redact(add.stderr))) }
 
         let commit = await processRunner.run(executable: git, args: ["commit", "-m", title], cwd: repoURL, timeoutSeconds: 15)
-        guard commit.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(commit.stderr))) }
+        guard commit.exitCode == 0 else {
+            let reason = commit.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? commit.stdout : commit.stderr
+            return await abandon(.commandFailed(SecretRedactor.redact(reason)))
+        }
 
         let push = await processRunner.run(executable: git, args: ["push", "-u", "origin", branch], cwd: repoURL, timeoutSeconds: 60)
-        guard push.exitCode == 0 else { return .failure(.commandFailed(SecretRedactor.redact(push.stderr))) }
+        guard push.exitCode == 0 else { return await abandon(.commandFailed(SecretRedactor.redact(push.stderr))) }
 
         let prRes = await processRunner.run(
             executable: gh,
@@ -922,6 +1042,8 @@ public struct LiveGitHubService: GitHubServing, Sendable {
 // MARK: - Live Target Exporter (Compiles Real DesignSystemModel Tokens)
 
 public extension DesignSystemModel {
+    /// The token file a repository gets when it has none. A repository that has one keeps its
+    /// layout: see `tokenFileSync(for:)`.
     func expectedTokenFileContent(platformTarget: String, syncPath: String) -> String {
         let ext = URL(fileURLWithPath: syncPath).pathExtension.lowercased()
         switch ext {
@@ -937,6 +1059,12 @@ public extension DesignSystemModel {
             return exportTarget(platformTarget)
         }
     }
+
+    /// The formats that `export_bundle` offers.
+    static let exportFormats = [
+        "ferro-ui", "dtcg-json", "dtcg-2025", "web-css", "llms-txt", "design-agent-md", "tailwind-v4", "react-ts", "swiftui", "three-3d", "html-pdf",
+        "widget-catalog"
+    ]
 
     func exportTarget(_ target: String) -> String {
         let canvas = resolvedColorHex(named: "color.canvas", fallback: "#0b0d12")
@@ -1044,10 +1172,10 @@ public extension DesignSystemModel {
 
         for tok in tokens {
             let cssName = "--" + tok.name.replacingOccurrences(of: ".", with: "-")
+            // The first token of a name is the one the app resolves everywhere else.
+            guard values[cssName] == nil else { continue }
             declaredCSSNames.insert(cssName)
-            if values[cssName] == nil {
-                order.append(cssName)
-            }
+            order.append(cssName)
             let raw = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
             if raw.hasPrefix("{"), raw.hasSuffix("}") {
                 let ref = String(raw.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)

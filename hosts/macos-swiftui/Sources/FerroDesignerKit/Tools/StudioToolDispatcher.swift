@@ -59,9 +59,20 @@ public final class StudioToolDispatcher {
         guard let descriptor else {
             return Self.failure("unknown tool: \(id.rawValue)")
         }
-        if let blocked = refusal(descriptor, origin: origin, granted: granted, confirmed: isConfirmed) {
+        if let problem = Self.unknownOption(in: callArguments, for: descriptor) {
+            let refused = Self.failure(problem)
+            record(id, callArguments, refused, origin, clientName, started, outcome: .error)
+            return refused
+        }
+        if let blocked = refusal(descriptor, arguments: callArguments, origin: origin, granted: granted, confirmed: isConfirmed) {
             record(id, callArguments, blocked.result, origin, clientName, started, outcome: blocked.outcome)
             return blocked.result
+        }
+
+        // In a design scope the assistant's design tools act on the project's system unless it names another.
+        if origin == .assistant, descriptor.inputProperties["system"] != nil, callArguments.text("system") == nil,
+           let scope = store.assistantDesignScope {
+            callArguments["system"] = .string(scope.systemID)
         }
 
         guard let tool = StudioToolRegistry.tool(for: id) else {
@@ -88,14 +99,26 @@ public final class StudioToolDispatcher {
     }
 
     /// True when the assistant must wait for the person before running this call.
-    public func needsApproval(_ id: StudioCapabilityID) -> Bool {
+    public func needsApproval(_ id: StudioCapabilityID, arguments: StudioToolArguments = StudioToolArguments()) -> Bool {
         guard let d = StudioCapabilityCatalog.descriptor(for: id) else { return false }
-        if d.requiresConfirmation { return true }
+        // Unrestricted access covers edits. A deletion, a pull request or a sync still waits.
+        if d.waitsForThePerson(with: arguments) { return true }
+        if store.assistantConfig.accessMode == .unrestricted { return false }
         return d.mutatesDisk && (store.executionMode == .director || !store.assistantConfig.autoApplyProposals)
+    }
+
+    /// Names an option that the tool does not have. Ignoring it could do something wider than the caller asked for.
+    private static func unknownOption(in arguments: StudioToolArguments, for d: StudioCapabilityDescriptor) -> String? {
+        let known = d.inputProperties.keys.sorted()
+        guard let name = arguments.values.keys.sorted().first(where: { !known.contains($0) && !StudioToolArguments.sharedOptions.contains($0) }) else { return nil }
+        guard !known.isEmpty else { return "\(d.id.rawValue) has no option \(name); it takes none" }
+        let close = known.first { $0.hasPrefix(name) || name.hasPrefix($0) }
+        return "\(d.id.rawValue) has no option \(name); " + (close.map { "did you mean \($0)?" } ?? "use \(known.joined(separator: ", "))")
     }
 
     private func refusal(
         _ d: StudioCapabilityDescriptor,
+        arguments: StudioToolArguments,
         origin: StudioToolOrigin,
         granted: StudioToolAllowances,
         confirmed: Bool
@@ -113,7 +136,8 @@ public final class StudioToolDispatcher {
         if d.requiresRunningApp, !isLiveApp {
             return (Self.failure("\(d.id.rawValue) needs the Ferro Designer app to be open"), .error)
         }
-        if d.requiresConfirmation, !confirmed {
+        // No access mode stands in for the person's answer, the assistant's Unrestricted mode included.
+        if d.needsConfirmation(for: arguments), !confirmed {
             let body: ToolValue = [
                 "schema_version": 1, "ok": false, "confirmation_required": true,
                 "error": .string("\(d.id.rawValue) needs confirmation: ask the person, then repeat the call with confirm=true")

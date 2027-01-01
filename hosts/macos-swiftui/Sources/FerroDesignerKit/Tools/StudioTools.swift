@@ -22,11 +22,12 @@ private extension StudioTools {
                     ? .string(DesignSystemSection(navigationID: store.designSystemSection).slug) : .null,
                 "palette": .string(store.paletteID.rawValue),
                 "preview_light_mode": .bool(store.designSystemPreviewLightMode),
+                "preview_variant": .string(store.designSystemPreviewVariant.rawValue),
                 "project": .text(store.activeProject?.id),
                 "system": .text(store.activeDesignSystem?.id),
                 "preview_repo": .text(store.selectedPreviewRepoFullName),
                 "forge_asset": .text(store.currentForgeAsset?.id),
-                "model": .text(store.selectedModelID.isEmpty ? nil : store.selectedModelID),
+                "model": .text(store.assistantModelMenu.first { $0.isChosen }?.id ?? (store.routerPicksModel ? nil : store.selectedModelID)),
                 "effort": .text(store.aiEffort.isEmpty ? nil : store.aiEffort),
                 "execution_mode": .string(store.executionMode.rawValue),
                 "assistant_access_mode": .string(store.assistantConfig.accessMode.rawValue),
@@ -41,16 +42,20 @@ private extension StudioTools {
         },
         StudioTool(StudioCapabilityDescriptor(
             id: .studioNavigate, cliVerb: "studio", cliSubverb: "navigate", category: "studio",
-            summary: "Open a screen, or a Design System section",
+            summary: "Open a screen, a Design System section, or one asset, mark, lesson or page",
             mutatesDisk: false,
             inputProperties: [
                 "screen": ToolInput.text("Screen: \(StudioScreen.allCases.map(\.rawValue).joined(separator: ", "))"),
-                "section": ToolInput.text("Design System section: \(DesignSystemSection.allCases.map(\.slug).joined(separator: ", "))")
+                "section": ToolInput.text("Design System section: \(DesignSystemSection.allCases.map(\.slug).joined(separator: ", "))"),
+                "item": ToolInput.text("What to show there: an asset ID (assetForge), mark ID (brand), or lesson or trial ID (knowledge)")
             ],
             requiresRunningApp: true
         )) { context in
             let store = context.store
-            let requested = try context.arguments.choice("screen", StudioScreen.self)
+            // "app_designer" and "app-designer" mean appDesigner.
+            var arguments = context.arguments
+            if let name = arguments.text("screen") { arguments["screen"] = .string(name.filter(\.isLetter)) }
+            let requested = try arguments.choice("screen", StudioScreen.self)
             let section = try context.arguments.text("section").map { slug in
                 guard let found = DesignSystemSection.allCases.first(where: { $0.slug == slug.lowercased() }) else {
                     throw StudioToolError.invalidArgument(name: "section", reason: "'\(slug)' is not a Design System section")
@@ -63,6 +68,22 @@ private extension StudioTools {
             guard section == nil || screen == .designSystem else {
                 throw StudioToolError.invalidArgument(name: "section", reason: "only the designSystem screen has sections")
             }
+            if let item = arguments.text("item") {
+                switch screen {
+                case .assetForge:
+                    guard let asset = store.forgeHistory.first(where: { $0.id == item.lowercased() }) else { throw StudioToolError.notFound(kind: "asset", id: item) }
+                    store.selectForgeHistoryItem(asset)
+                case .brand:
+                    guard store.brand(for: store.activeDesignSystemID).marks.contains(where: { $0.id == item }) else { throw StudioToolError.notFound(kind: "mark", id: item) }
+                    store.brandFocus = item
+                case .knowledge:
+                    guard store.designLessons.contains(where: { $0.id == item }) || store.designTrials.contains(where: { $0.id == item }) else {
+                        throw StudioToolError.notFound(kind: "lesson or trial", id: item)
+                    }
+                    store.knowledgeFocus = item
+                default: throw StudioToolError.invalidArgument(name: "item", reason: "\(screen.rawValue) has no items to open")
+                }
+            } else if screen == .brand { store.brandFocus = nil }
             let changed = store.screen != screen || section.map { $0.rawValue != store.designSystemSection } ?? false
             if let section { store.designSystemSection = section.rawValue }
             store.navigate(to: screen)
@@ -110,10 +131,11 @@ private extension StudioTools {
     static let routing: [StudioTool] = [
         StudioTool(StudioCapabilityDescriptor(
             id: .modelSelect, cliVerb: "model", cliSubverb: "select", category: "router",
-            summary: "Choose the assistant's model, its effort, or both", mutatesDisk: true,
+            summary: "Choose the model that answers every prompt, or auto to let the Router pick; set the chosen model's effort",
+            mutatesDisk: true,
             inputProperties: [
-                "model": ToolInput.text("Model ID from router_get (default: the current model)"),
-                "effort": ToolInput.text("Effort level the model supports")
+                "model": ToolInput.text("Model ID from router_get, or auto (default: the current choice)"),
+                "effort": ToolInput.text("Effort level the chosen model supports. Auto has none.")
             ]
         )) { context in
             let store = context.store
@@ -121,8 +143,16 @@ private extension StudioTools {
             let requested = context.arguments.text("model")
             let effort = context.arguments.text("effort")
             guard requested != nil || effort != nil else { throw StudioToolError.missingArgument("model or effort") }
+            if requested == AssistantModelMenu.autoID || (requested == nil && store.routerPicksModel) {
+                guard effort == nil else {
+                    throw StudioToolError.invalidArgument(name: "effort", reason: "Auto has no effort level: choose a model to set one")
+                }
+                store.letRouterPickModel()
+                try requireSaved(store, \.selectedModelID, nil)
+                return ["model": .string(AssistantModelMenu.autoID), "label": .string(AssistantModelMenu.autoLabel), "effort": .null]
+            }
             let modelID = requested ?? store.selectedModelID
-            guard let model = store.providerGroups.flatMap(\.models).first(where: { $0.id == modelID }) else {
+            guard let model = store.providerGroups.model(named: modelID) else {
                 throw StudioToolError.notFound(kind: "model", id: modelID)
             }
             if let effort, !model.effortValues.contains(effort) {
@@ -284,9 +314,40 @@ private extension StudioTools {
     static let connectorInput = ToolInput.text("Connector ID from connector_list")
 
     static let connectors: [StudioTool] = [
+        // Replaces the disk version, which could not see a sign-in that is open in the app.
+        StudioTool(StudioCapabilityDescriptor(
+            id: .connectorList, cliVerb: "connector", cliSubverb: "list", category: "connectors",
+            summary: "List every service with its state (not_connected, connecting, connected, needs_sign_in, unavailable or locked), how it signs in (one_click, access_key, command_line or not_offered), the reason when there is one, and its accounts; never a token",
+            mutatesDisk: false,
+            inputProperties: ["connectors_dir": ToolInput.text("Optional connector registry directory override")]
+        )) { context in
+            let store = context.store
+            let own = store.webConnectorRegistry.configDirectory
+            if let other = context.arguments.text("connectors_dir").map({ URL(fileURLWithPath: $0, isDirectory: true) }),
+               other.standardizedFileURL != own.standardizedFileURL {
+                // A registry the app does not run on: only what is saved there is known.
+                let saved = WebConnectorRegistryBridge(configDirectory: other)
+                    .buildConnectorRecords(secretStore: store.secretStore, configuredMcpServers: [], claudeAuth: nil)
+                return try output(ConnectorListResult(
+                    connectorsDir: other.path, providers: saved.map { ConnectorListEntry(record: $0) }
+                ))
+            }
+            // The GitHub service follows `gh`. When nobody asked it yet, ask now, the way
+            // `github_auth_status` does, so the two tools cannot disagree.
+            if store.githubSignIn == .checking, !store.isRefreshingGitHub {
+                _ = await store.refreshGitHubIdentity()
+            }
+            // Only the open app asks the Claude command line tool whether it is signed in.
+            if context.isLiveApp {
+                await store.refreshConnectorsAndStorageAsync()
+            } else {
+                store.refreshConnectorsAndStorage()
+            }
+            return try output(ConnectorListResult(connectorsDir: own.path, providers: store.connectorListEntries()))
+        },
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorConnect, cliVerb: "connector-connect", category: "connectors",
-            summary: "Start browser sign-in for a connector in the open app, or cancel one; the person finishes it in the browser",
+            summary: "Start browser sign-in for a connector in the open app, or cancel one; the person finishes it in the browser. status is waiting_for_person, connected, failed (with a failure code) or cancelled",
             mutatesDisk: true,
             inputProperties: ["connector": connectorInput, "cancel": ToolInput.flag("Cancel the open sign-in for this connector")],
             requiredInputs: ["connector"], requiresRunningApp: true, policyGate: .connectorNetwork
@@ -298,11 +359,22 @@ private extension StudioTools {
                     throw StudioToolError.failed("no sign-in is open for \(connector.id)")
                 }
                 store.cancelConnectorAuth()
-                return ["connector": .string(connector.id), "status": "cancelled"]
+                return try output(ConnectorConnectResult(
+                    connector: connector.id, status: .cancelled, message: "Cancelled the sign-in for \(connector.name)."
+                ))
             }
-            guard !connector.blockedByPolicy else { throw StudioToolError.failed("\(connector.id) is blocked by your organization's policy") }
+            guard !connector.blockedByPolicy else {
+                return try output(ConnectorConnectResult(connector: connector.id, failure: .lockedByOrganization))
+            }
             if let open = store.authenticatingConnectorID {
                 throw StudioToolError.failed("a sign-in for \(open) is already open; finish or cancel it first")
+            }
+            // A service the person added cannot start until it has a client ID. Say so without opening anything.
+            guard !store.connectorNeedsOwnClientID(connector.id) else {
+                return try output(ConnectorConnectResult(connector: connector.id, failure: ConnectorSignInFailure(
+                    code: needsClientID,
+                    message: "\(connector.id) needs your own OAuth client ID; set client_id with connector_configure first"
+                )))
             }
             store.connectConnector(id: connector.id, policy: context.effectivePolicy)
             // Setup errors arrive at once; after that the person is in the browser.
@@ -311,25 +383,27 @@ private extension StudioTools {
             }
             switch store.lastConnectorAuthResult {
             case .success(let outcome):
-                return ["connector": .string(connector.id), "status": "finished", "message": .string(ToolLogRedactor.redact(text: outcome.summary))]
-            case .failure(.missingClientConfiguration):
-                throw StudioToolError.failed("\(connector.id) has no OAuth client ID; set client_id with connector_configure first")
+                return try output(ConnectorConnectResult(
+                    connector: connector.id, status: .connected, message: ToolLogRedactor.redact(text: outcome.summary)
+                ))
             case .failure(let error):
-                throw StudioToolError.failed(error.errorDescription ?? "sign-in failed")
+                return try output(ConnectorConnectResult(
+                    connector: connector.id, failure: signInFailure(error, connector: connector.id)
+                ))
             case nil:
                 guard store.authenticatingConnectorID == connector.id else { throw StudioToolError.failed("the sign-in was cancelled") }
-                return [
-                    "connector": .string(connector.id), "status": "waiting_for_person",
-                    "message": "Sign-in is open. Check connector_sign_in and connector_status in studio_state_get for the result."
-                ]
+                return try output(ConnectorConnectResult(
+                    connector: connector.id, status: .waitingForPerson,
+                    message: "The sign-in page is open. The person finishes there. Check connector_list for the result."
+                ))
             }
         },
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorConfigure, cliVerb: "connector", cliSubverb: "configure", category: "connectors",
-            summary: "Save a connector's public OAuth settings; omitted fields keep their value and an empty value clears one",
+            summary: "Save the public OAuth settings of a service the person added; a built-in service has none. Omitted fields keep their value and an empty value clears one",
             mutatesDisk: true,
             inputProperties: [
-                "connector": connectorInput,
+                "connector": ToolInput.text("ID of a service the person added, from connector_list"),
                 "client_id": ToolInput.text("Public OAuth client ID, never a secret"),
                 "authorize_url": ToolInput.text("HTTPS authorize endpoint"),
                 "token_url": ToolInput.text("HTTPS token endpoint"),
@@ -344,6 +418,7 @@ private extension StudioTools {
             if arguments["client_secret"] != nil {
                 throw StudioToolError.invalidArgument(name: "client_secret", reason: "secrets are not accepted; sign-in uses PKCE")
             }
+            if let refusal = builtInRefusal(connector) { throw StudioToolError.failed(refusal) }
             guard fields.contains(where: { arguments[$0] != nil }) else {
                 throw StudioToolError.missingArgument(fields.joined(separator: ", "))
             }
@@ -374,7 +449,8 @@ private extension StudioTools {
         },
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorDisconnect, cliVerb: "connector", cliSubverb: "disconnect", category: "connectors",
-            summary: "Sign out of a connector, or of one of its accounts, and delete the saved token", mutatesDisk: true,
+            summary: "Sign out of a connector, or of one of its accounts: delete the saved sign-in on this Mac and ask the service to end the session. Each account's outcome says whether the service was told",
+            mutatesDisk: true,
             inputProperties: [
                 "connector": connectorInput,
                 "account": ToolInput.text("One account from connector_list (default: all accounts)")
@@ -385,27 +461,27 @@ private extension StudioTools {
             let connector = try connector(context)
             let linked = store.webConnectorRegistry.loadAccounts().filter { $0.providerID == connector.id }
             let secretAccount = "connector.\(connector.id)"
-            let targets: [String]
+            let signOuts: [ConnectorSignOut]
             if let account = context.arguments.text("account") {
                 guard linked.contains(where: { $0.accountHandleID == account }) else {
                     throw StudioToolError.notFound(kind: "account", id: account)
                 }
-                store.disconnectConnectorAccount(handleID: account, providerID: connector.id)
-                targets = [account]
+                signOuts = [await store.signOut(ofAccount: account, providerID: connector.id)]
             } else {
                 guard !linked.isEmpty || store.secretStore.hasSecret(account: secretAccount) else {
                     throw StudioToolError.failed("Ferro Designer holds no sign-in for \(connector.id)")
                 }
-                store.disconnectConnector(id: connector.id)
-                store.refreshConnectorsAndStorage()
-                targets = linked.map(\.accountHandleID)
+                signOuts = await store.signOut(ofConnector: connector.id)
                 guard !store.secretStore.hasSecret(account: secretAccount) else {
                     throw StudioToolError.failed("the saved token for \(connector.id) could not be deleted")
                 }
             }
             let left = Set(store.webConnectorRegistry.loadAccounts().map(\.accountHandleID))
-            guard left.isDisjoint(with: targets) else { throw StudioToolError.failed("\(connector.id) could not be disconnected") }
-            return ["connector": .string(connector.id), "disconnected_accounts": .strings(targets)]
+            guard left.isDisjoint(with: signOuts.map(\.account)),
+                  !signOuts.contains(where: { $0.outcome == .accountRecordNotRemoved }) else {
+                throw StudioToolError.failed("\(connector.id) could not be disconnected")
+            }
+            return try output(ConnectorDisconnectResult(connector: connector.id, name: connector.name, accounts: signOuts))
         },
         StudioTool(StudioCapabilityDescriptor(
             id: .connectorRemoveCustom, cliVerb: "connector", cliSubverb: "remove-custom", category: "connectors",
@@ -454,6 +530,50 @@ private extension StudioTools {
         return found
     }
 
+    /// The failure code of a service the person added that has no OAuth client ID yet.
+    static let needsClientID = "needs_client_id"
+
+    /// A named result as tool output. A failed sign-in is an error for the caller, and keeps its fields.
+    static func output<Result: Encodable>(_ result: Result) throws -> StudioToolOutput {
+        guard case .object(var fields) = try ToolValue(encoding: result) else {
+            throw StudioToolError.failed("the result could not be written")
+        }
+        if let connect = result as? ConnectorConnectResult, connect.status == .failed {
+            fields["ok"] = false
+            fields["error"] = .string(connect.message)
+        }
+        return StudioToolOutput(fields)
+    }
+
+    /// Why a sign-in did not finish, in the tool's words. It never names a client ID for a built-in service.
+    static func signInFailure(_ error: ConnectorError, connector: String) -> ConnectorSignInFailure {
+        switch error {
+        case .signInFailed(let code, let message):
+            return ConnectorSignInFailure(code: code, message: ToolLogRedactor.redact(text: message))
+        case .missingClientConfiguration:
+            return ConnectorSignInFailure(
+                code: needsClientID,
+                message: "\(connector) needs its OAuth client ID and HTTPS endpoints; set them with connector_configure first"
+            )
+        case .policyDenied(let message):
+            return ConnectorSignInFailure(code: "connector_network_off", message: message)
+        case .authFailed(let message), .pkceFailed(let message), .importFailed(let message):
+            return ConnectorSignInFailure(code: "sign_in_failed", message: ToolLogRedactor.redact(text: message))
+        }
+    }
+
+    /// Why `connector` takes no OAuth settings, or nil for a service the person added.
+    static func builtInRefusal(_ connector: ConnectorRecord) -> String? {
+        guard !["user_custom", "project_override"].contains(connector.sourceLayer) else { return nil }
+        if connector.blockedByPolicy { return "\(connector.id) is locked by your organization" }
+        switch connector.signIn {
+        case .oneClick: return "\(connector.id) signs in with one click; use connector_connect"
+        case .accessKey: return "\(connector.id) uses access keys; it has no OAuth settings"
+        case .commandLine: return "\(connector.id) signs in through its command line tool; it has no OAuth settings"
+        case .notOffered: return "\(connector.id) has no sign-in from Ferro Designer, so it has no OAuth settings"
+        }
+    }
+
     /// Settings are plain text on disk, so a URL that carries credentials is refused.
     static func requireCleanURL(_ name: String, _ value: String, schemes: Set<String>) throws {
         guard let parts = URLComponents(string: value), let scheme = parts.scheme?.lowercased(), schemes.contains(scheme),
@@ -485,7 +605,6 @@ private extension StudioTools {
                         "id": .string(provider.id), "name": .string(provider.name), "status": .string(provider.status),
                         "is_ready": .bool(provider.isConnected), "requires_network": .bool(provider.requiresNetwork),
                         "endpoint_url": .text(config?.endpointURL.map { ToolLogRedactor.redact(text: $0) }),
-                        "repository": .text(config?.repository.map { ToolLogRedactor.redact(text: $0) }),
                         "folder": .text(config?.localFolderPath)
                     ]
                 }),
@@ -499,27 +618,27 @@ private extension StudioTools {
             mutatesDisk: true,
             inputProperties: [
                 "provider": providerInput,
-                "folder": ToolInput.text("Absolute path of an existing folder"),
-                "endpoint_url": ToolInput.text("Endpoint for nextcloud-webdav or s3-compatible, without credentials"),
-                "repository": ToolInput.text("owner/name, for git")
+                "folder": ToolInput.text("Absolute path of an existing folder, for the folder provider"),
+                "endpoint_url": ToolInput.text("Endpoint for nextcloud-webdav or s3-compatible, without credentials")
             ],
             requiredInputs: ["provider"]
         )) { context in
             let store = context.store
             let arguments = context.arguments
             let provider = try storageProvider(context, id: arguments.requiredText("provider"))
-            guard provider.id != "local-vault" else { throw StudioToolError.failed("local-vault needs no settings") }
-            let allowed: [String: Bool] = [
-                "folder": true, "repository": provider.id == "git",
-                "endpoint_url": ["nextcloud-webdav", "s3-compatible"].contains(provider.id)
-            ]
-            let given = allowed.keys.filter { arguments[$0] != nil }
-            guard !given.isEmpty else { throw StudioToolError.missingArgument("folder, endpoint_url or repository") }
-            for name in given where allowed[name] == false {
-                throw StudioToolError.invalidArgument(name: name, reason: "\(provider.id) does not use it")
-            }
             var config = store.storageConfigs[provider.id] ?? StorageProviderConfig()
-            if given.contains("folder") {
+            // Only the settings that the provider's sync reads can be set.
+            let offered = StorageProviderCatalog.kind(id: provider.id)
+                .map { StorageProviderCatalog.settings(for: $0, config: config) } ?? []
+            guard !offered.isEmpty else { throw StudioToolError.failed("\(provider.id) needs no settings") }
+            let given = StorageProviderSetting.allCases.filter { arguments[$0.rawValue] != nil }
+            guard !given.isEmpty else {
+                throw StudioToolError.missingArgument(offered.map(\.rawValue).joined(separator: " or "))
+            }
+            for setting in given where !offered.contains(setting) {
+                throw StudioToolError.invalidArgument(name: setting.rawValue, reason: "\(provider.id) does not use it")
+            }
+            if given.contains(.folder) {
                 let path = arguments.text("folder").map { NSString(string: $0).expandingTildeInPath }
                 var isDirectory: ObjCBool = false
                 if let path, !path.hasPrefix("/") || !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) || !isDirectory.boolValue {
@@ -527,17 +646,10 @@ private extension StudioTools {
                 }
                 config.localFolderPath = path
             }
-            if given.contains("endpoint_url") {
+            if given.contains(.endpoint) {
                 let endpoint = arguments.text("endpoint_url")
                 if let endpoint { try requireCleanURL("endpoint_url", endpoint, schemes: ["https", "http"]) }
                 config.endpointURL = endpoint
-            }
-            if given.contains("repository") {
-                let repository = arguments.text("repository")
-                if let repository, repository.range(of: #"^[\w.-]+/[\w.-]+$"#, options: .regularExpression) == nil {
-                    throw StudioToolError.invalidArgument(name: "repository", reason: "expected owner/name")
-                }
-                config.repository = repository
             }
             store.configureStorageProvider(id: provider.id, config: config)
             try requireSaved(store, \.storageConfigs, store.storageConfigs)

@@ -3,7 +3,7 @@ import Foundation
 public extension StudioStore {
     /// Opens a pull request with exactly the files in `patch`, and records it on the linked repository.
     func openPatchPR(_ patch: RepoDriftPatch) async -> Result<GitHubPRSummary, GitHubServiceError> {
-        guard let system = activeDesignSystem,
+        guard let system = projectDesignSystem,
               let repo = activeProject?.repos.first(where: { $0.fullName.lowercased() == patch.repoFullName.lowercased() }) else {
             return .failure(.invalidInput("\(patch.repoFullName) is not linked to the active project."))
         }

@@ -104,7 +104,15 @@ final class WebConnectorIntegrationTests: XCTestCase {
 
         let work = try registry.linkAccount(providerID: "mobbin", label: "work", authSource: "oauth_pkce", makeDefault: true)
         let personal = try registry.linkAccount(providerID: "mobbin", label: "personal", authSource: "oauth_pkce", makeDefault: false)
-        XCTAssertTrue(registry.storeAccessToken(for: work.accountHandleID, accessToken: "tok_opaque_value_1"))
+        try registry.grantVault.storeGrant(
+            StoredGrant(
+                accessToken: ZeroizingBuffer(utf8String: "tok_opaque_value_1"),
+                refreshToken: nil, expiresAt: nil, scope: nil, issuer: "https://mobbin.com", clientID: "registered-1",
+                clientAuth: .none, resource: nil,
+                tokenEndpoint: try XCTUnwrap(URL(string: "https://auth.example.com/token")), revocationEndpoint: nil
+            ),
+            for: try AccountHandleID(value: work.accountHandleID)
+        )
 
         let accountsFile = tmp.appendingPathComponent("accounts.json")
         let raw = try String(contentsOf: accountsFile, encoding: .utf8)
@@ -188,13 +196,13 @@ final class WebConnectorIntegrationTests: XCTestCase {
             MobbinScreen(id: "scr-1", appName: "Linear", title: "Command Palette", platform: .web, imageURL: URL(string: "https://cdn.example.com/scr-1.png")),
             MobbinScreen(id: "scr-2", appName: "Stripe", title: "Onboarding", platform: .ios, imageURL: nil),
         ]
+        // A search runs as a connected Mobbin account.
+        _ = try registry.linkAccount(providerID: "mobbin", label: "default", authSource: "mcp_authorization")
         let mobbinBridge = MobbinBridgeService(
             registry: registry,
             transport: MockMobbinTransport(screens: mockScreens)
         )
-        let store = StudioStore(
-            secretStore: InMemorySecretStore(),
-            auditLogger: AuditLogger(fileURL: dataDir.appendingPathComponent("audit.jsonl")),
+        let store = StudioStore.isolated(
             persistence: persistence,
             webConnectorRegistry: registry,
             mobbinBridge: mobbinBridge
@@ -215,7 +223,7 @@ final class WebConnectorIntegrationTests: XCTestCase {
         XCTAssertEqual(refs[0].id, "mobbin-scr-1")
     }
 
-    func testStudioCapabilityCatalogCoversEveryCapabilityAndConnectorCommands() throws {
+    func testStudioCapabilityCatalogCoversEveryCapabilityAndConnectorCommands() async throws {
         let tmp = try makeTempDir("fd-web-exec")
         defer { try? FileManager.default.removeItem(at: tmp) }
         let connDir = tmp.appendingPathComponent("connectors", isDirectory: true)
@@ -225,15 +233,13 @@ final class WebConnectorIntegrationTests: XCTestCase {
         XCTAssertEqual(StudioCapabilityCatalog.allDescriptors.count, StudioCapabilityID.allCases.count)
         XCTAssertTrue(StudioCapabilityCatalog.parityMatrixJSON().contains(#""parity_percent" : 100"#))
 
-        let bridge = FerroCoreBridge()
+        let bridge = FerroCoreBridge(binaryURL: nil)
+        // connector_list reads the store, so it runs the way the command line runs it.
+        let listArguments = StudioToolArguments(strings: ["connectors_dir": connDir.path, "data_dir": dataDir.path])
 
-        let listRes = StudioCommandExecutor.execute(
-            capabilityID: .connectorList,
-            arguments: ["connectors_dir": connDir.path, "data_dir": dataDir.path],
-            bridge: bridge,
-            allowStorage: false,
-            allowConnector: false,
-            allowLocal3d: false
+        let listRes = await StudioToolRouter.execute(
+            .connectorList, arguments: listArguments, origin: .cli, clientName: "test",
+            allowances: StudioToolAllowances(), bridge: bridge, headless: IsolatedHeadlessStudio()
         )
         XCTAssertFalse(listRes.isError)
         XCTAssertTrue(listRes.json.contains(#""provider_count":12"#) || listRes.json.contains(#""provider_count" : 12"#))
@@ -254,13 +260,9 @@ final class WebConnectorIntegrationTests: XCTestCase {
         )
         XCTAssertFalse(addRes.isError, addRes.json)
 
-        let listAfter = StudioCommandExecutor.execute(
-            capabilityID: .connectorList,
-            arguments: ["connectors_dir": connDir.path, "data_dir": dataDir.path],
-            bridge: bridge,
-            allowStorage: false,
-            allowConnector: false,
-            allowLocal3d: false
+        let listAfter = await StudioToolRouter.execute(
+            .connectorList, arguments: listArguments, origin: .cli, clientName: "test",
+            allowances: StudioToolAllowances(), bridge: bridge, headless: IsolatedHeadlessStudio()
         )
         XCTAssertFalse(listAfter.isError)
         XCTAssertTrue(listAfter.json.contains("custom-mcp"))

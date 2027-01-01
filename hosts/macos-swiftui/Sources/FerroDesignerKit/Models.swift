@@ -8,6 +8,8 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
     case designSystem
     case appDesigner
     case assetForge
+    case brand
+    case knowledge
     case router
     case connectors
     case storage
@@ -21,6 +23,8 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
         case .designSystem: return "Design System"
         case .appDesigner: return "App Designer"
         case .assetForge: return "Asset Forge"
+        case .brand: return "Brand"
+        case .knowledge: return "Knowledge"
         case .router: return "Capability Router"
         case .connectors: return "Connectors"
         case .storage: return "Storage"
@@ -34,6 +38,8 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
         case .designSystem: return "design-system"
         case .appDesigner: return "app-designer"
         case .assetForge: return "asset-forge"
+        case .brand: return "brand"
+        case .knowledge: return "knowledge"
         case .router: return "router"
         case .connectors: return "connectors"
         case .storage: return "storage"
@@ -43,7 +49,7 @@ public enum StudioScreen: String, CaseIterable, Codable, Sendable, Identifiable 
 
     public var isPrimaryTab: Bool {
         switch self {
-        case .projects, .designSystem, .appDesigner, .assetForge: return true
+        case .projects, .designSystem, .appDesigner, .assetForge, .brand, .knowledge: return true
         default: return false
         }
     }
@@ -424,6 +430,8 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
     public var previewRelativePath: String?
     public var cardHeight: Int?
     public var cardWidth: Int?
+    /// The component's HTML and CSS. Nil while it is a contract only.
+    public var definition: ComponentDefinition?
 
     public init(
         name: String,
@@ -436,7 +444,8 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
         ferroUIControlId: String = "",
         previewRelativePath: String? = nil,
         cardHeight: Int? = nil,
-        cardWidth: Int? = nil
+        cardWidth: Int? = nil,
+        definition: ComponentDefinition? = nil
     ) {
         self.name = name
         self.tierLabel = tierLabel
@@ -449,6 +458,7 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
         self.previewRelativePath = previewRelativePath
         self.cardHeight = cardHeight
         self.cardWidth = cardWidth
+        self.definition = definition
     }
 
     public init(from decoder: Decoder) throws {
@@ -464,6 +474,7 @@ public struct ComponentSpec: Identifiable, Codable, Equatable, Sendable {
         self.previewRelativePath = try? c.decodeIfPresent(String.self, forKey: .previewRelativePath)
         self.cardHeight = try? c.decodeIfPresent(Int.self, forKey: .cardHeight)
         self.cardWidth = try? c.decodeIfPresent(Int.self, forKey: .cardWidth)
+        self.definition = try? c.decodeIfPresent(ComponentDefinition.self, forKey: .definition)
     }
 }
 
@@ -848,6 +859,9 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     public var lightTokenOverrides: [String: String]
     public var lightShadowOverrides: [String: String]
     public var darkTokenOverrides: [String: String]
+    /// The values of the high-contrast variant, by token name. A token without a value here keeps its dark value.
+    /// Empty when the system has no high-contrast variant.
+    public var highContrastTokenOverrides: [String: String]
     public var typeScale: [TypeScaleEntry]
     public var components: [ComponentSpec]
     public var assets: [DesignAssetEntry]
@@ -886,6 +900,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         lightTokenOverrides: [String: String] = [:],
         lightShadowOverrides: [String: String] = [:],
         darkTokenOverrides: [String: String] = [:],
+        highContrastTokenOverrides: [String: String] = [:],
         typeScale: [TypeScaleEntry],
         components: [ComponentSpec],
         assets: [DesignAssetEntry] = [],
@@ -923,6 +938,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.lightTokenOverrides = lightTokenOverrides
         self.lightShadowOverrides = lightShadowOverrides
         self.darkTokenOverrides = darkTokenOverrides
+        self.highContrastTokenOverrides = highContrastTokenOverrides
         self.typeScale = typeScale
         self.components = components
         self.assets = assets
@@ -963,6 +979,7 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         self.lightTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightTokenOverrides)) ?? [:]
         self.lightShadowOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .lightShadowOverrides)) ?? [:]
         self.darkTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .darkTokenOverrides)) ?? [:]
+        self.highContrastTokenOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .highContrastTokenOverrides)) ?? [:]
         self.typeScale = (try? c.decodeIfPresent([TypeScaleEntry].self, forKey: .typeScale)) ?? []
         self.components = (try? c.decodeIfPresent([ComponentSpec].self, forKey: .components)) ?? []
         self.assets = (try? c.decodeIfPresent([DesignAssetEntry].self, forKey: .assets)) ?? []
@@ -1170,6 +1187,10 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         for key in darkTokenOverrides.keys.sorted() {
             if let v = darkTokenOverrides[key] { canonical += "|dark:\(key)=\(v)" }
         }
+        // A system without the high-contrast set adds nothing here, so it keeps the lock it had.
+        for key in highContrastTokenOverrides.keys.sorted() {
+            if let v = highContrastTokenOverrides[key] { canonical += "|high-contrast:\(key)=\(v)" }
+        }
         for entry in typeScale {
             canonical += "|type:\(entry.role):\(entry.family):\(entry.sizePx):\(entry.weight)"
         }
@@ -1195,21 +1216,19 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func resolvedTokenValue(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
-        resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: fallback, depth: 0)
+        resolvedTokenValue(named: tokenName, variant: ThemeVariant(lightMode: lightMode), fallback: fallback)
     }
 
-    private func resolvedTokenValue(named tokenName: String, lightMode: Bool, fallback: String, depth: Int) -> String {
+    /// The value of a token in one variant, with references to other tokens followed inside that variant.
+    public func resolvedTokenValue(named tokenName: String, variant: ThemeVariant, fallback: String) -> String {
+        resolvedTokenValue(named: tokenName, variant: variant, fallback: fallback, depth: 0)
+    }
+
+    private func resolvedTokenValue(named tokenName: String, variant: ThemeVariant, fallback: String, depth: Int) -> String {
         guard depth < 8 else { return fallback }
-        if lightMode {
-            if let ov = lightTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !ov.isEmpty {
-                return dereferenceIfNeeded(ov, lightMode: true, fallback: fallback, depth: depth + 1)
-            }
-            if let sov = lightShadowOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !sov.isEmpty {
-                return dereferenceIfNeeded(sov, lightMode: true, fallback: fallback, depth: depth + 1)
-            }
-        } else {
-            if let dov = darkTokenOverrides[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !dov.isEmpty {
-                return dereferenceIfNeeded(dov, lightMode: false, fallback: fallback, depth: depth + 1)
+        for table in variantValueTables(variant) {
+            if let own = table[tokenName]?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
+                return dereferenceIfNeeded(own, variant: variant, fallback: fallback, depth: depth + 1)
             }
         }
         guard let tok = tokens.first(where: { $0.name == tokenName || (!tokenName.isEmpty && $0.cssVar == tokenName) }) else {
@@ -1217,26 +1236,31 @@ public struct DesignSystemModel: Identifiable, Codable, Equatable, Sendable {
         }
         let val = tok.value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !val.isEmpty else { return fallback }
-        return dereferenceIfNeeded(val, lightMode: lightMode, fallback: fallback, depth: depth + 1)
+        return dereferenceIfNeeded(val, variant: variant, fallback: fallback, depth: depth + 1)
     }
 
-    private func dereferenceIfNeeded(_ value: String, lightMode: Bool, fallback: String, depth: Int) -> String {
+    private func dereferenceIfNeeded(_ value: String, variant: ThemeVariant, fallback: String, depth: Int) -> String {
         if value.hasPrefix("{"), value.hasSuffix("}") {
             let ref = String(value.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-            return resolvedTokenValue(named: ref, lightMode: lightMode, fallback: fallback, depth: depth)
+            return resolvedTokenValue(named: ref, variant: variant, fallback: fallback, depth: depth)
         }
         return value
     }
 
     public func resolvedColorHex(named tokenName: String, lightMode: Bool = false, fallback: String) -> String {
-        let val = resolvedTokenValue(named: tokenName, lightMode: lightMode, fallback: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        resolvedColorHex(named: tokenName, variant: ThemeVariant(lightMode: lightMode), fallback: fallback)
+    }
+
+    public func resolvedColorHex(named tokenName: String, variant: ThemeVariant, fallback: String) -> String {
+        let val = resolvedTokenValue(named: tokenName, variant: variant, fallback: "").trimmingCharacters(in: .whitespacesAndNewlines)
         if val.hasPrefix("#") {
             return Self.normalizeHexColor(val) ?? fallback
         }
         return fallback
     }
 
-    private static func normalizeHexColor(_ raw: String) -> String? {
+    /// A hex colour in lower case with six or eight digits, or nil when the text is not a hex colour.
+    static func normalizeHexColor(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard trimmed.hasPrefix("#") else { return nil }
         let hex = String(trimmed.dropFirst())
@@ -1509,6 +1533,10 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
     public var openPrNumber: Int?
     public var lastSyncedSha: String?
     public var syncMode: String
+    /// How App Designer runs this repository, once the person has changed what detection chose.
+    public var runSetting: RepoRunSetting?
+    /// Components placed in this repository's pages. Nil when there are none; read `placements`.
+    public var componentPlacements: [ComponentPlacement]?
 
     public init(
         fullName: String,
@@ -1520,7 +1548,9 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
         openPrUrl: String? = nil,
         openPrNumber: Int? = nil,
         lastSyncedSha: String? = nil,
-        syncMode: String = "pr"
+        syncMode: String = "pr",
+        runSetting: RepoRunSetting? = nil,
+        componentPlacements: [ComponentPlacement]? = nil
     ) {
         self.fullName = fullName
         self.platformTarget = platformTarget
@@ -1532,6 +1562,8 @@ public struct LinkedRepo: Identifiable, Codable, Equatable, Sendable {
         self.openPrNumber = openPrNumber
         self.lastSyncedSha = lastSyncedSha
         self.syncMode = syncMode
+        self.runSetting = runSetting
+        self.componentPlacements = componentPlacements
     }
 }
 
@@ -1553,12 +1585,19 @@ public struct GitHubProject: Identifiable, Codable, Equatable, Sendable {
     public var name: String
     public var designSystemId: String
     public var repos: [LinkedRepo]
+    /// What App Designer shows for this project: a linked repository's full name, or
+    /// `sandboxPreviewSource`. Nil means the person has not chosen, so the first cloned
+    /// repository shows.
+    public var previewSource: String?
 
-    public init(id: String, name: String, designSystemId: String, repos: [LinkedRepo]) {
+    public static let sandboxPreviewSource = "sandbox"
+
+    public init(id: String, name: String, designSystemId: String, repos: [LinkedRepo], previewSource: String? = nil) {
         self.id = id
         self.name = name
         self.designSystemId = designSystemId
         self.repos = repos
+        self.previewSource = previewSource
     }
 }
 
@@ -1656,6 +1695,16 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     public var blockedByPolicy: Bool
     public var accounts: [ConnectorAccountSummary]
     public var defaultAccountLabel: String?
+    /// What is saved for the service: locked, connected, needing a new sign-in, or not connected.
+    /// A sign-in that is open right now is not part of it. `ConnectorListEntry` adds that.
+    public var state: ConnectorState
+    public var signIn: ConnectorSignInOffer
+    /// The account the Connectors screen names beside "Connected". Nil when there is no name worth showing.
+    /// It stays on this Mac's screen: no tool returns it.
+    public var signedInAs: String?
+    /// For a service that signs in through a command line tool and is not connected:
+    /// what the tool says and what the person does next. Nil for every other service.
+    public var signInNote: String?
 
     public init(
         id: String,
@@ -1674,8 +1723,16 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         sourceLayer: String = "official",
         blockedByPolicy: Bool = false,
         accounts: [ConnectorAccountSummary] = [],
-        defaultAccountLabel: String? = nil
+        defaultAccountLabel: String? = nil,
+        state: ConnectorState? = nil,
+        signIn: ConnectorSignInOffer = .oneClick,
+        signedInAs: String? = nil,
+        signInNote: String? = nil
     ) {
+        self.state = state ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
+        self.signIn = signIn
+        self.signedInAs = signedInAs
+        self.signInNote = signInNote
         self.id = id
         self.name = name
         self.authLabel = authLabel
@@ -1698,7 +1755,13 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, authLabel, status, isConnected, resourcesSummary, mcpSource
         case category, categoryDisplayName, portalURL, issuerURL, authorizeURL, tokenURL
-        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel
+        case sourceLayer, blockedByPolicy, accounts, defaultAccountLabel, state, signIn, signedInAs, signInNote
+    }
+
+    /// The state of a record that was made without one.
+    private static func state(blockedByPolicy: Bool, isConnected: Bool) -> ConnectorState {
+        if blockedByPolicy { return .locked }
+        return isConnected ? .connected : .notConnected
     }
 
     public init(from decoder: Decoder) throws {
@@ -1720,6 +1783,11 @@ public struct ConnectorRecord: Identifiable, Codable, Equatable, Sendable {
         self.blockedByPolicy = (try? c.decodeIfPresent(Bool.self, forKey: .blockedByPolicy)) ?? false
         self.accounts = (try? c.decodeIfPresent([ConnectorAccountSummary].self, forKey: .accounts)) ?? []
         self.defaultAccountLabel = try? c.decodeIfPresent(String.self, forKey: .defaultAccountLabel)
+        self.state = (try? c.decodeIfPresent(ConnectorState.self, forKey: .state))
+            ?? Self.state(blockedByPolicy: blockedByPolicy, isConnected: isConnected)
+        self.signIn = (try? c.decodeIfPresent(ConnectorSignInOffer.self, forKey: .signIn)) ?? .oneClick
+        self.signedInAs = try? c.decodeIfPresent(String.self, forKey: .signedInAs)
+        self.signInNote = try? c.decodeIfPresent(String.self, forKey: .signInNote)
     }
 }
 
@@ -1795,6 +1863,8 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
     public let resolvedId: String?
     public let effortValues: [String]
     public let defaultEffort: String?
+    /// Short names the harness also accepts for this model, such as `opus`.
+    public let aliases: [String]
 
     public init(
         id: String,
@@ -1803,7 +1873,8 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         harnessId: String,
         resolvedId: String? = nil,
         effortValues: [String] = [],
-        defaultEffort: String? = nil
+        defaultEffort: String? = nil,
+        aliases: [String] = []
     ) {
         self.id = id
         self.label = label
@@ -1812,6 +1883,33 @@ public struct DetectedModel: Identifiable, Codable, Equatable, Sendable {
         self.resolvedId = resolvedId
         self.effortValues = effortValues
         self.defaultEffort = defaultEffort
+        self.aliases = aliases
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        label = try values.decode(String.self, forKey: .label)
+        tag = try values.decodeIfPresent(String.self, forKey: .tag) ?? ""
+        harnessId = try values.decode(String.self, forKey: .harnessId)
+        resolvedId = try values.decodeIfPresent(String.self, forKey: .resolvedId)
+        effortValues = try values.decodeIfPresent([String].self, forKey: .effortValues) ?? []
+        defaultEffort = try values.decodeIfPresent(String.self, forKey: .defaultEffort)
+        aliases = try values.decodeIfPresent([String].self, forKey: .aliases) ?? []
+    }
+
+    /// True when `name` is this model's id or one of its short names.
+    public func answers(to name: String) -> Bool {
+        id == name || aliases.contains(name)
+    }
+}
+
+public extension Array where Element == DetectedProviderGroup {
+    /// The model with this id or short name.
+    func model(named name: String) -> DetectedModel? {
+        guard !name.isEmpty else { return nil }
+        let models = flatMap(\.models)
+        return models.first { $0.id == name } ?? models.first { $0.aliases.contains(name) }
     }
 }
 
@@ -2101,7 +2199,7 @@ public enum AssistantAccessMode: String, CaseIterable, Codable, Equatable, Senda
     public var summary: String {
         switch self {
         case .unrestricted:
-            return "Full harness tool & shell access with approval/sandbox bypass and active repo working directory."
+            return "Full studio and harness access. Edits run without asking. Pull requests, syncs and deletions still ask first."
         case .workspace:
             return "Allows edits inside the active project repository while keeping harness sandboxing active."
         case .readOnly:
@@ -2165,6 +2263,11 @@ public enum AssistantDockEdge: String, CaseIterable, Codable, Equatable, Sendabl
 
 public struct WorkspaceLayoutState: Codable, Equatable, Sendable {
     public static let minCenterWidth: Double = 480
+    /// The smallest window. It holds the page and both side panels at their minimum widths.
+    public static let minWindowWidth: Double = 1080
+    public static let minWindowHeight: Double = 700
+    /// The width of the drag handle beside each open side panel.
+    public static let splitterWidth: Double = 8
     public static let bottomHeightRange: ClosedRange<Double> = 150...560
     public static let sideWidthRange: ClosedRange<Double> = 280...620
     public static let mcpWidthRange: ClosedRange<Double> = 260...560
@@ -2239,6 +2342,34 @@ public struct WorkspaceLayoutState: Codable, Equatable, Sendable {
         copy.designSystemSidebarWidth = Self.clamp(designSystemSidebarWidth, to: Self.dsSidebarWidthRange)
         copy.appDesignerInspectorWidth = Self.clamp(appDesignerInspectorWidth, to: Self.appInspectorWidthRange)
         copy.assetForgeInspectorWidth = Self.clamp(assetForgeInspectorWidth, to: Self.forgeInspectorWidthRange)
+        return copy
+    }
+
+    /// The widths to draw with, for the side panels that are open now.
+    ///
+    /// `clamped` limits each panel as if it were alone. Here the open panels share what the
+    /// window has left beside a page of `minCenterWidth`. When they do not fit, the MCP Stream
+    /// drawer gives up width first and the Assistant second, each down to its minimum.
+    /// A panel that is closed, and an Assistant docked at the bottom, take no width.
+    public func fitted(
+        viewportWidth: Double,
+        viewportHeight: Double,
+        sideAssistantOpen: Bool,
+        mcpStreamOpen: Bool
+    ) -> WorkspaceLayoutState {
+        var copy = clamped(viewportWidth: viewportWidth, viewportHeight: viewportHeight)
+        let assistantShown = sideAssistantOpen && assistantDockEdge != .bottom
+        let openPanels: Double = (assistantShown ? 1 : 0) + (mcpStreamOpen ? 1 : 0)
+        let budget = max(0, viewportWidth - Self.minCenterWidth - openPanels * Self.splitterWidth)
+        var excess = (assistantShown ? copy.assistantSideWidth : 0) + (mcpStreamOpen ? copy.mcpStreamDrawerWidth : 0) - budget
+        if mcpStreamOpen, excess > 0 {
+            let given = min(excess, copy.mcpStreamDrawerWidth - Self.mcpWidthRange.lowerBound)
+            copy.mcpStreamDrawerWidth -= given
+            excess -= given
+        }
+        if assistantShown, excess > 0 {
+            copy.assistantSideWidth -= min(excess, copy.assistantSideWidth - Self.sideWidthRange.lowerBound)
+        }
         return copy
     }
 
@@ -2347,14 +2478,74 @@ public struct AssistantScopeArchive: Codable, Equatable, Sendable {
     }
 }
 
+public struct AssistantToolTrace: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let toolName: String
+    public let status: String // "running" | "succeeded" | "failed" | "denied"
+    public let durationMs: Int
+    public let inputJSON: String
+    public let outputJSON: String
+
+    public init(
+        id: String = UUID().uuidString,
+        toolName: String,
+        status: String,
+        durationMs: Int = 0,
+        inputJSON: String = "",
+        outputJSON: String = ""
+    ) {
+        self.id = id
+        self.toolName = toolName
+        self.status = status
+        self.durationMs = durationMs
+        self.inputJSON = inputJSON
+        self.outputJSON = outputJSON
+    }
+}
+
+public struct AssistantCitation: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let index: Int
+    public let label: String
+    public let sourcePath: String
+    public let excerpt: String
+    public let url: String?
+
+    public init(
+        id: String = UUID().uuidString,
+        index: Int,
+        label: String,
+        sourcePath: String = "",
+        excerpt: String = "",
+        url: String? = nil
+    ) {
+        self.id = id
+        self.index = index
+        self.label = label
+        self.sourcePath = sourcePath
+        self.excerpt = excerpt
+        self.url = url
+    }
+}
+
 public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let isUser: Bool
-    public let author: String
-    public let modelLabel: String
-    public let text: String
+    public var author: String
+    public var modelLabel: String
+    public var text: String
     public var proposal: DesignProposal?
     public let timestamp: String?
+    public var toolTraces: [AssistantToolTrace]
+    public var citations: [AssistantCitation]
+    public var thinkingText: String?
+    public var latencyMs: Int?
+    public var feedback: String?
+    // Transient live streaming state (not persisted on disk).
+    public var isStreaming: Bool
+    public var streamState: String // "complete" | "thinking" | "streaming" | "cancelled" | "error"
+    public var thinkingMs: Int
+    public var errorMessage: String?
 
     public init(
         id: String,
@@ -2363,7 +2554,16 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         modelLabel: String,
         text: String,
         proposal: DesignProposal? = nil,
-        timestamp: String? = nil
+        timestamp: String? = nil,
+        toolTraces: [AssistantToolTrace] = [],
+        citations: [AssistantCitation] = [],
+        thinkingText: String? = nil,
+        latencyMs: Int? = nil,
+        feedback: String? = nil,
+        isStreaming: Bool = false,
+        streamState: String = "complete",
+        thinkingMs: Int = 0,
+        errorMessage: String? = nil
     ) {
         self.id = id
         self.isUser = isUser
@@ -2372,10 +2572,20 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         self.text = text
         self.proposal = proposal
         self.timestamp = timestamp
+        self.toolTraces = toolTraces
+        self.citations = citations
+        self.thinkingText = thinkingText
+        self.latencyMs = latencyMs
+        self.feedback = feedback
+        self.isStreaming = isStreaming
+        self.streamState = streamState
+        self.thinkingMs = thinkingMs
+        self.errorMessage = errorMessage
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, isUser, author, modelLabel, text, proposal, timestamp
+        case toolTraces, citations, thinkingText, latencyMs, feedback
     }
 
     public init(from decoder: Decoder) throws {
@@ -2387,6 +2597,15 @@ public struct AssistantMessage: Identifiable, Codable, Equatable, Sendable {
         self.text = try c.decode(String.self, forKey: .text)
         self.proposal = try? c.decodeIfPresent(DesignProposal.self, forKey: .proposal)
         self.timestamp = try? c.decodeIfPresent(String.self, forKey: .timestamp)
+        self.toolTraces = (try? c.decodeIfPresent([AssistantToolTrace].self, forKey: .toolTraces)) ?? []
+        self.citations = (try? c.decodeIfPresent([AssistantCitation].self, forKey: .citations)) ?? []
+        self.thinkingText = try? c.decodeIfPresent(String.self, forKey: .thinkingText)
+        self.latencyMs = try? c.decodeIfPresent(Int.self, forKey: .latencyMs)
+        self.feedback = try? c.decodeIfPresent(String.self, forKey: .feedback)
+        self.isStreaming = false
+        self.streamState = "complete"
+        self.thinkingMs = 0
+        self.errorMessage = nil
     }
 }
 
@@ -2441,6 +2660,9 @@ public struct ProcessPolicy: Codable, Equatable, Sendable {
         self.allowLocal3dTools = try c.decodeIfPresent(Bool.self, forKey: .allowLocal3dTools) ?? false
         self.pauseExternalMcpWrites = try c.decodeIfPresent(Bool.self, forKey: .pauseExternalMcpWrites) ?? false
     }
+
+    /// True when a person may start a browser sign-in to a service: Connector Network is on.
+    public var allowsConnectorSignIn: Bool { !readOnlyDefault && allowConnectorNetwork }
 }
 
 public struct MultiRepoRippleSummary: Equatable, Sendable {

@@ -68,6 +68,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case projectAudit = "project_audit"
     case projectHealDrift = "project_heal_drift"
     case projectSyncDesign = "project_sync_design"
+    case projectComponentSource = "project_component_source"
+    case projectSyncComponents = "project_sync_components"
     case repoStatus = "repo_status"
     case repoDiffPreview = "repo_diff_preview"
     case repoClone = "repo_clone"
@@ -114,6 +116,9 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case dsReferenceRemove = "ds_reference_remove"
     case dsDirectionsExplore = "ds_directions_explore"
     case dsDirectionsApply = "ds_directions_apply"
+    case designMdLibrary = "design_md_library"
+    case designMdPlan = "design_md_plan"
+    case designMdApply = "design_md_apply"
     case dsUpstreamCheck = "ds_upstream_check"
     case dsUpstreamApply = "ds_upstream_apply"
     case releasePreview = "release_preview"
@@ -125,6 +130,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appPreviewStart = "app_preview_start"
     case appPreviewStop = "app_preview_stop"
     case appPreviewStatus = "app_preview_status"
+    case appRunSettingSet = "app_run_setting_set"
     case appViewportSet = "app_viewport_set"
     case appPreviewOptionsSet = "app_preview_options_set"
     case appSnapshot = "app_snapshot"
@@ -134,11 +140,23 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appInspectElement = "app_inspect_element"
     case appCssOverride = "app_css_override"
     case appInspectorSet = "app_inspector_set"
+    case appDesignPreviewSet = "app_design_preview_set"
+    case appComponentPlace = "app_component_place"
+    case appComponentRemove = "app_component_remove"
+    case appComponentPlacements = "app_component_placements"
+    case appCapture = "app_capture"
+    case appInteract = "app_interact"
+    case appDiagnostics = "app_diagnostics"
+    case appAccessibility = "app_accessibility"
+    case repoBrief = "repo_brief"
+    case siteCreate = "site_create"
 
     // Asset Forge
     case forgeAssetList = "forge_asset_list"
     case forgeAssetGet = "forge_asset_get"
     case forgeAssetSelect = "forge_asset_select"
+    case forgeViewportSet = "forge_viewport_set"
+    case forgeTuningSet = "forge_tuning_set"
     case forgeAssetRefine = "forge_asset_refine"
     case forgeRefinementsList = "forge_refinements_list"
     case forgeStatus = "forge_status"
@@ -146,6 +164,24 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case forgeAssetAttach = "forge_asset_attach"
     case forgeAssetExportRepo = "forge_asset_export_repo"
     case forgeAssetExport = "forge_asset_export"
+    case forgeAssetCompare = "forge_asset_compare"
+    case forgeImageGenerate = "forge_image_generate"
+    case forgeImageModels = "forge_image_models"
+    case brandGet = "brand_get"
+    case brandUpdate = "brand_update"
+    case brandMarkSave = "brand_mark_save"
+    case brandMarkDelete = "brand_mark_delete"
+    case brandCharacterSave = "brand_character_save"
+    case brandCharacterDelete = "brand_character_delete"
+    case brandBoard = "brand_board"
+    case brandExport = "brand_export"
+    case knowledgeSearch = "knowledge_search"
+    case knowledgeSave = "knowledge_save"
+    case knowledgeDelete = "knowledge_delete"
+    case trialSuggest = "trial_suggest"
+    case trialSave = "trial_save"
+    case trialList = "trial_list"
+    case trialDelete = "trial_delete"
 
     // Rest of the studio
     case studioStateGet = "studio_state_get"
@@ -200,6 +236,9 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
     public let requiredInputs: [String]
     /// Destructive or outward-facing: a person must agree before it runs.
     public let requiresConfirmation: Bool
+    /// True-or-false inputs that make one call destructive, such as `all` on a tool that removes
+    /// one item or every item. A call that sets one of them needs the person's agreement too.
+    public let confirmedFlags: [String]
     /// Works on state that exists only inside the open app.
     public let requiresRunningApp: Bool
     public let policyGate: StudioToolPolicyGate
@@ -215,6 +254,7 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
         inputProperties: [String: [String: String]] = [:],
         requiredInputs: [String] = [],
         requiresConfirmation: Bool = false,
+        confirmedFlags: [String] = [],
         requiresRunningApp: Bool = false,
         policyGate: StudioToolPolicyGate = .none
     ) {
@@ -228,8 +268,27 @@ public struct StudioCapabilityDescriptor: Identifiable, Codable, Equatable, Send
         self.inputProperties = inputProperties
         self.requiredInputs = requiredInputs
         self.requiresConfirmation = requiresConfirmation
+        self.confirmedFlags = confirmedFlags
         self.requiresRunningApp = requiresRunningApp
         self.policyGate = policyGate
+    }
+
+    /// True when a call with these arguments needs a confirmation: every call of a tool that
+    /// requires one, and a call that sets one of `confirmedFlags`.
+    public func needsConfirmation(for arguments: StudioToolArguments) -> Bool {
+        requiresConfirmation || confirmedFlags.contains { (try? arguments.bool($0)) == true }
+    }
+
+    /// True when some call of this tool can need a confirmation, so callers are offered `confirm`.
+    public var canNeedConfirmation: Bool {
+        requiresConfirmation || !confirmedFlags.isEmpty
+    }
+
+    /// True for a step the assistant never takes on its own, whatever its access mode: one that
+    /// needs a confirmation (a deletion, a pull request, a new repository, a release), or one
+    /// that sends data to connected storage.
+    public func waitsForThePerson(with arguments: StudioToolArguments) -> Bool {
+        needsConfirmation(for: arguments) || policyGate == .storageSync
     }
 }
 
@@ -326,7 +385,7 @@ public enum StudioCapabilityCatalog {
         StudioCapabilityDescriptor(id: .dsUpsertComponent, cliVerb: "ds", cliSubverb: "upsert-component", category: "design_system", summary: "Create or update a component contract inside a design system bundle", mutatesDisk: true, inputProperties: [
             "system": prop("Design system slug ID"),
             "name": prop("Component name"),
-            "tier": prop("Component tier (atom, molecule, organism)"),
+            "tier": prop("Component tier (atom, molecule, organism, template, page)"),
             "role": prop("Accessibility role contract"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
@@ -444,12 +503,12 @@ public enum StudioCapabilityCatalog {
             "project": prop("Optional project ID when scope is project"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .assistantThreadClear, cliVerb: "assistant-thread-clear", category: "assistant", summary: "Clear messages in the active or specified persisted assistant thread", mutatesDisk: true, inputProperties: [
+        StudioCapabilityDescriptor(id: .assistantThreadClear, cliVerb: "assistant-thread-clear", category: "assistant", summary: "Delete every message of the active or specified assistant conversation", mutatesDisk: true, inputProperties: [
             "thread_id": prop("Optional thread ID (defaults to active thread)"),
             "scope": prop("Optional scope: global or project"),
             "project": prop("Optional project ID when scope is project"),
             "data_dir": prop("Optional Ferro Designer data directory")
-        ]),
+        ], requiresConfirmation: true),
         StudioCapabilityDescriptor(id: .assistantConfigSet, cliVerb: "assistant-config-set", category: "assistant", summary: "Update assistant execution access mode (unrestricted, workspace, read_only) and runtime settings", mutatesDisk: true, inputProperties: [
             "access_mode": prop("unrestricted, workspace, or read_only"),
             "auto_apply": prop("true or false"),
@@ -471,10 +530,6 @@ public enum StudioCapabilityCatalog {
             "reset": prop("Set true to restore default layout sizes and dock"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .connectorList, cliVerb: "connector", cliSubverb: "list", category: "connectors", summary: "List official, MDM, and custom OAuth/MCP services and linked metadata-only accounts", mutatesDisk: false, inputProperties: [
-            "connectors_dir": prop("Optional connector registry directory override"),
-            "data_dir": prop("Optional Ferro Designer data directory")
-        ]),
         StudioCapabilityDescriptor(id: .connectorAddCustom, cliVerb: "connector", cliSubverb: "add-custom", category: "connectors", summary: "Register a custom OAuth or MCP service in the shared connector registry", mutatesDisk: true, inputProperties: [
             "id": prop("Service slug ID (e.g. my-api)"),
             "display_name": prop("Human-readable service name"),
@@ -491,9 +546,9 @@ public enum StudioCapabilityCatalog {
             "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ], policyGate: .connectorNetwork),
-        StudioCapabilityDescriptor(id: .mobbinSearch, cliVerb: "mobbin", cliSubverb: "search", category: "connectors", summary: "Search Mobbin reference screens via active MCP bridge or OAuth lease", mutatesDisk: false, inputProperties: [
+        StudioCapabilityDescriptor(id: .mobbinSearch, cliVerb: "mobbin", cliSubverb: "search", category: "connectors", summary: "Search Mobbin reference screens as the connected Mobbin account", mutatesDisk: false, inputProperties: [
             "query": prop("Search keywords (e.g. onboarding)"),
-            "platform": prop("web, ios, or android (default: web)"),
+            "platform": prop("web or ios (default: web)"),
             "limit": prop("Maximum screens to return (1..50)"),
             "connectors_dir": prop("Optional connector registry directory override"),
             "data_dir": prop("Optional Ferro Designer data directory")
@@ -524,6 +579,9 @@ public enum StudioCapabilityCatalog {
             }
             if d.requiresConfirmation {
                 properties["confirm"] = ToolInput.flag("Set true only after the person has agreed")
+            } else if d.canNeedConfirmation {
+                let flags = d.confirmedFlags.joined(separator: ", ")
+                properties["confirm"] = ToolInput.flag("Needed with \(flags). Set true only after the person has agreed")
             }
             return [
                 "name": d.mcpToolName,

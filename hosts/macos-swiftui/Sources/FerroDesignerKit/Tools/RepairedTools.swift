@@ -49,17 +49,20 @@ public enum RepairedTools: StudioToolModule {
 
     private static let upsertComponent = StudioTool(StudioCapabilityDescriptor(
         id: .dsUpsertComponent, cliVerb: "ds", cliSubverb: "upsert-component", category: "design_system",
-        summary: "Create a component contract, or change only the given fields of an existing one", mutatesDisk: true,
+        summary: "Create a component, or change only the given fields of an existing one. With markup and styles the component can be shown and placed in a page", mutatesDisk: true,
         inputProperties: [
             "system": ToolInput.system,
             "name": ToolInput.text("Component name"),
-            "tier": ToolInput.text("atom, molecule or organism"),
+            "tier": ToolInput.text("atom, molecule, organism, template or page"),
             "role": ToolInput.text("Accessibility role contract"),
             "states": ToolInput.list("Interaction states, for example default, hover, focus, disabled"),
             "group": ToolInput.text("Group shown in the component list"),
             "summary": ToolInput.text("What the component is for"),
             "collapse_px": ToolInput.integer("Width in px at which it collapses"),
-            "ferro_ui_control_id": ToolInput.text("Matching Ferro UI control ID")
+            "ferro_ui_control_id": ToolInput.text("Matching Ferro UI control ID"),
+            "markup": ToolInput.text("HTML with one root element whose class is fd-<name in kebab-case>, for example fd-pricing-card. Write {{name}} where a property goes. No scripts, event handlers or style attributes"),
+            "styles": ToolInput.text("CSS. Every selector starts with the root class, for example .fd-pricing-card or .fd-pricing-card__title. Take every colour from the system's custom properties, for example var(--color-accent)"),
+            "properties": ToolInput.list("The properties the markup uses, each as {\"name\": \"title\", \"example\": \"Team\"}", items: "object")
         ],
         requiredInputs: ["name"]
     )) { context in
@@ -71,18 +74,29 @@ public enum RepairedTools: StudioToolModule {
         var spec = index.map { system.components[$0] } ?? ComponentSpec(
             name: name, tierLabel: "molecule", states: ["default", "hover", "focus", "disabled"], collapsePx: 320, roleContract: name.lowercased()
         )
-        if let tier = arguments.text("tier")?.lowercased() {
-            guard ["atom", "molecule", "organism"].contains(tier) else {
-                throw StudioToolError.invalidArgument(name: "tier", reason: "'\(tier)' is not one of atom, molecule, organism")
-            }
-            spec.tierLabel = tier
-        }
+        if let tier = try arguments.choice("tier", ComponentTier.self) { spec.tierLabel = tier.rawValue }
         if let role = arguments.text("role") { spec.roleContract = role }
         if let states = arguments.textList("states") { spec.states = states }
         if let group = arguments.text("group") { spec.group = group }
         if let summary = arguments.text("summary") { spec.summary = summary }
         if let width = try arguments.int("collapse_px", in: 0...10_000) { spec.collapsePx = width }
         if let control = arguments.text("ferro_ui_control_id") { spec.ferroUIControlId = control }
+
+        let markup = arguments.text("markup")
+        let styles = arguments.text("styles")
+        let properties = try arguments.decode("properties", as: [ComponentProperty].self)
+        if markup != nil || styles != nil || properties != nil {
+            var definition = spec.definition ?? ComponentDefinition(markup: "")
+            if let markup { definition.markup = markup }
+            if let styles { definition.styles = styles }
+            if let properties { definition.properties = properties }
+            let problems = ComponentDefinitionCheck(rootClass: spec.rootClass, designSystem: system).problems(in: definition)
+            guard problems.isEmpty else {
+                throw StudioToolError.failed(
+                    (["\(spec.name) was not saved. Fix these and call again:"] + problems.map { "- \($0.message)" }).joined(separator: "\n"))
+            }
+            spec.definition = definition
+        }
 
         if let index { system.components[index] = spec } else { system.components.append(spec) }
         let lock = try store.persistence.saveDesignSystem(system)
@@ -93,7 +107,8 @@ public enum RepairedTools: StudioToolModule {
         store.log("design_system", "\(index == nil ? "Added" : "Updated") component '\(spec.name)' in \(system.name)")
         return [
             "design_system_id": .string(system.id), "component": .string(spec.name), "created": .bool(index == nil),
-            "spec": try ToolValue(encoding: spec), "lock_sha256": .string(lock)
+            "spec": try ToolValue(encoding: spec), "lock_sha256": .string(lock),
+            "root_class": .string(spec.rootClass), "preview_html": ToolValue.text(ComponentRendering.html(of: spec))
         ]
     }
 
@@ -162,7 +177,7 @@ public enum RepairedTools: StudioToolModule {
 
     private static let askAssistant = StudioTool(StudioCapabilityDescriptor(
         id: .assistantAsk, cliVerb: "assistant", cliSubverb: "ask", category: "assistant",
-        summary: "Ask the routed design assistant. It can read the studio but not change it; suggested changes come back as a proposal",
+        summary: "Ask the design assistant: the chosen model answers, or the Router's pick while the choice is auto. It can read the studio but not change it; suggested changes come back as a proposal",
         mutatesDisk: false,
         inputProperties: [
             "prompt": ToolInput.text("Design question or instruction"),
@@ -184,7 +199,7 @@ public enum RepairedTools: StudioToolModule {
         )
         await context.ensureHarnesses()
         let specialty = CapabilityDispatchResolver.classify(prompt: prompt, screen: .designSystem).first ?? .uiDesignEye
-        let target = store.resolvedDispatchTarget(for: specialty)
+        let target = store.assistantTargets(for: [specialty]).first ?? store.resolvedDispatchTarget(for: specialty)
 
         var archive = store.conversationStore.loadArchive(for: scope)
         let threadID = ConversationPersistenceStore.ensureActiveThread(in: &archive, scope: scope).id
@@ -250,17 +265,26 @@ public enum RepairedTools: StudioToolModule {
     // MARK: Wizard
 
     private static let sessionInput = ToolInput.text("Wizard session ID")
+    private static let craftDomains = CraftDomain.allCases.map(\.rawValue).joined(separator: ", ")
 
     private static let startWizard = StudioTool(StudioCapabilityDescriptor(
         id: .wizardStart, cliVerb: "wizard", cliSubverb: "start", category: "wizard",
         summary: "Start a guided wizard and return its first question, options and controls", mutatesDisk: true,
         inputProperties: [
-            "flow": ToolInput.text(WizardFlowKind.allCases.map(\.rawValue).joined(separator: ", ") + " (default: creativeDirection)"),
+            "flow": ToolInput.text(WizardFlowKind.startable.map(\.rawValue).joined(separator: ", ") + " (default: creativeDirection)"),
             "goal": ToolInput.text("What the person wants"),
-            "domain_tag": ToolInput.text("Craft domain, for example iconography or motion")
+            "domain_tag": ToolInput.text("The domain refineCraftDomain changes: " + craftDomains)
         ]
     )) { context in
         let flow = try context.arguments.choice("flow", WizardFlowKind.self) ?? .creativeDirection
+        guard WizardFlowKind.startable.contains(flow) else {
+            throw StudioToolError.invalidArgument(
+                name: "flow", reason: "healing drift has no wizard; use project_heal_drift to stage a repository's fixes"
+            )
+        }
+        if flow == .refineCraftDomain, CraftDomain(tag: context.arguments.text("domain_tag")) == nil {
+            throw StudioToolError.invalidArgument(name: "domain_tag", reason: "a refinement changes one domain; give one of \(craftDomains)")
+        }
         await context.ensureHarnesses()
         // Not presented: the sheet would cover the approval card for the next step.
         let session = await context.store.startWizard(
@@ -502,8 +526,9 @@ public enum RepairedTools: StudioToolModule {
         summary: "Dismiss one staged patch, or all of them", mutatesDisk: true,
         inputProperties: [
             "patch_id": ToolInput.text("Patch ID from repo_patch_list"),
-            "all": ToolInput.flag("Dismiss every staged patch")
-        ]
+            "all": ToolInput.flag("Dismiss every staged patch. The person must agree first")
+        ],
+        confirmedFlags: ["all"]
     )) { context in
         let store = context.store
         let before = store.stagedRepoPatches.count
@@ -521,7 +546,7 @@ public enum RepairedTools: StudioToolModule {
 /// Parts of a design system that `ds_get` can return. Raw values are the encoded field names.
 private enum DesignSystemField: String, CaseIterable {
     case tagline, overview, atAGlance, themesNotes, voiceGuidelines, principles
-    case tokens, lightTokenOverrides, darkTokenOverrides, lightShadowOverrides
+    case tokens, lightTokenOverrides, darkTokenOverrides, lightShadowOverrides, highContrastTokenOverrides
     case fontFamilies, typeScale, components, assets, guidelineCards, references, origin
     case surfaceElevation, zIndexLayers, layoutGrid, densityProfile, interactionStates, guardrails
     case iconography, motionRules, motionEffects, motionStudio, dataViz, microcopyRules, exportTargets

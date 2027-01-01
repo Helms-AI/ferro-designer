@@ -181,24 +181,17 @@ public enum StudioCommandExecutor {
             guard case .success(let ds) = resolveExplicitDS() else {
                 return fail("design system not found: \(systemID ?? "")")
             }
-            switch target {
-            case "web-css":
-                return encode(["schema_version": 1, "ok": true, "target": "web-css", "design_system_id": ds.id, "content": generateWebCSS(for: ds)])
-            case "dtcg-2025":
-                return encode(["schema_version": 1, "ok": true, "target": "dtcg-2025", "design_system_id": ds.id, "content": ds.exportDTCG2025JSON()])
-            case "llms-txt":
-                return encode(["schema_version": 1, "ok": true, "target": "llms-txt", "design_system_id": ds.id, "content": DesignAgentContractGenerator.generateLLMsTxt(designSystem: ds)])
-            case "design-agent-md":
-                return encode(["schema_version": 1, "ok": true, "target": "design-agent-md", "design_system_id": ds.id, "content": DesignAgentContractGenerator.generateDesignAgentMarkdown(designSystem: ds)])
-            default:
-                let mappedTarget = (target == "widget-catalog") ? "gen-ui-catalog" : target
-                var args = ["ds-export", "--target", mappedTarget]
+            // A named template is the core's own example, not a saved system.
+            if let templateName, systemID == nil {
+                var args = ["ds-export", "--target", target == "widget-catalog" ? "gen-ui-catalog" : target, "--template", templateName]
                 if let dataDir { args.append(contentsOf: ["--data-dir", dataDir]) }
-                if let systemID { args.append(contentsOf: ["--system", systemID]) }
-                if let templateName { args.append(contentsOf: ["--template", templateName]) }
                 let r = bridge.run(args: args)
                 return StudioCommandResult(isError: r.exitCode != 0, json: r.stdout)
             }
+            guard DesignSystemModel.exportFormats.contains(target) else {
+                return fail("unknown target '\(target)'; use one of \(DesignSystemModel.exportFormats.joined(separator: ", "))")
+            }
+            return encode(["schema_version": 1, "ok": true, "target": target, "design_system_id": ds.id, "content": ds.exportTarget(target)])
         case .storageSync:
             if !allowStorage {
                 return StudioCommandResult(isError: true, json: #"{"schema_version":1,"ok":false,"policy_denied":true,"error":"pass --allow-storage-sync to enable remote sync"}"#)
@@ -724,39 +717,6 @@ public enum StudioCommandExecutor {
                 return fail(error.localizedDescription)
             }
 
-        case .connectorList:
-            let connectorsDir = arguments["connectors_dir"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
-            let registry = connectorsDir.map { WebConnectorRegistryBridge(configDirectory: $0) } ?? WebConnectorRegistryBridge()
-            let records = registry.buildConnectorRecords(
-                secretStore: KeychainSecretStore(),
-                configuredMcpServers: [],
-                claudeAuth: nil
-            )
-            let rows: [[String: Any]] = records.map { rec in
-                var row: [String: Any] = [
-                    "id": rec.id,
-                    "name": rec.name,
-                    "category": rec.category,
-                    "category_display": rec.categoryDisplayName,
-                    "status": rec.status,
-                    "is_connected": rec.isConnected,
-                    "source_layer": rec.sourceLayer,
-                    "blocked_by_policy": rec.blockedByPolicy,
-                    "account_count": rec.accounts.count,
-                    "accounts": rec.accounts.map { ["account": $0.accountHandleID, "label": $0.label, "is_default": $0.isDefault, "status": $0.status] as [String: Any] }
-                ]
-                if let label = rec.defaultAccountLabel { row["default_account"] = label }
-                if let portal = rec.portalURL { row["portal_url"] = portal }
-                return row
-            }
-            return encode([
-                "schema_version": 1,
-                "ok": true,
-                "connectors_dir": registry.configDirectory.path,
-                "provider_count": rows.count,
-                "providers": rows
-            ])
-
         case .connectorAddCustom:
             guard let id = arguments["id"], !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return fail("missing required argument: id")
@@ -877,7 +837,7 @@ public enum StudioCommandExecutor {
                     "screens": list
                 ])
             case .failure(let err):
-                return fail(err.localizedDescription)
+                return fail(MobbinBridgeService.toolMessage(for: err))
             }
         default:
             return fail("\(capabilityID.rawValue) runs through StudioToolDispatcher, not the disk executor")
@@ -901,86 +861,10 @@ public enum StudioCommandExecutor {
         return .global
     }
 
-    /// Generates complete Dark & Light CSS custom properties safe for direct web consumption.
+    /// The CSS custom properties of every variant the system has, one block per variant: dark, light, and
+    /// high contrast when the system holds values for it.
     public static func generateWebCSS(for ds: DesignSystemModel) -> String {
-        func formatCSSFontStack(role: String, rawFamily: String) -> String {
-            let trimmed = rawFamily.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.contains(",") { return trimmed }
-            let lower = trimmed.lowercased()
-            if lower == "system ui" || lower == "system-ui" || lower == "sf pro" {
-                return #"-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif"#
-            }
-            let isMono = (role.lowercased() == "mono") || lower.contains("mono") || lower.contains("code") || lower.contains("courier")
-            let quoted = trimmed.contains(" ") ? "\"\(trimmed)\"" : trimmed
-            if isMono {
-                return "\(quoted), ui-monospace, SFMono-Regular, Menlo, monospace"
-            }
-            if role.lowercased() == "sans" {
-                return #"\#(quoted), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif"#
-            }
-            return "\(quoted), sans-serif"
-        }
-
-        func buildBlock(selector: String, lightMode: Bool) -> String {
-            var lines = ["\(selector) {"]
-            var seen = Set<String>()
-            var resolvedByName: [String: String] = [:]
-            for tok in ds.tokens {
-                let cssName = "--" + tok.name.replacingOccurrences(of: ".", with: "-")
-                guard seen.insert(cssName).inserted else { continue }
-                let resolved = ds.resolvedTokenValue(named: tok.name, lightMode: lightMode, fallback: tok.value)
-                    .replacingOccurrences(of: "{", with: "")
-                    .replacingOccurrences(of: "}", with: "")
-                resolvedByName[tok.name] = resolved
-                if tok.name.hasPrefix("font.") {
-                    let role = String(tok.name.dropFirst("font.".count))
-                    lines.append("  \(cssName): \(formatCSSFontStack(role: role, rawFamily: resolved));")
-                } else {
-                    lines.append("  \(cssName): \(resolved);")
-                }
-            }
-            // Ensure canonical font stacks are valid CSS with sensible fallbacks
-            var resolvedFonts = ds.fontFamilies
-            if resolvedFonts["display"] == nil, let f = ds.typeScale.first(where: { $0.role.lowercased().contains("display") })?.family {
-                resolvedFonts["display"] = f
-            }
-            if resolvedFonts["sans"] == nil, let f = ds.typeScale.first(where: { $0.role.lowercased().contains("body") })?.family {
-                resolvedFonts["sans"] = f
-            }
-            if resolvedFonts["mono"] == nil, let f = ds.typeScale.first(where: { $0.role.lowercased().contains("code") })?.family {
-                resolvedFonts["mono"] = f
-            }
-            for (role, family) in resolvedFonts.sorted(by: { $0.key < $1.key }) {
-                let key = "--font-\(role)"
-                if seen.insert(key).inserted {
-                    lines.append("  \(key): \(formatCSSFontStack(role: role, rawFamily: family));")
-                }
-            }
-            // Mirror resolved canvas/surface/elevated onto elevation variables so Light/Dark polarity never diverges
-            for step in ds.surfaceElevation {
-                let key = "--elevation-\(step.level)-bg"
-                if seen.insert(key).inserted {
-                    let mirror: String?
-                    switch step.level {
-                    case 0: mirror = resolvedByName["color.canvas"]
-                    case 1: mirror = resolvedByName["color.surface"]
-                    case 2: mirror = resolvedByName["color.elevated"]
-                    default: mirror = nil
-                    }
-                    let val = mirror ?? (lightMode ? step.lightHex : step.darkHex)
-                    lines.append("  \(key): \(val);")
-                }
-            }
-            if !seen.contains("--radius-sm") { lines.append("  --radius-sm: 4px;") }
-            if !seen.contains("--space-4") { lines.append("  --space-4: 16px;") }
-            lines.append("}")
-            return lines.joined(separator: "\n")
-        }
-        return [
-            "/* Generated by Ferro Designer for \(ds.name) v\(ds.version) */",
-            buildBlock(selector: "html[data-theme=\"dark\"]", lightMode: false),
-            "",
-            buildBlock(selector: "html[data-theme=\"light\"]", lightMode: true)
-        ].joined(separator: "\n") + "\n"
+        let blocks = ds.themeVariants.map { ds.cssBlock(selector: "html[data-theme=\"\($0.rawValue)\"]", variant: $0) }
+        return "/* Generated by Ferro Designer for \(ds.name) v\(ds.version) */\n" + blocks.joined(separator: "\n\n") + "\n"
     }
 }

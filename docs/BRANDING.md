@@ -13,6 +13,8 @@
 > **Approved Decision (Phase 2 Locked):**
 > - **Primary App Icon:** **Concept A — Bezier** -> promoted to `branding/ferro-designer-icon-1024.png`, `branding/ferro-designer-icon-512.png`, and `branding/AppIcon.icns`.
 > - **Tray Icons:** `branding/tray-idle.svg` (monochrome template) and `branding/tray-active.svg` (with live `#dc2626` Bézier curve & anchor node).
+>
+> **What the app uses:** `scripts/bundle-macos.sh` puts `branding/AppIcon.icns` into the app. The tray icons and the wordmarks are drawn, and the app does not use them: it has no menu bar icon.
 
 | Concept | File | Motif | Best Strength |
 | :--- | :--- | :--- | :--- |
@@ -23,7 +25,7 @@
 
 ## 3. Menu-Bar / System-Tray Glyph States
 
-Crisp `24x24` geometric template glyphs engineered for `16px–22px` optical clarity:
+**Not built.** The app has no menu bar icon. The two glyphs are drawn for one:
 
 | State | Asset | Visual Treatment |
 | :--- | :--- | :--- |
@@ -37,7 +39,7 @@ Crisp `24x24` geometric template glyphs engineered for `16px–22px` optical cla
 
 ## 5. Typography
 
-Matching FerroDisk, FerroCapture, and `@ferro/theme@1`:
+The brand's fonts. A new design system names `Syne` and `IBM Plex Mono` in its type styles. The app ships `Syne` Bold (SIL Open Font License) for the wordmark in its top bar. It ships no other font, so `IBM Plex Mono` shows only where it is installed:
 
 | Role | Font Family | Usage |
 | :--- | :--- | :--- |
@@ -45,9 +47,9 @@ Matching FerroDisk, FerroCapture, and `@ferro/theme@1`:
 | **UI Sans** | Native OS (`SF Pro` / `Segoe UI Variable` / system sans) | Navigation, menus, buttons, inspectors, forms |
 | **Technical Mono** | `IBM Plex Mono` Regular (OFL) | Token values (`OKLCH` / `HEX`), contract IDs, pixel dimensions, polycounts, file paths, CLI flags |
 
-## 6. Live `@ferro/theme@1` Palettes
+## 6. The Seven Built-In Palettes
 
-All 6 official theme providers mirror `Helms-AI/ferro-ui/src/ui/themes.ferro`:
+The app has seven palettes. The studio's own window wears one of them, and `studio_set_palette` changes which. `gate_audit_wcag` checks all seven against WCAG 2.1.
 
 | Theme ID | Mode | `radius_sm` | Canvas | Surface | Elevated | Border Subtle | Border Strong | Text Primary | Text Secondary | Text Muted | Accent | Accent FG | Success | Warning | Danger |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -55,13 +57,17 @@ All 6 official theme providers mirror `Helms-AI/ferro-ui/src/ui/themes.ferro`:
 | `ferro-light` | Light | `4` | `#f8fafc` | `#ffffff` | `#f1f5f9` | `#e2e8f0` | `#94a3b8` | `#0f172a` | `#475569` | `#64748b` | `#b91c1c` | `#ffffff` | `#15803d` | `#b45309` | `#b91c1c` |
 | `obsidian` | Dark | `4` | `#0b0f17` | `#121826` | `#1b2436` | `#243047` | `#3b4c6e` | `#e6edf3` | `#9fb0c8` | `#7c8ea8` | `#38bdf8` | `#08121f` | `#34d399` | `#fbbf24` | `#f87171` |
 | `paper` | Light | `4` | `#f8fafc` | `#ffffff` | `#f1f5f9` | `#e2e8f0` | `#94a3b8` | `#0f172a` | `#475569` | `#64748b` | `#1d4ed8` | `#ffffff` | `#15803d` | `#b45309` | `#b91c1c` |
-| `helms` | Dark | `4` | `#090d16` | `#111827` | `#1c2538` | `#263248` | `#3f5273` | `#f1f5f9` | `#a5b4cf` | `#7b8ba6` | `#60a5fa` | `#07101f` | `#22c55e` | `#f59e0b` | `#ef4444` |
+| `cobalt` | Dark | `4` | `#090d16` | `#111827` | `#1c2538` | `#263248` | `#3f5273` | `#f1f5f9` | `#a5b4cf` | `#7b8ba6` | `#60a5fa` | `#07101f` | `#22c55e` | `#f59e0b` | `#ef4444` |
+| `cobalt-light` | Light | `4` | `#f3f8ff` | `#ffffff` | `#e6effc` | `#c9d8ef` | `#6e80a3` | `#080f20` | `#33435f` | `#4f6185` | `#1647ac` | `#ffffff` | `#006e5e` | `#7f5e00` | `#b4234a` |
 | `high-contrast` | Dark | `2` | `#000000` | `#0a0a0a` | `#161616` | `#767676` | `#ffffff` | `#ffffff` | `#e5e5e5` | `#cccccc` | `#ffd400` | `#000000` | `#4ade80` | `#fde047` | `#ff6b6b` |
 
-## 7. Final Export Asset Checklist (After Concept Lock)
+## 7. Which Files Exist
 
-- **Master PNG:** `1024x1024` sRGB PNG (`branding/ferro-designer-icon-1024.png`) + `512x512` SwiftPM resource copy.
-- **macOS:** `AppIcon.icns` (`16`–`1024` @1x/@2x) + template menu-bar PDF/SVG (`tray-idle`, `tray-active`).
-- **Windows:** `ferro-designer.ico` (`16`, `24`, `32`, `48`, `64`, `256`) + tray variants.
-- **Linux:** `hicolor` PNG set (`16`–`512`) + scalable SVG + StatusNotifierItem icons.
-- **Docs/Social:** `branding/wordmark-dark.svg`, `branding/wordmark-light.svg`.
+| File | State |
+| :--- | :--- |
+| `branding/ferro-designer-icon-1024.png`, `branding/ferro-designer-icon-512.png` | Made |
+| `branding/AppIcon.icns` | Made, and used by the macOS app |
+| `branding/tray-idle.svg`, `branding/tray-active.svg` | Made, not used |
+| `branding/wordmark-dark.svg`, `branding/wordmark-light.svg` | Made, for documents |
+| A Windows `.ico` file and Windows tray icons | Not made |
+| A Linux `hicolor` icon set | Not made |

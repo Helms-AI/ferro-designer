@@ -74,9 +74,10 @@ final class DesignSystemToolsTests: XCTestCase {
             .dsLayoutGridSet, .dsZLayersSet, .dsInteractionStatesSet, .dsGuardrailsSet, .dsMotionSet, .dsMicrocopyRulesSet,
             .dsIconographySet, .dsDatavizSet, .dsDatavizRegenerate, .dsComponentDelete, .componentScaffold, .patternList,
             .patternWrite, .dsAssetAdd, .dsReferenceAttach, .dsReferenceRemove, .dsDirectionsExplore, .dsDirectionsApply,
-            .dsUpstreamCheck, .dsUpstreamApply, .releasePreview, .releaseHistory, .dsVisualRegression
+            .dsUpstreamCheck, .dsUpstreamApply, .releasePreview, .releaseHistory, .dsVisualRegression,
+            .designMdLibrary, .designMdPlan, .designMdApply
         ]
-        XCTAssertEqual(expected.count, 36)
+        XCTAssertEqual(expected.count, 39)
         XCTAssertEqual(Set(DesignSystemTools.tools.map(\.descriptor.id)), Set(expected))
         let commands = StudioCapabilityCatalog.allDescriptors.map { "\($0.cliVerb) \($0.cliSubverb ?? "")" }
         XCTAssertEqual(commands.count, Set(commands).count)
@@ -171,6 +172,8 @@ final class DesignSystemToolsTests: XCTestCase {
     }
 
     func testTokenDeleteNeedsConfirmationAndClearsOverrides() async throws {
+        h.store.assistantConfig.accessMode = .workspace
+        h.store.persistSettings()
         await ok(.dsUpdateToken, ["name": "color.accent", "dark_value": "#112233", "light_value": "#445566"])
         let body = await fails(.dsTokenDelete, ["token": "color.accent"], "confirm")
         XCTAssertEqual(body["confirmation_required"], true)

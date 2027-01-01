@@ -73,6 +73,29 @@ public enum UnifiedDiff {
         return out.joined(separator: "\n")
     }
 
+    /// The number of changes in one file's diff. A line that is replaced counts once, not as one
+    /// line removed and one added.
+    public static func changeCount(in diff: String) -> Int {
+        var total = 0
+        var removed = 0
+        var added = 0
+        var inHunk = false
+        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("@@") { inHunk = true }
+            guard inHunk else { continue }
+            switch line.first {
+            case "-": removed += 1
+            case "+": added += 1
+            case "\\": continue
+            default:
+                total += max(removed, added)
+                removed = 0
+                added = 0
+            }
+        }
+        return total + max(removed, added)
+    }
+
     /// Splits diffs joined by a blank line into one diff per file. A blank line never occurs
     /// inside a diff, because each of its lines starts with a mark.
     public static func split(_ combined: String) -> [(path: String, diff: String)] {

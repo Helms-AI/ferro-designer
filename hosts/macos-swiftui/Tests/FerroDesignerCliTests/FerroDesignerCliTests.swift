@@ -32,28 +32,12 @@ final class FerroDesignerCliTests: XCTestCase {
         try Data(".card { color: #123456; padding: 13px; }\n".utf8)
             .write(to: tmp.appendingPathComponent("src/card.css"))
 
-        // Locate built ferro-designer CLI binary relative to the test bundle directory
-        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let cliURL = productsDir.appendingPathComponent("ferro-designer")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: cliURL.path), "Expected ferro-designer binary at \(cliURL.path)")
+        let commandLine = ContainedCommandLine(testCase: Self.self)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: commandLine.program.path), "Expected ferro-designer binary at \(commandLine.program.path)")
 
-        let runCLI: ([String]) throws -> (Int32, String) = { args in
-            let proc = Process()
-            proc.executableURL = cliURL
-            proc.arguments = args
-            let outPipe = Pipe()
-            proc.standardOutput = outPipe
-            proc.standardError = outPipe
-            try proc.run()
-            let output = outPipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            let data = output
-            return (proc.terminationStatus, String(decoding: data, as: UTF8.self))
-        }
-
-        let (code, output) = try runCLI(["audit", "--repo", tmp.path, "--data-dir", tmp.appendingPathComponent("data").path, "--json"])
-        XCTAssertEqual(code, 0)
-        let jsonData = Data(output.utf8)
+        let first = try commandLine.run(["audit", "--repo", tmp.path, "--data-dir", tmp.appendingPathComponent("data").path, "--json"])
+        XCTAssertEqual(first.status, 0)
+        let jsonData = Data(first.output.utf8)
         let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: jsonData) as? [String: Any])
         XCTAssertEqual(parsed["schema_version"] as? Int, 1)
         let count = try XCTUnwrap(parsed["violation_count"] as? Int)
@@ -61,8 +45,8 @@ final class FerroDesignerCliTests: XCTestCase {
         let violations = try XCTUnwrap(parsed["violations"] as? [[String: Any]])
         XCTAssertTrue(violations.first?["location"] is String)
 
-        let (strictCode, _) = try runCLI(["audit", "--repo", tmp.path, "--data-dir", tmp.appendingPathComponent("data").path, "--json", "--strict"])
-        XCTAssertNotEqual(strictCode, 0)
+        let strict = try commandLine.run(["audit", "--repo", tmp.path, "--data-dir", tmp.appendingPathComponent("data").path, "--json", "--strict"])
+        XCTAssertNotEqual(strict.status, 0)
     }
 
     func testNewMcpToolsAndAuditLogging() throws {
@@ -85,17 +69,6 @@ final class FerroDesignerCliTests: XCTestCase {
         )
         try store.saveProjects([proj])
 
-        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let cliURL = productsDir.appendingPathComponent("ferro-designer")
-        let proc = Process()
-        proc.executableURL = cliURL
-        proc.arguments = ["mcp"]
-        let inPipe = Pipe()
-        let outPipe = Pipe()
-        proc.standardInput = inPipe
-        proc.standardOutput = outPipe
-        try proc.run()
-
         let requests = [
             #"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
             #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repo_design_context","arguments":{"repo_path":"\#(repoDir.path)","data_dir":"\#(dataDir.path)"}}}"#,
@@ -103,12 +76,8 @@ final class FerroDesignerCliTests: XCTestCase {
             #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"component_parity","arguments":{"project":"demo","data_dir":"\#(dataDir.path)"}}}"#,
             #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ds_assets","arguments":{"system":"\#(ds.id)","data_dir":"\#(dataDir.path)"}}}"#
         ]
-        inPipe.fileHandleForWriting.write(Data((requests.joined(separator: "\n") + "\n").utf8))
-        inPipe.fileHandleForWriting.closeFile()
-        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-
-        let out = String(decoding: output, as: UTF8.self)
+        let out = try ContainedCommandLine(testCase: Self.self)
+            .run(["mcp"], input: requests.joined(separator: "\n") + "\n").output
         XCTAssertTrue(out.contains("repo_design_context"))
         XCTAssertTrue(out.contains("audit_repo"))
         XCTAssertTrue(out.contains("component_parity"))
@@ -139,41 +108,20 @@ final class FerroDesignerCliTests: XCTestCase {
         """
         try Data(swiftSample.utf8).write(to: tmp.appendingPathComponent("Sources/Demo.swift"))
 
-        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let cliURL = productsDir.appendingPathComponent("ferro-designer")
-        let proc = Process()
-        proc.executableURL = cliURL
-        proc.arguments = ["audit", "--repo", tmp.path, "--data-dir", tmp.appendingPathComponent("data").path, "--json"]
-        let outPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = outPipe
-        try proc.run()
-        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        XCTAssertEqual(proc.terminationStatus, 0)
+        let run = try ContainedCommandLine(testCase: Self.self)
+            .run(["audit", "--repo", tmp.path, "--data-dir", tmp.appendingPathComponent("data").path, "--json"])
+        XCTAssertEqual(run.status, 0)
 
-        let data = output
-        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(run.output.utf8)) as? [String: Any])
         let violations = try XCTUnwrap(parsed["violations"] as? [[String: Any]])
         XCTAssertTrue(violations.contains(where: { ($0["category"] as? String) == "guardrail_violation" }))
     }
 
     func testCapabilitiesVerbAndMcpToolsParityAt100Percent() throws {
-        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let cliURL = productsDir.appendingPathComponent("ferro-designer")
-        let proc = Process()
-        proc.executableURL = cliURL
-        proc.arguments = ["capabilities", "--json"]
-        let outPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = outPipe
-        try proc.run()
-        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        XCTAssertEqual(proc.terminationStatus, 0)
+        let run = try ContainedCommandLine(testCase: Self.self).run(["capabilities", "--json"])
+        XCTAssertEqual(run.status, 0)
 
-        let data = output
-        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(run.output.utf8)) as? [String: Any])
         XCTAssertEqual(parsed["schema_version"] as? Int, 1)
         XCTAssertEqual(parsed["parity_percent"] as? Int, 100)
         let caps = try XCTUnwrap(parsed["capabilities"] as? [[String: Any]])
@@ -186,22 +134,11 @@ final class FerroDesignerCliTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let connDir = tmp.appendingPathComponent("connectors", isDirectory: true)
         let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
-        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let cliURL = productsDir.appendingPathComponent("ferro-designer")
+        let run = try ContainedCommandLine(testCase: Self.self)
+            .run(["connector", "list", "--connectors-dir", connDir.path, "--data-dir", dataDir.path, "--json"])
+        XCTAssertEqual(run.status, 0)
 
-        let proc = Process()
-        proc.executableURL = cliURL
-        proc.arguments = ["connector", "list", "--connectors-dir", connDir.path, "--data-dir", dataDir.path, "--json"]
-        let outPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = outPipe
-        try proc.run()
-        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        XCTAssertEqual(proc.terminationStatus, 0)
-
-        let data = output
-        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let parsed = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(run.output.utf8)) as? [String: Any])
         XCTAssertEqual(parsed["schema_version"] as? Int, 1)
         XCTAssertEqual(parsed["ok"] as? Bool, true)
         XCTAssertEqual(parsed["provider_count"] as? Int, 12)
@@ -219,24 +156,8 @@ final class FerroDesignerCliTests: XCTestCase {
         _ = try store.saveDesignSystem(DesignSystemModel.ferroCoreDefault())
         try store.saveProjects([GitHubProject(id: "web", name: "Web", designSystemId: "ferro-core", repos: [])])
 
-        let productsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let cliURL = productsDir.appendingPathComponent("ferro-designer")
-        let proc = Process()
-        proc.executableURL = cliURL
-        proc.arguments = ["mcp"]
-        let inPipe = Pipe()
-        let outPipe = Pipe()
-        proc.standardInput = inPipe
-        proc.standardOutput = outPipe
-        try proc.run()
-
         let req = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"project_link_repos","arguments":{"project":"web","repos":["example-org/site"],"local_path":"\#(repoDir.path)","data_dir":"\#(dataDir.path)"}}}"#
-        inPipe.fileHandleForWriting.write(Data((req + "\n").utf8))
-        inPipe.fileHandleForWriting.closeFile()
-        let output = outPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-
-        let out = String(decoding: output, as: UTF8.self)
+        let out = try ContainedCommandLine(testCase: Self.self).run(["mcp"], input: req + "\n").output
         XCTAssertTrue(out.contains(#""isError":false"#), "Expected success MCP response, got: \(out)")
         let loaded = try XCTUnwrap(store.loadProjects().first)
         XCTAssertEqual(loaded.repos.first?.fullName, "example-org/site")

@@ -15,6 +15,7 @@ public enum AppInspectorTab: String, CaseIterable, Identifiable, Sendable {
     case drift
     case critique
     case inspect
+    case components
 
     public var id: String { rawValue }
     public var label: String { rawValue.capitalized }
@@ -29,15 +30,53 @@ public final class AppDesignerState {
     public var inspectorTab: AppInspectorTab = .drift
     public var showsCritiquePins = true
     public var selectedAnnotationID: String?
+    /// The panel in front while the inspector shares the Assistant's dock.
+    public var dockPanel: DockPanel = .assistant
+    /// Why the last critique the person started did not run.
+    public var critiqueError: String?
+    public var overrideDraft = TokenOverrideDraft()
+    /// The side of the comparison on the page: the site as it runs, or with the project's design system.
+    public var previewSide: DesignPreviewSide = .after
+    /// What the page reported the last time a side was shown.
+    public var previewReport: DesignPreviewReport?
+    /// Why the chosen side could not be shown.
+    public var previewError: String?
     @ObservationIgnored public weak var surface: (any AppPreviewSurface)?
+    /// The off-screen page that tools look at and use.
+    @ObservationIgnored public var stage: any PageStaging = WebPageStage()
     /// Seconds a tool waits for the page to appear and load.
     @ObservationIgnored var surfaceTimeout: TimeInterval = 10
 
     public init() {}
 
+    /// Selects a tab and opens the inspector's own pane. In a shared dock the Assistant stays
+    /// in front, so a result that arrives while the person reads a reply does not hide it.
     public func showInspector(_ tab: AppInspectorTab) {
         inspectorTab = tab
         isInspectorOpen = true
+    }
+
+    /// The tab a pick belongs on. On the Components tab a pick chooses where a component goes,
+    /// so that tab stays. From any other tab the picked element's styles show.
+    public var pickingTab: AppInspectorTab { inspectorTab == .components ? .components : .inspect }
+
+    /// Opens the inspector's own pane on the tab a pick belongs on.
+    public func showInspectorForPicking() {
+        showInspector(pickingTab)
+    }
+
+    /// Shows the inspector because the person, or a tool, asked to see it: in front in a
+    /// shared dock, and open in its own pane.
+    public func bringInspectorForward(_ tab: AppInspectorTab? = nil) {
+        if let tab { inspectorTab = tab }
+        isInspectorOpen = true
+        dockPanel = .inspector
+    }
+
+    /// Hides the inspector's own pane and gives a shared dock back to the Assistant.
+    public func hideInspector() {
+        isInspectorOpen = false
+        dockPanel = .assistant
     }
 }
 
@@ -66,9 +105,27 @@ public extension StudioStore {
         (activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
     }
 
-    /// The repo shown in App Designer; nil means the design system sandbox.
+    /// The repo shown in App Designer; nil means the design system sandbox. A project opens
+    /// on the source the person chose last, and on its first cloned repository before that.
     var appPreviewRepo: LinkedRepo? {
-        appPreviewRepos.first { $0.fullName == selectedPreviewRepoFullName }
+        let cloned = appPreviewRepos
+        switch activeProject?.previewSource {
+        case GitHubProject.sandboxPreviewSource?: return nil
+        case let name?: return cloned.first { $0.fullName == name } ?? cloned.first
+        case nil: return cloned.first
+        }
+    }
+
+    /// The full name of `appPreviewRepo`. Setting it is remembered with the project; nil chooses the sandbox.
+    var selectedPreviewRepoFullName: String? {
+        get { appPreviewRepo?.fullName }
+        set {
+            guard let index = projects.firstIndex(where: { $0.id == activeProjectID }) else { return }
+            let source = newValue ?? GitHubProject.sandboxPreviewSource
+            guard projects[index].previewSource != source else { return }
+            projects[index].previewSource = source
+            try? persistence.saveProjects(projects)
+        }
     }
 
     /// Shows a cloned repo, or the sandbox when `fullName` is nil. Stops any running preview.
@@ -84,15 +141,12 @@ public extension StudioStore {
             selected = linked
         }
         inspectedElement = nil
+        appDesigner.critiqueError = nil
         stopAppPreview()
         selectedPreviewRepoFullName = selected?.fullName
         appDesigner.selectedAnnotationID = nil
-        guard let selected, let localPath = selected.localPath else {
-            activeDetectedRunCommand = nil
-            return
-        }
-        activeDetectedRunCommand = LiveRepoCommandDetector.detect(
-            repoURL: URL(fileURLWithPath: localPath, isDirectory: true), platformTarget: selected.platformTarget)
+        guard let selected else { return }
+        runPlanCache[selected.fullName] = nil
         _ = scanRepoAdherence(fullName: selected.fullName)
     }
 
@@ -104,7 +158,7 @@ public extension StudioStore {
     /// Turns click-to-inspect on or off; the web view follows `isLiveInspectMode`.
     func setLiveInspectMode(_ enabled: Bool) {
         isLiveInspectMode = enabled
-        if enabled { appDesigner.showInspector(.inspect) }
+        if enabled { appDesigner.showInspectorForPicking() }
     }
 
     /// The critique for the repo on screen, if there is one.
@@ -155,7 +209,8 @@ public extension StudioStore {
     /// Checks the page on screen and shows the findings in the inspector.
     func runAppPreviewCritique() async throws -> VisualCritiqueReport {
         guard !isRunningVisualCritique else { throw StudioToolError.failed("a critique is already running") }
-        guard activeDesignSystem != nil else { throw StudioToolError.failed("select a design system first") }
+        appDesigner.critiqueError = nil
+        guard projectDesignSystem != nil else { throw StudioToolError.failed("select a design system first") }
         if isLiveInspectMode {
             // Hide the hover highlight now, so the probe doesn't report it as page content.
             isLiveInspectMode = false
@@ -204,13 +259,14 @@ public extension StudioStore {
     /// Maps an element reported by the page to design tokens and shows it in the inspector.
     @discardableResult
     func recordInspectedElement(_ rawJSON: String) throws -> InspectedElementSnapshot {
-        guard let ds = activeDesignSystem else { throw StudioToolError.failed("select a design system first") }
+        guard let ds = projectDesignSystem else { throw StudioToolError.failed("select a design system first") }
         guard let snapshot = LiveInspectBridge.resolveSnapshot(
             from: rawJSON, designSystem: ds, lightMode: designSystemPreviewLightMode) else {
             throw StudioToolError.failed("the page returned an unreadable element")
         }
         inspectedElement = snapshot
-        appDesigner.showInspector(.inspect)
+        appDesigner.overrideDraft.fill(from: snapshot)
+        appDesigner.showInspectorForPicking()
         return snapshot
     }
 

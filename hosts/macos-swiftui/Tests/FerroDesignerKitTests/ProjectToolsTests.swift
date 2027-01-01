@@ -1,65 +1,6 @@
 import XCTest
 @testable import FerroDesignerKit
 
-/// In-memory GitHub. File-based checks use the real service with no executables.
-private final class FakeGitHub: GitHubServing, @unchecked Sendable {
-    private let lock = NSLock()
-    private let files = LiveGitHubService(processRunner: OfflineProcessRunner(), searchRoots: [])
-    private var _login = "octo"
-    private var _cloned: [String] = []
-    private var _synced: [String] = []
-    private var _failing: Set<String> = []
-    private var _cloneFails = false
-
-    var cloned: [String] { lock.withLock { _cloned } }
-    var synced: [String] { lock.withLock { _synced } }
-    func failSync(_ names: Set<String>) { lock.withLock { _failing = names } }
-    func failClones() { lock.withLock { _cloneFails = true } }
-
-    func currentUser() async -> Result<String, GitHubServiceError> { .success(lock.withLock { _login }) }
-    func listAuthAccounts() async -> [GitHubAuthAccount] {
-        let login = lock.withLock { _login }
-        return ["octo", "hubot"].map { GitHubAuthAccount(login: $0, isActive: $0 == login) }
-    }
-    func switchAuthAccount(login: String) async -> Result<Void, GitHubServiceError> {
-        guard ["octo", "hubot"].contains(login) else { return .failure(.commandFailed("no account \(login)")) }
-        lock.withLock { _login = login }
-        return .success(())
-    }
-    func listOrgs() async -> Result<[GitHubOrg], GitHubServiceError> { .success([GitHubOrg(login: "acme", canCreateRepos: true, role: "Member")]) }
-    func listRepos(owner: String?) async -> Result<[GitHubRepoSummary], GitHubServiceError> {
-        let names: [(String, String)] = [("acme", "web"), ("acme", "design-tokens"), ("octo", "site")]
-        return .success(names.map { (owner: String, name: String) in
-            GitHubRepoSummary(nameWithOwner: "\(owner)/\(name)", owner: owner, defaultBranch: "main", isPrivate: true, description: "\(name) ui", htmlUrl: "", canPush: true)
-        })
-    }
-    func cloneRepo(fullName: String, destinationParent: URL) async -> Result<URL, GitHubServiceError> {
-        if lock.withLock({ _cloneFails }) { return .failure(.commandFailed("network down")) }
-        lock.withLock { _cloned.append(fullName) }
-        let url = destinationParent.appendingPathComponent(String(fullName.split(separator: "/")[1]), isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try? Data("// swift-tools-version:6.0".utf8).write(to: url.appendingPathComponent("Package.swift"))
-        return .success(url)
-    }
-    func createRepo(owner: String, name: String, description: String, isPrivate: Bool, cloneParent: URL?, policy: ProcessPolicy) async -> Result<(repo: GitHubRepoSummary, localURL: URL?), GitHubServiceError> {
-        guard policy.allowStorageSync else { return .failure(.policyDenied("Storage Sync is off")) }
-        return .success((GitHubRepoSummary(nameWithOwner: "\(owner)/\(name)", owner: owner, defaultBranch: "main", isPrivate: isPrivate, description: description, htmlUrl: "", canPush: true), nil))
-    }
-    func detectLocalCheckout(for fullName: String) -> URL? { nil }
-    func detectRepoStack(at repoURL: URL) -> DetectedRepoStack? { files.detectRepoStack(at: repoURL) }
-    func detectPlatformTarget(at repoURL: URL) -> String? { files.detectPlatformTarget(at: repoURL) }
-    func inspectRepoDiff(repo: LinkedRepo, exportedContent: String) -> RepoDiffResult { files.inspectRepoDiff(repo: repo, exportedContent: exportedContent) }
-    func listOpenPRs(fullName: String) async -> Result<[GitHubPRSummary], GitHubServiceError> {
-        .success(fullName == "acme/web" ? [GitHubPRSummary(number: 7, title: "design sync", url: "https://example.test/7")] : [])
-    }
-    func createSyncPR(repo: LinkedRepo, designSystem: DesignSystemModel, exportedContent: String, policy: ProcessPolicy) async -> Result<GitHubPRSummary, GitHubServiceError> {
-        guard policy.allowStorageSync else { return .failure(.policyDenied("Storage Sync is off")) }
-        if lock.withLock({ _failing.contains(repo.fullName) }) { return .failure(.commandFailed("remote rejected")) }
-        lock.withLock { _synced.append("\(repo.fullName):\(designSystem.id)") }
-        return .success(GitHubPRSummary(number: 42, title: "Sync", url: "https://example.test/42"))
-    }
-}
-
 @MainActor
 final class ProjectToolsTests: XCTestCase {
     private var github = FakeGitHub()
@@ -108,9 +49,9 @@ final class ProjectToolsTests: XCTestCase {
     }
 
     func testAllProjectToolsAreRegisteredWithConfirmation() {
-        XCTAssertEqual(ProjectTools.tools.count, 19)
+        XCTAssertEqual(ProjectTools.tools.count, 21)
         let confirmed = Set(ProjectTools.tools.filter(\.descriptor.requiresConfirmation).map(\.descriptor.id))
-        XCTAssertEqual(confirmed, [.projectSyncDesign, .githubRepoCreate, .githubAccountSwitch, .projectDelete, .repoUnlink])
+        XCTAssertEqual(confirmed, [.projectSyncDesign, .projectSyncComponents, .githubRepoCreate, .githubAccountSwitch, .projectDelete, .repoUnlink])
     }
 
     func testSelectBindAndDelete() async throws {
@@ -128,6 +69,7 @@ final class ProjectToolsTests: XCTestCase {
         res = await h.call(.projectBindDesignSystem, ["system": "nope"])
         XCTAssertTrue(res.isError)
 
+        h.store.assistantConfig.accessMode = .workspace
         res = await h.call(.projectDelete, ["project": "other"])
         XCTAssertEqual(res.body["confirmation_required"], true)
         XCTAssertNotNil(project("other"))
@@ -181,6 +123,83 @@ final class ProjectToolsTests: XCTestCase {
         XCTAssertFalse(h.store.stagedRepoPatches.contains { $0.repoFullName == "acme/gone" }, "a missing clone has nothing to patch")
         XCTAssertTrue(h.store.stagedRepoPatches.contains { $0.repoFullName == "acme/api" })
         assertActiveUnchanged()
+    }
+
+    /// Adds a second cloned repository, `acme/docs`, to the demo project.
+    private func addDocsCheckout() throws -> URL {
+        let docs = try checkout("docs", source: "const e = '#cd5678';\n")
+        h.store.projects[0].repos.append(
+            LinkedRepo(fullName: "acme/docs", platformTarget: "web-react", syncPath: "src/tokens.css", localPath: docs.path)
+        )
+        return docs
+    }
+
+    func testHealOneRepositoryStagesOnlyThatRepository() async throws {
+        let docs = try addDocsCheckout()
+        let source = docs.appendingPathComponent("src/app.tsx")
+        let before = try String(contentsOf: source, encoding: .utf8)
+
+        let patch = try XCTUnwrap(h.store.healRepoDrift(fullName: "acme/docs"))
+        XCTAssertEqual(patch.repoFullName, "acme/docs")
+        XCTAssertFalse(h.store.stagedRepoPatches.isEmpty)
+        XCTAssertTrue(h.store.stagedRepoPatches.allSatisfy { $0.repoFullName == "acme/docs" }, "the other cloned repository stays unstaged")
+        XCTAssertEqual(h.store.persistence.loadStagedPatches(), h.store.stagedRepoPatches, "staged fixes survive a reload")
+        XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), before, "healing writes no repository file")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: docs.appendingPathComponent("src/tokens.css").path))
+
+        let count = h.store.stagedRepoPatches.count
+        XCTAssertNotNil(h.store.healRepoDrift(fullName: "ACME/Docs"))
+        XCTAssertEqual(h.store.stagedRepoPatches.count, count, "a second run must not stage twice")
+
+        XCTAssertNil(h.store.healRepoDrift(fullName: "acme/remote"), "a repository that is not cloned has nothing to heal")
+        XCTAssertNil(h.store.healRepoDrift(fullName: "acme/nope"))
+        XCTAssertNil(h.store.healRepoDrift(fullName: "acme/api"), "acme/api belongs to the other project")
+        XCTAssertNotNil(h.store.healRepoDrift(fullName: "acme/api", projectID: "other"))
+        assertActiveUnchanged()
+    }
+
+    func testHealSummaryNamesTheRepository() throws {
+        _ = try addDocsCheckout()
+        let patch = try XCTUnwrap(h.store.healRepoDrift(fullName: "acme/docs"))
+        let staged = StudioStore.healSummary(forRepository: "acme/docs", patch: patch)
+        XCTAssertTrue(staged.hasPrefix("Staged \(patch.patchedFiles.count) file patch"), staged)
+        XCTAssertTrue(staged.contains("acme/docs"), staged)
+        XCTAssertEqual(StudioStore.healSummary(forRepository: "acme/docs", patch: nil), "No drift in acme/docs can be fixed automatically.")
+    }
+
+    func testHealToolTakesOneRepository() async throws {
+        _ = try addDocsCheckout()
+
+        var res = await h.call(.projectHealDrift, ["repo": "acme/docs"])
+        XCTAssertFalse(res.isError)
+        let staged = try XCTUnwrap(res.body["staged_patches"]?.arrayValue)
+        XCTAssertFalse(staged.isEmpty)
+        XCTAssertTrue(staged.allSatisfy { $0["repo"] == "acme/docs" })
+        XCTAssertTrue(h.store.stagedRepoPatches.allSatisfy { $0.repoFullName == "acme/docs" }, "only the named repository is staged")
+        XCTAssertEqual(res.body["message"]?.textValue?.contains("acme/docs"), true)
+        XCTAssertEqual(res.body["skipped"]?.arrayValue?.count, 0, "one named repository skips nothing")
+
+        res = await h.call(.projectHealDrift, ["repo": "acme/remote"])
+        XCTAssertTrue(res.isError, "a repository that is not cloned cannot be healed")
+        res = await h.call(.projectHealDrift, ["repo": "acme/nope"])
+        XCTAssertTrue(res.isError)
+        XCTAssertTrue(h.store.stagedRepoPatches.allSatisfy { $0.repoFullName == "acme/docs" })
+
+        res = await h.call(.projectHealDrift, ["project": "other", "repo": "acme/api"])
+        XCTAssertFalse(res.isError)
+        XCTAssertTrue(h.store.stagedRepoPatches.contains { $0.repoFullName == "acme/api" })
+        assertActiveUnchanged()
+    }
+
+    func testTheInspectorHealsDriftWithoutTheWizard() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/FerroDesigner")
+        let inspector = try String(contentsOf: sources.appendingPathComponent("AppInspectorPanel.swift"), encoding: .utf8)
+        XCTAssertTrue(inspector.contains("store.healRepoDrift(fullName: repo.fullName)"))
+        XCTAssertTrue(inspector.contains("StudioStore.healSummary(forRepository: repo.fullName"))
+        XCTAssertFalse(inspector.contains("flow: .healAppDrift"), "healing drift must not start the palette wizard")
+        XCTAssertFalse(inspector.contains("Heal Drift…"), "the button acts at once, so it has no ellipsis")
     }
 
     func testSyncReportsEachRepo() async throws {
