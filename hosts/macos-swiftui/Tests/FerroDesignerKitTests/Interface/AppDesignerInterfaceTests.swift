@@ -57,7 +57,7 @@ final class AppDesignerInterfaceTests: XCTestCase {
         XCTAssertFalse(h.store.isAppPreviewActive)
         XCTAssertFalse(screen.controls().contains("Stop"))
 
-        try screen.press("Run")
+        try screen.press("Play")
 
         _ = await screen.wait { self.h.store.isAppPreviewActive }
         guard case .running(let url, let pid, _) = h.store.liveRepoState else { return XCTFail("\(h.store.liveRepoState)") }
@@ -65,14 +65,14 @@ final class AppDesignerInterfaceTests: XCTestCase {
         XCTAssertNil(pid, "a static page needs no process")
         _ = await screen.wait { screen.controls().contains("Stop") }
         XCTAssertTrue(screen.controls().contains("Stop"))
-        XCTAssertFalse(screen.controls().contains("Run"))
+        XCTAssertFalse(screen.controls().contains("Play"))
 
         try screen.press("Stop")
 
         _ = await screen.wait { !self.h.store.isAppPreviewActive }
         XCTAssertFalse(h.store.isAppPreviewActive)
-        _ = await screen.wait { screen.controls().contains("Run") }
-        XCTAssertTrue(screen.controls().contains("Run"))
+        _ = await screen.wait { screen.controls().contains("Play") }
+        XCTAssertTrue(screen.controls().contains("Play"))
         XCTAssertFalse(screen.controls().contains("Stop"))
     }
 }
