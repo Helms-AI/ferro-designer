@@ -210,11 +210,13 @@ struct StudioMenuPicker<T: Hashable>: View {
 struct StudioActionMenu<MenuContent: View>: View {
     let title: String
     let palette: ThemePalette
+    var displayTitle: String? = nil
     @ViewBuilder let menuContent: () -> MenuContent
 
     var body: some View {
         HStack(spacing: 5) {
-            Text(title)
+            Text(displayTitle ?? title)
+                .accessibilityLabel(title)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color(rgb: palette.textSecondary))
                 .lineLimit(1)
