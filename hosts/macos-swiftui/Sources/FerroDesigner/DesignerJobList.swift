@@ -32,6 +32,7 @@ private struct DesignerJobRow: View {
     @Bindable var store: StudioStore
     let job: DesignerJob
     @State private var errorMessage: String?
+    @State private var comparing = false
 
     private var palette: ThemePalette { store.activePalette }
 
@@ -60,8 +61,11 @@ private struct DesignerJobRow: View {
                     }
                 }
             } else {
-                Text(job.result ?? job.message)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                if !comparing {
+                    Text(job.result ?? job.message)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                if job.state == .completed, let comparison = job.comparison { review(comparison) }
             }
             if !job.state.isTerminal {
                 HStack(spacing: 10) {
@@ -78,6 +82,40 @@ private struct DesignerJobRow: View {
         .font(.callout)
         .padding(12)
         .background(Color(rgb: palette.bgElevated), in: RoundedRectangle(cornerRadius: palette.radiusSm))
+    }
+
+    @ViewBuilder
+    private func review(_ report: DesignerComparison) -> some View {
+        Text(report.explanation)
+            .foregroundStyle(Color(rgb: palette.textSecondary))
+            .fixedSize(horizontal: false, vertical: true)
+        let chosen = store.activeDesignerEvents.last(where: { $0.kind == .feedback })
+        FerroSecondaryButton(title: comparing ? "Hide comparison" : "Compare drafts", palette: palette) {
+            comparing.toggle()
+        }
+        if comparing {
+            ForEach(Array(report.rounds.enumerated()), id: \.offset) { index, version in
+                let name = "Draft \(index + 1)"
+                let selected = chosen?.jobID == job.id && chosen?.revision == name
+                Divider()
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(index == report.best ? "\(name) · Retained" : name).font(.headline)
+                    Text(version.draft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    ForEach(version.critiques, id: \.reviewer) { critique in
+                        Text("\(critique.reviewer) · \(critique.score) / 100")
+                            .foregroundStyle(Color(rgb: palette.textSecondary))
+                        Text(critique.evidence).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if selected {
+                        Label("Your choice", systemImage: "checkmark")
+                    } else {
+                        FerroSecondaryButton(title: "Keep draft \(index + 1)", palette: palette) {
+                            perform { try store.keepDesignerDraft(jobID: job.id, round: index) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func control(_ title: String, _ command: DesignerJobCommand) -> some View {

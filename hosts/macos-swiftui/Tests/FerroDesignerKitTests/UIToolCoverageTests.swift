@@ -154,6 +154,7 @@ final class UIToolCoverageTests: XCTestCase {
         "setAssistantScopePreference()": .tool(.assistantScopeSet),
         "postDesignerFeedback()": .excluded("A person's feedback on a revision is distinct from a terminal's update."),
         "controlDesignerJob()": .tool(.designerControl),
+        "keepDesignerDraft()": .excluded("Choosing a reviewed version records the person's feedback in Designer."),
         "decideDesignerJob()": .excluded("Only a person in Designer may approve a model request."),
         "exploreDirections()": .tool(.designerExplore),
         "directionHTML()": .tool(.designerBoard),
