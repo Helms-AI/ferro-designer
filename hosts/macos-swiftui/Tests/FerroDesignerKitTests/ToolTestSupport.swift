@@ -50,7 +50,8 @@ struct ToolHarness {
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(processRunner: OfflineProcessRunner()),
         githubService: any GitHubServing = LiveGitHubService(processRunner: OfflineProcessRunner()),
         processRunner: any ProcessRunning = OfflineProcessRunner(),
-        designMarkdownLibrary: any DesignMarkdownLibrary = OfflineDesignMarkdownLibrary()
+        designMarkdownLibrary: any DesignMarkdownLibrary = OfflineDesignMarkdownLibrary(),
+        harnessDiscovery: any HarnessDiscovering = OfflineHarnessDiscovery()
     ) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-tools-\(UUID().uuidString)", isDirectory: true)
         let persistence = DiskPersistenceStore(rootURL: root)
@@ -61,7 +62,7 @@ struct ToolHarness {
             secretStore: InMemorySecretStore(),
             auditLogger: AuditLogger(fileURL: root.appendingPathComponent("audit.jsonl")),
             persistence: persistence,
-            harnessDiscovery: OfflineHarnessDiscovery(),
+            harnessDiscovery: harnessDiscovery,
             assetGenerator: assetGenerator,
             assistantEngine: assistantEngine,
             githubService: githubService,

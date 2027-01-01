@@ -150,7 +150,7 @@ public enum ReferenceDNAExtractorService {
                 Analyze visual DNA from "\(sourceLabel)" (swatches: \(swatchDesc.isEmpty ? "none" : swatchDesc)).
                 Give 1-2 concise rhythm/hierarchy notes adapting this DNA safely to an existing design system.
                 """
-                let ctx = AssistantContext(
+                var ctx = AssistantContext(
                     screen: .designSystem,
                     executionMode: .autoParallel,
                     palette: ThemePalette.resolve(isDarkDominant ? .ferro : .ferroLight),
@@ -159,6 +159,7 @@ public enum ReferenceDNAExtractorService {
                     routes: routes,
                     routedSpecialty: .uiDesignEye
                 )
+                ctx.modelRun = target.modelRun
                 if case .success(let reply) = await assistantEngine.respond(
                     prompt: prompt,
                     modelID: target.modelID,
