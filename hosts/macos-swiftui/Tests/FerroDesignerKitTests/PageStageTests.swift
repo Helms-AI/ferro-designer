@@ -495,6 +495,20 @@ final class PageStageTests: XCTestCase {
     }
 
     /// Links that look alike share one line in the report. The line names the worst of them, not the first.
+    /// Each line is measured by itself, so many good labels can't outvote one that nobody can read.
+    func testOneBadLineAmongManyIsFound() throws {
+        let side = 400
+        let context = try XCTUnwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 20, height: 10))
+        let boxes = [TextGround.Box(x: 0, y: 0, width: 400, height: 300), TextGround.Box(x: 0, y: 390, width: 20, height: 10)]
+        let found = try XCTUnwrap(TextGround.lowestContrast(ink: [1, 1, 1, 1], on: try XCTUnwrap(context.makeImage()), boxes: boxes, pageWidth: side))
+        XCTAssertEqual(found.ratio, 1, accuracy: 0.01)
+        XCTAssertEqual(found.box, 1)
+    }
+
     func testAlikeWordsOverAPictureAreAllMeasured() async throws {
         _ = NSApplication.shared
         let server = try CachingPictureServer(html: """
@@ -509,6 +523,8 @@ final class PageStageTests: XCTestCase {
         h.store.liveRepoURL = try await server.start()
         let r = await h.call(.appAccessibility, ["width": 800, "height": 600, "reload": true])
         XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.first?["found"], "1.16:1", r.body.jsonString)
+        let line = r.body["aa_issues"]?.arrayValue?.first { $0["rule"] == "text contrast over a picture" }
+        XCTAssertEqual(line?["text"], "On white", "the line names the words that are hardest to read")
         XCTAssertEqual(r.body["aa"], false)
     }
 

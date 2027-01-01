@@ -16,8 +16,11 @@ enum TextGround {
         return from..<max(from, min(limit, Int((start + length) * scale)))
     }
 
-    /// `ink` is red, green, blue and opacity, from 0 to 1. The lowest 0.5% is left out, as single bright specks do not hide a letter.
-    static func lowestContrast(ink: [Double], on picture: CGImage, boxes: [Box], pageWidth: Int) -> Double? {
+    /// The line that is hardest to read, as its place in the list of boxes.
+    struct Lowest: Equatable { let ratio: Double; let box: Int }
+
+    /// `ink` is red, green, blue and opacity, from 0 to 1. The lowest 0.5% of each line is left out, as single bright specks do not hide a letter.
+    static func lowestContrast(ink: [Double], on picture: CGImage, boxes: [Box], pageWidth: Int) -> Lowest? {
         guard ink.count == 4, pageWidth > 0 else { return nil }
         let width = picture.width, height = picture.height, scale = Double(width) / Double(pageWidth)
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
@@ -28,8 +31,9 @@ enum TextGround {
             return true
         }
         guard drawn else { return nil }
-        var ratios: [Double] = []
-        for box in boxes {
+        var lowest: Lowest?
+        for (index, box) in boxes.enumerated() {
+            var ratios: [Double] = []
             let columns = span(box.x, box.width, scale, limit: width)
             let rows = span(box.y, box.height, scale, limit: height)
             for y in rows {
@@ -41,9 +45,11 @@ enum TextGround {
                     ratios.append((max(a, b) + 0.05) / (min(a, b) + 0.05))
                 }
             }
+            guard !ratios.isEmpty else { continue }
+            ratios.sort()
+            let ratio = ratios[ratios.count / 200]
+            if ratio < lowest?.ratio ?? .infinity { lowest = Lowest(ratio: ratio, box: index) }
         }
-        guard !ratios.isEmpty else { return nil }
-        ratios.sort()
-        return ratios[ratios.count / 200]
+        return lowest
     }
 }

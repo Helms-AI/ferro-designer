@@ -25,7 +25,13 @@ public struct PageCaptureRequest: Sendable {
 
 private struct PageScrollReport: Decodable { let y: Int; let height: Int; let visible: Int }
 private struct PagePoint: Decodable { let x: Double; let y: Double }
-private struct PageWords: Decodable { let ink: [Double]; let large: Bool; let boxes: [TextGround.Box] }
+private struct PageWords: Decodable {
+    let ink: [Double]
+    let large: Bool
+    let boxes: [TextGround.Box]
+    /// The words in each box.
+    let texts: [String]
+}
 
 public extension StudioStore {
     /// The address a tool may open: a path on the running preview, or another page on this Mac.
@@ -260,20 +266,21 @@ public extension StudioStore {
                 left.append(item)
                 continue
             }
-            var worst: (ratio: Double, large: Bool)?
+            var worst: (ratio: Double, large: Bool, text: String?)?
             for case .number(let mark) in marks {
                 let words = try Self.decodePageReply(PageWords.self, try await stage.evaluate(PageStageScripts.showGround(of: Int(mark))))
                 let picture = try await stage.capture(width: width)
                 _ = try await stage.evaluate(PageStageScripts.showWords)
-                if let ratio = TextGround.lowestContrast(ink: words.ink, on: picture, boxes: words.boxes, pageWidth: width), ratio < worst?.ratio ?? .infinity {
-                    worst = (ratio, words.large)
+                if let found = TextGround.lowestContrast(ink: words.ink, on: picture, boxes: words.boxes, pageWidth: width), found.ratio < worst?.ratio ?? .infinity {
+                    worst = (found.ratio, words.large, words.texts.indices.contains(found.box) ? words.texts[found.box] : nil)
                 }
             }
-            guard let (ratio, large) = worst else {
+            guard let (ratio, large, text) = worst else {
                 left.append(.object(entry))
                 continue
             }
             entry["found"] = .string(ContrastLevel.ratioText(ratio, decimals: 2))
+            if let text { entry["text"] = .string(text) }
             entry["needed"] = .string(large ? "AA 3, AAA 4.5" : "AA 4.5, AAA 7")
             measured.append(.object(entry))
             entry["rule"] = "text contrast over a picture"

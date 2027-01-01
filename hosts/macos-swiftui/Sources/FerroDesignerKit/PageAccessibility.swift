@@ -231,16 +231,16 @@ extension PageStageScripts {
         const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
         let seen = a / 255;
         for (let at = e; at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity);
-        const range = document.createRange(), boxes = [];
+        const range = document.createRange(), boxes = [], texts = [];
         // The others count where they are now: in view, and shown.
         const inView = at => { const r = at.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && at.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
-        if (seen > 0.05) for (const one of alike) if (one === e || inView(one)) for (const node of one.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); }
+        if (seen > 0.05) for (const one of alike) if (one === e || inView(one)) for (const node of one.childNodes) if (node.nodeType === 3 && node.data.trim()) { range.selectNodeContents(node); for (const l of range.getClientRects()) { boxes.push({ x: l.x, y: l.y, width: l.width, height: l.height }); texts.push(node.data.trim().replace(/\s+/g, ' ').slice(0, 60)); } }
         const hide = document.createElement('style'); hide.id = 'ferro-hide-words';
         hide.textContent = '* { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; transition: none !important; caret-color: transparent !important }';
         document.head.append(hide);
         await new Promise(done => setTimeout(done, 120));
         const size = parseFloat(style.fontSize);
-        return JSON.stringify({ ink: [r / 255, g / 255, b / 255, seen], large: size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700), boxes });
+        return JSON.stringify({ ink: [r / 255, g / 255, b / 255, seen], large: size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700), boxes, texts });
         """#
     }
 
