@@ -259,7 +259,10 @@ public protocol PersistenceStoring: Sendable {
     func saveDeadLetters(_ items: [DeadLetterRecord]) throws
 
     func loadForgeHistory() -> [ForgeAsset]
+    /// Writes an asset and puts it first in the history: a new asset.
     func saveForgeAsset(_ asset: ForgeAsset) throws
+    /// Writes an asset that is in the history and keeps its place there: a changed asset.
+    func updateForgeAsset(_ asset: ForgeAsset) throws
     func deleteForgeAsset(id: String) throws
 
     func loadAdherenceBaselines() -> [String: Int]
@@ -510,6 +513,15 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
     }
 
     public func saveForgeAsset(_ asset: ForgeAsset) throws {
+        try writeForgeAsset(asset, first: true)
+    }
+
+    public func updateForgeAsset(_ asset: ForgeAsset) throws {
+        try writeForgeAsset(asset, first: false)
+    }
+
+    /// Writes the asset's file. With `first`, or when the history does not list it yet, the asset goes to the front.
+    private func writeForgeAsset(_ asset: ForgeAsset, first: Bool) throws {
         let safeID = (try? PathValidator.validateSlug(asset.id)) ?? {
             let s = PathValidator.slugify(asset.id)
             return s.isEmpty ? "asset-\(UUID().uuidString.lowercased().prefix(8))" : s
@@ -523,6 +535,7 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
         )
         try atomicWrite(encodeJSON(copy), to: assetURL)
         var ids = decodeJSON(ForgeHistoryEnvelope.self, from: forgeHistoryURL)?.assetIds ?? []
+        guard first || !ids.contains(safeID) else { return }
         ids.removeAll { $0 == safeID }
         ids.insert(safeID, at: 0)
         if ids.count > 100 { ids = Array(ids.prefix(100)) }

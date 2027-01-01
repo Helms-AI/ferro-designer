@@ -42,7 +42,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **Assistant** | `assistant_threads`, `assistant_thread_create`, `assistant_thread_select`, `assistant_thread_clear`, `assistant_ask`, `assistant_thread_delete`, `assistant_scope_set`, `assistant_config_set` |
 | **Connectors** | `connector_list`, `connector_add_custom`, `connector_discover_oauth`, `mobbin_search`, `connector_connect`, `connector_configure`, `connector_disconnect`, `connector_remove_custom`, `connector_account_set_default` |
 | **Releases** | `release_cut`, `release_preview`, `release_history` |
-| **Asset Forge** | `forge_object_3d`, `forge_asset_list`, `forge_asset_get`, `forge_asset_select`, `forge_viewport_set`, `forge_asset_refine`, `forge_refinements_list`, `forge_status`, `forge_cancel`, `forge_asset_attach`, `forge_asset_export_repo`, `forge_asset_export`, `forge_asset_compare`, `forge_image_generate`, `forge_image_models` |
+| **Asset Forge** | `forge_object_3d`, `forge_asset_list`, `forge_asset_get`, `forge_asset_select`, `forge_viewport_set`, `forge_tuning_set`, `forge_asset_refine`, `forge_refinements_list`, `forge_status`, `forge_cancel`, `forge_asset_attach`, `forge_asset_export_repo`, `forge_asset_export`, `forge_asset_compare`, `forge_image_generate`, `forge_image_models` |
 | **Brand** | `brand_get`, `brand_update`, `brand_mark_save`, `brand_mark_delete`, `brand_character_save`, `brand_character_delete`, `brand_board`, `brand_export` |
 | **Design knowledge** | `knowledge_search`, `knowledge_save`, `knowledge_delete`, `trial_suggest`, `trial_save`, `trial_list`, `trial_delete` |
 | **Direction boards** | `designer_explore`, `designer_board` |

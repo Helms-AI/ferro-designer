@@ -42,12 +42,28 @@ The bar changes how the asset is shown, not the asset. A 2D asset has no bar.
 
 A new asset is shown from the camera the model gave it. The view mode stays as you set it.
 
+## The four controls of a 3D asset
+
+Under the bar, four sliders change the asset itself. The viewer follows a slider while you move it. The change is saved with the asset when you let go. A change made with the arrow keys or VoiceOver is saved a moment after the last step.
+
+| Control | Range | What it does |
+| :--- | :--- | :--- |
+| **Profile Height** | 50% to 200% | Makes the whole asset lower or taller. Its width and depth stay |
+| **Chamfer** | −100% to +100% | Rounds the edges of every `box` part. −100% gives sharp edges, +100% the roundest edge the part allows |
+| **Seam Glow** | −100% to +100% | Dims or brightens every part that has a glow colour. −100% turns the glow off |
+| **Explode Layers** | 0% to 100% | Moves the parts apart from their common centre, up to 2.5 times as far |
+
+- **A control with nothing to act on shows its reason in place of the slider.** For example, `Seam Glow` says "No part has a glow colour".
+- **Reset** returns all four to the asset as the model generated it.
+- **Each asset keeps its own values.** History shows an asset with the values you gave it.
+- **Exports and promotion use the asset as shown.** `Export`, `Export to Repo…` and `Promote to System` write the scene with your values worked in. History keeps the generated scene, so Reset still works.
+- **Undo does not take a slider change back.** Use Reset.
+
 ## Not built
 
 - Staged streaming of a 3D object while it is generated.
 - A `Split 2D/3D` view.
 - A version filmstrip. History is a list.
-- Parametric sliders for a generated object.
 - Mesh files. A 3D asset is a scene of basic shapes, saved as JSON. The app writes no `.glb` or `.usdz` file and runs no Blender or CadQuery.
 - Raster images. A 2D asset is always an SVG.
 
@@ -61,6 +77,7 @@ A new asset is shown from the camera the model gave it. The view mode stays as y
 | `forge_status`, `forge_cancel` | Says whether an asset is being generated; stops the generation |
 | `forge_asset_list`, `forge_asset_get`, `forge_asset_select` | Lists the assets, returns one with its SVG or scene, shows one on the screen |
 | `forge_viewport_set` | Sets the view mode, the camera side and the turntable of the 3D viewport in the running app |
+| `forge_tuning_set` | Sets `profile_height`, `chamfer`, `seam_glow` and `explode_layers` of a 3D asset, or resets them. It saves the values with the asset and names each control the asset gives nothing to act on |
 | `forge_asset_attach` | Adds an asset to a design system's bundle |
 | `forge_asset_export_repo` | Writes an asset into a linked repository's local checkout |
 | `forge_asset_export` | Exports an asset to a file |

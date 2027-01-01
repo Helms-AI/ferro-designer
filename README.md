@@ -11,7 +11,7 @@ This README describes version 0.3.0 as it is. Where you would expect a feature t
 | **Projects** | Bind one design system to many GitHub repositories. Link, clone or create a repository. See how far each repository's tokens differ from the system, review the change, and open a sync pull request |
 | **Design System** | Edit a design system in 17 sections, from colours and typography to components, guardrails and microcopy. Tokens have three tiers (primitive, semantic, component) and light and dark values. Check contrast against the system's WCAG and APCA limits, cut a versioned release, and export to 12 formats |
 | **App Designer** | Run a linked repository's web app inside the tab. Switch between the site as it is (`Before`) and the site with the project's design system applied (`After`). Inspect elements, place components on a page, and write the components into the repository by pull request |
-| **Asset Forge** | Describe a 3D object or a 2D visual to the Assistant. A model returns a scene of basic shapes or an SVG, and the viewer shows it. Look at a 3D asset as `PBR`, `Wireframe`, `Clay` or `Normals`, from the `Iso`, `Front` or `Top` camera, on a turntable. Refine it, keep it in the design system, or export it |
+| **Asset Forge** | Describe a 3D object or a 2D visual to the Assistant. A model returns a scene of basic shapes or an SVG, and the viewer shows it. Look at a 3D asset as `PBR`, `Wireframe`, `Clay` or `Normals`, from the `Iso`, `Front` or `Top` camera, on a turntable. Change its height, edge rounding, glow and the spread of its parts with four sliders. Refine it, keep it in the design system, or export it |
 | **Settings** | **Router**: which installed AI tool handles which kind of work. **Connectors**: sign in to services such as Mobbin. **Storage**: copy a design system to a folder, iCloud Drive or an endpoint. **CLI / MCP & Audit**: safety switches and the audit log |
 
 - **The Assistant is on every screen**, docked at the bottom, left or right. It changes the studio through the same tools you have. Its model menu lists **Auto** and the models of the installed `claude` and `codex` command line tools and of a local Ollama. See `docs/CAPABILITY_ROUTER.md`.
@@ -23,7 +23,7 @@ This README describes version 0.3.0 as it is. Where you would expect a feature t
 
 - **Windows and Linux apps.** `hosts/windows-winui3` and `hosts/linux-gtk4-wayland` each hold a small window shell with no screens behind it.
 - **Showing an app with its own window inside App Designer.** Swift, Xcode and Ferro apps start and stop from the tab, and open in their own window.
-- **Asset Forge beyond the viewer.** There is no staged streaming, no `Split 2D/3D`, no version filmstrip and no parametric sliders. Assets are scenes of basic shapes or SVG files. The app writes no `.glb` or `.usdz` mesh.
+- **Asset Forge beyond the viewer.** There is no staged streaming, no `Split 2D/3D` and no version filmstrip. Assets are scenes of basic shapes or SVG files. The app writes no `.glb` or `.usdz` mesh.
 - **Sign-in to storage services.** Google Drive, Dropbox, OneDrive and Box have no storage provider, and the two endpoint providers send no credentials. See `docs/STORAGE_PROVIDERS.md`.
 - **Sign-in to Google Drive, Dropbox, OneDrive, Figma and Canva as connectors**, in a build without registered apps. See `docs/CONNECTORS.md`.
 - **Import from Figma, and reading Claude Design online.** A design system comes in from files on this Mac: a Claude Design export, a `.ferro-ds` bundle, a DESIGN.md file or a repository's styles.
