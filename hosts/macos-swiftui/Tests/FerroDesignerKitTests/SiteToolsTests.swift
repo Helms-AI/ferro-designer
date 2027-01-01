@@ -167,9 +167,56 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertTrue(builder.contains("existsSync(join(folder, '../../public', page))"))
     }
 
-    func testEveryFaultyDocumentationPageIsNamedAtOnce() throws {
+    /// Runs one TypeScript file with Node.js, and returns what it prints.
+    private func runNode(_ script: String, in folder: URL) throws -> String {
         let node = ["/opt/homebrew/bin/node", "/usr/local/bin/node"].first { FileManager.default.isExecutableFile(atPath: $0) }
         guard let node else { throw XCTSkip("Node.js is not installed") }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: node)
+        process.arguments = ["--experimental-strip-types", "--no-warnings", script]
+        process.currentDirectoryURL = folder
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return said
+    }
+
+    func testThePageGetsOnlyTheMotionValuesThatItsStylesRead() throws {
+        let site = FileManager.default.temporaryDirectory.appendingPathComponent("motion-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: site) }
+        try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
+        try #"{"type":"module"}"#.write(to: site.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+        try SiteStarter.motion.write(to: site.appendingPathComponent("motion.ts"), atomically: true, encoding: .utf8)
+        // A page just large enough for the script: it keeps each value that the script writes to the root.
+        try #"""
+        const written: string[] = [], heard: Record<string, (event: unknown) => void> = {};
+        const page = globalThis as unknown as Record<string, unknown>;
+        Object.assign(page, {
+          matchMedia: () => ({ matches: false }), innerHeight: 100, innerWidth: 100, scrollY: 0,
+          requestAnimationFrame: (run: () => void) => { run(); return 1; },
+          addEventListener: (name: string, run: (event: unknown) => void) => { heard[name] = run; },
+          ResizeObserver: class { observe(): void {} }, IntersectionObserver: class { observe(): void {} },
+          document: {
+            body: {}, querySelectorAll: () => [], querySelector: () => null,
+            styleSheets: [{ cssRules: [{ cssText: '.sky { opacity: var(--scroll); }' }] }, { get cssRules() { throw new Error('another site'); } }],
+            documentElement: { scrollHeight: 1100, style: { setProperty: (name: string, value: string) => { written.push(`${name}=${value}`); } } }
+          }
+        });
+        const { startMotion, motion } = await import('./motion.ts');
+        startMotion();
+        page['scrollY'] = 500; heard['scroll']?.({});
+        heard['scroll']?.({});
+        heard['pointermove']?.({ clientX: 75, clientY: 50 });
+        console.log(written.join(' '), 'pointer', motion.pointerX);
+        """#.write(to: site.appendingPathComponent("run.ts"), atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(try runNode("run.ts", in: site), "--scroll=0.0000 --scroll=0.5000 pointer 0.5\n")
+    }
+
+    func testEveryFaultyDocumentationPageIsNamedAtOnce() throws {
         let site = FileManager.default.temporaryDirectory.appendingPathComponent("docs-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: site) }
         func put(_ path: String, _ text: String) throws {
@@ -198,16 +245,7 @@ final class SiteToolsTests: XCTestCase {
         try put("content/docs/spare.md", "# Spare\n\nNot in the list.\n")
         try put("run.ts", "import { writeDocs } from './docs-pages.ts';\ntry { writeDocs(process.cwd(), 'Site'); console.log('no error'); } catch (error) { console.log((error as Error).message); }\n")
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: node)
-        process.arguments = ["--experimental-strip-types", "--no-warnings", "run.ts"]
-        process.currentDirectoryURL = site
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = output
-        try process.run()
-        let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
+        let said = try runNode("run.ts", in: site)
 
         for part in ["spare.md", "short.md must start with", "bare.md must start with", "linked.md links to \"nowhere\"", "linked.md links to \"lost#part\"", "absent.md"] {
             XCTAssertTrue(said.contains(part), "\(part) is missing from: \(said)")

@@ -158,7 +158,7 @@ public struct SiteStarter: Sendable {
 
         ## Parts
         - `src/tokens.css`: the brand's values. Use these variables for colour, type, space, radius and motion. `data-theme="light"` or `"dark"` on a section gives that section the other colour mode.
-        - `src/motion.ts`: every `[data-scene]` gets `--progress` from 0 to 1 as it crosses the screen, and `--pin` while a tall scene holds its `[data-pin]` child. `[data-reveal]` gets `data-seen` once it is visible. The page gets `--scroll`, `--pointer-x` and `--pointer-y`.
+        - `src/motion.ts`: every `[data-scene]` gets `--progress` from 0 to 1 as it crosses the screen, and `--pin` while a tall scene holds its `[data-pin]` child. `[data-reveal]` gets `data-seen` once it is visible. The page gets `--scroll`, `--pointer-x` and `--pointer-y`, each only if a style reads it when the page starts.
         \(kind == .scene ? "- `src/stage.ts`: a WebGPU scene that falls back to WebGL 2. Build the scene in `compose`.\n" : "")
         - `content/docs/*.md`: the documentation. Each file starts with `# Title`, an empty line and one summary line. `content/docs/nav.json` puts the files in groups. Link to another page by its name, such as `[Install](install#linux)`. The build fails on a link to a missing page.
         - `src/copy.ts`: a `[data-copy]` button copies the code beside it. `src/install.ts`: `[data-install]` shows the visitor's own system first.
@@ -214,7 +214,7 @@ public struct SiteStarter: Sendable {
 
     """
 
-    private static let motion = """
+    static let motion = """
     const clamp = (value: number): number => Math.min(1, Math.max(0, value));
 
     export const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -234,14 +234,25 @@ public struct SiteStarter: Sendable {
       const root = document.documentElement;
       const scenes = [...document.querySelectorAll<HTMLElement>('[data-scene]')];
       let queued = false;
+      const last = new Map<string, string>();
+      /** A value on the root restyles the whole page, so it is written only if a style reads it, and only when it changes. */
+      const isRead = (name: string): boolean => [...document.styleSheets].some(sheet => {
+        try { return [...sheet.cssRules].some(rule => rule.cssText.includes(`var(${name}`)); } catch { return false; }
+      }) || document.querySelector(`[style*="var(${name}"]`) !== null;
+      const read = new Map(['--scroll', '--pointer-x', '--pointer-y'].map(name => [name, isRead(name)]));
+      const tell = (name: string, value: string): void => {
+        if (!read.get(name) || last.get(name) === value) return;
+        last.set(name, value);
+        root.style.setProperty(name, value);
+      };
 
       const update = (): void => {
         queued = false;
         motion.scroll = clamp(scrollY / Math.max(1, root.scrollHeight - innerHeight));
         const boxes = scenes.map(scene => scene.getBoundingClientRect());
-        root.style.setProperty('--scroll', motion.scroll.toFixed(4));
-        root.style.setProperty('--pointer-x', motion.pointerX.toFixed(3));
-        root.style.setProperty('--pointer-y', motion.pointerY.toFixed(3));
+        tell('--scroll', motion.scroll.toFixed(4));
+        tell('--pointer-x', motion.pointerX.toFixed(3));
+        tell('--pointer-y', motion.pointerY.toFixed(3));
         scenes.forEach((scene, index) => {
           const box = boxes[index];
           if (!box) return;
