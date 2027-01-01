@@ -293,6 +293,7 @@ final class UIToolCoverageTests: XCTestCase {
         "selectForgeHistoryItem()": .tool(.forgeAssetSelect),
         "refreshAssetForgeRefinements()": .tool(.forgeRefinementsList),
         "promoteCurrentForgeAssetToDesignSystem()": .tool(.forgeAssetAttach),
+        "forgeImageURL()": .tool(.forgeAssetGet),
         "exportCurrentForgeAsset()": .tool(.forgeAssetExport),
         "exportCurrentForgeAssetToLinkedRepo()": .tool(.forgeAssetExportRepo),
         "detectRepoAssetDirectory()": .excluded(readHelper),

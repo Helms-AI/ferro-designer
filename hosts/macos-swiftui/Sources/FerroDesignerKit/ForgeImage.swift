@@ -1,0 +1,242 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+/// An image model, reached through the coding harness that is signed in to it.
+public enum ForgeImageModel: String, CaseIterable, Codable, Sendable {
+    case astra
+    case nanoBanana = "nano-banana"
+
+    public var title: String {
+        switch self {
+        case .astra: return "Astra 6.3"
+        case .nanoBanana: return "Nano Banana"
+        }
+    }
+
+    /// The harness's name for people, its command and its ID in harness detection.
+    public var harnessTitle: String { self == .astra ? "Codex" : "Antigravity" }
+    var command: String { self == .astra ? "codex" : "agy" }
+    public var harnessID: String { self == .astra ? "codex" : "antigravity" }
+
+    public var strengths: String {
+        switch self {
+        case .astra: return "Crisp edges, lettering, flat marks and cut-outs; 1536 pixels wide"
+        case .nanoBanana: return "Materials, light and product photography; keeps a subject alike across pictures"
+        }
+    }
+}
+
+public enum ForgeImageShape: String, CaseIterable, Codable, Sendable {
+    case square, landscape, portrait, wide, tall
+
+    var ratio: String {
+        switch self {
+        case .square: return "1:1"
+        case .landscape: return "3:2"
+        case .portrait: return "2:3"
+        case .wide: return "16:9"
+        case .tall: return "9:16"
+        }
+    }
+}
+
+/// The picture of an `image` asset. The file sits beside the asset's record.
+public struct ForgeImage: Codable, Equatable, Sendable {
+    public var width: Int
+    public var height: Int
+    public var model: ForgeImageModel
+    public var shape: ForgeImageShape
+    /// What the picture was made from: asset IDs and file names.
+    public var references: [String]
+}
+
+public struct ForgeImageRequest: Sendable {
+    public var prompt: String
+    public var model: ForgeImageModel
+    public var shape: ForgeImageShape
+    public var references: [URL]
+
+    public init(prompt: String, model: ForgeImageModel, shape: ForgeImageShape, references: [URL] = []) {
+        self.prompt = prompt
+        self.model = model
+        self.shape = shape
+        self.references = references
+    }
+}
+
+public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
+    case harnessMissing(ForgeImageModel)
+    case harnessFailed(String)
+    case noPicture(String)
+    case notAPicture(String)
+    case timeout
+    case cannotEncode(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .harnessMissing(let model): return "\(model.title) needs \(model.harnessTitle), which isn't installed"
+        case .harnessFailed(let reason): return "the image could not be made: \(reason)"
+        case .noPicture(let reply): return "the model finished without a picture" + (reply.isEmpty ? "" : ": \(reply)")
+        case .notAPicture(let name): return "\(name) is not a picture that can be read"
+        case .timeout: return "the image took too long; try again"
+        case .cannotEncode(let format): return "this Mac cannot write \(format) pictures"
+        }
+    }
+}
+
+public protocol ImageGenerating: Sendable {
+    func isAvailable(_ model: ForgeImageModel) -> Bool
+    func generate(_ request: ForgeImageRequest) async throws -> CGImage
+}
+
+/// Asks an installed harness to use its own image tool. The harness works in a new, empty folder.
+public struct HarnessImageGenerator: ImageGenerating {
+    let processRunner: any ProcessRunning
+    /// Where Antigravity keeps the pictures of each conversation.
+    let agentPicturesURL: URL
+    /// How long to wait for a picture that is still being written when the harness ends.
+    let settleSeconds: Double
+    let timeoutSeconds: TimeInterval
+
+    public init(processRunner: any ProcessRunning = LiveProcessRunner(), agentPicturesURL: URL? = nil,
+                settleSeconds: Double = 60, timeoutSeconds: TimeInterval = 420) {
+        self.processRunner = processRunner
+        self.agentPicturesURL = agentPicturesURL ?? URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true)
+        self.settleSeconds = settleSeconds
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    public func isAvailable(_ model: ForgeImageModel) -> Bool { processRunner.resolveExecutable(model.command) != nil }
+
+    public func generate(_ request: ForgeImageRequest) async throws -> CGImage {
+        guard let command = processRunner.resolveExecutable(request.model.command) else {
+            throw ForgeImageError.harnessMissing(request.model)
+        }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("ferro-designer-image-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: folder) }
+        var references: [String] = []
+        for (index, file) in request.references.enumerated() {
+            let name = "reference-\(index + 1).png"
+            try PictureFile.write(try PictureFile.read(file), to: folder.appendingPathComponent(name), format: .png)
+            references.append(name)
+        }
+        let instruction = Self.instruction(request, references: references)
+        switch request.model {
+        case .astra:
+            let pictures = references.flatMap { ["-i", folder.appendingPathComponent($0).path] }
+            let reply = try await run(command, ["exec", "--skip-git-repo-check", "--ephemeral"] + pictures + ["-s", "workspace-write", "-"],
+                                      stdin: instruction, in: folder)
+            return try await picture(in: folder, excluding: Set(references), reply: reply)
+        case .nanoBanana:
+            let output = try await run(command, ["--mode", "accept-edits", "--add-dir", folder.path, "--output-format", "json", "-p", instruction],
+                                       stdin: nil, in: folder)
+            let reply = ToolValue(json: output)
+            // The ID becomes a folder name, so it must be a plain UUID.
+            guard let id = reply?["conversation_id"]?.textValue, UUID(uuidString: id) != nil else {
+                throw ForgeImageError.noPicture("no conversation was reported")
+            }
+            return try await picture(in: agentPicturesURL.appendingPathComponent(id, isDirectory: true), excluding: [],
+                                     reply: reply?["response"]?.textValue ?? "")
+        }
+    }
+
+    static func instruction(_ request: ForgeImageRequest, references: [String]) -> String {
+        var lines = [
+            "Use your built-in image generation tool to make exactly one picture. Do not draw it with code.",
+            request.model == .astra ? "Save it as out.png in the current directory." : "Wait until the picture is finished.",
+            "Aspect ratio: \(request.shape.ratio)."
+        ]
+        if !references.isEmpty {
+            lines.append("Use these pictures in the current directory as references, and keep their subject recognisable: \(references.joined(separator: ", ")).")
+        }
+        lines += ["", request.prompt, "", "Then reply with one short sentence."]
+        return lines.joined(separator: "\n")
+    }
+
+    private func run(_ command: String, _ args: [String], stdin: String?, in folder: URL) async throws -> String {
+        let result = await processRunner.run(executable: command, args: args, stdinData: stdin.map { Data($0.utf8) }, cwd: folder, timeoutSeconds: timeoutSeconds)
+        try Task.checkCancellation()
+        if result.timedOut { throw ForgeImageError.timeout }
+        guard result.exitCode == 0 else {
+            let reason = SecretRedactor.redact(result.stderr.isEmpty ? result.stdout : result.stderr)
+            throw ForgeImageError.harnessFailed(String(reason.trimmingCharacters(in: .whitespacesAndNewlines).suffix(400)))
+        }
+        return result.stdout
+    }
+
+    /// The newest readable picture in `folder`. Waits while there is none, because a harness may end first.
+    private func picture(in folder: URL, excluding known: Set<String>, reply: String) async throws -> CGImage {
+        let deadline = Date().addingTimeInterval(settleSeconds)
+        repeat {
+            let files = (try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)) ?? []
+            let newest = files
+                .filter { ["png", "jpg", "jpeg", "webp"].contains($0.pathExtension.lowercased()) && !known.contains($0.lastPathComponent) }
+                .sorted { Self.changed($0) > Self.changed($1) }
+            for file in newest { if let image = try? PictureFile.read(file) { return image } }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        } while Date() < deadline
+        throw ForgeImageError.noPicture(String(SecretRedactor.redact(reply).suffix(300)))
+    }
+
+    private static func changed(_ file: URL) -> Date {
+        (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+    }
+}
+
+public enum PictureFormat: String, CaseIterable, Sendable {
+    case png, jpg, avif
+
+    init?(fileExtension: String) {
+        let name = fileExtension.lowercased()
+        self.init(rawValue: name == "jpeg" ? "jpg" : name)
+    }
+
+    var type: UTType? {
+        switch self {
+        case .png: return .png
+        case .jpg: return .jpeg
+        case .avif: return UTType("public.avif")
+        }
+    }
+}
+
+public enum PictureFile {
+    static let maxPixels = 64_000_000
+
+    /// The data is read first, so the picture stays usable after its file is deleted.
+    public static func read(_ file: URL) throws -> CGImage {
+        guard let data = try? Data(contentsOf: file), let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width * height <= maxPixels,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw ForgeImageError.notAPicture(file.lastPathComponent) }
+        return image
+    }
+
+    /// Writes `image`, made smaller when it is wider than `width`. Only the pixels are kept, not the source's metadata.
+    public static func write(_ image: CGImage, to file: URL, format: PictureFormat, width: Int? = nil) throws {
+        let sized = width.flatMap { $0 < image.width ? scaled(image, width: $0) : nil } ?? image
+        let data = NSMutableData()
+        guard let type = format.type, let target = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+            throw ForgeImageError.cannotEncode(format.rawValue)
+        }
+        CGImageDestinationAddImage(target, sized, [kCGImageDestinationLossyCompressionQuality: format == .avif ? 0.62 : 0.84] as CFDictionary)
+        guard CGImageDestinationFinalize(target) else { throw ForgeImageError.cannotEncode(format.rawValue) }
+        try (data as Data).write(to: file, options: .atomic)
+    }
+
+    public static func scaled(_ image: CGImage, width: Int) -> CGImage? {
+        let height = max(1, Int((Double(image.height) * Double(width) / Double(image.width)).rounded()))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+}

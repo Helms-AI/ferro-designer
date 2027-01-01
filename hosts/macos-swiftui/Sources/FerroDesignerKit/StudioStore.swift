@@ -119,6 +119,7 @@ public final class StudioStore {
     // Asset Forge (Clean Full-Bleed Viewer + Live Harness Generation)
     public var currentForgeAsset: ForgeAsset? = nil
     public var forgeHistory: [ForgeAsset] = []
+    public internal(set) var forgeImagesInProgress = 0
     public var activeForgePrompt: String = ""
     public var isForging: Bool = false
     public var forgeError: String? = nil
@@ -291,6 +292,7 @@ public final class StudioStore {
     public let persistence: any PersistenceStoring
     public let harnessDiscovery: any HarnessDiscovering
     public let assetGenerator: any AssetGenerating
+    public let imageGenerator: any ImageGenerating
     public let assistantEngine: any AssistantServing
     public let githubService: any GitHubServing
     public let repoRecommender: any RepoRecommending
@@ -316,6 +318,7 @@ public final class StudioStore {
         persistence: any PersistenceStoring = DiskPersistenceStore(),
         harnessDiscovery: any HarnessDiscovering = LiveHarnessDiscoveryService(),
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(),
+        imageGenerator: any ImageGenerating = HarnessImageGenerator(),
         assistantEngine: any AssistantServing = LiveAssistantEngine(),
         githubService: any GitHubServing = LiveGitHubService(),
         repoRecommender: any RepoRecommending = LiveRepoRecommendationService(),
@@ -337,6 +340,7 @@ public final class StudioStore {
         self.persistence = persistence
         self.harnessDiscovery = harnessDiscovery
         self.assetGenerator = assetGenerator
+        self.imageGenerator = imageGenerator
         self.assistantEngine = assistantEngine
         self.githubService = githubService
         self.repoRecommender = repoRecommender

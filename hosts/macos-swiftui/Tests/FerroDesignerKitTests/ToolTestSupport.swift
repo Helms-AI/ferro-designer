@@ -48,6 +48,7 @@ struct ToolHarness {
     init(
         assistantEngine: any AssistantServing = ScriptedAssistant([]),
         assetGenerator: any AssetGenerating = LiveHarnessAssetGenerator(processRunner: OfflineProcessRunner()),
+        imageGenerator: any ImageGenerating = HarnessImageGenerator(processRunner: OfflineProcessRunner()),
         githubService: any GitHubServing = LiveGitHubService(processRunner: OfflineProcessRunner()),
         processRunner: any ProcessRunning = OfflineProcessRunner(),
         designMarkdownLibrary: any DesignMarkdownLibrary = OfflineDesignMarkdownLibrary()
@@ -63,6 +64,7 @@ struct ToolHarness {
             persistence: persistence,
             harnessDiscovery: OfflineHarnessDiscovery(),
             assetGenerator: assetGenerator,
+            imageGenerator: imageGenerator,
             assistantEngine: assistantEngine,
             githubService: githubService,
             webConnectorRegistry: WebConnectorRegistryBridge(configDirectory: root.appendingPathComponent("connectors", isDirectory: true)),

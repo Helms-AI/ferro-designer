@@ -1,0 +1,174 @@
+import XCTest
+import AppKit
+@testable import FerroDesignerKit
+
+/// Stands in for the codex and agy commands: records the call and leaves a picture where the real one would.
+private final class FakeImageHarness: ProcessRunning, @unchecked Sendable {
+    struct Call: Sendable { let executable: String; let args: [String]; let stdin: String; let inputs: [String] }
+    private let lock = NSLock()
+    private var recorded: [Call] = []
+    let installed: Set<String>
+    let agentHome: URL
+    let picture: Data?
+    let conversation: String
+
+    init(installed: Set<String> = ["codex", "agy"], agentHome: URL, picture: Data?, conversation: String = "0a1b2c3d-0000-4000-8000-0123456789ab") {
+        self.installed = installed
+        self.agentHome = agentHome
+        self.picture = picture
+        self.conversation = conversation
+    }
+
+    var calls: [Call] { lock.withLock { recorded } }
+    func resolveExecutable(_ name: String) -> String? { installed.contains(name) ? "/fake/\(name)" : nil }
+
+    func run(executable: String, args: [String], stdinData: Data?, cwd: URL?, timeoutSeconds: TimeInterval) async -> ProcessResult {
+        let fm = FileManager.default
+        let inputs = cwd.flatMap { try? fm.contentsOfDirectory(atPath: $0.path) } ?? []
+        let call = Call(executable: executable, args: args, stdin: stdinData.map { String(decoding: $0, as: UTF8.self) } ?? "", inputs: inputs.sorted())
+        lock.withLock { recorded.append(call) }
+        if executable.hasSuffix("agy") {
+            let folder = agentHome.appendingPathComponent(conversation, isDirectory: true)
+            if let picture {
+                try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? picture.write(to: folder.appendingPathComponent("core_1.jpg"))
+            }
+            return ProcessResult(exitCode: 0, stdout: "{\"conversation_id\":\"\(conversation)\",\"status\":\"SUCCESS\",\"response\":\"done\"}", stderr: "")
+        }
+        if let picture, let cwd { try? picture.write(to: cwd.appendingPathComponent("out.png")) }
+        return ProcessResult(exitCode: 0, stdout: "out.png", stderr: "")
+    }
+}
+
+@MainActor
+final class ForgeImageTests: XCTestCase {
+    private var agentHome: URL!
+
+    override func setUp() async throws {
+        agentHome = FileManager.default.temporaryDirectory.appendingPathComponent("agent-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: agentHome) }
+
+    private func png(_ width: Int = 60, _ height: Int = 40) throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0.8, green: 0.1, blue: 0.1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return try XCTUnwrap(NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:]))
+    }
+
+    private func harness(_ runner: FakeImageHarness) throws -> ToolHarness {
+        try ToolHarness(imageGenerator: HarnessImageGenerator(processRunner: runner, agentPicturesURL: agentHome, settleSeconds: 0.2))
+    }
+
+    func testAstraPictureIsSavedWithItsSourceAndReturnedAsAPicture() async throws {
+        let runner = FakeImageHarness(agentHome: agentHome, picture: try png())
+        let h = try harness(runner)
+        defer { h.cleanUp() }
+        let r = await h.call(.forgeImageGenerate, ["prompt": "a steel core", "title": "Steel core", "model": "astra", "shape": "wide"])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        let asset = try XCTUnwrap(h.store.forgeHistory.first)
+        XCTAssertEqual(asset.kind, .image)
+        XCTAssertEqual(asset.title, "Steel core")
+        XCTAssertEqual(asset.image?.width, 60)
+        XCTAssertEqual(asset.image?.model, .astra)
+        XCTAssertEqual(h.store.currentForgeAsset?.id, asset.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(h.store.forgeImageURL(asset)).path))
+        XCTAssertEqual(ToolImages.attachments(in: r.body.jsonString).count, 1)
+        XCTAssertEqual(h.store.persistence.loadForgeHistory().first?.image, asset.image)
+
+        let call = try XCTUnwrap(runner.calls.first)
+        XCTAssertTrue(call.executable.hasSuffix("codex"))
+        XCTAssertTrue(call.stdin.contains("a steel core"))
+        XCTAssertTrue(call.stdin.contains("16:9"))
+        XCTAssertTrue(call.args.contains("workspace-write"))
+        XCTAssertFalse(call.args.contains { $0.contains("dangerously") })
+    }
+
+    func testBrandColoursAreAddedUnlessTurnedOff() async throws {
+        let runner = FakeImageHarness(agentHome: agentHome, picture: try png())
+        let h = try harness(runner)
+        defer { h.cleanUp() }
+        let accent = try XCTUnwrap(h.store.activeDesignSystem).resolvedTokenValue(named: "color.accent", lightMode: false, fallback: "none")
+        _ = await h.call(.forgeImageGenerate, ["prompt": "a core", "model": "astra"])
+        _ = await h.call(.forgeImageGenerate, ["prompt": "a core", "model": "astra", "use_brand": false])
+        XCTAssertTrue(runner.calls[0].stdin.contains(accent), runner.calls[0].stdin)
+        XCTAssertFalse(runner.calls[1].stdin.contains(accent))
+    }
+
+    func testNanoBananaPictureIsCollectedFromItsConversation() async throws {
+        let runner = FakeImageHarness(agentHome: agentHome, picture: try png(90, 60))
+        let h = try harness(runner)
+        defer { h.cleanUp() }
+        let r = await h.call(.forgeImageGenerate, ["prompt": "a core", "model": "nano-banana"])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(h.store.forgeHistory.first?.image?.width, 90)
+        XCTAssertTrue(try XCTUnwrap(runner.calls.first).args.contains("accept-edits"))
+    }
+
+    func testAConversationNameCannotPointOutsideTheAgentFolder() async throws {
+        let runner = FakeImageHarness(agentHome: agentHome, picture: try png(), conversation: "../elsewhere")
+        let h = try harness(runner)
+        defer { h.cleanUp(); try? FileManager.default.removeItem(at: agentHome.deletingLastPathComponent().appendingPathComponent("elsewhere")) }
+        let r = await h.call(.forgeImageGenerate, ["prompt": "a core", "model": "nano-banana"])
+        XCTAssertTrue(r.isError)
+        XCTAssertTrue(h.store.forgeHistory.isEmpty)
+    }
+
+    func testReferencesAreCopiedInAndRefiningAPictureUsesItAsOne() async throws {
+        let runner = FakeImageHarness(agentHome: agentHome, picture: try png())
+        let h = try harness(runner)
+        defer { h.cleanUp() }
+        _ = await h.call(.forgeImageGenerate, ["prompt": "a core", "title": "Core", "model": "astra"])
+        let first = try XCTUnwrap(h.store.forgeHistory.first)
+        let r = await h.call(.forgeAssetRefine, ["asset": .string(first.id), "prompt": "warmer light"])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(runner.calls[1].inputs, ["reference-1.png"])
+        XCTAssertEqual(h.store.forgeHistory.first?.image?.references, [first.id])
+        XCTAssertEqual(h.store.forgeHistory.count, 2)
+
+        let notes = h.root.appendingPathComponent("notes.txt")
+        try Data("private".utf8).write(to: notes)
+        let refused = await h.call(.forgeImageGenerate, ["prompt": "x", "references": .strings([notes.path])])
+        XCTAssertTrue(refused.isError, "only pictures may be sent")
+        XCTAssertEqual(runner.calls.count, 2)
+    }
+
+    func testMissingHarnessAndMissingPictureSayWhatHappened() async throws {
+        let none = try harness(FakeImageHarness(installed: [], agentHome: agentHome, picture: nil))
+        defer { none.cleanUp() }
+        let a = await none.call(.forgeImageGenerate, ["prompt": "x", "model": "astra"])
+        XCTAssertTrue(a.isError)
+        XCTAssertTrue(a.body.jsonString.contains("Codex"), a.body.jsonString)
+        let models = await none.call(.forgeImageModels)
+        XCTAssertEqual(models.body["models"]?.arrayValue?.compactMap { $0["available"] }, [.bool(false), .bool(false)])
+
+        let empty = try harness(FakeImageHarness(agentHome: agentHome, picture: nil))
+        defer { empty.cleanUp() }
+        let b = await empty.call(.forgeImageGenerate, ["prompt": "x", "model": "astra"])
+        XCTAssertTrue(b.isError)
+        XCTAssertTrue(empty.store.forgeHistory.isEmpty)
+    }
+
+    func testPictureExportsToSizeAndJoinsTheDesignSystem() async throws {
+        let h = try harness(FakeImageHarness(agentHome: agentHome, picture: try png(400, 200)))
+        defer { h.cleanUp() }
+        _ = await h.call(.forgeImageGenerate, ["prompt": "a core", "title": "Core", "model": "astra"])
+        let out = await h.call(.forgeAssetExport, ["format": "jpg", "width": 200])
+        XCTAssertFalse(out.isError, out.body.jsonString)
+        let path = try XCTUnwrap(out.body["paths"]?.arrayValue?.first?.textValue)
+        XCTAssertTrue(path.hasSuffix("core.jpg"))
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil))
+        XCTAssertEqual(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width, 200)
+        let svg = await h.call(.forgeAssetExport, ["format": "svg"])
+        XCTAssertTrue(svg.isError)
+
+        let joined = await h.call(.forgeAssetAttach, ["variant": "dark"])
+        XCTAssertFalse(joined.isError, joined.body.jsonString)
+        let entry = try XCTUnwrap(h.store.activeDesignSystem?.assets.first { $0.id == "core-dark" })
+        XCTAssertEqual(entry.mimeType, "image/png")
+        let file = h.store.persistence.bundleDirectoryURL(for: "ferro-core").appendingPathComponent(entry.relativePath)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+}
