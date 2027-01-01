@@ -28,8 +28,11 @@ private enum PassCellForm: CaseIterable {
     /// A smaller picture with the version under it.
     case small
 
+    /// The size of a picture in the two larger forms. The pictures are drawn at this size.
+    static let fullPictureSize = CGSize(width: 64, height: 40)
+
     var pictureSize: CGSize {
-        self == .small ? CGSize(width: 48, height: 30) : AssetForgeView.passPictureSize
+        self == .small ? CGSize(width: 48, height: 30) : Self.fullPictureSize
     }
 }
 
@@ -42,8 +45,6 @@ struct AssetForgeView: View {
     @State private var passSnapshotter: ForgeSceneSnapshotter?
     /// True on a machine with no graphics device: the filmstrip then shows no picture slot.
     @State private var cannotDrawPassPictures = false
-
-    fileprivate static let passPictureSize = CGSize(width: 64, height: 40)
 
     private var clonedRepos: [LinkedRepo] {
         (store.activeProject?.repos ?? []).filter { !($0.localPath ?? "").isEmpty }
@@ -97,7 +98,7 @@ struct AssetForgeView: View {
         var drawn: [ForgePass: CGImage] = [:]
         for pass in ForgePass.allCases {
             guard let scene = asset.scene(at: pass) else { continue }
-            drawn[pass] = snapshotter.picture(of: scene, size: Self.passPictureSize, scale: 2)
+            drawn[pass] = snapshotter.picture(of: scene, size: PassCellForm.fullPictureSize, scale: 2)
         }
         passPictures = PassPictures(generated: generated, byPass: drawn)
     }
