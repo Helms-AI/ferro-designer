@@ -81,6 +81,15 @@ enum ComponentNaming {
         close()
         return words.isEmpty ? "component" : words.joined(separator: "-").lowercased()
     }
+
+    /// A name code can use: `pricing-card` becomes `PricingCard`. A name that is one already stays.
+    static func codeName(_ written: String) -> String {
+        var name = written
+        if name.wholeMatch(of: /[A-Z][A-Za-z0-9]*/) == nil {
+            name = kebabCase(name).split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+        }
+        return name.first?.isLetter == true ? name : "Component" + name
+    }
 }
 
 /// A component as HTML and as CSS, ready for a page that has the design system's stylesheet.
