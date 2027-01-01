@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import FerroUIKit
+import FerroWebConnectorsAgent
 import FerroWebConnectorsKit
 
 @MainActor
@@ -341,9 +342,15 @@ public final class StudioStore {
         self.githubService = githubService
         self.repoRecommender = repoRecommender
         self.webConnectorRegistry = webConnectorRegistry
-        self.connectorService = connectorService
-            ?? LiveConnectorService(processRunner: processRunner, registry: webConnectorRegistry, urlOpener: urlOpener)
-        self.mobbinBridge = mobbinBridge ?? MobbinBridgeService(registry: webConnectorRegistry)
+        // One sign-in engine for the app. It signs a person in, and lends the saved sign-in's token to a search.
+        let signIns = webConnectorRegistry.signInCoordinator(urlOpener: urlOpener)
+        self.connectorService = connectorService ?? LiveConnectorService(
+            processRunner: processRunner,
+            registry: webConnectorRegistry,
+            urlOpener: urlOpener,
+            access: InProcessConnectorAccess(coordinator: signIns)
+        )
+        self.mobbinBridge = mobbinBridge ?? MobbinBridgeService(registry: webConnectorRegistry, tokens: signIns)
         self.designMarkdownLibrary = designMarkdownLibrary
         self.connectorWatcher = webConnectorRegistry.makeWatcher()
         self.storageSyncService = storageSyncService
@@ -866,12 +873,7 @@ public final class StudioStore {
         mobbinSearchError = nil
         defer { mobbinSearchLoading = false }
         do {
-            let results = try await mobbinBridge.searchScreens(
-                query: query,
-                platform: platform,
-                limit: 12,
-                configuredMcpServers: configuredMcpServerNames
-            )
+            let results = try await mobbinBridge.searchScreens(query: query, platform: platform, limit: 12)
             mobbinSearchResults = results
             return results
         } catch {

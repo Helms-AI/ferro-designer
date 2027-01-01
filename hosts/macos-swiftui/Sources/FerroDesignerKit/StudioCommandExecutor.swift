@@ -877,7 +877,7 @@ public enum StudioCommandExecutor {
                     "screens": list
                 ])
             case .failure(let err):
-                return fail(err.localizedDescription)
+                return fail(MobbinBridgeService.toolMessage(for: err))
             }
         default:
             return fail("\(capabilityID.rawValue) runs through StudioToolDispatcher, not the disk executor")

@@ -124,6 +124,10 @@ public struct WebConnectorRegistryBridge: Sendable {
             if spec.blockedByPolicy {
                 status = "Policy Locked"
                 connected = false
+            } else if let acct = defaultAccount, acct.status == .needsReauth {
+                // The service turned the saved sign-in down. Its item is still in the vault, but it no longer works.
+                status = acct.status.displayName
+                connected = false
             } else if let acct = defaultAccount, (acct.status == .connected || hasVaultSecret) {
                 status = (acct.label == "default") ? "Connected · Keychain" : "Connected · \(acct.label)"
                 connected = true

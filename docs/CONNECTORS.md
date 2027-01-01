@@ -30,9 +30,17 @@ A service added with **Add Custom Service** has no app registered ahead of time.
 
 Older versions saved one bare access token per service. On start, the app moves each one into the shared sign-in vault and then deletes the old Keychain item. An old item stays in place when its token endpoint is unknown or Keychain refuses the new item. The audit log names the services that moved, never a token.
 
-### Local MCP pass-through
+### Mobbin search
 
-If an authenticated local MCP server (e.g., Figma MCP) is already installed and signed in on the machine, Ferro Designer can reuse it immediately with **zero double-login**.
+Mobbin search (the reference browser and `mobbin_search`) runs as the Mobbin account you signed in with. It calls Mobbin's own MCP server, which the catalog names, and sends only the access token. The engine renews the token when it runs out. No environment variable is involved.
+
+- Without a sign-in, the search asks Mobbin nothing and says to connect Mobbin first.
+- When Mobbin turns the saved sign-in down and it cannot be renewed, the search says the sign-in has expired, and the Connectors row stops showing Mobbin as connected.
+- Search covers Web and iOS. Mobbin needs a Pro, Team or Enterprise plan.
+
+### MCP servers of your assistant tools
+
+When one of your assistant tools already has an MCP server for a service (e.g., Figma MCP), the row shows `Connected · MCP`. The assistant can use that server. Ferro Designer does not call it itself, so Mobbin search still needs its own sign-in.
 
 ## 3. Built-In v0.1 Connectors
 
