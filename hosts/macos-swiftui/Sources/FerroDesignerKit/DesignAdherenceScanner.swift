@@ -317,8 +317,8 @@ public enum DesignAdherenceScanner {
         func evaluateContrastPair() {
             guard let fg = blockFG, let bg = blockBG else { return }
             let ratio = PaletteRGB.wcagContrastRatio(PaletteRGB(hex: fg.hex), PaletteRGB(hex: bg.hex))
-            if ratio < 4.5 {
-                let ratioStr = String(format: "%.2f", ratio)
+            if !ContrastLevel(ratio: ratio).meetsAA {
+                let ratioText = ContrastLevel.ratioText(ratio, decimals: 2)
                 out.append(AdherenceViolation(
                     filePath: relPath,
                     line: fg.line,
@@ -329,7 +329,7 @@ public enum DesignAdherenceScanner {
                     foundValue: "\(fg.hex) on \(bg.hex)",
                     suggestedToken: "color.text.primary",
                     suggestedValue: nil,
-                    message: "Contrast ratio \(ratioStr):1 (\(fg.hex) on \(bg.hex)) is below WCAG AA 4.5:1."
+                    message: "Contrast ratio \(ratioText) (\(fg.hex) on \(bg.hex)) is below WCAG AA 4.5:1."
                 ))
             }
             blockFG = nil

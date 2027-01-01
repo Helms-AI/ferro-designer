@@ -369,17 +369,9 @@ struct DesignSystemStudioView: View {
                                     showCutReleaseSheet = true
                                 }
                             }
-                            let contrastAudits = ColorScience.auditContrastMatrix(for: ds, lightMode: isLight)
-                            let failingPairs = contrastAudits.filter { !$0.passesWCAG || !$0.passesAPCA }.count
-                            let passingPairs = contrastAudits.count - failingPairs
-                            StatusTag(
-                                failingPairs > 0
-                                    ? "\(passingPairs)/\(contrastAudits.count) contrast"
-                                    : tokens.contrastGrade,
-                                tone: failingPairs > 0
-                                    ? Color(rgb: stagePalette.warning)
-                                    : (tokens.contrastRatio >= 4.5 ? Color(rgb: stagePalette.success) : Color(rgb: stagePalette.warning)),
-                                cornerRadius: stagePalette.radiusSm
+                            ContrastStandingTag(
+                                standing: ContrastStanding(designSystem: ds, lightMode: isLight),
+                                palette: stagePalette
                             )
                             .fixedSize()
                             FerroPrimaryButton(title: "Save Bundle", palette: p) {
@@ -707,11 +699,10 @@ struct DesignSystemStudioView: View {
         let activeHex = ds.resolvedColorHex(named: tok.name, lightMode: lightMode, fallback: tok.value)
         let darkHex = ds.resolvedColorHex(named: tok.name, lightMode: false, fallback: tok.value)
         let lightHex = ds.resolvedColorHex(named: tok.name, lightMode: true, fallback: tok.value)
-        let lowerName = tok.name.lowercased()
-        let contrastBg = (lowerName.contains("on.accent") || lowerName.contains("on-accent") || lowerName.contains("accent.fg") || lowerName.contains("accent-fg") || lowerName.contains("primary.fg"))
-            ? t.accentRGB
-            : t.canvasRGB
-        let ratio = activeHex.hasPrefix("#") ? PaletteRGB.wcagContrastRatio(PaletteRGB(hex: activeHex), contrastBg) : 0
+        // The score is the one the contrast audit gives this colour. A system that names its canvas another way
+        // is scored against the canvas of the preview.
+        let ratio = ds.contrastOnItsBackground(tokenNamed: tok.name, lightMode: lightMode)
+            ?? (activeHex.hasPrefix("#") ? PaletteRGB.wcagContrastRatio(PaletteRGB(hex: activeHex), t.canvasRGB) : 0)
         let cssName = tok.cssVar.isEmpty ? "--\(tok.name.replacingOccurrences(of: ".", with: "-"))" : tok.cssVar
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -765,9 +756,9 @@ struct DesignSystemStudioView: View {
                         .foregroundStyle(Color(rgb: p.textSecondary))
                     Spacer()
                     if ratio > 0 {
-                        Text(String(format: "%.1f:1", ratio))
+                        Text(ContrastLevel.ratioText(ratio))
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(ratio >= 4.5 ? Color(rgb: p.success) : Color(rgb: p.textMuted))
+                            .foregroundStyle(ContrastLevel(ratio: ratio).meetsAA ? Color(rgb: p.success) : Color(rgb: p.textMuted))
                     }
                 }
                 if !tok.usage.isEmpty {
@@ -1674,7 +1665,7 @@ struct DesignSystemStudioView: View {
                 Circle().fill(t.accent).frame(width: 14, height: 14)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(t.textPrimary)
-                    Text("\(t.canvasRGB.hexString) · \(String(format: "%.1f:1", t.contrastRatio))")
+                    Text("\(t.canvasRGB.hexString) · text \(ContrastLevel.ratioText(t.textContrastRatio))")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(t.textSecondary)
                 }
@@ -2909,7 +2900,7 @@ struct DesignReferencesSheet: View {
                         }
                     }
                     HStack(spacing: 8) {
-                        Text("\(report.isDarkDominant ? "Dark dominant" : "Light dominant") · \(String(format: "%.1f:1", report.suggestedContrastRatio)) · \(report.aiModelLabel)")
+                        Text("\(report.isDarkDominant ? "Dark dominant" : "Light dominant") · \(ContrastLevel.ratioText(report.suggestedContrastRatio)) · \(report.aiModelLabel)")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(Color(rgb: p.textSecondary))
                         Spacer()
@@ -3266,8 +3257,8 @@ private struct ArtDirectionExplorerSheet: View {
 
             // Honest metrics strip
             HStack(spacing: 10) {
-                metricPill("WCAG", String(format: "%.1f:1", candidate.wcagMinRatio), ok: candidate.wcagMinRatio >= 4.5, palette: p)
-                metricPill("APCA", String(format: "Lc %.0f", abs(candidate.apcaMinLc)), ok: abs(candidate.apcaMinLc) >= 60, palette: p)
+                metricPill("WCAG", ContrastLevel.ratioText(candidate.wcagMinRatio), ok: ContrastLevel(ratio: candidate.wcagMinRatio).meetsAA, palette: p)
+                metricPill("APCA", ContrastLevel.lcText(candidate.apcaMinLc), ok: abs(candidate.apcaMinLc) >= 60, palette: p)
                 Spacer()
                 Text("Score \(candidate.guardrailScore)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
