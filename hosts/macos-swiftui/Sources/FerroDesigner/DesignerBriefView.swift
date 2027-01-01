@@ -9,6 +9,7 @@ struct DesignerBriefView: View {
     @State private var selection: DesignerThreadEvent?
     @State private var errorMessage: String?
     @State private var saved = false
+    @State private var showingDirections = false
 
     private var palette: ThemePalette { store.activePalette }
     private var events: [DesignerThreadEvent] { store.activeDesignerEvents }
@@ -43,6 +44,10 @@ struct DesignerBriefView: View {
                     VStack(alignment: .leading, spacing: 17) {
                         DesignerJobList(store: store, brief: brief)
                         lines("Goals", brief.outcomes)
+                        FerroSecondaryButton(title: "Explore directions", palette: palette) { showingDirections = true }
+                            .sheet(isPresented: $showingDirections) {
+                                DesignerDirectionsView(store: store, brief: brief)
+                            }
                         lines("Keep in the design", brief.constraints)
                         lines("References", brief.references)
                         lines("Participants", store.activeDesignerParticipants)

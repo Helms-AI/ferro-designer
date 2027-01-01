@@ -71,7 +71,8 @@ public enum DesignerDirectionTools: StudioToolModule {
             "brief": .string(board.brief), "headline": .string(board.headline), "body": .string(board.body),
             "action": .string(board.action), "widths": .array(board.widths.map(ToolValue.int)),
             "directions": try ToolValue(encoding: board.directions), "warnings": .strings(board.warnings),
-            "decisions": try ToolValue(encoding: board.decisions), "references": .strings(board.request.references),
+            "decisions": try ToolValue(encoding: board.decisions),
+            "references": .strings(board.sourceBrief.references + board.request.references),
             "lesson_ids": .strings(board.lessons.map(\.id)), "trial_ids": .strings(board.trials.map(\.id)),
             "audience": .string(board.request.audience), "exclusions": .strings(board.request.exclusions),
             "marks": try ToolValue(encoding: board.marks), "rights": .text(board.request.rights)

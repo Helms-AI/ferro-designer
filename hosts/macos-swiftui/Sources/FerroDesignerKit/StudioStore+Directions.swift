@@ -19,6 +19,11 @@ extension StudioStore {
         if let cached = try request.existing(in: directionArchive.read()) {
             return try sources.checked(cached)
         }
+        let snapshot = try designerThread(projectID: request.project, threadID: request.thread)
+        guard let brief = snapshot.brief, brief.threadID == request.thread, brief.projectID == request.project,
+              brief.revision == request.revision else {
+            throw StudioToolError.failed("Choose an existing project brief at its current revision.")
+        }
         let lessons = try request.lessonIDs.map { id in
             guard let lesson = designLessons.first(where: { $0.id == id }) else {
                 throw StudioToolError.notFound(kind: "design lesson", id: id)
@@ -32,7 +37,8 @@ extension StudioStore {
             return trial
         }
         let brand = sources.brand
-        let content = [request.brief, request.audience, request.headline, brand.idea]
+        let feedback = snapshot.events.last(where: { $0.kind == .feedback })?.message ?? ""
+        let content = [brief.summary, feedback, request.brief, request.audience, request.headline, brand.idea]
             + brand.voice + brand.rules + request.exclusions + lessons.map(\.lesson) + trials.flatMap(\.notes)
         let options = await ArtDirectionExplorerService.explore(
             brief: content.joined(separator: "\n"), baseSystem: sources.system)
@@ -41,11 +47,13 @@ extension StudioStore {
         guard directions.count == request.count else { throw StudioToolError.failed("Could not prepare enough distinct directions.") }
         let board = DesignerDirectionBoard(
             id: UUID().uuidString, systemID: sources.system.id, systemRevision: sources.system.computeLockSha256(),
-            brandName: brand.name.isEmpty ? sources.system.name : brand.name, voice: brand.voice, rules: brand.rules,
+            brandName: brand.name.isEmpty ? sources.system.name : brand.name, sourceBrief: brief,
+            decisionRevision: snapshot.decisionRevision, voice: brand.voice, rules: brand.rules,
             directions: directions, lessons: lessons, trials: trials, warnings: sources.warnings, request: request,
             marks: sources.artwork.map(\.mark))
         let latest = try DirectionSources(store: self, request: request)
-        guard latest.system == sources.system, latest.brand == brand, latest.artwork.map(\.mark) == board.marks else {
+        guard try isCurrentDirectionBoard(board), latest.system == sources.system, latest.brand == brand,
+              latest.artwork.map(\.mark) == board.marks else {
             throw StudioToolError.failed("Brand inputs changed. Review the latest brief and try again.")
         }
         directionBoards = try directionArchive.update { boards in
@@ -58,7 +66,16 @@ extension StudioStore {
         guard let board = try directionArchive.read().first(where: { $0.id == id && $0.projectID == projectID }) else {
             throw StudioToolError.notFound(kind: "comparison board", id: id)
         }
-        return try DirectionSources(store: self, request: board.request).checked(board)
+        var current = try DirectionSources(store: self, request: board.request).checked(board)
+        if try !isCurrentDirectionBoard(board) {
+            current.warnings.append("The brief or feedback changed. Start a new comparison before saving more choices.")
+        }
+        return current
+    }
+
+    func isCurrentDirectionBoard(_ board: DesignerDirectionBoard) throws -> Bool {
+        let snapshot = try designerThread(projectID: board.projectID, threadID: board.threadID)
+        return snapshot.brief == board.sourceBrief && snapshot.decisionRevision == board.decisionRevision
     }
 
     public func directionHTML(boardID: String, directionID: String?, width: Int? = nil) throws -> String {

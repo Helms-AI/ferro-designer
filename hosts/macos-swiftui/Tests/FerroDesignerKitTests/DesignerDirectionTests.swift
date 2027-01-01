@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class DesignerDirectionTests: XCTestCase {
     private var inputs: [String: ToolValue] {
-        ["project": "demo", "thread_id": "launch", "brief_revision": 2, "request_id": "compare",
+        ["project": "demo", "thread_id": "launch", "brief_revision": 1, "request_id": "compare",
          "brief": "Compare ways to introduce a developer tool", "audience": "Mobile developers",
          "headline": "Build a clearer workspace", "body": "Give every project a place.", "action": "Explore tools",
          "directions": 3, "widths": [390, 820, 1440]]
@@ -15,7 +15,15 @@ final class DesignerDirectionTests: XCTestCase {
         let tool = try XCTUnwrap(StudioCapabilityCatalog.descriptor(mcpToolName: "designer_" + name))
         XCTAssertEqual(tool.cliVerb, "designer")
         XCTAssertEqual(tool.cliSubverb, name)
-        return await h.call(tool.id, args, origin: .mcp, live: false).body
+        var arguments = args
+        if name == "explore", arguments["thread_id"] == "launch", let project = args["project"] {
+            let brief = await h.call(.designerBrief, [
+                "project": project, "request_id": "launch", "outcomes": ["Make every workspace easy to find"],
+                "constraints": ["Respect reduced motion"]
+            ], origin: .mcp)
+            arguments["thread_id"] = brief.body["thread_id"]
+        }
+        return await h.call(tool.id, arguments, origin: .mcp, live: false).body
     }
 
     func testExploreAndReopenLocalBoardWithFixedContentAndDifferentCompositions() async throws {
@@ -29,6 +37,7 @@ final class DesignerDirectionTests: XCTestCase {
         XCTAssertEqual(changed["ok"], false)
         let board = try await invoke(h, "board", ["project": "demo", "board_id": id])
         XCTAssertEqual(board["headline"], inputs["headline"])
+        XCTAssertTrue(board["brief"]?.textValue?.contains("Respect reduced motion") == true)
         XCTAssertEqual(board["widths"], inputs["widths"])
         let options = try XCTUnwrap(board["directions"]?.arrayValue)
         XCTAssertEqual(options.count, 3)
@@ -45,7 +54,8 @@ final class DesignerDirectionTests: XCTestCase {
         let h = try ToolHarness()
         defer { h.cleanUp() }
         let invalid: [[String: ToolValue]] = [
-            ["project": "other"], ["thread_id": ""], ["brief_revision": 0], ["headline": ""],
+            ["project": "other"], ["thread_id": ""], ["thread_id": "unknown"], ["brief_revision": 0],
+            ["brief_revision": 4], ["headline": ""],
             ["directions": 4], ["directions": 1], ["widths": [160]], ["widths": [390, 390]],
             ["approve": true], ["fetch": "https://example.org"], ["system": "other"]
         ]
@@ -218,5 +228,29 @@ extension DesignerDirectionTests {
         XCTAssertTrue(original.contains("data-hero=\"index\""))
         observer.reloadPersistedStateFromDisk()
         XCTAssertEqual(observer.directionBoards.first?.revision, 2)
+    }
+}
+
+extension DesignerDirectionTests {
+    func testARevisedBriefPreventsOldBoardsFromApprovingNewWork() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        try await invoke(h, "explore", inputs)
+        let board = try XCTUnwrap(h.store.directionBoards.first)
+        let revision = await h.call(.designerBrief, [
+            "project": "demo", "thread_id": .string(board.threadID), "request_id": "new-brief",
+            "outcomes": ["Build a different landing page"]
+        ], origin: .mcp)
+        XCTAssertFalse(revision.isError, revision.body.jsonString)
+        XCTAssertThrowsError(try h.store.chooseDirection(
+            boardID: board.id, directionID: board.directions[1].id, region: .hero, reason: "Outdated"))
+        do {
+            _ = try await h.store.exploreDirections(
+                projectID: "demo", threadID: board.threadID, briefRevision: 1, brief: "Old brief",
+                headline: "Old", body: "Outdated", action: "Explore")
+            XCTFail("Stale native briefs cannot create a new comparison.")
+        } catch { XCTAssertFalse(error.localizedDescription.isEmpty) }
+        let old = try h.store.directionBoard(id: board.id, projectID: "demo")
+        XCTAssertTrue(old.warnings.joined().lowercased().contains("brief"))
     }
 }

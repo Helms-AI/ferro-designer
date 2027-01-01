@@ -59,6 +59,8 @@ public struct DesignerDirectionBoard: Identifiable, Codable, Equatable, Sendable
     public let systemID: String
     public let systemRevision: String
     public let brandName: String
+    public let sourceBrief: DesignerBrief
+    public let decisionRevision: Int
     public let voice: [String]
     public let rules: [String]
     public let directions: [DesignerDirection]
@@ -72,7 +74,9 @@ public struct DesignerDirectionBoard: Identifiable, Codable, Equatable, Sendable
     public var threadID: String { request.thread }
     public var projectID: String { request.project }
     public var briefRevision: Int { request.revision }
-    public var brief: String { request.brief }
+    public var brief: String {
+        sourceBrief.summary == request.brief ? sourceBrief.summary : sourceBrief.summary + "\n" + request.brief
+    }
     public var headline: String { request.headline }
     public var body: String { request.body }
     public var action: String { request.action }
@@ -110,7 +114,7 @@ extension StudioStore {
         guard expiresAt.map({ $0 > Date() }) ?? true else {
             throw StudioToolError.failed("Choose a future expiration date.")
         }
-        return try editDirectionBoard(id: boardID) { board in
+        return try editDirectionBoard(id: boardID, requireCurrent: true) { board in
             guard board.directions.contains(where: { $0.id == directionID }) else {
                 throw StudioToolError.failed("Choose a direction from this comparison.")
             }
@@ -125,7 +129,7 @@ extension StudioStore {
 
     @discardableResult
     public func forgetDirection(boardID: String, region: DesignerDirectionRegion) throws -> DesignerDirectionBoard {
-        try editDirectionBoard(id: boardID) { board in
+        try editDirectionBoard(id: boardID, requireCurrent: false) { board in
             guard board.decisions.contains(where: { $0.region == region }) else {
                 throw StudioToolError.failed("This region has no saved decisions.")
             }
@@ -134,15 +138,19 @@ extension StudioStore {
     }
 
     private func editDirectionBoard(
-        id: String, edit: (inout DesignerDirectionBoard) throws -> Void
+        id: String, requireCurrent: Bool, edit: (inout DesignerDirectionBoard) throws -> Void
     ) throws -> DesignerDirectionBoard {
         guard let observed = directionBoards.first(where: { $0.id == id }) else {
             throw StudioToolError.notFound(kind: "comparison board", id: id)
         }
         let sources = try DirectionSources(store: self, request: observed.request)
-        guard sources.system.id == observed.systemID, sources.system.computeLockSha256() == observed.systemRevision,
-              sources.artwork.map(\.mark) == observed.marks else {
+        guard sources.system.id == observed.systemID else { throw StudioToolError.failed("The design system changed.") }
+        if requireCurrent, sources.system.computeLockSha256() != observed.systemRevision ||
+            sources.artwork.map(\.mark) != observed.marks {
             throw StudioToolError.failed("The design system or artwork changed. Start a fresh comparison.")
+        }
+        if requireCurrent, try !isCurrentDirectionBoard(observed) {
+            throw StudioToolError.failed("The brief changed. Start a fresh comparison.")
         }
         directionBoards = try directionArchive.update { boards in
             guard let index = boards.firstIndex(where: { $0.id == id }), boards[index].revision == observed.revision else {
