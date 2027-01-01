@@ -841,6 +841,30 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(calm, "true|rgb(2, 2, 2)|8px")
     }
 
+    func testExplicitFullMotionReplacesInheritedPreferenceBeforePageScriptsRun() async throws {
+        _ = NSApplication.shared
+        let file = h.root.appendingPathComponent("motion-review.html")
+        try """
+        <!doctype html><style>body { margin: 0 } @media (prefers-reduced-motion: no-preference) { body { margin: 7px } }
+        @media (prefers-reduced-motion: reduce) { body { margin: 9px } }</style><body>
+        <script>document.title = String(matchMedia('(prefers-reduced-motion: reduce)').matches)</script></body>
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let stage = WebPageStage()
+        defer { stage.close() }
+        let size = CGSize(width: 390, height: 800)
+        try await stage.show(file, size: size, reload: false)
+        _ = try await stage.evaluate("document.title = 'inherited'; return 'ok'")
+        stage.setReviewMotion(reduced: false)
+        try await stage.show(file, size: size, reload: false)
+        let state = "return [document.title, matchMedia('(prefers-reduced-motion: no-preference)').matches, getComputedStyle(document.body).marginTop].join('|')"
+        let full = try await stage.evaluate(state)
+        XCTAssertEqual(full, "false|true|7px")
+        stage.setReviewMotion(reduced: true)
+        try await stage.show(file, size: size, reload: false)
+        let reduced = try await stage.evaluate(state)
+        XCTAssertEqual(reduced, "true|false|9px")
+    }
+
     func testMotionIsPassedToThePage() async throws {
         _ = await h.call(.appCapture, ["motion": "reduced", "wait": 0])
         XCTAssertTrue(stage.reducesMotion)
@@ -937,7 +961,7 @@ final class PageStageTests: XCTestCase {
 }
 
 /// Serves one page with one picture, and lets the browser keep the picture for an hour.
-private final class CachingPictureServer: @unchecked Sendable {
+final class CachingPictureServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "picture-server")
     private let lock = NSLock()

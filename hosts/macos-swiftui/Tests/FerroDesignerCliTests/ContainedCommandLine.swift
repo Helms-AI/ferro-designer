@@ -23,6 +23,11 @@ struct ContainedCommandLine {
         program = Bundle(for: testCase).bundleURL.deletingLastPathComponent().appendingPathComponent("ferro-designer")
     }
 
+    /// The launcher in an isolated copy of the plugin.
+    init(installedRuntime: URL) {
+        program = installedRuntime.appendingPathComponent("ferro-designer")
+    }
+
     /// `input` is written to standard input. Without it, what the program writes to standard
     /// error is part of the output, so a test that parses the output also fails on a warning.
     func run(_ arguments: [String], input: String? = nil) throws -> CommandLineRun {
@@ -73,6 +78,8 @@ struct ContainedCommandLine {
         environment["CFFIXED_USER_HOME"] = home.path
         environment["GH_CONFIG_DIR"] = home.appendingPathComponent("gh", isDirectory: true).path
         environment["FERRO_DESIGNER_SECRETS"] = "memory"
+        environment["FERRO_DESIGNER_DATA_DIR"] = home.appendingPathComponent("data").path
+        environment["FERRO_WEB_CONNECTORS_DIR"] = home.appendingPathComponent("connectors").path
         environment["PATH"] = "\(tools.path):/usr/bin:/bin"
         for secret in ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"] {
             environment[secret] = nil

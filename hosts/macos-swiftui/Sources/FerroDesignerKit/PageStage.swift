@@ -66,9 +66,20 @@ public final class WebPageStage: NSObject, PageStaging {
     private var running: [Int: CheckedContinuation<String, any Error>] = [:]
     private var lastScript = 0
     public private(set) var url: URL?
-    public var reducesMotion = false {
+    // A normal preview follows the Mac unless reduced motion is requested.
+    public var reducesMotion: Bool {
+        get { motionOverride == true }
+        set { motionOverride = newValue ? true : nil }
+    }
+
+    // Two reviews of the same plan must use the same media queries on different Macs.
+    func setReviewMotion(reduced: Bool) {
+        motionOverride = reduced
+    }
+
+    private var motionOverride: Bool? {
         didSet {
-            guard reducesMotion != oldValue else { return }
+            guard motionOverride != oldValue else { return }
             if let web { install(in: web.configuration.userContentController) }
             url = nil
         }
@@ -187,6 +198,30 @@ public final class WebPageStage: NSObject, PageStaging {
         _ = try? await evaluate(PageStageScripts.noticesRelease(after: before))
     }
 
+    /// Send AppKit key events only to this offscreen WebKit window. No system-wide key injection.
+    func sendReviewKey(_ key: String) throws {
+        let web = try openWeb()
+        guard let window, window.makeFirstResponder(web) else {
+            throw StudioToolError.failed("The review window could not accept keyboard input.")
+        }
+        let input: (code: UInt16, characters: String)
+        switch key {
+        case "Tab": input = (48, "\t")
+        case "Enter": input = (36, "\r")
+        case "Space": input = (49, " ")
+        case "Escape": input = (53, "\u{1b}")
+        default: throw StudioToolError.invalidArgument(name: "key", reason: "use Tab, Enter, Space or Escape")
+        }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: input.characters,
+                charactersIgnoringModifiers: input.characters, isARepeat: false, keyCode: input.code
+            ) else { throw StudioToolError.failed("Could not create a WebKit keyboard event.") }
+            window.sendEvent(event)
+        }
+    }
+
     private func openWeb() throws -> WKWebView {
         guard let web else { throw StudioToolError.failed("no page is open") }
         return web
@@ -215,7 +250,9 @@ public final class WebPageStage: NSObject, PageStaging {
 
     private func install(in content: WKUserContentController) {
         content.removeAllUserScripts()
-        for source in reducesMotion ? [PageStageScripts.recorder, PageStageScripts.reducedMotion] : [PageStageScripts.recorder] {
+        var scripts = [PageStageScripts.recorder]
+        if let motionOverride { scripts.append(PageStageScripts.motion(reduced: motionOverride)) }
+        for source in scripts {
             content.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         }
     }
@@ -277,25 +314,29 @@ extension WebPageStage: WKNavigationDelegate {
 }
 
 public enum PageStageScripts {
-    /// Makes the page act as if the visitor asked for reduced motion, in its scripts and its styles.
-    static let reducedMotion = """
-    (() => {
-      const calm = text => text.replace(/\\(\\s*prefers-reduced-motion\\s*(:\\s*reduce\\s*)?\\)/g, '(min-width: 0px)').replace(/\\(\\s*prefers-reduced-motion\\s*:\\s*no-preference\\s*\\)/g, '(max-width: 0px)');
-      const ask = window.matchMedia.bind(window);
-      window.matchMedia = query => ask(calm(String(query)));
-      const visit = rules => {
-        for (const rule of rules) {
-          if (rule.media && rule.media.mediaText.includes('prefers-reduced-motion')) rule.media.mediaText = calm(rule.media.mediaText);
-          if (rule.styleSheet) { try { visit(rule.styleSheet.cssRules); } catch {} }
-          if (rule.cssRules) visit(rule.cssRules);
-        }
-      };
-      const all = () => { for (const sheet of document.styleSheets) { try { visit(sheet.cssRules); } catch {} } };
-      new MutationObserver(all).observe(document, { childList: true, subtree: true, characterData: true });
-      addEventListener('load', all, true);
-      addEventListener('DOMContentLoaded', all);
-    })();
-    """
+    /// Apply the requested preference to both scripts and styles before rendering.
+    static func motion(reduced: Bool) -> String {
+        let always = "(min-width: 0px)"
+        let never = "(max-width: 0px)"
+        return """
+        (() => {
+          const resolveMotion = text => text.replace(/\\(\\s*prefers-reduced-motion\\s*(:\\s*reduce\\s*)?\\)/g, '\(reduced ? always : never)').replace(/\\(\\s*prefers-reduced-motion\\s*:\\s*no-preference\\s*\\)/g, '\(reduced ? never : always)');
+          const ask = window.matchMedia.bind(window);
+          window.matchMedia = query => ask(resolveMotion(String(query)));
+          const visit = rules => {
+            for (const rule of rules) {
+              if (rule.media && rule.media.mediaText.includes('prefers-reduced-motion')) rule.media.mediaText = resolveMotion(rule.media.mediaText);
+              if (rule.styleSheet) { try { visit(rule.styleSheet.cssRules); } catch {} }
+              if (rule.cssRules) visit(rule.cssRules);
+            }
+          };
+          const all = () => { for (const sheet of document.styleSheets) { try { visit(sheet.cssRules); } catch {} } };
+          new MutationObserver(all).observe(document, { childList: true, subtree: true, characterData: true });
+          addEventListener('load', all, true);
+          addEventListener('DOMContentLoaded', all);
+        })();
+        """
+    }
 
     /// Runs before the page's own scripts and keeps what went wrong.
     /// Says "yes" as soon as the page has seen the pointer at `point`, or "no" after 32 milliseconds.

@@ -50,6 +50,13 @@ public enum BrandTools: StudioToolModule {
             "status": ToolInput.text("candidate, chosen or retired (default candidate); choosing replaces the earlier choice"),
             "svg": ToolInput.text("The drawing as SVG, with lettering as paths"), "asset": ToolInput.text("Or an Asset Forge picture's ID"),
             "product": ToolInput.text("Product of the family it belongs to (default: the brand itself)"),
+            "provenance": ToolInput.text("Creator or source for this exact mark. Pair with usage_rights."),
+            "usage_rights": ToolInput.text("Recorded permission and permitted uses. Pair with provenance."),
+            "material": ToolInput.text("Material or finish to preserve in variants"),
+            "parent_mark": ToolInput.text("Original mark for a new variant of the same role and product"),
+            "parent_revision": ToolInput.text("Exact parent drawing revision returned by mark-save"),
+            "lock_geometry": ToolInput.flag("Preserve the drawing geometry in edits and derived variants"),
+            "lock_palette": ToolInput.flag("Preserve the drawing colors in edits and derived variants"),
             "rationale": ToolInput.text("Why it looks this way")
         ]
     )) { context in
@@ -58,7 +65,7 @@ public enum BrandTools: StudioToolModule {
         let system = try context.designSystem()
         let id = PathValidator.slugify(try arguments.text("id") ?? arguments.requiredText("title"))
         guard !id.isEmpty else { throw StudioToolError.invalidArgument(name: "title", reason: "needs letters or digits") }
-        var mark = store.brand(for: system.id).marks.first { $0.id == id }
+        var mark = store.persistence.loadBrands()[system.id]?.marks.first { $0.id == id }
             ?? BrandMark(id: id, title: arguments.text("title") ?? id, role: .symbol, ground: .any, status: .candidate, rationale: "")
         mark.title = arguments.text("title") ?? mark.title
         mark.role = try arguments.choice("role", BrandMarkRole.self) ?? mark.role
@@ -81,8 +88,10 @@ public enum BrandTools: StudioToolModule {
             mark.svg = found.svgOrHtml.map(SVGSanitizer.sanitize)
         }
         guard mark.svg != nil || mark.assetID != nil else { throw StudioToolError.missingArgument("svg or asset") }
-        try store.saveBrandMark(mark, systemID: system.id)
+        mark = try store.saveBrandMark(mark, systemID: system.id, edit: BrandEvidenceEdit(arguments))
+        let revision = DirectionArtwork(store: store, mark: mark, ground: mark.ground)?.mark.revision
         return ["mark": ["id": .string(mark.id), "title": .string(mark.title), "role": .string(mark.role.rawValue),
+                         "revision": .text(revision), "evidence": try ToolValue(encoding: mark.evidence),
                          "ground": .string(mark.ground.rawValue), "status": .string(mark.status.rawValue), "product": .text(mark.product)]]
     }
 
