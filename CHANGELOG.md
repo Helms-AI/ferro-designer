@@ -5,6 +5,8 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `forge_asset_export` can keep one part of a picture (`crop`), so versions of one scene line up on a page.
+- Three design lessons: let the first picture be the tool, make the empty scene before its moving part, and run every example in the documentation.
 - `app_diagnostics` lists pictures that are drawn out of shape (`stretched_images`), with their drawn size and own size.
 - `brand_board` shows a mark's partner for the other background. Before, it drew a dark mark on the dark panel, where nobody could see it.
 - In a new site's documentation, pictures keep their shape and the copy button never covers code.

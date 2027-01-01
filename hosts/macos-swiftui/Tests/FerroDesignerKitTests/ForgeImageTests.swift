@@ -192,6 +192,23 @@ final class ForgeImageTests: XCTestCase {
         XCTAssertTrue(out.body.jsonString.contains("#00ff00"), out.body.jsonString)
     }
 
+    /// Layers of one scene line up on a page only when each is cut from the same place.
+    func testExportCropsAPartOfThePicture() async throws {
+        let h = try harness(FakeImageHarness(agentHome: agentHome, picture: try png(400, 200)))
+        defer { h.cleanUp() }
+        _ = await h.call(.forgeImageGenerate, ["prompt": "a core", "title": "Core", "model": "astra"])
+        let out = await h.call(.forgeAssetExport, ["crop": "100, 20, 200, 120", "width": 100])
+        XCTAssertFalse(out.isError, out.body.jsonString)
+        let image = try PictureFile.read(URL(fileURLWithPath: try XCTUnwrap(out.body["paths"]?.arrayValue?.first?.textValue)))
+        XCTAssertEqual([image.width, image.height], [100, 60])
+
+        for crop in ["300,0,200,100", "0,0,0,10", "1,2,3", "left", "-5,0,50,50"] {
+            let refused = await h.call(.forgeAssetExport, ["crop": .string(crop), "overwrite": true])
+            XCTAssertTrue(refused.isError, crop)
+            XCTAssertTrue(refused.body.jsonString.contains("400 x 200"), refused.body.jsonString)
+        }
+    }
+
     func testPictureExportsToSizeAndJoinsTheDesignSystem() async throws {
         let h = try harness(FakeImageHarness(agentHome: agentHome, picture: try png(400, 200)))
         defer { h.cleanUp() }

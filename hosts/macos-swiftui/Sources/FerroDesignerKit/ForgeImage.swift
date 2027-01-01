@@ -73,6 +73,7 @@ public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
     case timeout
     case cannotEncode(String)
     case noGreenBackground
+    case badCrop(String, width: Int, height: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -82,6 +83,8 @@ public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
         case .notAPicture(let name): return "\(name) is not a picture that can be read"
         case .timeout: return "the image took too long; try again"
         case .cannotEncode(let format): return "this Mac cannot write \(format) pictures"
+        case .badCrop(let crop, let width, let height):
+            return "crop '\(crop)' does not fit; give left,top,width,height in pixels inside this \(width) x \(height) picture"
         case .noGreenBackground:
             return "cut_out needs a picture on a flat green background; ask the model for 'one perfectly flat pure green (#00ff00) background with no shadow'"
         }
@@ -232,6 +235,18 @@ public enum PictureFile {
         CGImageDestinationAddImage(target, sized, [kCGImageDestinationLossyCompressionQuality: format == .avif ? 0.62 : 0.84] as CFDictionary)
         guard CGImageDestinationFinalize(target) else { throw ForgeImageError.cannotEncode(format.rawValue) }
         try (data as Data).write(to: file, options: .atomic)
+    }
+
+    /// Cuts out the part named by `crop`: left, top, width and height in the picture's own pixels.
+    public static func cropped(_ image: CGImage, to crop: String) throws -> CGImage {
+        let numbers = crop.split(separator: ",", omittingEmptySubsequences: false).map { Int($0.trimmingCharacters(in: .whitespaces)) }
+        let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        guard numbers.count == 4, let left = numbers[0], let top = numbers[1], let width = numbers[2], let height = numbers[3],
+              width > 0, height > 0, whole.contains(CGRect(x: left, y: top, width: width, height: height)),
+              let part = image.cropping(to: CGRect(x: left, y: top, width: width, height: height)) else {
+            throw ForgeImageError.badCrop(crop, width: image.width, height: image.height)
+        }
+        return part
     }
 
     /// Takes the subject off a flat green background, and trims the empty space around it.

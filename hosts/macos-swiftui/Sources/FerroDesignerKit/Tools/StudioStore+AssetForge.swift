@@ -52,10 +52,11 @@ extension StudioStore {
     }
 
     /// Exports to `path`, or to the exports folder when nil. Only known folders are writable.
-    func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool, width: Int? = nil, cutOut: Bool = false) throws -> URL {
+    func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool, width: Int? = nil, crop: String? = nil, cutOut: Bool = false) throws -> URL {
         if format == .svg, asset.kind != .visual2d || asset.svgOrHtml == nil { throw ForgeExportError.noSVG(asset.title) }
         if format.picture != nil, asset.kind != .image { throw ForgeExportError.notAPicture(asset.title) }
         if cutOut, format != .png, format != .avif { throw ForgeExportError.noTransparency(format.rawValue) }
+        if crop != nil, format.picture == nil { throw ForgeExportError.notAPicture(asset.title) }
         let fm = FileManager.default
         let requested: URL
         if let path {
@@ -84,7 +85,7 @@ extension StudioStore {
 
         let destination = folder.appendingPathComponent(requested.lastPathComponent)
         guard overwrite || !fm.fileExists(atPath: destination.path) else { throw ForgeExportError.fileExists(destination.path) }
-        try writeForgeAsset(asset, to: destination, width: width, cutOut: cutOut)
+        try writeForgeAsset(asset, to: destination, width: width, crop: crop, cutOut: cutOut)
         lastExportStatus = "Exported '\(asset.title)' to \(destination.lastPathComponent)"
         log("asset_forge", lastExportStatus)
         return destination
@@ -108,9 +109,10 @@ extension StudioStore {
     }
 
     /// Writes sanitized SVG for a 2D asset at an `.svg` path; otherwise the full asset as JSON.
-    func writeForgeAsset(_ asset: ForgeAsset, to url: URL, width: Int? = nil, cutOut: Bool = false) throws {
+    func writeForgeAsset(_ asset: ForgeAsset, to url: URL, width: Int? = nil, crop: String? = nil, cutOut: Bool = false) throws {
         if let format = PictureFormat(fileExtension: url.pathExtension), let file = forgeImageURL(asset) {
-            let picture = try PictureFile.read(file)
+            let whole = try PictureFile.read(file)
+            let picture = try crop.map { try PictureFile.cropped(whole, to: $0) } ?? whole
             try PictureFile.write(cutOut ? try PictureFile.cutOut(picture) : picture, to: url, format: format, width: width)
         } else if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
             try Data(SVGSanitizer.sanitize(svg).utf8).write(to: url, options: .atomic)

@@ -181,6 +181,7 @@ public enum AssetForgeTools: StudioToolModule {
             "asset": assetInput,
             "format": ToolInput.text("png, jpg, avif, svg or json (default: png for a picture, svg for 2D, json for 3D)"),
             "width": ToolInput.integer("Make a picture this wide, 16 to 8192; it is never enlarged"),
+            "crop": ToolInput.text("Keep one part of a picture: left,top,width,height in its own pixels. Use the same crop on each version of a scene, so that they line up"),
             "cut_out": ToolInput.flag("Remove a flat green (#00ff00) background and trim to the subject, for png or avif (default false)"),
             "path": ToolInput.text("Absolute file path in Desktop, Documents, Downloads or a linked checkout (default: the app's exports folder)"),
             "overwrite": ToolInput.flag("Replace an existing file (default false)")
@@ -191,7 +192,7 @@ public enum AssetForgeTools: StudioToolModule {
         let url = try context.store.exportForgeAsset(
             found, format: format, path: context.arguments.text("path"),
             overwrite: try context.arguments.bool("overwrite") ?? false, width: try context.arguments.int("width", in: 16...8192),
-            cutOut: try context.arguments.bool("cut_out") ?? false
+            crop: context.arguments.text("crop"), cutOut: try context.arguments.bool("cut_out") ?? false
         )
         return ["format": .string(format.rawValue), "paths": .strings([url.path])]
     }
