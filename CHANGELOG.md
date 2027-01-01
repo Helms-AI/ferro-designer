@@ -48,6 +48,8 @@ All notable changes to `ferro-designer` are documented in this file.
 - **Move to an item:** `studio_navigate` opens the Brand and Knowledge screens, and one asset, mark or lesson.
 
 ### Fixed
+- `app_accessibility` brings words out from under a fixed bar before it measures them, so the bar no longer counts as their background.
+- New sites give links to pages with short names a full 44 pixel target.
 - `export_bundle` and `ds-export` export the chosen design system in every format. Before, seven of the twelve formats held Ferro's own colors. The result is always JSON, with the file in `content`.
 - `app_capture` waits until the page has drawn enough frames after a scroll, and warns when it has not.
 - A tool refuses an option it does not know and names the right ones. Before, it ignored the option.

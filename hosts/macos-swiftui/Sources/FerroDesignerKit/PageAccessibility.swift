@@ -201,7 +201,10 @@ extension PageStageScripts {
         #"""
         const e = window.__ferroWords[\#(mark)];
         const box = e.getBoundingClientRect();
-        if (box.top < 0 || box.bottom > innerHeight) {
+        // A fixed bar over the words is not their background. Bring them out from under it.
+        const pinned = top => { for (let at = top; at && !at.contains(e); at = at.parentElement) if (/fixed|sticky/.test(getComputedStyle(at).position)) return true; return false; };
+        const covered = [box.top + 1, box.bottom - 1].some(y => { const top = document.elementFromPoint(box.left + box.width / 2, y); return top && !e.contains(top) && pinned(top); });
+        if (box.top < 0 || box.bottom > innerHeight || covered) {
           window.__ferroReturn = scrollY;
           scrollTo({ top: box.top + scrollY - (innerHeight - box.height) / 2, behavior: 'instant' });
           await new Promise(done => setTimeout(done, 900));

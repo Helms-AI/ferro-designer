@@ -205,4 +205,13 @@ final class SiteToolsTests: XCTestCase {
             XCTAssertTrue(bad.isError, name)
         }
     }
+
+    /// A page called "Ferro" makes a link of 42 pixels, and AAA asks for 44.
+    func testLinksToPagesWithShortNamesAreWideEnough() {
+        let css = SiteStarter.docsFiles["src/docs.css"] ?? ""
+        for rule in [".docs-list dt a {", ".docs-step a {"] {
+            let body = css.components(separatedBy: rule).dropFirst().first?.prefix { $0 != "}" } ?? ""
+            XCTAssertTrue(body.contains("min-width: 44px"), rule)
+        }
+    }
 }

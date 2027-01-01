@@ -568,6 +568,28 @@ final class PageStageTests: XCTestCase {
         XCTAssertFalse(rules(still, "check_by_eye").contains("moving picture"), still.jsonString)
     }
 
+    /// Words that have slid under a fixed bar are not read there, so the bar is not their background.
+    func testWordsUnderAFixedBarAreMeasuredInTheOpen() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Bar</title></head><body style="margin:0;background:#fff">
+        <header style="position:sticky;top:0;height:60px;background:#111;z-index:2"></header>
+        <main style="height:3000px;background-image:linear-gradient(#fff,#fff)"><div style="height:400px"></div><h1 style="margin:0;font-size:20px;line-height:24px;color:#111">Dark on light</h1></main></body></html>
+        """)
+        defer { server.stop() }
+        let page = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = page
+        _ = await h.call(.appCapture, ["width": 800, "height": 600, "scroll": "430", "wait": 0.1])
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600])
+        XCTAssertEqual(r.body["aa_issues"]?.arrayValue?.compactMap { $0["text"]?.textValue }, [], r.body.jsonString)
+        XCTAssertEqual(r.body["measured_over_pictures"]?.arrayValue?.first?["found"], "18.88:1", r.body.jsonString)
+        let place = try await real.evaluate("return String(Math.round(scrollY))")
+        XCTAssertEqual(place, "430", "an audit leaves the page where it was")
+    }
+
     /// Contrast on a photograph cannot be read from the styles, so it is measured from the pixels behind the words.
     func testTextOverAPictureIsMeasured() async throws {
         _ = NSApplication.shared
