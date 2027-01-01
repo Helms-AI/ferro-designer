@@ -30,11 +30,13 @@ public struct LiveHarnessDiscoveryService: HarnessDiscovering, Sendable {
     public let configRootURL: URL
     public let ollamaBaseURL: URL
     public let probeOllama: Bool
+    private let modelData: @Sendable (URLRequest) async throws -> Data
 
     public init(
         configRootURL: URL? = nil,
         ollamaBaseURL: URL? = nil,
-        probeOllama: Bool = true
+        probeOllama: Bool = true,
+        modelData: (@Sendable (URLRequest) async throws -> Data)? = nil
     ) {
         self.configRootURL = configRootURL ?? URL(fileURLWithPath: NSHomeDirectory())
             .appendingPathComponent(".config/harness-detection", isDirectory: true)
@@ -48,6 +50,7 @@ public struct LiveHarnessDiscoveryService: HarnessDiscovering, Sendable {
             self.ollamaBaseURL = URL(string: "http://127.0.0.1:11434")!
         }
         self.probeOllama = probeOllama
+        self.modelData = modelData ?? { request in try await Self.fetchModelData(request) }
     }
 
     public func discover() async -> HarnessDiscoverySnapshot {
@@ -76,20 +79,17 @@ public struct LiveHarnessDiscoveryService: HarnessDiscovering, Sendable {
             )
         }
 
-        // Live Ollama /api/tags probe (2s timeout).
         var ollamaOnline = false
         if probeOllama {
-            let liveModels = await fetchLiveOllamaModels(baseURL: ollamaBaseURL)
-            if !liveModels.isEmpty {
+            // An old registry report cannot make an offline or decision-only model runnable.
+            groupsByProvider.removeValue(forKey: "Local (Ollama)")
+            if let liveModels = await localChatModels() {
                 ollamaOnline = true
-                let existing = groupsByProvider["Local (Ollama)"]
-                let merged = HarnessDetectorClient.deduplicateModels(liveModels + (existing?.models ?? []))
-                groupsByProvider["Local (Ollama)"] = DetectedProviderGroup(
-                    provider: "Local (Ollama)",
-                    harnessName: "Ollama",
-                    authSummary: "Local server",
-                    models: merged
-                )
+                if !liveModels.isEmpty {
+                    groupsByProvider["Local (Ollama)"] = DetectedProviderGroup(
+                        provider: "Local (Ollama)", harnessName: "Ollama", authSummary: "Local server",
+                        models: liveModels)
+                }
             }
         }
 
@@ -107,32 +107,61 @@ public struct LiveHarnessDiscoveryService: HarnessDiscovering, Sendable {
         )
     }
 
-    private func fetchLiveOllamaModels(baseURL: URL) async -> [DetectedModel] {
-        let tagsURL = baseURL.appendingPathComponent("api/tags")
-        var req = URLRequest(url: tagsURL, timeoutInterval: 2.0)
-        req.httpMethod = "GET"
-        do {
-            let (data, response) = try await URLSession.shared.data(for: req)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let models = json["models"] as? [[String: Any]] else {
-                return []
-            }
-            return models.compactMap { entry in
-                guard let name = entry["name"] as? String, !name.isEmpty else { return nil }
-                return DetectedModel(
-                    id: name,
-                    label: name,
-                    tag: name.contains("fast") ? "Fast" : "",
-                    harnessId: "ollama",
-                    resolvedId: name,
-                    effortValues: [],
-                    defaultEffort: nil
-                )
-            }
-        } catch {
-            return []
+    private struct ModelIndex: Decodable {
+        struct Entry: Decodable { let name: String }
+        let models: [Entry]
+    }
+
+    private struct ModelQuery: Encodable { let model: String }
+    private struct ModelProfile: Decodable { let capabilities: [String]? }
+
+    private static func fetchModelData(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
         }
+        return data
+    }
+
+    /// An installed decision or embedding model cannot answer a chat request.
+    /// Keep the order from the server, independent of the order in which probes finish.
+    private func localChatModels() async -> [DetectedModel]? {
+        let request = URLRequest(url: ollamaBaseURL.appendingPathComponent("api/tags"), timeoutInterval: 2)
+        guard let data = try? await modelData(request),
+              let index = try? JSONDecoder().decode(ModelIndex.self, from: data) else { return nil }
+        let names = index.models.map(\.name).filter { !$0.isEmpty }
+        var models: [DetectedModel] = []
+        for offset in stride(from: 0, to: names.count, by: 4) {
+            if Task.isCancelled { return nil }
+            let batch = names[offset..<min(offset + 4, names.count)]
+            let ordered = await withTaskGroup(of: DetectedModel?.self) { group in
+                for name in batch { group.addTask { await chatModel(named: name) } }
+                var results: [String: DetectedModel] = [:]
+                for await model in group {
+                    if let model { results[model.id] = model }
+                }
+                return batch.compactMap { results[$0] }
+            }
+            models.append(contentsOf: ordered)
+        }
+        return HarnessDetectorClient.deduplicateModels(models)
+    }
+
+    private func chatModel(named name: String) async -> DetectedModel? {
+        var request = URLRequest(url: ollamaBaseURL.appendingPathComponent("api/show"), timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(ModelQuery(model: name))
+        guard let data = try? await modelData(request),
+              let profile = try? JSONDecoder().decode(ModelProfile.self, from: data) else { return nil }
+        let tag: String
+        if let capabilities = profile.capabilities {
+            guard capabilities.contains("completion") else { return nil }
+            tag = capabilities.contains("vision") ? "Vision" : (name.contains("fast") ? "Fast" : "")
+        } else {
+            tag = "Unverified"
+        }
+        return DetectedModel(id: name, label: name, tag: tag, harnessId: "ollama", resolvedId: name)
     }
 }
 
