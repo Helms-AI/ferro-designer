@@ -29,6 +29,57 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+/// The four controls of a 3D asset.
+extension StudioStore {
+    /// The control values of the asset on show. Neutral when it has none.
+    public var forgeTuning: ForgeSceneTuning { currentForgeAsset?.tuning ?? .neutral }
+
+    /// Sets one control of the 3D asset on show. The viewport follows at once.
+    /// Nothing is written until `saveForgeTuning()`, so a drag writes once, at its end.
+    public func tuneForgeScene(_ control: ForgeTuningControl, to value: Double) {
+        guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
+        var tuning = forgeTuning
+        tuning[control] = value
+        _ = setForgeTuning(tuning, ofAsset: asset.id)
+    }
+
+    /// Writes the control values of the asset on show to its file.
+    public func saveForgeTuning() {
+        guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
+        saveForgeTuning(of: asset)
+    }
+
+    /// Returns the asset on show to its generated scene and saves that.
+    public func resetForgeTuning() {
+        guard shownForgeScene != nil, let asset = currentForgeAsset else { return }
+        if let reset = setForgeTuning(.neutral, ofAsset: asset.id) { saveForgeTuning(of: reset) }
+    }
+
+    /// Gives the asset with this ID new control values, on the stage and in the history. Writes nothing.
+    /// An asset with every control neutral carries no tuning at all.
+    @discardableResult
+    func setForgeTuning(_ tuning: ForgeSceneTuning, ofAsset id: String) -> ForgeAsset? {
+        let held: ForgeSceneTuning? = tuning.isNeutral ? nil : tuning
+        var changed: ForgeAsset?
+        if let index = forgeHistory.firstIndex(where: { $0.id == id }) {
+            forgeHistory[index].tuning = held
+            changed = forgeHistory[index]
+        }
+        if currentForgeAsset?.id == id {
+            currentForgeAsset?.tuning = held
+            changed = currentForgeAsset
+        }
+        return changed
+    }
+
+    /// Writes a changed asset to its file. Its place in the history stays.
+    func saveForgeTuning(of asset: ForgeAsset) {
+        do { try persistence.updateForgeAsset(asset) } catch {
+            log("asset_forge_error", "Could not save the controls of '\(asset.title)': \(error.localizedDescription)")
+        }
+    }
+}
+
 /// Saving, promoting and exporting Asset Forge results.
 extension StudioStore {
     /// Default folder for exports that name no path.
@@ -93,13 +144,14 @@ extension StudioStore {
     }
 
     /// Writes sanitized SVG for a 2D asset at an `.svg` path; otherwise the full asset as JSON.
+    /// The JSON holds a 3D scene as the viewport shows it, with the controls worked in.
     func writeForgeAsset(_ asset: ForgeAsset, to url: URL) throws {
         if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
             try Data(SVGSanitizer.sanitize(svg).utf8).write(to: url, options: .atomic)
         } else {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(asset)
+            let data = try encoder.encode(asset.asShown)
             try data.write(to: url, options: .atomic)
         }
         log("asset_forge", "Exported '\(asset.title)' to \(url.lastPathComponent)")
@@ -116,11 +168,13 @@ extension StudioStore {
     }
 
     /// Copies the asset into the system's bundle and lists it in the system's assets.
+    /// A 3D asset goes in as the viewport shows it, with the controls worked into its scene.
     func promoteForgeAsset(
-        _ asset: ForgeAsset,
+        _ generated: ForgeAsset,
         toDesignSystem ds: DesignSystemModel,
         variant: String?
     ) -> Result<PromotedForgeAsset, Error> {
+        let asset = generated.asShown
 
         let baseSlug = PathValidator.slugify(asset.title).isEmpty ? PathValidator.slugify(asset.id) : PathValidator.slugify(asset.title)
         let safeBase = baseSlug.isEmpty ? "forge-asset" : baseSlug

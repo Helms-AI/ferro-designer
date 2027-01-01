@@ -53,6 +53,9 @@ struct ScreenSurface {
     /// The labels of the buttons, switches and choices.
     func controls() -> [String] { pressable().map(\.label) }
 
+    /// The labels of the sliders, in reading order.
+    func sliders() -> [String] { elements().filter { $0.role == Self.sliderRole }.map(\.label) }
+
     /// The state of the switch or choice with this label: true when it is on or chosen.
     func isOn(_ label: String, after anchor: String? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
         let control = try control(label, after: anchor, file: file, line: line)
@@ -148,11 +151,29 @@ struct ScreenSurface {
         editor.insertText(text, replacementRange: editor.selectedRange())
     }
 
+    /// What VoiceOver says for the value of the slider with this label, such as "150%".
+    func spokenValue(of label: String, file: StaticString = #filePath, line: UInt = #line) throws -> String {
+        let slider = try control(label, after: nil, file: file, line: line)
+        let spoken = Self.text(slider.node, "accessibilityValueDescription")
+        return spoken.isEmpty ? slider.value : spoken
+    }
+
+    /// Moves the slider with this label to `value`, the way assistive software sets a slider.
+    func slide(_ label: String, to value: Double, file: StaticString = #filePath, line: UInt = #line) throws {
+        let slider = try control(label, after: nil, file: file, line: line)
+        let selector = NSSelectorFromString("setAccessibilityValue:")
+        guard slider.role == Self.sliderRole, slider.node.responds(to: selector) else {
+            throw Self.missing("A way to slide \"\(label)\" (\(slider.role))", file: file, line: line)
+        }
+        _ = slider.node.perform(selector, with: NSNumber(value: value))
+    }
+
     // MARK: The accessibility tree
 
     /// The roles a press works on: a button, a switch, one choice of a segmented control and a disclosure.
     /// A menu button is left out on purpose: pressing one would open a real menu on the screen.
     private static let pressableRoles: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXDisclosureTriangle"]
+    private static let sliderRole = "AXSlider"
     private static let typable: Set<String> = ["AXTextArea", "AXTextField"]
 
     private func pressable() -> [ScreenElement] { elements().filter { Self.pressableRoles.contains($0.role) } }
@@ -166,7 +187,7 @@ struct ScreenSurface {
             }
             all = Array(all[start...])
         }
-        let controls = all.filter { Self.pressableRoles.contains($0.role) }
+        let controls = all.filter { Self.pressableRoles.contains($0.role) || $0.role == Self.sliderRole }
         let matches = controls.filter { $0.label == label }
         guard let match = matches.first else {
             throw Self.missing("The control \"\(label)\"", onScreen: controls.map(\.label), file: file, line: line)

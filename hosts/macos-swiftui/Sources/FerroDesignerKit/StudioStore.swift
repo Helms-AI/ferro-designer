@@ -1667,10 +1667,11 @@ public final class StudioStore {
         forgeViewport.turntable = scene.autoRotate
     }
 
-    /// The 3D scene the viewport shows. `nil` when there is no asset or it is shown as a 2D drawing.
+    /// The 3D scene the viewport shows: the generated scene as the asset's controls change it.
+    /// `nil` when there is no asset or it is shown as a 2D drawing.
     public var shownForgeScene: ForgeSceneSpec? {
         guard let asset = currentForgeAsset, asset.kind != .visual2d || asset.svgOrHtml == nil else { return nil }
-        return asset.scene3d
+        return asset.tunedScene
     }
 
     /// Looks at the current 3D asset from a fixed side.

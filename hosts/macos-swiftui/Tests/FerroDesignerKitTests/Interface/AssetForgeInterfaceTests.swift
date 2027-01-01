@@ -3,7 +3,8 @@ import XCTest
 @testable import FerroDesignerKit
 
 /// Answers every prompt with a small asset and records the prompts. No model runs.
-/// A prompt that says "3D" gets a turning 3D slab, every other prompt a 2D drawing.
+/// A prompt that says "lamp" gets a 3D lamp of two parts, one of them glowing. Another prompt that
+/// says "3D" gets a turning 3D slab, and every other prompt a 2D drawing.
 private final class RecordingForge: AssetGenerating, @unchecked Sendable {
     private let lock = NSLock()
     private var asked: [String] = []
@@ -14,6 +15,20 @@ private final class RecordingForge: AssetGenerating, @unchecked Sendable {
         prompt: String, modelID: String, providerLabel: String, palette: ThemePalette, currentAsset: ForgeAsset?
     ) async -> Result<ForgeAsset, ForgeGenerationError> {
         lock.withLock { asked.append(prompt) }
+        if prompt.contains("lamp") {
+            return .success(ForgeAsset(
+                prompt: prompt, title: "Lamp", summary: "A lamp", providerLabel: providerLabel, kind: .scene3d,
+                scene3d: ForgeSceneSpec(autoRotate: false, parts: [
+                    ForgeScenePart(
+                        name: "base", shape: .box, width: 2.0, height: 0.4, length: 1.0, position: [0, -0.5, 0], chamfer: 0.05
+                    ),
+                    ForgeScenePart(
+                        name: "ring", shape: .torus, radius: 0.4, position: [0, 0.5, 0],
+                        emissiveHex: "#ff8800", emissiveIntensity: 0.5
+                    )
+                ])
+            ))
+        }
         if prompt.contains("3D") {
             return .success(ForgeAsset(
                 prompt: prompt, title: "Red Slab", summary: "A slab", providerLabel: providerLabel, kind: .scene3d,
@@ -93,39 +108,52 @@ final class AssetForgeInterfaceTests: XCTestCase {
     }
 
     func testTheButtonsOverAndUnderTheViewerStayWholeInANarrowStage() async throws {
-        try await generate("a 3D slab")
+        // The lamp has something for each of the four controls, so all four sliders are on the screen.
+        try await generate("a 3D lamp")
         await screen.expect("History (1)")
         _ = await screen.wait { !self.h.store.assetForgeRefinements.isEmpty }
         let suggestions = h.store.assetForgeRefinements.prefix(3).map(\.label)
         XCTAssertFalse(suggestions.isEmpty, "the test needs the suggestions under the viewer")
         let buttons = ["History (1)", "Refine…", "Promote to System", "Export to Repo…", "Export"] + suggestions
-            + Self.viewportControls
-        _ = await screen.wait { Set(self.screen.controls()).isSuperset(of: buttons) }
+            + Self.viewportControls + ["Reset"]
+        let sliders = Self.tuningControls
+        let all = buttons + sliders
+        let isComplete = { Set(self.screen.controls()).isSuperset(of: buttons) && self.screen.sliders() == sliders }
+        let rows = { (frames: [CGRect]) in Set(frames.map { Int($0.midY.rounded()) }).count }
+        _ = await screen.wait(until: isComplete)
         let wide = try sizes(of: buttons)
+        let wideSliders = try sliders.map { try screen.frame(of: $0) }
+        XCTAssertEqual(rows(wideSliders), 1, "a wide stage shows the four controls in one row")
 
         // The narrowest stage there is: a small window with the Assistant docked at its side.
         studio.close()
         h.store.workspaceLayout.assistantDockEdge = .right
         studio = HostedStudio(store: h.store, width: 820, height: 760)
-        _ = await screen.wait { Set(self.screen.controls()).isSuperset(of: buttons) }
+        _ = await screen.wait(until: isComplete)
         let narrow = try sizes(of: buttons)
 
-        XCTAssertEqual(narrow, wide, "a control is squeezed or wraps: each must keep the size it has in a wide window")
+        XCTAssertEqual(narrow, wide, "a button is squeezed or wraps: each must keep the size it has in a wide window")
         XCTAssertEqual(
             screen.controls().filter(buttons.contains).sorted(), buttons.sorted(),
             "each control is on the screen once, also when the strip folds"
         )
-        let frames = try buttons.map { try screen.frame(of: $0) }
+        XCTAssertEqual(screen.sliders(), sliders, "VoiceOver meets the four controls in their order")
+        let narrowSliders = try sliders.map { try screen.frame(of: $0) }
+        XCTAssertEqual(rows(narrowSliders), 2, "the narrow stage shows the four controls two to a row, to leave the viewer its height")
+        for (label, slider) in zip(sliders, narrowSliders) {
+            XCTAssertGreaterThanOrEqual(slider.width, 120, "\(label) is too short to set a value with")
+        }
+        let frames = try all.map { try screen.frame(of: $0) }
         // The viewport is as wide as the stage, so its sides are the stage's sides.
         let viewport = try XCTUnwrap(studio.nativeView(SCNView.self))
         let stage = viewport.convert(viewport.bounds, to: nil)
-        for (label, frame) in zip(buttons, frames) {
+        for (label, frame) in zip(all, frames) {
             XCTAssertGreaterThanOrEqual(frame.minX, stage.minX, "\(label) starts left of the stage")
             XCTAssertLessThanOrEqual(frame.maxX, stage.maxX, "\(label) runs past the stage, under the Assistant")
         }
         for (a, first) in frames.enumerated() {
             for (b, second) in frames.enumerated() where a < b {
-                XCTAssertFalse(first.intersects(second), "\(buttons[a]) and \(buttons[b]) overlap")
+                XCTAssertFalse(first.intersects(second), "\(all[a]) and \(all[b]) overlap")
             }
         }
     }
@@ -231,5 +259,158 @@ final class AssetForgeInterfaceTests: XCTestCase {
 
         _ = await screen.wait { self.isTurning }
         XCTAssertTrue(isTurning)
+    }
+
+    // MARK: - The four controls
+
+    private static let tuningControls = ["Profile Height", "Chamfer", "Seam Glow", "Explode Layers"]
+
+    private func part(_ name: String) -> SCNNode? { viewportNow?.asset.childNode(withName: name, recursively: false) }
+
+    /// Generates the lamp and waits until its controls and its parts are on the screen.
+    private func showTheLamp() async throws {
+        try await generate("a 3D lamp")
+        _ = await screen.wait { self.screen.sliders() == Self.tuningControls && self.part("base") != nil }
+        XCTAssertEqual(screen.sliders(), Self.tuningControls)
+    }
+
+    private func reopenedStore() -> StudioStore {
+        let store = StudioStore.isolated(persistence: DiskPersistenceStore(rootURL: h.root))
+        store.loadPersistedState()
+        return store
+    }
+
+    func testA3DAssetShowsTheFourControlsAndA2DAssetDoesNot() async throws {
+        try await generate("a red cube")
+        await screen.expect("History (1)")
+        XCTAssertEqual(screen.sliders(), [])
+        XCTAssertFalse(screen.controls().contains("Reset"))
+
+        try await generate("a 3D lamp")
+        await screen.expect("History (2)")
+
+        _ = await screen.wait { self.screen.sliders() == Self.tuningControls }
+        XCTAssertEqual(screen.sliders(), Self.tuningControls)
+        for control in Self.tuningControls {
+            XCTAssertTrue(try screen.isEnabled(control), "\(control) has something to act on in the lamp")
+        }
+        XCTAssertFalse(try screen.isEnabled("Reset"), "nothing is changed yet")
+        XCTAssertEqual(try Self.tuningControls.map { try screen.spokenValue(of: $0) }, ["100%", "0%", "0%", "0%"])
+    }
+
+    func testVoiceOverReadsEachControlOnce() async throws {
+        try await showTheLamp()
+        for control in Self.tuningControls {
+            XCTAssertEqual(
+                screen.words().filter { $0.contains(control) }, [control],
+                "the slider says its name and its value: the name above it must not be read as a line of its own"
+            )
+        }
+        XCTAssertFalse(screen.shows("100%"), "the value beside the name is read as a line of its own")
+
+        // VoiceOver stops at a group before it reads what the group holds. A group with no name says nothing.
+        let read = screen.elements()
+        for control in Self.tuningControls {
+            let place = try XCTUnwrap(read.firstIndex { $0.role == "AXSlider" && $0.label == control })
+            let before = read[place - 1]
+            XCTAssertFalse(before.role == "AXGroup" && before.words.isEmpty, "\(control) stands in a group with no name")
+        }
+    }
+
+    func testProfileHeightStretchesTheAssetInTheViewport() async throws {
+        try await showTheLamp()
+        XCTAssertEqual(Double(try viewport().asset.scale.y), 1, accuracy: 0.001)
+
+        try screen.slide("Profile Height", to: 1.5)
+
+        _ = await screen.wait { abs(Double(self.viewportNow?.asset.scale.y ?? 0) - 1.5) < 0.001 }
+        XCTAssertEqual(Double(try viewport().asset.scale.y), 1.5, accuracy: 0.001, "the viewport does not follow the slider")
+        XCTAssertEqual(h.store.forgeTuning[.profileHeight], 1.5, accuracy: 0.001)
+        _ = await screen.wait { (try? self.screen.spokenValue(of: "Profile Height")) == "150%" }
+        XCTAssertEqual(try screen.spokenValue(of: "Profile Height"), "150%")
+    }
+
+    func testChamferRoundsTheBoxInTheViewport() async throws {
+        try await showTheLamp()
+        let generated = try XCTUnwrap(part("base")?.geometry as? SCNBox).chamferRadius
+        XCTAssertEqual(Double(generated), 0.05, accuracy: 0.001)
+
+        try screen.slide("Chamfer", to: 1)
+
+        _ = await screen.wait { ((self.part("base")?.geometry as? SCNBox)?.chamferRadius ?? 0) > 0.17 }
+        let round = try XCTUnwrap(part("base")?.geometry as? SCNBox).chamferRadius
+        XCTAssertEqual(Double(round), 0.4 * 0.45, accuracy: 0.001, "as round as the 0.4 high box allows")
+        _ = await screen.wait { (try? self.screen.spokenValue(of: "Chamfer")) == "+100%" }
+        XCTAssertEqual(try screen.spokenValue(of: "Chamfer"), "+100%")
+    }
+
+    func testSeamGlowBrightensTheGlowingPartInTheViewport() async throws {
+        try await showTheLamp()
+        XCTAssertEqual(Double(try XCTUnwrap(part("ring")?.geometry?.firstMaterial).emission.intensity), 0.5, accuracy: 0.001)
+
+        try screen.slide("Seam Glow", to: 1)
+
+        _ = await screen.wait { (self.part("ring")?.geometry?.firstMaterial?.emission.intensity ?? 0) > 1.9 }
+        XCTAssertEqual(Double(try XCTUnwrap(part("ring")?.geometry?.firstMaterial).emission.intensity), 2, accuracy: 0.001)
+    }
+
+    func testExplodeLayersMovesThePartsApartInTheViewport() async throws {
+        try await showTheLamp()
+        XCTAssertEqual(Double(try XCTUnwrap(part("base")).position.y), -0.5, accuracy: 0.001)
+
+        try screen.slide("Explode Layers", to: 1)
+
+        _ = await screen.wait { Double(self.part("base")?.position.y ?? 0) < -1.2 }
+        XCTAssertEqual(Double(try XCTUnwrap(part("base")).position.y), -1.25, accuracy: 0.001)
+        XCTAssertEqual(Double(try XCTUnwrap(part("ring")).position.y), 1.25, accuracy: 0.001)
+    }
+
+    func testAControlWithNothingToActOnGivesItsReasonInPlaceOfASlider() async throws {
+        try await generate("a 3D slab")
+        let usable = ["Profile Height", "Chamfer"]
+        _ = await screen.wait { self.screen.sliders() == usable }
+
+        XCTAssertEqual(screen.sliders(), usable, "the slab has no glow colour and is one part: no slider for those two")
+        // VoiceOver reads such a control as one line: its name with its reason.
+        XCTAssertEqual(screen.words().filter { $0.contains("Seam Glow") }, ["Seam Glow, No part has a glow colour"])
+        XCTAssertEqual(screen.words().filter { $0.contains("Explode Layers") }, ["Explode Layers, Needs parts in two places"])
+    }
+
+    func testResetReturnsEveryControlAndTheViewport() async throws {
+        try await showTheLamp()
+        try screen.slide("Profile Height", to: 2)
+        try screen.slide("Explode Layers", to: 1)
+        _ = await screen.wait { (try? self.screen.isEnabled("Reset")) == true }
+        XCTAssertTrue(try screen.isEnabled("Reset"))
+
+        try screen.press("Reset")
+
+        _ = await screen.wait { abs(Double(self.viewportNow?.asset.scale.y ?? 0) - 1) < 0.001 }
+        XCTAssertEqual(Double(try viewport().asset.scale.y), 1, accuracy: 0.001)
+        XCTAssertEqual(Double(try XCTUnwrap(part("base")).position.y), -0.5, accuracy: 0.001)
+        XCTAssertEqual(h.store.forgeTuning, .neutral)
+        XCTAssertFalse(try screen.isEnabled("Reset"))
+        XCTAssertNil(reopenedStore().currentForgeAsset?.tuning, "the reset is saved")
+    }
+
+    func testAChangeOfAControlIsSaved() async throws {
+        try await showTheLamp()
+
+        try screen.slide("Profile Height", to: 1.5)
+
+        _ = await screen.wait(timeout: .seconds(4)) { self.reopenedStore().currentForgeAsset?.tuning != nil }
+        XCTAssertEqual(reopenedStore().forgeTuning[.profileHeight], 1.5, accuracy: 0.001, "the change is not in the asset's file")
+    }
+
+    func testChoosingAnotherViewModeKeepsTheTuning() async throws {
+        try await showTheLamp()
+        try screen.slide("Profile Height", to: 1.5)
+        _ = await screen.wait { abs(Double(self.viewportNow?.asset.scale.y ?? 0) - 1.5) < 0.001 }
+
+        try screen.press("Clay")
+
+        _ = await screen.wait { self.h.store.forgeViewport.viewMode == .clay }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(Double(try viewport().asset.scale.y), 1.5, accuracy: 0.001)
     }
 }
