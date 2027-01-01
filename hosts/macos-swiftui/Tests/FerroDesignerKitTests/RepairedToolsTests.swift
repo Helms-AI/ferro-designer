@@ -302,7 +302,8 @@ final class RepairedToolsTests: XCTestCase {
         XCTAssertTrue(missing.isError)
         let neither = await h.call(.repoPatchDismiss)
         XCTAssertTrue(neither.isError)
-        _ = await h.call(.repoPatchDismiss, ["all": true])
+        // Dismissing every patch needs the person's agreement: UnrestrictedApprovalTests.
+        _ = await h.call(.repoPatchDismiss, ["all": true], confirmed: true)
         XCTAssertTrue(h.store.stagedRepoPatches.isEmpty)
     }
 

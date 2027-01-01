@@ -526,8 +526,9 @@ public enum RepairedTools: StudioToolModule {
         summary: "Dismiss one staged patch, or all of them", mutatesDisk: true,
         inputProperties: [
             "patch_id": ToolInput.text("Patch ID from repo_patch_list"),
-            "all": ToolInput.flag("Dismiss every staged patch")
-        ]
+            "all": ToolInput.flag("Dismiss every staged patch. The person must agree first")
+        ],
+        confirmedFlags: ["all"]
     )) { context in
         let store = context.store
         let before = store.stagedRepoPatches.count

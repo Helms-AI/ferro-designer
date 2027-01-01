@@ -251,8 +251,8 @@ public enum AppDesignerTools: StudioToolModule {
         },
         tool(.appComponentRemove, "remove-component", "Take a placed component off the page, or all of them", changes: true, inputs: [
             "placement": ToolInput.text("Placement ID from app_component_placements"),
-            "all": ToolInput.flag("True to remove every placed component of this repository")
-        ]) { ctx in
+            "all": ToolInput.flag("True to remove every placed component of this repository. The person must agree first")
+        ], confirmedFlags: ["all"]) { ctx in
             let all = try ctx.arguments.bool("all") == true
             let id = ctx.arguments.text("placement")
             guard all || id != nil else { throw StudioToolError.missingArgument("placement or all") }
@@ -288,12 +288,14 @@ public enum AppDesignerTools: StudioToolModule {
         changes: Bool = false,
         inputs: [String: [String: String]] = [:],
         required: [String] = [],
+        confirmedFlags: [String] = [],
         handler: @escaping StudioTool.Handler
     ) -> StudioTool {
         StudioTool(
             StudioCapabilityDescriptor(
                 id: id, cliVerb: "app", cliSubverb: subverb, category: "app_designer", summary: summary,
-                mutatesDisk: changes, inputProperties: inputs, requiredInputs: required, requiresRunningApp: true),
+                mutatesDisk: changes, inputProperties: inputs, requiredInputs: required,
+                confirmedFlags: confirmedFlags, requiresRunningApp: true),
             handler: handler)
     }
 

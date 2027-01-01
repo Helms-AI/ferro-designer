@@ -53,7 +53,7 @@ final class UnrestrictedApprovalTests: XCTestCase {
         let asks: [StudioCapabilityID] = [
             .projectSyncDesign, .projectSyncComponents, .repoPatchOpenPR, .repoPatchApply, .githubRepoCreate,
             .githubAccountSwitch, .releaseCut, .projectDelete, .repoUnlink, .dsTokenDelete, .dsTypeStyleDelete,
-            .dsComponentDelete, .assistantThreadDelete, .connectorDisconnect, .connectorRemoveCustom,
+            .dsComponentDelete, .assistantThreadDelete, .assistantThreadClear, .connectorDisconnect, .connectorRemoveCustom,
             .storageSync, .storageDlqRetry
         ]
         for id in asks {
@@ -74,8 +74,145 @@ final class UnrestrictedApprovalTests: XCTestCase {
         XCTAssertEqual(confirmed, [
             .projectSyncDesign, .projectSyncComponents, .repoPatchOpenPR, .repoPatchApply, .githubRepoCreate,
             .githubAccountSwitch, .releaseCut, .projectDelete, .repoUnlink, .dsTokenDelete, .dsTypeStyleDelete,
-            .dsComponentDelete, .assistantThreadDelete, .connectorDisconnect, .connectorRemoveCustom
+            .dsComponentDelete, .assistantThreadDelete, .assistantThreadClear, .connectorDisconnect, .connectorRemoveCustom
         ])
+    }
+
+    // MARK: - Removing everything of a kind
+
+    private let dismissAllCall = AssistantToolCall(name: "repo_patch_dismiss", arguments: StudioToolArguments(["all": true]))
+
+    @MainActor
+    private func stagePatches(_ ids: [String], in harness: ToolHarness) {
+        harness.store.stagedRepoPatches = ids.map {
+            StagedRepoPatch(id: $0, proposalID: "p", repoFullName: "o/\($0)", relativePath: "t.css", summary: "s", patchContent: "diff")
+        }
+    }
+
+    @MainActor
+    func testRemovingEverythingOfAKindAsksAndRemovingOneItemDoesNot() throws {
+        let (h, _) = try harness(calls: [])
+        defer { h.cleanUp() }
+        let dispatcher = StudioToolDispatcher(store: h.store, isLiveApp: true)
+
+        for id in [StudioCapabilityID.repoPatchDismiss, .appComponentRemove] {
+            XCTAssertTrue(dispatcher.needsApproval(id, arguments: StudioToolArguments(["all": true])), "\(id.rawValue) all=true must ask")
+            // The command line sends every value as text.
+            XCTAssertTrue(dispatcher.needsApproval(id, arguments: StudioToolArguments(strings: ["all": "true"])), "\(id.rawValue) --all must ask")
+            XCTAssertFalse(dispatcher.needsApproval(id, arguments: StudioToolArguments(["all": false])), "\(id.rawValue) all=false is one item")
+        }
+        XCTAssertFalse(dispatcher.needsApproval(.repoPatchDismiss, arguments: StudioToolArguments(["patch_id": "a"])))
+        XCTAssertFalse(dispatcher.needsApproval(.appComponentRemove, arguments: StudioToolArguments(["placement": "card-1"])))
+    }
+
+    @MainActor
+    func testOnlyTheseToolsAskForEverythingAtOnce() {
+        // A tool that removes one item or every item asks only for every item. This list is the
+        // reminder to say so in docs/AI_AND_MCP.md.
+        let flagged = Dictionary(uniqueKeysWithValues: StudioCapabilityCatalog.allDescriptors
+            .filter { !$0.confirmedFlags.isEmpty }.map { ($0.id, $0.confirmedFlags) })
+        XCTAssertEqual(flagged, [.repoPatchDismiss: ["all"], .appComponentRemove: ["all"]])
+    }
+
+    @MainActor
+    func testEveryToolThatSpeaksOfRemovingIsJudged() {
+        // Each of these was read and found to be an edit: it changes one item or one setting,
+        // and Undo or the same tool brings the old state back.
+        let edits: Set<StudioCapabilityID> = [
+            .repoRecommendationDismiss,                  // hides a suggestion; the same tool shows all again
+            .dsReferenceRemove,                          // one attached link
+            .dsPrinciplesUpdate, .dsZLayersSet, .dsMotionSet, // entries of one list inside the design system
+            .appRunSettingSet, .connectorConfigure, .storageConfigure // an empty value clears one setting
+        ]
+        let words = ["delete", "remove", "clear", "dismiss", "unlink", "disconnect", "sign out"]
+        for descriptor in StudioCapabilityCatalog.allDescriptors {
+            let text = "\(descriptor.mcpToolName) \(descriptor.summary)".lowercased()
+            guard words.contains(where: text.contains) else { continue }
+            let asks = descriptor.requiresConfirmation || !descriptor.confirmedFlags.isEmpty
+            XCTAssertTrue(
+                asks || edits.contains(descriptor.id),
+                "\(descriptor.mcpToolName) speaks of removing. Make it ask, or list it here with the reason it is an edit."
+            )
+            XCTAssertFalse(asks && edits.contains(descriptor.id), "\(descriptor.mcpToolName) asks, so it is not an edit")
+        }
+    }
+
+    @MainActor
+    func testDismissingEveryStagedPatchNeedsTheConfirmationAndDismissingOneDoesNot() async throws {
+        let (h, _) = try harness(calls: [])
+        defer { h.cleanUp() }
+        stagePatches(["a", "b", "c"], in: h)
+
+        let refused = await h.call(.repoPatchDismiss, ["all": true])
+        XCTAssertTrue(refused.isError)
+        XCTAssertEqual(refused.body["confirmation_required"], true)
+        XCTAssertEqual(h.store.stagedRepoPatches.map(\.id), ["a", "b", "c"])
+
+        let one = await h.call(.repoPatchDismiss, ["patch_id": "a"])
+        XCTAssertFalse(one.isError, "\(one.body)")
+        XCTAssertEqual(h.store.stagedRepoPatches.map(\.id), ["b", "c"])
+
+        let done = await h.call(.repoPatchDismiss, ["all": true], confirmed: true)
+        XCTAssertFalse(done.isError, "\(done.body)")
+        XCTAssertEqual(h.store.stagedRepoPatches, [])
+    }
+
+    @MainActor
+    func testRemovingEveryPlacedComponentNeedsTheConfirmation() async throws {
+        let (h, _) = try harness(calls: [])
+        defer { h.cleanUp() }
+
+        let refused = await h.call(.appComponentRemove, ["all": true])
+        XCTAssertEqual(refused.body["confirmation_required"], true)
+        // One placement is an edit, so the call gets as far as looking for it.
+        let one = await h.call(.appComponentRemove, ["placement": "card-1"])
+        XCTAssertNil(one.body["confirmation_required"])
+    }
+
+    @MainActor
+    func testClearingAConversationNeedsTheConfirmation() async throws {
+        let (h, _) = try harness(calls: [])
+        defer { h.cleanUp() }
+
+        let refused = await h.call(.assistantThreadClear)
+        XCTAssertTrue(refused.isError)
+        XCTAssertEqual(refused.body["confirmation_required"], true)
+
+        let confirmed = await h.call(.assistantThreadClear, confirmed: true)
+        XCTAssertNil(confirmed.body["confirmation_required"])
+    }
+
+    @MainActor
+    func testATurnThatDismissesEveryPatchWaitsForThePerson() async throws {
+        let (h, engine) = try harness(calls: [paletteCall, dismissAllCall])
+        defer { h.cleanUp() }
+        stagePatches(["a", "b"], in: h)
+
+        let turn = Task { await h.store.respondUsingTools(engine: engine, prompt: "Start over", target: target, context: context) }
+        guard await waitForQuestion(h) else {
+            _ = await turn.value
+            return XCTFail("the app did not ask before it dismissed every patch")
+        }
+        XCTAssertEqual(h.store.pendingToolApproval?.calls, [dismissAllCall])
+        XCTAssertEqual(h.store.stagedRepoPatches.count, 2)
+
+        h.store.resolveToolApproval(approved: false)
+        guard case .success(let reply) = await turn.value else { return XCTFail("the turn failed") }
+        XCTAssertEqual(reply.toolTraces.map(\.status), ["succeeded", "denied"])
+        XCTAssertEqual(h.store.stagedRepoPatches.count, 2)
+    }
+
+    func testCallersAreOfferedTheConfirmArgumentWhereACallCanNeedIt() throws {
+        let tools = StudioCapabilityCatalog.mcpToolDefinitions()
+        func inputs(_ name: String) throws -> [String: Any] {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name }, name)
+            let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+            return try XCTUnwrap(schema["properties"] as? [String: Any])
+        }
+        for name in ["repo_patch_dismiss", "app_component_remove", "assistant_thread_clear", "ds_token_delete"] {
+            XCTAssertNotNil(try inputs(name)["confirm"], "\(name) must offer confirm")
+        }
+        XCTAssertNil(try inputs("ds_reference_remove")["confirm"])
     }
 
     // MARK: - The turn

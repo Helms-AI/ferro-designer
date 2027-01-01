@@ -195,7 +195,8 @@ public extension StudioStore {
             // The dispatcher decides what waits for the person. In Unrestricted mode that is
             // still every deletion, pull request and sync.
             let gated = access != .full ? [] : reply.toolCalls.filter { call in
-                StudioCapabilityCatalog.descriptor(mcpToolName: call.name).map { dispatcher.needsApproval($0.id) } ?? false
+                StudioCapabilityCatalog.descriptor(mcpToolName: call.name)
+                    .map { dispatcher.needsApproval($0.id, arguments: call.arguments) } ?? false
             }
             let approved = gated.isEmpty ? true : await requestToolApproval(gated)
             if Task.isCancelled { return .failure(.cancelled) }
