@@ -54,4 +54,17 @@ final class ContainedCommandLineTests: XCTestCase {
         XCTAssertEqual(gitHub["state"] as? String, "not_connected")
         XCTAssertEqual((gitHub["accounts"] as? [Any])?.count, 0)
     }
+
+    /// The program answers while it is still being asked. Neither side may wait for the other.
+    func testALongInputAndALongAnswerDoNotWaitForEachOther() throws {
+        let filler = String(repeating: "x", count: 4_000)
+        let requests = [#"{"jsonrpc":"2.0","id":0,"method":"tools/list","params":{}}"#]
+            + (1...60).map { #"{"jsonrpc":"2.0","id":\#($0),"method":"ping","params":{"filler":"\#(filler)"}}"# }
+
+        let run = try ContainedCommandLine(testCase: Self.self).run(["mcp"], input: requests.joined(separator: "\n") + "\n")
+
+        XCTAssertEqual(run.status, 0)
+        XCTAssertGreaterThan(run.output.utf8.count, 65_536, "the answer must be longer than a pipe holds")
+        XCTAssertEqual(run.output.split(separator: "\n").count, requests.count)
+    }
 }

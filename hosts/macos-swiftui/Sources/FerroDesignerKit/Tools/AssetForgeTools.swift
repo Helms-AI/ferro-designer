@@ -44,13 +44,13 @@ public enum AssetForgeTools: StudioToolModule {
 
     private static let list = StudioTool(describe(
         .forgeAssetList, verb: "list", "List generated assets, newest first",
-        inputs: ["kind": ToolInput.text("scene3d, visual2d or image (default: all)"), "limit": ToolInput.integer("Most assets to return, 1 to 100 (default 50)")]
+        inputs: ["kind": ToolInput.text("scene3d, visual2d or image (default: all)"), "limit": ToolInput.integer("Most assets to return, 1 to 1000 (default 50)")]
     )) { context in
         let kind = context.arguments.text("kind")
         if let kind, ForgeAssetKind(rawValue: kind) == nil {
             throw StudioToolError.invalidArgument(name: "kind", reason: "'\(kind)' is not one of scene3d, visual2d, image")
         }
-        let limit = try context.arguments.int("limit", in: 1...100) ?? 50
+        let limit = try context.arguments.int("limit", in: 1...1000) ?? 50
         let matches = context.store.forgeHistory.filter { kind == nil || $0.kind.rawValue == kind }
         return [
             "assets": .array(matches.prefix(limit).map(summary)),

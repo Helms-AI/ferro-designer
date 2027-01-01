@@ -271,6 +271,28 @@ final class FerroDesignerKitTests: XCTestCase {
         XCTAssertEqual(store.loadForgeHistory().first?.id, "lamp-one")
     }
 
+    /// A brand or a character can use a picture that was made long ago, so the library never forgets one by itself.
+    func testTheAssetLibraryKeepsEveryAssetAndFindsForgottenOnes() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-library-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = DiskPersistenceStore(rootURL: tmp)
+        for number in 1...120 {
+            try store.saveForgeAsset(ForgeAsset(id: "a\(number)", prompt: "p", title: "t", summary: "s", providerLabel: "Test", kind: .visual2d, svgOrHtml: "<svg/>"))
+        }
+        XCTAssertEqual(store.loadForgeHistory().map(\.id), (1...120).reversed().map { "a\($0)" })
+
+        // An earlier version dropped the oldest names from the list, and left their files.
+        let list = tmp.appendingPathComponent("forge-history.json")
+        try Data(#"{"schemaVersion":1,"assetIds":["a120","a119"]}"#.utf8).write(to: list)
+        let found = store.loadForgeHistory().map(\.id)
+        XCTAssertEqual(found.count, 120)
+        XCTAssertEqual(Array(found.prefix(2)), ["a120", "a119"], "the listed assets keep their places")
+
+        try store.deleteForgeAsset(id: "a7")
+        XCTAssertFalse(store.loadForgeHistory().contains { $0.id == "a7" }, "a deleted asset stays deleted")
+        XCTAssertEqual(store.loadForgeHistory().count, 119)
+    }
+
     func testDesignSystemSaveLoadBundleAndTamperDetection() throws {
         let ds = DesignSystemModel.ferroCoreDefault()
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ferro-ds-test-\(UUID().uuidString)")

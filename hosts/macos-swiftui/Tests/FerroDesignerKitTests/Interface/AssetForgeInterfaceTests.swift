@@ -130,6 +130,8 @@ final class AssetForgeInterfaceTests: XCTestCase {
         h.store.workspaceLayout.assistantDockEdge = .right
         studio = HostedStudio(store: h.store, width: 820, height: 760)
         _ = await screen.wait(until: isComplete)
+        // The controls are there before the layout has settled, most of all on a busy Mac.
+        _ = await screen.wait { (try? self.sizes(of: buttons)) == wide }
         let narrow = try sizes(of: buttons)
 
         XCTAssertEqual(narrow, wide, "a button is squeezed or wraps: each must keep the size it has in a wide window")
