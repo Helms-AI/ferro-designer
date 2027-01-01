@@ -22,9 +22,19 @@ final class DesignerJobLease {
 }
 
 struct DesignerJobLedger {
-    private struct Records: Codable {
+    struct Records: Codable, Equatable {
         let schemaVersion: Int
         var jobs: [DesignerJob]
+        var rollouts: [String: DesignerProjectRollout]?
+
+        func rollout(_ project: String) -> DesignerProjectRollout {
+            rollouts?[project] ?? DesignerProjectRollout()
+        }
+
+        mutating func save(_ rollout: DesignerProjectRollout, for project: String) {
+            if rollouts == nil { rollouts = [:] }
+            rollouts?[project] = rollout
+        }
     }
 
     let root: URL
@@ -32,10 +42,14 @@ struct DesignerJobLedger {
     private var index: URL { folder.appendingPathComponent("index.json") }
 
     func read() throws -> [DesignerJob] {
-        guard FileManager.default.fileExists(atPath: index.path) else { return [] }
+        try records().jobs
+    }
+
+    func records() throws -> Records {
+        guard FileManager.default.fileExists(atPath: index.path) else { return Records(schemaVersion: 1, jobs: []) }
         let records = try JSONDecoder().decode(Records.self, from: Data(contentsOf: index))
         guard records.schemaVersion == 1 else { throw StudioToolError.failed("Unsupported Designer job version.") }
-        return records.jobs
+        return records
     }
 
     func lease(for id: String) throws -> DesignerJobLease? {
@@ -44,19 +58,23 @@ struct DesignerJobLedger {
     }
 
     func update(_ change: (inout [DesignerJob]) throws -> Void) throws -> [DesignerJob] {
+        try transact { try change(&$0.jobs) }.jobs
+    }
+
+    func transact(_ change: (inout Records) throws -> Void) throws -> Records {
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard let lock = try DesignerJobLease(at: folder.appendingPathComponent("journal.lock")) else {
             throw StudioToolError.failed("Another Designer job is saving. Retry with the same request ID.")
         }
         defer { withExtendedLifetime(lock) {} }
-        let previous = try read()
-        var records = Records(schemaVersion: 1, jobs: previous)
-        try change(&records.jobs)
-        if previous != records.jobs {
+        let previous = try records()
+        var records = previous
+        try change(&records)
+        if previous != records {
             let data = try JSONEncoder().encode(records)
             try data.write(to: index, options: .atomic)
         }
-        return records.jobs
+        return records
     }
 }

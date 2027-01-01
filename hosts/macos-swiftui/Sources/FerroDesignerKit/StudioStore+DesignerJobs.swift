@@ -21,20 +21,26 @@ extension StudioStore {
 
     func delegateDesignerJob(_ request: DesignerJobRequest) throws -> DesignerJobReceipt {
         var submitted: DesignerJob?
-        designerJobs = try designerJobLedger.update { jobs in
-            if let existing = jobs.first(where: {
+        designerJobs = try designerJobLedger.transact { records in
+            var rollout = records.rollout(request.project)
+            if let existing = records.jobs.first(where: {
                 $0.projectID == request.project && $0.threadID == request.thread && $0.request.requestID == request.requestID
             }) {
                 guard existing.request == request else { throw Self.jobConflict }
+                rollout.replayedJobs.insert(existing.id)
+                records.save(rollout, for: request.project)
                 submitted = existing
                 return
+            }
+            guard rollout.mode == .open else {
+                throw StudioToolError.failed("This project is in \(rollout.mode.rawValue) mode. New Designer jobs are disabled.")
             }
             let plan = try designerDraftPlan(for: request)
             var job = DesignerJob(id: UUID().uuidString, request: request, scope: plan.scope)
             job.prepare()
-            jobs.insert(job, at: 0)
+            records.jobs.insert(job, at: 0)
             submitted = job
-        }
+        }.jobs
         guard let job = submitted, let first = job.checkpoints.first else {
             throw StudioToolError.failed("Could not load the job receipt.")
         }

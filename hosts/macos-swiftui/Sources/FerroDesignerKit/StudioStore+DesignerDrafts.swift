@@ -149,16 +149,18 @@ extension StudioStore {
 
     private func deliverDesignerDraft(_ job: DesignerJob) throws {
         guard job.publicationPending else { return }
-        guard (try? designerDraftPlan(for: job.request).scope) == job.scope else {
-            try changeDesignerJob(job.id) {
-                $0.publicationPending = false
-                $0.result = nil
-                $0.end(.interrupted, "The conversation changed before delivery.")
+        // Serialize publication with a stop from another client. A queued snapshot can be stale.
+        try changeDesignerJob(job.id) { current in
+            guard current.publicationPending else { return }
+            guard (try? designerDraftPlan(for: current.request).scope) == current.scope else {
+                current.publicationPending = false
+                current.result = nil
+                current.end(.interrupted, "The conversation changed before delivery.")
+                return
             }
-            return
+            try designerJobThreads.publish(current, in: self)
+            current.publicationPending = false
         }
-        try designerJobThreads.publish(job, in: self)
-        try changeDesignerJob(job.id) { $0.publicationPending = false }
     }
 
     func reconcileDesignerJobs() throws {
