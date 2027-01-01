@@ -13,6 +13,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - Two design lessons: let a character stand on the live part of the page, and give every possible answer its own picture of one scene.
 
 ### Fixed
+- `app_accessibility` measures all words over pictures. Before, it stopped after 16 lines and could pass a page with unreadable text further down. Lines in the same view now share one photograph, so a page with many labels takes seconds, not minutes.
 - Asset Forge keeps every asset. Before, it forgot all but the newest 100 and left their files behind, so a brand or a character could lose its pictures. Forgotten assets come back by themselves.
 - `app_accessibility` measures every line of words over a picture, also on pages that fade their text color. Before, some lines came back as "not measured".
 
