@@ -5,6 +5,8 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_accessibility` can try each choice on a page, such as every theme of a theme switch, and report on each one (`each`).
+- Three design lessons: check every theme, let the page wear the product, and size a side picture from the words beside it.
 - `app_accessibility` measures words that are in view where they are, and leaves the page at the same scroll position. Before, it scrolled to them, which faded words in a pinned scene and reported a false failure.
 - `app_interact` can press a key on a `selector`, and sliders, choices, checkboxes, buttons and links react as they do in a browser. Before, the key was sent but nothing moved.
 - `app_diagnostics` and `app_accessibility` read the page again when it reloads itself. Before, they failed.

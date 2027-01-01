@@ -103,10 +103,17 @@ public enum PageStageTools: StudioToolModule {
         },
         tool(.appAccessibility, "accessibility", "Check the running page against WCAG 2.2 AA and AAA: measured text contrast, names, target sizes, field edges and structure. Text over a picture is measured from the picture itself. Run it at each width and in each state of the page", inputs: [
             "page": pageInput,
-            "reload": ToolInput.flag("True to load the page again first")
+            "reload": ToolInput.flag("True to load the page again first"),
+            "each": ToolInput.text("CSS selector of the choices to try one by one, such as the radio buttons of a theme switch. Returns a report for each, and then puts the first choice back"),
+            "wait": ToolInput.number("Seconds after each choice, 0 to 10 (default: 1)")
         ].merging(sizeInputs) { first, _ in first }) { ctx in
-            output(try await ctx.store.auditPage(
-                ctx.arguments.text("page"), size: try size(ctx.arguments), reload: try ctx.arguments.bool("reload") ?? false, calm: try calm(ctx.arguments)))
+            let arguments = ctx.arguments, page = arguments.text("page")
+            let size = try size(arguments), reload = try arguments.bool("reload") ?? false, calm = try calm(arguments)
+            let wait = try arguments.double("wait", in: 0...10) ?? 1
+            guard let each = arguments.text("each") else {
+                return output(try await ctx.store.auditPage(page, size: size, reload: reload, calm: calm))
+            }
+            return output(try await ctx.store.auditPage(page, size: size, reload: reload, calm: calm, each: each, wait: wait))
         }
     ]
 

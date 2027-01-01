@@ -401,6 +401,34 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(place, "1000", "an audit leaves the page where it was")
     }
 
+    /// A page with a choice of themes is a different page in each one.
+    func testTheAuditChecksEachChoice() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Themes</title><style>
+        body { margin:0; background:#fff; color:#111 } label { display:inline-block; width:90px; height:48px } input { width:44px; height:44px }
+        body:has([value=faint]:checked) p { color:#aaa }</style></head><body><main><h1>Themes</h1><p>Words to read</p>
+        <label><input type="radio" name="t" value="plain" checked>Plain</label><label><input type="radio" name="t" value="faint">Faint</label></main></body></html>
+        """)
+        defer { server.stop() }
+        let page = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = page
+        let r = await h.call(.appAccessibility, ["width": 800, "height": 600, "each": "[name=t]", "wait": 0.1])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(r.body["aa"], false, r.body.jsonString)
+        let states = r.body["states"]?.arrayValue ?? []
+        XCTAssertEqual(states.compactMap { $0["state"]?.textValue }, ["Plain", "Faint"])
+        XCTAssertEqual(states.map { $0["aa"] }, [true, false])
+        XCTAssertEqual(rules(states.last ?? .null, "aa_issues"), ["text contrast"])
+        let chosen = try await real.evaluate("return document.querySelector('[name=t]:checked').value")
+        XCTAssertEqual(chosen, "plain", "the audit puts the first choice back")
+        let none = await h.call(.appAccessibility, ["width": 800, "height": 600, "each": ".missing"])
+        XCTAssertTrue(none.isError)
+    }
+
     private func audit(_ html: String) async throws -> ToolValue {
         _ = NSApplication.shared
         let file = h.root.appendingPathComponent("audit-\(UUID().uuidString).html")

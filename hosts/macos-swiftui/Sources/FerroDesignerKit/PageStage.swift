@@ -354,6 +354,25 @@ public enum PageStageScripts {
         """
     }
 
+    /// The names of the elements that match, and which of them is chosen now.
+    static func choices(_ selector: String) -> String {
+        """
+        const all = [...document.querySelectorAll(\(quoted(selector)))];
+        const name = e => (e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].textContent) || e.textContent || e.value || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
+        const chosen = all.findIndex(e => e.checked || ['aria-checked', 'aria-pressed', 'aria-selected'].some(a => e.getAttribute(a) === 'true'));
+        return JSON.stringify({ names: all.map((e, i) => name(e) || 'choice ' + (i + 1)), chosen });
+        """
+    }
+
+    static func choose(_ index: Int, of selector: String) -> String {
+        """
+        const e = document.querySelectorAll(\(quoted(selector)))[\(index)];
+        if (!e) throw new Error('the choices changed during the audit');
+        e.click();
+        return 'ok';
+        """
+    }
+
     static func type(_ text: String, into selector: String) -> String {
         """
         const e = document.querySelector(\(quoted(selector)));

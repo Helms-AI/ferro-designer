@@ -28,7 +28,7 @@ Use the `ferro-designer` MCP server, or the matching CLI verbs, to do anything t
 3. Call `trial_suggest` and choose a combination of layout, medium, motion and interaction that fits the product. Record the verdict with `trial_save` at the end. Then call `site_create`: `story` for scroll-driven HTML and CSS, `scene` to add WebGPU 3D. Read its `SITE.md`, then edit the files with your own tools.
 4. Call `app_preview_start`, then `app_preview_status` until it has a URL.
 5. Look at the page with `app_capture`: `frames=6` for the whole page, `across=time` for animation, `width=390` for phones. Use controls with `app_interact`, which can also drag.
-6. Run `app_accessibility` at 1920, 1440, 1024 by 768, 820 and 390 pixels until it lists no AA or AAA issues. It also tries each hover style, so it finds a label that fades under the pointer. Look once more with `motion` set to `reduced`.
+6. Run `app_accessibility` at 1920, 1440, 1024 by 768, 820 and 390 pixels until it lists no AA or AAA issues. It also tries each hover style, so it finds a label that fades under the pointer. If the page has a theme switch, set `each` to the selector of its choices to check every theme. Look once more with `motion` set to `reduced`.
 7. Fix what looks weak, and repeat until `app_diagnostics` shows no problems. Look again after every change; do not judge a page from its code.
 8. Look at the real Ferro Designer window too, with Ferro Desktop (`desktop_screenshot` with the app and window ID) when it is installed. `app_capture` shows the page off screen, and the person sees the window.
 9. Save what you learned with `knowledge_save`.

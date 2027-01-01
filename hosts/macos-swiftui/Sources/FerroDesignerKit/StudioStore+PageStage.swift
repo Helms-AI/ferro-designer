@@ -188,6 +188,33 @@ public extension StudioStore {
         }
     }
 
+    /// Chooses each matching element in turn and audits the page in that state. Puts the first choice back.
+    func auditPage(_ page: String?, size: CGSize, reload: Bool, calm: Bool = false, each selector: String, wait: TimeInterval) async throws -> ToolValue {
+        let stage = try await stage(page, size: size, reload: reload, calm: calm)
+        let choices = try Self.decodePageReply(PageChoices.self, try await stage.evaluate(PageStageScripts.choices(selector)))
+        guard !choices.names.isEmpty else { throw StudioToolError.failed("no element matches each") }
+        guard choices.names.count <= PageChoices.most else {
+            throw StudioToolError.failed("each matches \(choices.names.count) elements; the most is \(PageChoices.most)")
+        }
+        func choose(_ index: Int) async throws {
+            _ = try await stage.evaluate(PageStageScripts.choose(index, of: selector))
+            _ = try await stage.evaluate(PageStageScripts.draw(for: wait))
+        }
+        var states: [ToolValue] = []
+        for (index, name) in choices.names.enumerated() {
+            try await choose(index)
+            guard case .object(var report) = try await auditPage(nil, size: size, reload: false, calm: calm) else { continue }
+            report["state"] = .string(name)
+            states.append(.object(report))
+        }
+        if choices.chosen >= 0 { try await choose(choices.chosen) }
+        return [
+            "aa": .bool(states.allSatisfy { $0["aa"] == true }),
+            "aaa": .bool(states.allSatisfy { $0["aaa"] == true }),
+            "states": .array(states)
+        ]
+    }
+
     /// Hides the words, looks at what is behind them, and works out the lowest contrast.
     private func measureTextOverPictures(_ fields: [String: ToolValue], on stage: any PageStaging, width: Int) async throws -> [String: ToolValue] {
         var fields = fields
@@ -226,6 +253,14 @@ public extension StudioStore {
         }
         return value
     }
+}
+
+/// The elements that change the state of a page, such as a choice of themes.
+struct PageChoices: Decodable {
+    static let most = 24
+    let names: [String]
+    /// -1 when none is chosen.
+    let chosen: Int
 }
 
 public enum PageAction: Equatable, Sendable {

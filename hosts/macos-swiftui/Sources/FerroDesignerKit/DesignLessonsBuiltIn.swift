@@ -300,6 +300,21 @@ extension DesignLesson {
              "A wipe from one side suits a picture that shows steps in order. It hides part of any other picture for no reason.",
              why: "The eye follows the edge, so it reads the picture in that direction.",
              how: "clip-path: inset(0 calc(100% - clamp(0%, var(--progress) * 300% - 40%, 100%)) 0 0). On upright screens wipe downward. Show all of it with reduced motion.",
-             seen: "Ferro: three blocks for the three stages of the compiler")
+             seen: "Ferro: three blocks for the three stages of the compiler"),
+        make("check-every-theme", "Check a page in each of its themes", .good, [.web, .desktop, .mobile],
+             "A page with a theme switch is a different page in each theme. Run the accessibility check in every one.",
+             why: "A second text color can pass on the page and fail on a raised panel, and only in some themes.",
+             how: "app_accessibility with each set to the switch, for example [name=theme]. Use the theme's second text color for field edges, because its border color is often too faint.",
+             seen: "Ferro Theme: seven themes at two widths. The second text color reaches 6.92 on a raised panel in two of them"),
+        make("page-wears-the-product", "Let the page wear the product", .good, [.web],
+             "If the product changes how things look, let the visitor change the whole page with it.",
+             why: "It proves the claim in one click, and no screenshot can do that.",
+             how: "Register the main colors with @property and a color syntax, with inherits true, so that they fade. Keep photographs in sections that don't change.",
+             seen: "Ferro Theme: one choice pours the new accent through a steel mould and recolors the page"),
+        make("headline-beside-wide-picture", "Size a side picture from the words beside it", .bad, [.web, .image],
+             "Don't give a picture beside a headline only a width in vw.",
+             why: "On a wide screen the text column stops at its maximum and moves in, but the picture keeps growing, until it covers the words.",
+             how: "width: min(63vw, 100vw - var(--gutter) - the width of the words). Look at 1920 pixels.",
+             seen: "Ferro Theme: clean at 1440, and the headline ran over the picture at 1920")
     ]
 }
