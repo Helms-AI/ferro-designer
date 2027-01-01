@@ -49,6 +49,10 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "FerroDesignerTests",
+            dependencies: ["FerroDesigner", "FerroDesignerKit"]
+        ),
+        .testTarget(
             name: "FerroDesignerKitTests",
             dependencies: [
                 "FerroDesignerKit",
