@@ -36,6 +36,8 @@ final class FakeStage: PageStaging {
         return PageStageTests.image(width: 90, height: 60)
     }
     func point(_ action: PagePointerAction, at point: CGPoint) async throws { points.append((action, point)) }
+    private(set) var drags: [(from: CGPoint, to: CGPoint)] = []
+    func drag(from start: CGPoint, to end: CGPoint) async throws { drags.append((start, end)) }
     func close() { closed = true; url = nil }
 }
 
@@ -100,6 +102,46 @@ final class PageStageTests: XCTestCase {
         XCTAssertEqual(stage.points.first?.0, .click)
         XCTAssertEqual(stage.points.first?.1, CGPoint(x: 40, y: 50))
         XCTAssertEqual(stage.shown.count, 1, "the picture after a click must not open the first page again")
+    }
+
+    func testDragGoesFromOneElementToAPoint() async throws {
+        let r = await h.call(.appInteract, ["action": "drag", "selector": "#card", "to_x": 300, "to_y": 80, "wait": 0])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(stage.drags.first?.from, CGPoint(x: 40, y: 50))
+        XCTAssertEqual(stage.drags.first?.to, CGPoint(x: 300, y: 80))
+        let lost = await h.call(.appInteract, ["action": "drag", "selector": "#card", "wait": 0])
+        XCTAssertTrue(lost.isError)
+        XCTAssertTrue(lost.body.jsonString.contains("to_selector"), lost.body.jsonString)
+        let outside = await h.call(.appInteract, ["action": "drag", "selector": "#card", "to_x": 9000, "to_y": 80, "wait": 0])
+        XCTAssertTrue(outside.isError)
+        XCTAssertEqual(stage.drags.count, 1)
+    }
+
+    /// A page that follows the pointer must see it move between the press and the release.
+    func testARealPageFeelsTheDrag() async throws {
+        _ = NSApplication.shared
+        let html = """
+        <!doctype html><html lang="en"><head><title>Drag</title></head><body style="margin:0"><div id="card" style="width:80px;height:80px"></div>
+        <div id="slot" style="position:absolute;left:400px;top:300px;width:100px;height:100px"></div><script>
+        const seen = { moves: 0, down: '', up: '' }; window.seen = seen; let held = false;
+        addEventListener('pointerdown', e => { held = true; seen.down = e.clientX + ',' + e.clientY });
+        addEventListener('pointermove', e => { if (held) { seen.moves++; seen.buttons = e.buttons } });
+        addEventListener('pointerup', e => { held = false; seen.up = e.clientX + ',' + e.clientY });</script></body></html>
+        """
+        let server = try CachingPictureServer(html: html)
+        defer { server.stop() }
+        let page = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        h.store.liveRepoURL = page
+        let r = await h.call(.appInteract, ["action": "drag", "selector": "#card", "to_selector": "#slot", "width": 800, "height": 600, "wait": 0.1])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        let raw = try await real.evaluate("return JSON.stringify(window.seen)")
+        let seen = try XCTUnwrap(ToolValue(json: raw))
+        XCTAssertEqual(seen["down"], "40,40")
+        XCTAssertEqual(seen["up"], "450,350")
+        XCTAssertGreaterThan(Int(seen["moves"]?.textValue ?? "") ?? 0, 3, seen.jsonString)
     }
 
     func testTypedTextCannotBreakOutOfTheScript() async throws {

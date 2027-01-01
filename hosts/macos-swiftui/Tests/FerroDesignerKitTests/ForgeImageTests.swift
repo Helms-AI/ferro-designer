@@ -151,6 +151,47 @@ final class ForgeImageTests: XCTestCase {
         XCTAssertTrue(empty.store.forgeHistory.isEmpty)
     }
 
+    /// A steel block on flat green becomes a block on nothing, with no green left on its edges.
+    func testExportCutsTheSubjectFromAGreenBackground() async throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 200, height: 120))
+        context.setFillColor(CGColor(srgbRed: 0.4, green: 0.4, blue: 0.4, alpha: 1))
+        context.fill(CGRect(x: 50, y: 30, width: 100, height: 60))
+        let source = NSMutableData()
+        let target = try XCTUnwrap(CGImageDestinationCreateWithData(source, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(target, try XCTUnwrap(context.makeImage()), nil)
+        CGImageDestinationFinalize(target)
+
+        let h = try harness(FakeImageHarness(agentHome: agentHome, picture: source as Data))
+        defer { h.cleanUp() }
+        _ = await h.call(.forgeImageGenerate, ["prompt": "a block", "title": "Block", "model": "astra"])
+        let out = await h.call(.forgeAssetExport, ["cut_out": true])
+        XCTAssertFalse(out.isError, out.body.jsonString)
+        let image = try PictureFile.read(URL(fileURLWithPath: try XCTUnwrap(out.body["paths"]?.arrayValue?.first?.textValue)))
+        XCTAssertEqual([image.width, image.height], [100, 60], "the empty space around the subject is cut away")
+        // Drawn into a known colour space, because a bitmap's own colour reader converts through the display's.
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let one = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        one.draw(image, in: CGRect(x: -50, y: -30, width: 100, height: 60))
+        XCTAssertEqual(pixel[3], 255)
+        for channel in 0..<3 { XCTAssertEqual(Double(pixel[channel]), 102, accuracy: 3, "\(pixel)") }
+
+        let flat = await h.call(.forgeAssetExport, ["cut_out": true, "format": "jpg"])
+        XCTAssertTrue(flat.isError, "a JPEG has no transparency")
+    }
+
+    func testCutOutNeedsAGreenBackground() async throws {
+        let h = try harness(FakeImageHarness(agentHome: agentHome, picture: try png(200, 100)))
+        defer { h.cleanUp() }
+        _ = await h.call(.forgeImageGenerate, ["prompt": "a core", "title": "Core", "model": "astra"])
+        let out = await h.call(.forgeAssetExport, ["cut_out": true])
+        XCTAssertTrue(out.isError)
+        XCTAssertTrue(out.body.jsonString.contains("#00ff00"), out.body.jsonString)
+    }
+
     func testPictureExportsToSizeAndJoinsTheDesignSystem() async throws {
         let h = try harness(FakeImageHarness(agentHome: agentHome, picture: try png(400, 200)))
         defer { h.cleanUp() }

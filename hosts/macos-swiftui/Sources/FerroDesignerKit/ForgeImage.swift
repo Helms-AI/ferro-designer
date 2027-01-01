@@ -72,6 +72,7 @@ public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
     case notAPicture(String)
     case timeout
     case cannotEncode(String)
+    case noGreenBackground
 
     public var errorDescription: String? {
         switch self {
@@ -81,6 +82,8 @@ public enum ForgeImageError: Error, LocalizedError, Equatable, Sendable {
         case .notAPicture(let name): return "\(name) is not a picture that can be read"
         case .timeout: return "the image took too long; try again"
         case .cannotEncode(let format): return "this Mac cannot write \(format) pictures"
+        case .noGreenBackground:
+            return "cut_out needs a picture on a flat green background; ask the model for 'one perfectly flat pure green (#00ff00) background with no shadow'"
         }
     }
 }
@@ -229,6 +232,41 @@ public enum PictureFile {
         CGImageDestinationAddImage(target, sized, [kCGImageDestinationLossyCompressionQuality: format == .avif ? 0.62 : 0.84] as CFDictionary)
         guard CGImageDestinationFinalize(target) else { throw ForgeImageError.cannotEncode(format.rawValue) }
         try (data as Data).write(to: file, options: .atomic)
+    }
+
+    /// Takes the subject off a flat green background, and trims the empty space around it.
+    public static func cutOut(_ image: CGImage) throws -> CGImage {
+        let width = image.width, height = image.height
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let memory = context.data else { throw ForgeImageError.cannotEncode("transparent") }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = memory.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        /// How much greener a pixel is than a neutral one. Steel is about 0, and the background about 255.
+        func excess(_ at: Int) -> Int { Int(pixels[at + 1]) - max(Int(pixels[at]), Int(pixels[at + 2])) }
+        let corners = [0, width - 1, (height - 1) * width, height * width - 1]
+        guard corners.filter({ excess($0 * 4) > 120 }).count >= 3 else { throw ForgeImageError.noGreenBackground }
+
+        var left = width, right = -1, top = height, bottom = -1
+        for y in 0..<height {
+            for x in 0..<width {
+                let at = (y * width + x) * 4
+                let green = excess(at)
+                let alpha = min(255, max(0, 255 - (green - 18) * 255 / 170))
+                // The green that the background reflects on the subject goes as well.
+                if green > 0 { pixels[at + 1] = max(pixels[at], pixels[at + 2]) }
+                for channel in 0..<3 { pixels[at + channel] = UInt8(Int(pixels[at + channel]) * alpha / 255) }
+                pixels[at + 3] = UInt8(alpha)
+                guard alpha > 40 else { continue }
+                left = min(left, x); right = max(right, x)
+                top = min(top, y); bottom = max(bottom, y)
+            }
+        }
+        guard right >= left, bottom >= top,
+              let cut = context.makeImage()?.cropping(to: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)) else {
+            throw ForgeImageError.noGreenBackground
+        }
+        return cut
     }
 
     public static func scaled(_ image: CGImage, width: Int) -> CGImage? {

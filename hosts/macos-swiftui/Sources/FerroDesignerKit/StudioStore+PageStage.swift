@@ -122,21 +122,29 @@ public extension StudioStore {
     func usePage(_ page: String?, size: CGSize, calm: Bool = false, action: PageAction) async throws {
         let stage = try await stage(page, size: size, reload: false, calm: calm)
         switch action {
-        case .pointer(let pointer, let target):
-            let point: CGPoint
-            switch target {
-            case .point(let value): point = value
-            case .selector(let selector):
-                let found = try Self.decodePageReply(PagePoint.self, try await stage.evaluate(PageStageScripts.center(of: selector)))
-                point = CGPoint(x: found.x, y: found.y)
-            }
-            guard CGRect(origin: .zero, size: size).contains(point) else {
-                throw StudioToolError.failed("the point is outside the visible page")
-            }
-            try await stage.point(pointer, at: point)
+        case .pointer(let pointer, let target): try await stage.point(pointer, at: try await visiblePoint(target, on: stage, size: size))
+        case .drag(let start, let end):
+            // The far end is found first, because finding an element can scroll the page.
+            _ = try await visiblePoint(end, on: stage, size: size)
+            let from = try await visiblePoint(start, on: stage, size: size)
+            try await stage.drag(from: from, to: try await visiblePoint(end, on: stage, size: size))
         case .type(let text, let selector): _ = try await stage.evaluate(PageStageScripts.type(text, into: selector))
         case .press(let key): _ = try await stage.evaluate(PageStageScripts.press(key))
         }
+    }
+
+    private func visiblePoint(_ target: PageAction.Target, on stage: any PageStaging, size: CGSize) async throws -> CGPoint {
+        let point: CGPoint
+        switch target {
+        case .point(let value): point = value
+        case .selector(let selector):
+            let found = try Self.decodePageReply(PagePoint.self, try await stage.evaluate(PageStageScripts.center(of: selector)))
+            point = CGPoint(x: found.x, y: found.y)
+        }
+        guard CGRect(origin: .zero, size: size).contains(point) else {
+            throw StudioToolError.failed("the point is outside the visible page")
+        }
+        return point
     }
 
     /// Errors, speed and weight of the page since it was loaded.
@@ -204,6 +212,7 @@ public enum PageAction: Equatable, Sendable {
     }
 
     case pointer(PagePointerAction, Target)
+    case drag(from: Target, to: Target)
     case type(String, selector: String)
     case press(String)
 }

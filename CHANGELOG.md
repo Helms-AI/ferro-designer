@@ -5,6 +5,8 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_interact` can drag from one element or point to another.
+- `forge_asset_export` can cut the subject from a flat green background (`cut_out`), for PNG and AVIF.
 - `app_accessibility` reports motion that lasts over five seconds on a page with no pause button (WCAG 2.2.2), and canvases that move by themselves.
 - **Brand in new sites:** `site_create` starts a site with the brand's own logo for that product. If the brand has none, `SITE.md` says so. Documentation pages can link to files in `public/`.
 - **Site from repositories:** `repo_brief` reads cloned repositories and returns what a website can say about them, with the file and line of each statement. `site_create` makes a local website with the design system's values, a scroll engine and an optional WebGPU stage.

@@ -2,8 +2,16 @@ import Foundation
 
 /// Looking at the running page and using it, without the App Designer window.
 public enum PageStageTools: StudioToolModule {
-    private enum Action: String, CaseIterable { case click, hover, type, press }
+    private enum Action: String, CaseIterable { case click, hover, drag, type, press }
     private enum Motion: String, CaseIterable { case full, reduced }
+
+    private static func target(_ arguments: StudioToolArguments, prefix: String = "") throws -> PageAction.Target {
+        if let selector = arguments.text("\(prefix)selector") { return .selector(selector) }
+        guard let x = try arguments.double("\(prefix)x"), let y = try arguments.double("\(prefix)y") else {
+            throw StudioToolError.missingArgument("\(prefix)selector, or \(prefix)x and \(prefix)y")
+        }
+        return .point(CGPoint(x: x, y: y))
+    }
 
     private static let pageInput = ToolInput.text("A path such as /pricing, or a full address on this Mac (default: the running preview)")
     private static let sizeInputs = [
@@ -47,11 +55,14 @@ public enum PageStageTools: StudioToolModule {
             request.reload = try arguments.bool("reload") ?? false
             return output(try await ctx.store.capturePage(arguments.text("page"), request))
         },
-        tool(.appInteract, "interact", "Use the running page: click, hover, type or press a key, then see the result as a picture", inputs: [
-            "action": ToolInput.text("click, hover, type or press"),
+        tool(.appInteract, "interact", "Use the running page: click, hover, drag, type or press a key, then see the result as a picture", inputs: [
+            "action": ToolInput.text("click, hover, drag, type or press"),
             "selector": ToolInput.text("CSS selector of the element. Required for type"),
             "x": ToolInput.number("Pixels from the left of the picture's page area, with y, instead of selector"),
             "y": ToolInput.number("Pixels from the top"),
+            "to_selector": ToolInput.text("For drag: CSS selector of the element to drop on"),
+            "to_x": ToolInput.number("For drag: where to let go, with to_y, instead of to_selector"),
+            "to_y": ToolInput.number("Pixels from the top"),
             "text": ToolInput.text("Text for type. It replaces what the field holds"),
             "key": ToolInput.text("Key name for press, such as Enter, Escape or ArrowDown"),
             "page": pageInput,
@@ -63,15 +74,8 @@ public enum PageStageTools: StudioToolModule {
             guard let kind = try arguments.choice("action", Action.self) else { throw StudioToolError.missingArgument("action") }
             let action: PageAction
             switch kind {
-            case .click, .hover:
-                let target: PageAction.Target
-                if let selector = arguments.text("selector") { target = .selector(selector) } else {
-                    guard let x = try arguments.double("x"), let y = try arguments.double("y") else {
-                        throw StudioToolError.missingArgument("selector, or x and y")
-                    }
-                    target = .point(CGPoint(x: x, y: y))
-                }
-                action = .pointer(kind == .click ? .click : .hover, target)
+            case .click, .hover: action = .pointer(kind == .click ? .click : .hover, try target(arguments))
+            case .drag: action = .drag(from: try target(arguments), to: try target(arguments, prefix: "to_"))
             case .type:
                 guard let text = arguments["text"]?.textValue else { throw StudioToolError.missingArgument("text") }
                 action = .type(text, selector: try arguments.requiredText("selector"))

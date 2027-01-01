@@ -20,6 +20,8 @@ public protocol PageStaging: AnyObject {
     func capture(width: Int) async throws -> CGImage
     /// `point` is in page pixels from the top left of the visible area.
     func point(_ action: PagePointerAction, at point: CGPoint) async throws
+    /// Presses at `start`, moves in small steps and lets go at `end`.
+    func drag(from start: CGPoint, to end: CGPoint) async throws
     func close()
 }
 
@@ -97,19 +99,41 @@ public final class WebPageStage: NSObject, PageStaging {
     }
 
     public func point(_ action: PagePointerAction, at point: CGPoint) async throws {
-        guard let web, let window else { throw StudioToolError.failed("no page is open") }
-        let location = NSPoint(x: point.x, y: web.frame.height - point.y)
-        func send(_ type: NSEvent.EventType, _ deliver: (NSEvent) -> Void) {
-            guard let event = NSEvent.mouseEvent(
-                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1,
-                pressure: type == .leftMouseDown ? 1 : 0) else { return }
-            deliver(event)
-        }
-        send(.mouseMoved, web.mouseMoved)
+        let web = try openWeb()
+        try send(.mouseMoved, at: point, web.mouseMoved)
         guard action == .click else { return }
-        send(.leftMouseDown, web.mouseDown)
-        send(.leftMouseUp, web.mouseUp)
+        try send(.leftMouseDown, at: point, web.mouseDown)
+        try send(.leftMouseUp, at: point, web.mouseUp)
+    }
+
+    public func drag(from start: CGPoint, to end: CGPoint) async throws {
+        let web = try openWeb()
+        try send(.mouseMoved, at: start, web.mouseMoved)
+        try send(.leftMouseDown, at: start, web.mouseDown)
+        let steps = 12
+        for step in 1...steps {
+            // One step for each frame. WebKit joins moves that arrive faster.
+            try await Task.sleep(nanoseconds: 16_000_000)
+            let part = CGFloat(step) / CGFloat(steps)
+            let between = CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part)
+            try send(.leftMouseDragged, at: between, web.mouseDragged)
+        }
+        try await Task.sleep(nanoseconds: 16_000_000)
+        try send(.leftMouseUp, at: end, web.mouseUp)
+    }
+
+    private func openWeb() throws -> WKWebView {
+        guard let web else { throw StudioToolError.failed("no page is open") }
+        return web
+    }
+
+    private func send(_ type: NSEvent.EventType, at point: CGPoint, _ deliver: (NSEvent) -> Void) throws {
+        guard let web, let window, let event = NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: point.x, y: web.frame.height - point.y), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+            clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0
+        ) else { throw StudioToolError.failed("the page closed while the pointer was in use") }
+        deliver(event)
     }
 
     public func close() {

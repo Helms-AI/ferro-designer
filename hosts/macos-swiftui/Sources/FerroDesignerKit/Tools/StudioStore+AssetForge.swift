@@ -23,6 +23,7 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
     case invalidPath(String)
     case noSVG(String)
     case notAPicture(String)
+    case noTransparency(String)
 
     public var errorDescription: String? {
         switch self {
@@ -32,6 +33,7 @@ public enum ForgeExportError: Error, LocalizedError, Equatable, Sendable {
         case .invalidPath(let reason): return reason
         case .noSVG(let title): return "'\(title)' has no SVG; export a picture as png and a 3D scene as json"
         case .notAPicture(let title): return "'\(title)' is not a picture; export it as svg or json"
+        case .noTransparency(let format): return "a cut-out needs transparency, which \(format) doesn't have; use png or avif"
         }
     }
 }
@@ -50,9 +52,10 @@ extension StudioStore {
     }
 
     /// Exports to `path`, or to the exports folder when nil. Only known folders are writable.
-    func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool, width: Int? = nil) throws -> URL {
+    func exportForgeAsset(_ asset: ForgeAsset, format: ForgeExportFormat, path: String?, overwrite: Bool, width: Int? = nil, cutOut: Bool = false) throws -> URL {
         if format == .svg, asset.kind != .visual2d || asset.svgOrHtml == nil { throw ForgeExportError.noSVG(asset.title) }
         if format.picture != nil, asset.kind != .image { throw ForgeExportError.notAPicture(asset.title) }
+        if cutOut, format != .png, format != .avif { throw ForgeExportError.noTransparency(format.rawValue) }
         let fm = FileManager.default
         let requested: URL
         if let path {
@@ -81,7 +84,7 @@ extension StudioStore {
 
         let destination = folder.appendingPathComponent(requested.lastPathComponent)
         guard overwrite || !fm.fileExists(atPath: destination.path) else { throw ForgeExportError.fileExists(destination.path) }
-        try writeForgeAsset(asset, to: destination, width: width)
+        try writeForgeAsset(asset, to: destination, width: width, cutOut: cutOut)
         lastExportStatus = "Exported '\(asset.title)' to \(destination.lastPathComponent)"
         log("asset_forge", lastExportStatus)
         return destination
@@ -105,9 +108,10 @@ extension StudioStore {
     }
 
     /// Writes sanitized SVG for a 2D asset at an `.svg` path; otherwise the full asset as JSON.
-    func writeForgeAsset(_ asset: ForgeAsset, to url: URL, width: Int? = nil) throws {
+    func writeForgeAsset(_ asset: ForgeAsset, to url: URL, width: Int? = nil, cutOut: Bool = false) throws {
         if let format = PictureFormat(fileExtension: url.pathExtension), let file = forgeImageURL(asset) {
-            try PictureFile.write(try PictureFile.read(file), to: url, format: format, width: width)
+            let picture = try PictureFile.read(file)
+            try PictureFile.write(cutOut ? try PictureFile.cutOut(picture) : picture, to: url, format: format, width: width)
         } else if asset.kind == .visual2d, url.pathExtension.lowercased() == "svg", let svg = asset.svgOrHtml {
             try Data(SVGSanitizer.sanitize(svg).utf8).write(to: url, options: .atomic)
         } else {
