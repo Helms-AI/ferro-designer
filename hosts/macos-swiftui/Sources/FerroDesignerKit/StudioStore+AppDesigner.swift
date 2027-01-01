@@ -15,6 +15,7 @@ public enum AppInspectorTab: String, CaseIterable, Identifiable, Sendable {
     case drift
     case critique
     case inspect
+    case components
 
     public var id: String { rawValue }
     public var label: String { rawValue.capitalized }
@@ -51,6 +52,15 @@ public final class AppDesignerState {
     public func showInspector(_ tab: AppInspectorTab) {
         inspectorTab = tab
         isInspectorOpen = true
+    }
+
+    /// The tab a pick belongs on. On the Components tab a pick chooses where a component goes,
+    /// so that tab stays. From any other tab the picked element's styles show.
+    public var pickingTab: AppInspectorTab { inspectorTab == .components ? .components : .inspect }
+
+    /// Opens the inspector's own pane on the tab a pick belongs on.
+    public func showInspectorForPicking() {
+        showInspector(pickingTab)
     }
 
     /// Shows the inspector because the person, or a tool, asked to see it: in front in a
@@ -146,7 +156,7 @@ public extension StudioStore {
     /// Turns click-to-inspect on or off; the web view follows `isLiveInspectMode`.
     func setLiveInspectMode(_ enabled: Bool) {
         isLiveInspectMode = enabled
-        if enabled { appDesigner.showInspector(.inspect) }
+        if enabled { appDesigner.showInspectorForPicking() }
     }
 
     /// The critique for the repo on screen, if there is one.
@@ -254,7 +264,7 @@ public extension StudioStore {
         }
         inspectedElement = snapshot
         appDesigner.overrideDraft.fill(from: snapshot)
-        appDesigner.showInspector(.inspect)
+        appDesigner.showInspectorForPicking()
         return snapshot
     }
 

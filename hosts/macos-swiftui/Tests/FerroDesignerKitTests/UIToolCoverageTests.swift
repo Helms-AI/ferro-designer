@@ -281,6 +281,8 @@ final class UIToolCoverageTests: XCTestCase {
         "buildCritiqueFixPatch()": .tool(.appCritiqueFix),
         "isLiveInspectMode =": .tool(.appInspectElement),
         "showDesignPreviewSide()": .tool(.appDesignPreviewSet),
+        "placeComponentAtPickedElement()": .tool(.appComponentPlace),
+        "removeComponentPlacements()": .tool(.appComponentRemove),
         "syncDesignPreview()": .excluded("Puts the chosen side back on the page after it loads or the design system changes"),
 
         // Asset Forge

@@ -60,8 +60,17 @@ public struct DesignPreviewPlacement: Identifiable, Codable, Equatable, Sendable
         case .placed:
             let place = position.phrase(anchor: anchor)
             return side == .after ? "\(component) is on the page, \(place)" : "After shows \(component) \(place)"
-        case .anchorMissing: return "Nothing on this page matches \(anchor), so \(component) is not shown"
-        case .invalidAnchor: return "\(anchor) is not a CSS selector, so \(component) is not shown"
+        case .anchorMissing, .invalidAnchor: return "\(problem ?? ""), so \(component) is not shown"
+        case .noMarkup, .noComponent: return problem ?? ""
+        }
+    }
+
+    /// Why the page does not show it. Nil when it has a place.
+    public var problem: String? {
+        switch outcome {
+        case .placed: return nil
+        case .anchorMissing: return "Nothing on this page matches \(anchor)"
+        case .invalidAnchor: return "\(anchor) is not a CSS selector"
         case .noMarkup: return "\(component) has no markup to show"
         case .noComponent: return "\(component) is no longer a component with markup in the design system"
         }
@@ -325,9 +334,10 @@ public enum DesignPreviewBridge {
     /// stylesheet does not count.
     ///
     /// After also adds the components' styles and puts each placed component at its anchor.
-    /// Each call takes the earlier ones away first, so Before shows the page untouched. A site
-    /// can draw its page again and drop a placed component; a second watcher then posts
-    /// `components-changed`, at most 20 times a minute.
+    /// Each call takes the earlier ones away first, so Before shows the page untouched, and
+    /// finds every anchor on the site's own page before it puts the first component in. A site
+    /// can draw its page again and drop a placed component, or draw the element an anchor
+    /// waits for; a second watcher then posts `components-changed`, at most 20 times a minute.
     public static func showScript(
         _ sheet: DesignPreviewStylesheet, side: DesignPreviewSide, components: DesignPreviewComponents = .none
     ) -> String {
@@ -388,10 +398,15 @@ public enum DesignPreviewBridge {
             [].slice.call(document.querySelectorAll("[data-ferro-replaced]")).forEach(function(node) {
               node.removeAttribute("data-ferro-replaced");
             });
-            placed.forEach(function(item) {
+            // An anchor names an element of the site's own page, so every anchor is found
+            // before the first component goes in.
+            var targets = placed.map(function(item) {
+              try { return {node: document.querySelector(item.anchor)}; } catch (e) { return {isSelector: false}; }
+            });
+            placed.forEach(function(item, at) {
               function answer(reason) { placements.push({id: item.id, placed: !reason, reason: reason}); }
-              var target = null;
-              try { target = document.querySelector(item.anchor); } catch (e) { return answer("selector"); }
+              if (targets[at].isSelector === false) return answer("selector");
+              var target = targets[at].node;
               var inside = item.position === "first" || item.position === "last";
               if (!target || (!inside && !target.parentNode)) return answer("missing");
               var holder = document.createElement("template");
@@ -410,7 +425,13 @@ public enum DesignPreviewBridge {
               }
             });
           }
-          window.__ferroPlaced = side === "after" ? placed.map(function(item) { return {id: item.id, anchor: item.anchor}; }) : [];
+          // What the watcher below compares the page with: which components are on it, and
+          // whether the anchor of each other one finds anything now that they are.
+          window.__ferroPlaced = side === "after" ? placed.map(function(item, at) {
+            var shown = !!placements[at] && placements[at].placed, seen = shown;
+            if (!shown) { try { seen = !!document.querySelector(item.anchor); } catch (e) { seen = false; } }
+            return {id: item.id, anchor: item.anchor, shown: shown, seen: seen};
+          }) : [];
           if (side === "before") sheet.remove();
           if (!window.__ferroDesignPreviewWatch && typeof MutationObserver !== "undefined") {
             window.__ferroDesignPreviewWatch = true;
@@ -450,7 +471,8 @@ public enum DesignPreviewBridge {
             watcher.observe(root, theme);
             if (document.head) watcher.observe(document.head, {childList: true, subtree: true, characterData: true});
             if (document.body) watcher.observe(document.body, theme);
-            // A placed component that has an anchor on the page and is no longer there is put back.
+            // The page asks to be shown again when a placed component is no longer there, and
+            // when an anchor that found nothing starts to find an element.
             var asks = [], waiting = 0;
             var placedWatcher = new MutationObserver(function() {
               if (waiting) clearTimeout(waiting);
@@ -458,8 +480,8 @@ public enum DesignPreviewBridge {
                 waiting = 0;
                 var gone = (window.__ferroPlaced || []).some(function(item) {
                   try {
-                    return !!document.querySelector(item.anchor)
-                      && !document.querySelector('[data-ferro-placement="' + item.id + '"]');
+                    if (item.shown) return !document.querySelector('[data-ferro-placement="' + item.id + '"]');
+                    return !item.seen && !!document.querySelector(item.anchor);
                   } catch (e) { return false; }
                 });
                 var now = Date.now();

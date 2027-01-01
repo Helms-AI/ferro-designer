@@ -97,6 +97,11 @@ final class ComponentPlacementTests: XCTestCase {
           if ((m = selector.match(/^#([\\w-]+)$/))) return node.id === m[1];
           if ((m = selector.match(/^\\[([\\w-]+)\\]$/))) return m[1] in node.attrs;
           if ((m = selector.match(/^\\[([\\w-]+)="([^"]*)"\\]$/))) return node.attrs[m[1]] === m[2];
+          if ((m = selector.match(/^([a-z][a-z0-9]*):nth-of-type\\((\\d+)\\)$/))) {
+            if (node.tag !== m[1] || !node.parentNode) return false;
+            var alike = node.parentNode.children.filter(function(c) { return c.tag === m[1]; });
+            return alike.indexOf(node) === parseInt(m[2], 10) - 1;
+          }
           throw new Error("not a selector");
         }
         function describe(node) {
@@ -120,15 +125,33 @@ final class ComponentPlacementTests: XCTestCase {
         var hero = main.appendChild(new El("section", "hero"));
         main.appendChild(new El("section", "features"));
         var footer = body.appendChild(new El("footer", "footer"));
+        var html = new El("html");
+        html.classList = {contains: function() { return false; }};
+        html.appendChild(body);
+        function copyOf(node) {
+          var copy = new El(node.tag, node.id);
+          Object.keys(node.attrs).forEach(function(k) { copy.attrs[k] = node.attrs[k]; });
+          node.children.forEach(function(child) { copy.appendChild(copyOf(child)); });
+          return copy;
+        }
+        // A second document, as `document.implementation.createHTMLDocument` gives one.
+        function PageCopy() { this.documentElement = new El("html"); }
+        PageCopy.prototype.importNode = function(node) { return copyOf(node); };
+        PageCopy.prototype.replaceChild = function(next) { this.documentElement = next; };
+        PageCopy.prototype.querySelectorAll = function(selector) {
+          return everything(this.documentElement, []).filter(function(n) { return matches(n, selector); });
+        };
         var document = {
-          documentElement: {getAttribute: function() { return null; }, classList: {contains: function() { return false; }}},
+          documentElement: html,
+          implementation: {createHTMLDocument: function() { return new PageCopy(); }},
           body: body,
           head: {appendChild: function(el) { styles.push(el); }},
           createElement: function(tag) {
             if (tag === "template") {
               var holder = {content: {firstElementChild: null}};
               Object.defineProperty(holder, "innerHTML", {set: function(html) {
-                var node = html.trim() ? new El("placed") : null;
+                var tag = (html.match(/^\\s*<([a-z][a-z0-9]*)/) || [0, "placed"])[1];
+                var node = html.trim() ? new El(tag) : null;
                 if (node) node.html = html;
                 holder.content.firstElementChild = node;
               }});
@@ -214,6 +237,45 @@ final class ComponentPlacementTests: XCTestCase {
         XCTAssertEqual(tree(context), "body[main#main[placed{ok},section#hero,section#features],footer#footer]")
     }
 
+    /// An anchor names an element of the site's own page. A component placed earlier must not
+    /// change which element a later anchor finds.
+    func testAnchorsAreFoundOnThePageWithoutPlacedComponents() throws {
+        let context = try page()
+        let components = DesignPreviewComponents(styles: "", placed: [
+            placed("a", "section:nth-of-type(2)", .before, html: "<section>New</section>"),
+            placed("b", "section:nth-of-type(2)", .after)
+        ])
+        let shown = "body[main#main[section#hero,placed{a},section#features,placed{b}],footer#footer]"
+        _ = try run(.after, components, on: context)
+        XCTAssertEqual(tree(context), shown, "both anchors are the second section of the site, not the placed one")
+        _ = try run(.after, components, on: context)
+        XCTAssertEqual(tree(context), shown, "showing again finds the same elements")
+    }
+
+    /// The question asked before a placement is stored looks at the same page.
+    func testTheAnchorCheckLooksAtThePageWithoutPlacedComponents() throws {
+        let context = try page()
+        let components = DesignPreviewComponents(styles: "", placed: [
+            placed("a", "#features", .before, html: "<section>New</section>"),
+            placed("b", "#features", .before, html: "<section>Newer</section>"),
+            placed("c", "#main", .last, html: "<section>Last</section>")
+        ])
+        _ = try run(.after, components, on: context)
+        let shown = "body[main#main[section#hero,placed{a},placed{b},section#features,placed{c}],footer#footer]"
+        XCTAssertEqual(tree(context), shown)
+
+        func matches(_ anchor: String) throws -> Int {
+            let raw = try XCTUnwrap(context.evaluateScript(ComponentPlacementBridge.anchorCheckScript(anchor))?.toString())
+            XCTAssertNil(context.exception)
+            return try JSONDecoder().decode(ComponentPlacementBridge.AnchorReply.self, from: Data(raw.utf8)).matches
+        }
+        XCTAssertEqual(try matches("section:nth-of-type(2)"), 1, "the second section of the site's own page")
+        XCTAssertEqual(try matches("section:nth-of-type(3)"), 0, "placed sections do not count")
+        XCTAssertEqual(try matches("[data-ferro-placement]"), 0, "a placed component is not an anchor")
+        XCTAssertEqual(try matches("!!"), -1)
+        XCTAssertEqual(tree(context), shown, "the check leaves every placed component where it was")
+    }
+
     func testWithoutComponentsThePageGetsTheTokensOnly() throws {
         let context = try page()
         let answer = try run(.after, .none, on: context)
@@ -247,6 +309,23 @@ final class ComponentPlacementTests: XCTestCase {
 
         _ = try run(.before, components, on: context)
         XCTAssertEqual(ask(), 1, "Before places nothing, so nothing is missing")
+    }
+
+    /// A component that has no place yet is asked for when its anchor appears, and only then.
+    func testThePageAsksWhenAnAnchorAppears() throws {
+        let context = try page()
+        let components = DesignPreviewComponents(styles: "", placed: [
+            placed("a", "#features", .before, html: "<section>New</section>"),
+            placed("shifted", "section:nth-of-type(3)", .after),
+            placed("late", "#pricing", .after)
+        ])
+        let answer = try run(.after, components, on: context)
+        XCTAssertEqual(answer.placements.map(\.reason), ["", "missing", "missing"])
+        func ask() -> Int32 { context.evaluateScript("observers[1].callback([]); runTimers(); posted.length")?.toInt32() ?? -1 }
+
+        XCTAssertEqual(ask(), 0, "the third section is the placed one; the site's page did not change")
+        context.evaluateScript(#"main.appendChild(new El("section", "pricing"))"#)
+        XCTAssertEqual(ask(), 1, "the site drew the element the last component waits for")
     }
 
     /// A site that removes a placed component every time would otherwise be asked for ever.
