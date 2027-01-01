@@ -47,7 +47,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **Design knowledge** | `knowledge_search`, `knowledge_save`, `knowledge_delete`, `trial_suggest`, `trial_save`, `trial_list`, `trial_delete` |
 | **Direction boards** | `designer_explore`, `designer_board` |
 | **Wizard** | `wizard_start`, `wizard_get`, `wizard_step`, `wizard_control_set`, `wizard_back`, `wizard_apply` |
-| **App Designer** | `designer_review`, `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
+| **App Designer** | `designer_review`, `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_component_from_element`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
 | **Storage** | `storage_list_providers`, `storage_configure`, `storage_sync`, `storage_dlq_retry` |
 
 ### Track a mark and its variants
@@ -127,7 +127,7 @@ Asked to design or improve the page, the assistant follows one order of work:
 
 1. **Look:** a picture of the page (`app_snapshot`), its elements and their selectors (`app_dom_probe`), and the design system's tokens and components (`ds_get`).
 2. **Say** what the page lacks, in at most three changes, before it builds.
-3. **Build:** reuse a component of the design system, or add one with `ds_upsert_component`. Styles use the system's tokens, never a raw colour.
+3. **Build:** reuse a component of the design system, or add one with `ds_upsert_component`. Styles use the system's tokens, never a raw colour. To turn a part of the page itself into a component, it calls `app_component_from_element` and tells you what the result leaves out.
 4. **Place** each one with `app_component_place`, then check the placements and fix one whose anchor finds nothing.
 5. **Look again** and correct what looks wrong.
 6. **Report** what it added and where. It offers the pull request (`project_sync_components`) and does not open it unasked.
