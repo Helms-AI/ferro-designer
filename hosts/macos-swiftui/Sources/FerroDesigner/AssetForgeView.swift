@@ -117,62 +117,8 @@ struct AssetForgeView: View {
 
             // Minimal top chrome: quiet conditioning caption on left, compact action strip on right
             VStack {
-                HStack(alignment: .center, spacing: 8) {
-                    if let ds = store.activeDesignSystem {
-                        Text("Conditioned on \(ds.name) · \(store.designSystemPreviewLightMode ? "Light" : "Dark")")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(rgb: p.bgCanvas).opacity(0.78))
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                    }
-                    Spacer()
-                    if !store.forgeHistory.isEmpty || store.currentForgeAsset != nil {
-                        HStack(spacing: 8) {
-                            if !store.forgeHistory.isEmpty {
-                                forgeBarButton(title: "History (\(store.forgeHistory.count))", palette: p) {
-                                    showHistory.toggle()
-                                }
-                                .popover(isPresented: $showHistory) {
-                                    historyPopover(palette: p)
-                                }
-                            }
-                            if let asset = store.currentForgeAsset {
-                                forgeBarButton(title: "Refine…", palette: p) {
-                                    Task {
-                                        _ = await store.startWizard(
-                                            flow: .refineAssetForge,
-                                            goal: "Refine \(asset.title) to align with \(store.activeDesignSystem?.name ?? "the active system")"
-                                        )
-                                    }
-                                }
-                                forgeBarButton(
-                                    title: "Promote to System",
-                                    palette: p,
-                                    isDisabled: store.activeDesignSystem == nil
-                                ) {
-                                    promoteCurrentAsset()
-                                }
-                                .help(store.activeDesignSystem == nil
-                                      ? "Select or create a design system first."
-                                      : "Save this asset into the active design system's assets/ folder.")
-
-                                forgeBarButton(title: "Export to Repo…", palette: p) {
-                                    showRepoExportPopover.toggle()
-                                }
-                                .popover(isPresented: $showRepoExportPopover) {
-                                    repoExportPopover(palette: p)
-                                }
-
-                                forgeBarButton(title: "Export", palette: p) {
-                                    exportAsset(asset)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(14)
+                actionStrip(palette: p)
+                    .padding(14)
                 Spacer()
             }
 
@@ -264,7 +210,8 @@ struct AssetForgeView: View {
             if store.currentForgeAsset != nil && !store.isForging && !store.assetForgeRefinements.isEmpty && store.forgeError == nil && actionNotice == nil {
                 VStack {
                     Spacer()
-                    HStack(spacing: 8) {
+                    // A narrow stage moves a whole chip to the next row.
+                    WrappingRow(spacing: 8, lineSpacing: 8, alignment: .center) {
                         ForEach(store.assetForgeRefinements.prefix(3)) { chip in
                             forgeBarButton(title: chip.label, palette: p) {
                                 switch chip.actionKind {
@@ -286,10 +233,88 @@ struct AssetForgeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// The caption and the asset's actions over the viewer. They share one row when it fits.
+    /// Otherwise the caption sits above, and the actions take as many rows as they need.
+    private func actionStrip(palette p: ThemePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 8) {
+                conditioningCaption(palette: p)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) { stageActions(palette: p) }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                conditioningCaption(palette: p)
+                WrappingRow(spacing: 8, lineSpacing: 8, alignment: .trailing) { stageActions(palette: p) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func conditioningCaption(palette p: ThemePalette) -> some View {
+        if let ds = store.activeDesignSystem {
+            Text("Conditioned on \(ds.name) · \(store.designSystemPreviewLightMode ? "Light" : "Dark")")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color(rgb: p.bgCanvas).opacity(0.78))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+        }
+    }
+
+    /// What a person can do with the asset on the stage, and the way to the older assets.
+    @ViewBuilder
+    private func stageActions(palette p: ThemePalette) -> some View {
+        if !store.forgeHistory.isEmpty {
+            forgeBarButton(title: "History (\(store.forgeHistory.count))", palette: p) {
+                showHistory.toggle()
+            }
+            .popover(isPresented: $showHistory) {
+                historyPopover(palette: p)
+            }
+        }
+        if let asset = store.currentForgeAsset {
+            forgeBarButton(title: "Refine…", palette: p) {
+                Task {
+                    _ = await store.startWizard(
+                        flow: .refineAssetForge,
+                        goal: "Refine \(asset.title) to align with \(store.activeDesignSystem?.name ?? "the active system")"
+                    )
+                }
+            }
+            forgeBarButton(
+                title: "Promote to System",
+                palette: p,
+                isDisabled: store.activeDesignSystem == nil
+            ) {
+                promoteCurrentAsset()
+            }
+            .help(store.activeDesignSystem == nil
+                  ? "Select or create a design system first."
+                  : "Save this asset into the active design system's assets/ folder.")
+
+            forgeBarButton(title: "Export to Repo…", palette: p) {
+                showRepoExportPopover.toggle()
+            }
+            .popover(isPresented: $showRepoExportPopover) {
+                repoExportPopover(palette: p)
+            }
+
+            forgeBarButton(title: "Export", palette: p) {
+                exportAsset(asset)
+            }
+        }
+    }
+
+    /// A small button on the stage. Its title stays on one line at its full width.
     private func forgeBarButton(title: String, palette p: ThemePalette, isDisabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(Color(rgb: p.textSecondary).opacity(isDisabled ? 0.45 : 1.0))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)

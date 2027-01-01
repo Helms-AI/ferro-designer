@@ -82,6 +82,54 @@ final class AssetForgeInterfaceTests: XCTestCase {
         XCTAssertEqual(h.store.activeDesignSystem?.assets.count, before + 1)
     }
 
+    // MARK: - A narrow stage
+
+    /// The size of each named control, rounded to whole points.
+    private func sizes(of labels: [String], file: StaticString = #filePath, line: UInt = #line) throws -> [String] {
+        try labels.map { label in
+            let frame = try screen.frame(of: label, file: file, line: line)
+            return "\(label): \(Int(frame.width.rounded())) x \(Int(frame.height.rounded()))"
+        }
+    }
+
+    func testTheButtonsOverAndUnderTheViewerStayWholeInANarrowStage() async throws {
+        try await generate("a 3D slab")
+        await screen.expect("History (1)")
+        _ = await screen.wait { !self.h.store.assetForgeRefinements.isEmpty }
+        let suggestions = h.store.assetForgeRefinements.prefix(3).map(\.label)
+        XCTAssertFalse(suggestions.isEmpty, "the test needs the suggestions under the viewer")
+        let buttons = ["History (1)", "Refine…", "Promote to System", "Export to Repo…", "Export"] + suggestions
+            + Self.viewportControls
+        _ = await screen.wait { Set(self.screen.controls()).isSuperset(of: buttons) }
+        let wide = try sizes(of: buttons)
+
+        // The narrowest stage there is: a small window with the Assistant docked at its side.
+        studio.close()
+        h.store.workspaceLayout.assistantDockEdge = .right
+        studio = HostedStudio(store: h.store, width: 820, height: 760)
+        _ = await screen.wait { Set(self.screen.controls()).isSuperset(of: buttons) }
+        let narrow = try sizes(of: buttons)
+
+        XCTAssertEqual(narrow, wide, "a control is squeezed or wraps: each must keep the size it has in a wide window")
+        XCTAssertEqual(
+            screen.controls().filter(buttons.contains).sorted(), buttons.sorted(),
+            "each control is on the screen once, also when the strip folds"
+        )
+        let frames = try buttons.map { try screen.frame(of: $0) }
+        // The viewport is as wide as the stage, so its sides are the stage's sides.
+        let viewport = try XCTUnwrap(studio.nativeView(SCNView.self))
+        let stage = viewport.convert(viewport.bounds, to: nil)
+        for (label, frame) in zip(buttons, frames) {
+            XCTAssertGreaterThanOrEqual(frame.minX, stage.minX, "\(label) starts left of the stage")
+            XCTAssertLessThanOrEqual(frame.maxX, stage.maxX, "\(label) runs past the stage, under the Assistant")
+        }
+        for (a, first) in frames.enumerated() {
+            for (b, second) in frames.enumerated() where a < b {
+                XCTAssertFalse(first.intersects(second), "\(buttons[a]) and \(buttons[b]) overlap")
+            }
+        }
+    }
+
     // MARK: - The 3D viewport
 
     private static let viewportControls = ["PBR", "Wireframe", "Clay", "Normals", "Iso", "Front", "Top", "Turntable"]

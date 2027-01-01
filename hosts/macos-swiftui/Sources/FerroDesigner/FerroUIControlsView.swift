@@ -718,55 +718,13 @@ private struct DSActionButton: View {
     }
 }
 
-private struct DSWrapLayout: Layout {
-    var spacing: CGFloat = 8
-    var lineSpacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxW = proposal.width ?? .infinity
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowH: CGFloat = 0
-        var usedW: CGFloat = 0
-        for sub in subviews {
-            let s = sub.sizeThatFits(.unspecified)
-            if x > 0 && x + s.width > maxW {
-                x = 0
-                y += rowH + lineSpacing
-                rowH = 0
-            }
-            x += s.width + spacing
-            usedW = max(usedW, x - spacing)
-            rowH = max(rowH, s.height)
-        }
-        return CGSize(width: maxW.isFinite ? maxW : usedW, height: y + rowH)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowH: CGFloat = 0
-        for sub in subviews {
-            let s = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + s.width > bounds.maxX {
-                x = bounds.minX
-                y += rowH + lineSpacing
-                rowH = 0
-            }
-            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
-            x += s.width + spacing
-            rowH = max(rowH, s.height)
-        }
-    }
-}
-
 private struct DSButtonSpecimen: View {
     let tokens: ResolvedDesignTokens
     let onDispatch: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DSWrapLayout(spacing: 8, lineSpacing: 8) {
+            WrappingRow(spacing: 8, lineSpacing: 8) {
                 DSActionButton(title: "Primary action", variant: .primary, tokens: tokens) {
                     onDispatch("button.primary")
                 }
@@ -781,7 +739,7 @@ private struct DSButtonSpecimen: View {
                 }
                 DSActionButton(title: "Disabled", variant: .secondary, tokens: tokens, disabled: true) {}
             }
-            DSWrapLayout(spacing: 8, lineSpacing: 8) {
+            WrappingRow(spacing: 8, lineSpacing: 8) {
                 DSActionButton(title: "Send", variant: .primary, tokens: tokens, compact: true) {
                     onDispatch("button.compact.send")
                 }
@@ -1097,7 +1055,7 @@ private struct DSStatusLightSpecimen: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            DSWrapLayout(spacing: 8, lineSpacing: 8) {
+            WrappingRow(spacing: 8, lineSpacing: 8) {
                 ForEach(DSLedState.allCases) { st in
                     Button {
                         active = st
