@@ -130,6 +130,8 @@ final class UIToolCoverageTests: XCTestCase {
         "undoProposal()": .tool(.studioUndo),
         "redo()": .tool(.studioRedo),
         "setPalette()": .tool(.studioSetPalette),
+        "sharedPalette =": .excluded("Local projection of the installed appearance when the app becomes active."),
+        "followSharedAppearance()": .excluded("Only a person at the editor can opt back into the shared appearance."),
         "workspaceLayout =": .tool(.layoutPanelSet),
         "resetWorkspaceLayout()": .tool(.layoutPanelSet),
         "setAssistantDockEdge()": .tool(.layoutPanelSet),

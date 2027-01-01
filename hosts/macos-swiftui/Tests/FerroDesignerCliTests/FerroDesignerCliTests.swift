@@ -1,7 +1,59 @@
 import XCTest
-import FerroDesignerKit
+@testable import FerroDesignerKit
 
 final class FerroDesignerCliTests: XCTestCase {
+    func testSavedThemeExportAndContrastThroughCLI() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var model = DesignSystemModel.ferroCoreDefault()
+        model.lightTokenOverrides["color.text.primary"] = "{color.canvas}"
+        _ = try DiskPersistenceStore(rootURL: root).saveDesignSystem(model)
+        let command = ContainedCommandLine(testCase: Self.self)
+        let args = ["--system", model.id, "--variant", "light", "--data-dir", root.path, "--json"]
+        let result = try command.run(["ds-export", "--target", "ferro-theme", "--theme-id", "day",
+                                      "--theme-name", "Day", "--version", "1.0.0"] + args)
+        XCTAssertNotEqual(result.status, 0, "Inherited contrast failures must block portable export")
+        var repaired = model
+        repaired.lightTokenOverrides["color.text.primary"] = "#0f172a"
+        _ = try DiskPersistenceStore(rootURL: root).saveDesignSystem(repaired)
+        let passing = try command.run(["ds-export", "--target", "ferro-theme", "--theme-id", "day",
+                                      "--theme-name", "Day", "--version", "1.0.0"] + args)
+        XCTAssertEqual(passing.status, 0, passing.output)
+        let output = try XCTUnwrap(ToolValue(json: passing.output)?["content"]?.textValue)
+        let package = try PortableTheme(reading: Data(output.utf8))
+        XCTAssertEqual(package.palettes.map(\.id), [.ferroLight])
+        XCTAssertTrue(package.palettes[0].passesWCAG)
+        try ThemeEngine.validate(package.data)
+        _ = try DiskPersistenceStore(rootURL: root).saveDesignSystem(model)
+        guard FerroCoreBridge.locateCoreBinary() != nil else { return }
+        let check = try command.run(["gate-audit"] + args)
+        XCTAssertTrue(check.output.contains("text_primary_on_bg_canvas"), check.output)
+        XCTAssertEqual(ToolValue(json: check.output)?["all_passed"], false)
+    }
+
+    func testMcpThemeExportAfterALargeCatalogReply() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try DiskPersistenceStore(rootURL: root).saveDesignSystem(.ferroCoreDefault())
+        // Exceed pipe capacity in both directions, so the reader must drain the catalog during the write.
+        let padding = String(repeating: "x", count: 256 * 1024)
+        let requests = [
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
+            #"{"jsonrpc":"2.0","method":"notifications/message","params":{"message":"\#(padding)"}}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"export_bundle","arguments":{"system":"ferro-core","data_dir":"\#(root.path)","target":"ferro-theme","theme_id":"day","theme_name":"Day","version":"1.0.0","variant":"all"}}}"#
+        ]
+        let response = try ContainedCommandLine(testCase: Self.self).run(["mcp"], input: requests.joined(separator: "\n") + "\n")
+        XCTAssertEqual(response.status, 0)
+        let lines = response.output.split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        let reply = try XCTUnwrap(lines.last.flatMap { ToolValue(json: String($0)) }?["result"])
+        XCTAssertEqual(reply["isError"], false)
+        let body = try XCTUnwrap(reply["content"]?.arrayValue?.first?["text"]?.textValue)
+        let file = try XCTUnwrap(ToolValue(json: body)?["content"]?.textValue)
+        XCTAssertFalse(file.contains("ferro-core"))
+        XCTAssertEqual(try PortableTheme(reading: Data(file.utf8)).palettes.map(\.id), [.ferro, .ferroLight])
+    }
+
     func testCliBinaryIntegrationWhenCoreAvailable() {
         guard let core = FerroCoreBridge.locateCoreBinary() else { return }
         let bridge = FerroCoreBridge(binaryURL: core)

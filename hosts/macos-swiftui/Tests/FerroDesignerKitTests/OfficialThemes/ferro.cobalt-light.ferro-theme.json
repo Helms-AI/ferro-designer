@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "contract_id": "@ferro/theme-schema@1",
+  "id": "cobalt-light",
+  "name": "Cobalt Light",
+  "version": "1.0.0",
+  "variants": [
+    { "mode": "light", "base": "cobalt-light", "tokens": {} }
+  ]
+}

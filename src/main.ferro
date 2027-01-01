@@ -23,6 +23,7 @@ pub fn main() -> u8 {
     let json_mode: bool = false
     let stdio_mode: bool = (cmd == "--stdio" || cmd == "stdio")
     let target_id: str = "ferro-ui"
+    let mode: str = ""
     let data_dir: str = default_data_dir()
     let system_id: str = ""
     let use_template: bool = false
@@ -36,6 +37,10 @@ pub fn main() -> u8 {
         else if a == "--allow-storage-sync" { policy.allow_storage_sync = true }
         else if a == "--allow-connector-network" { policy.allow_connector_network = true }
         else if a == "--allow-local-3d-tools" { policy.allow_local_3d_tools = true }
+        else if a == "--variant" && i + 1u64 < argc {
+            mode = cli_arg(i + 1u64)
+            i = i + 1u64
+        }
         else if a == "--target" && i + 1u64 < argc {
             target_id = cli_arg(i + 1u64)
             i = i + 1u64
@@ -109,7 +114,7 @@ pub fn main() -> u8 {
         let bdl: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
         let has_bdl: bool = use_template
         if system_id.len() > 0u64 {
-            match load_bundle_from_dir(data_dir, system_id) {
+            match load_bundle_variant(data_dir, system_id, mode) {
                 .Ok(loaded) => { bdl = loaded; has_bdl = true },
                 .Err(err) => {
                     std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"${json_escape(err)}\"}\n")
@@ -144,6 +149,23 @@ pub fn main() -> u8 {
     }
 
     if cmd == "gate-audit" {
+        if system_id.len() > 0u64 {
+            match load_bundle_variant(data_dir, system_id, mode) {
+                .Ok(bundle) => {
+                    let report: GateReport = WcagContrastGate.new().evaluate_bundle(bundle)
+                    std.sys.Stdio.write_out(bundle_contrast_json(report))
+                    return if report.ok { 0u8 } else { 1u8 }
+                },
+                .Err(err) => {
+                    std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"${json_escape(err)}\"}\n")
+                    return 1u8
+                },
+            }
+        }
+        if mode.len() > 0u64 {
+            std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"a variant needs --system\"}\n")
+            return 1u8
+        }
         std.sys.Stdio.write_out(gate_audit_all_palettes_json())
         return 0u8
     }

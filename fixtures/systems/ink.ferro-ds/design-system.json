@@ -1,0 +1,13 @@
+{
+  "components" : [{"id":"hidden","name":"Nested","tokens":[]}],
+  "defaultTheme" : "ferro",
+  "id" : "ink",
+  "name" : "Ink",
+  "version" : "1.0.0",
+  "tokens" : [
+    {"tier":"semantic", "name":"color.accent", "dtcgType":"color", "value":"#1d4ed8"},
+    {"tier":"semantic", "name":"color.text.primary", "dtcgType":"color", "value":"{color.canvas}"},
+    {"tier":"semantic", "name":"color.canvas", "dtcgType":"color", "value":"#090909"}
+  ],
+  "lightTokenOverrides" : {"color.accent":"#223344"}
+}
