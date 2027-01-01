@@ -3393,30 +3393,10 @@ public final class StudioStore {
         guard let idx = designSystemIndex(systemID) else { return }
         let twins = ColorScience.deriveThemeTwins(brandHex: brandHex, neutralSeedHex: neutralSeedHex)
         recordSnapshot()
-        for key in twins.dark.keys.sorted() {
-            guard let darkHex = twins.dark[key] else { continue }
-            let token = DesignToken(
-                tier: .semantic,
-                name: key,
-                dtcgType: "color",
-                value: darkHex,
-                usage: "Derived OKLCH theme twin token",
-                cssVar: "--\(key.replacingOccurrences(of: ".", with: "-"))",
-                group: "semantic"
-            )
-            if let existing = designSystems[idx].tokens.firstIndex(where: { $0.name == key }) {
-                designSystems[idx].tokens[existing] = token
-            } else {
-                designSystems[idx].tokens.append(token)
-            }
-            designSystems[idx].darkTokenOverrides[key] = darkHex
-        }
-        for (key, lightHex) in twins.light {
-            designSystems[idx].lightTokenOverrides[key] = lightHex
-        }
+        designSystems[idx].adoptDerivedColors(twins, .keepingOtherColors, usage: "Derived OKLCH theme twin token")
         _ = try? persistence.saveDesignSystem(designSystems[idx])
         scheduleMultiRepoRippleRecompute()
-        log("color_science", "Applied derived dark/light OKLCH theme twins from \(brandHex)")
+        log("color_science", "Applied derived dark, light and high-contrast OKLCH colours from \(brandHex)")
     }
 
     @discardableResult

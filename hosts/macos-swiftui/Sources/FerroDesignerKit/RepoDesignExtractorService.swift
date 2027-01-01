@@ -382,6 +382,7 @@ public enum RepoDesignExtractorService {
             tokens: tokens,
             lightTokenOverrides: twins.light,
             darkTokenOverrides: twins.dark,
+            highContrastTokenOverrides: twins.highContrast,
             typeScale: typeScale,
             components: compSpecs
         )

@@ -50,6 +50,22 @@ enum ThemeModeSelection: String, CaseIterable {
     }
 }
 
+/// The variants a contrast check reads. "both" stays dark and light, so a caller that never asks for the
+/// high-contrast variant gets the answer it always got.
+enum ContrastAuditScope: String, CaseIterable {
+    case dark, light, both
+    case highContrast = "high-contrast"
+
+    var variants: [ThemeVariant] {
+        switch self {
+        case .dark: [.dark]
+        case .light: [.light]
+        case .both: [.dark, .light]
+        case .highContrast: [.highContrast]
+        }
+    }
+}
+
 extension StudioToolContext {
     /// Applies an edit, proves that it was saved, and reports whether anything changed.
     func editDesignSystem(_ edit: (DesignSystemModel) throws -> StudioToolOutput) throws -> StudioToolOutput {

@@ -96,7 +96,12 @@ public struct ContrastStanding: Equatable, Sendable {
 
     /// The standing of a design system in one colour mode, from its contrast audit.
     public init(designSystem: DesignSystemModel, lightMode: Bool) {
-        self.init(audits: ColorScience.auditContrastMatrix(for: designSystem, lightMode: lightMode))
+        self.init(designSystem: designSystem, variant: ThemeVariant(lightMode: lightMode))
+    }
+
+    /// The standing of a design system in one variant, from its contrast audit.
+    public init(designSystem: DesignSystemModel, variant: ThemeVariant) {
+        self.init(audits: ColorScience.auditContrastMatrix(for: designSystem, variant: variant))
     }
 
     /// The words for a tag.
