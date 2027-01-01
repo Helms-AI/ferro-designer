@@ -267,11 +267,12 @@ public enum AssetForgeTools: StudioToolModule {
     }
 
     private static let export = StudioTool(describe(
-        .forgeAssetExport, verb: "export", "Export an asset to a file: png, jpg or avif for a picture, svg for 2D, json for 2D or 3D",
+        .forgeAssetExport, verb: "export",
+        "Export an asset to a file: png, jpg or avif for a picture, svg for 2D, json for 2D or 3D, and usdz or glb for the mesh of a 3D asset",
         mutates: true,
         inputs: [
             "asset": assetInput,
-            "format": ToolInput.text("png, jpg, avif, svg or json (default: png for a picture, svg for 2D, json for 3D)"),
+            "format": ToolInput.text("png, jpg, avif, svg, json, usdz or glb (default: png for a picture, svg for 2D, json for 3D)"),
             "width": ToolInput.integer("Make a picture this wide, 16 to 8192; it is never enlarged"),
             "crop": ToolInput.text("Keep one part of a picture: left,top,width,height in its own pixels. Use the same crop on each version of a scene, so that they line up"),
             "cut_out": ToolInput.flag("Remove a flat green (#00ff00) background and trim to the subject, for png or avif (default false)"),
