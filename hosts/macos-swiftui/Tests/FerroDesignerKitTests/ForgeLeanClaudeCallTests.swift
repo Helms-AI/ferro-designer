@@ -87,7 +87,14 @@ final class ForgeLeanClaudeCallTests: XCTestCase {
      "materials":[{"name":"slab","colorHex":"#112233","metalness":0.2,"roughness":0.6,"emissiveHex":null,"emissiveIntensity":0,"opacity":1}]}
     """
 
-    private let pieces = ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+    /// The run of `claude` that the generator starts for a setup: its options, and whether it asks for pieces.
+    private func launch(_ setup: [String], inPieces: Bool = true) -> ClaudeOfSomeAge.Launch {
+        var arguments: [String] = ["-p", "--no-session-persistence"]
+        if inPieces { arguments.append(contentsOf: ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]) }
+        arguments.append(contentsOf: setup)
+        arguments.append(contentsOf: ["--tools", "", "--model", "sonnet"])
+        return ClaudeOfSomeAge.Launch(arguments: arguments, lineByLine: inPieces)
+    }
 
     private func generate(with claude: ClaudeOfSomeAge, drafts: DraftCount = DraftCount()) async -> Result<ForgeAsset, ForgeGenerationError> {
         let request = ForgeGenerationRequest(prompt: "a slab", modelID: "claude-sonnet-5-5", providerLabel: "Claude Sonnet", palette: .resolve(.ferro))
@@ -101,9 +108,7 @@ final class ForgeLeanClaudeCallTests: XCTestCase {
         let asset = try await generate(with: claude, drafts: drafts).get()
 
         XCTAssertEqual(asset.title, "Slab")
-        XCTAssertEqual(claude.launches, [
-            .init(arguments: ["-p", "--no-session-persistence"] + pieces + ["--safe-mode", "--tools", "", "--model", "sonnet"], lineByLine: true)
-        ])
+        XCTAssertEqual(claude.launches, [launch(["--safe-mode"])])
         XCTAssertGreaterThan(drafts.drafts, 0, "the asset is built while the answer arrives")
     }
 
@@ -114,13 +119,8 @@ final class ForgeLeanClaudeCallTests: XCTestCase {
         let asset = try await generate(with: claude, drafts: drafts).get()
 
         XCTAssertEqual(asset.title, "Slab")
-        XCTAssertEqual(claude.launches, [
-            .init(arguments: ["-p", "--no-session-persistence"] + pieces + ["--safe-mode", "--tools", "", "--model", "sonnet"], lineByLine: true),
-            .init(
-                arguments: ["-p", "--no-session-persistence"] + pieces + ["--strict-mcp-config", "--disable-slash-commands", "--tools", "", "--model", "sonnet"],
-                lineByLine: true
-            )
-        ])
+        let expected = [launch(["--safe-mode"]), launch(["--strict-mcp-config", "--disable-slash-commands"])]
+        XCTAssertEqual(claude.launches, expected)
         XCTAssertGreaterThan(drafts.drafts, 0, "the second call still answers in pieces")
     }
 
@@ -132,7 +132,7 @@ final class ForgeLeanClaudeCallTests: XCTestCase {
 
         XCTAssertEqual(asset.title, "Slab")
         XCTAssertEqual(claude.launches.count, 3)
-        XCTAssertEqual(claude.launches.last, .init(arguments: ["-p", "--no-session-persistence"] + pieces + ["--tools", "", "--model", "sonnet"], lineByLine: true))
+        XCTAssertEqual(claude.launches.last, launch([]))
         XCTAssertGreaterThan(drafts.drafts, 0)
     }
 
@@ -143,7 +143,7 @@ final class ForgeLeanClaudeCallTests: XCTestCase {
         let asset = try await generate(with: claude, drafts: drafts).get()
 
         XCTAssertEqual(asset.title, "Slab")
-        XCTAssertEqual(claude.launches.last, .init(arguments: ["-p", "--no-session-persistence", "--safe-mode", "--tools", "", "--model", "sonnet"], lineByLine: false))
+        XCTAssertEqual(claude.launches.last, launch(["--safe-mode"], inPieces: false))
         XCTAssertEqual(claude.launches.count, 2)
         XCTAssertEqual(drafts.drafts, 0, "an answer in one piece has no draft")
     }
@@ -156,7 +156,7 @@ final class ForgeLeanClaudeCallTests: XCTestCase {
         let asset = try await generate(with: claude).get()
 
         XCTAssertEqual(asset.title, "Slab")
-        XCTAssertEqual(claude.launches.last, .init(arguments: ["-p", "--no-session-persistence", "--tools", "", "--model", "sonnet"], lineByLine: false))
+        XCTAssertEqual(claude.launches.last, launch([], inPieces: false))
         XCTAssertEqual(claude.launches.count, 4, "one call for each option it refuses, then the one it knows")
     }
 

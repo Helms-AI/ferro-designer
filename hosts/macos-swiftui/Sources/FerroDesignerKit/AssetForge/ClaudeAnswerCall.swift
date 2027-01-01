@@ -41,7 +41,11 @@ struct ClaudeAnswerCall: Equatable, Sendable {
     var inPieces = true
 
     var arguments: [String] {
-        ["-p", "--no-session-persistence"] + (inPieces ? Self.optionsForPieces : []) + setup.options + ["--tools", "", "--model", modelAlias]
+        var arguments: [String] = ["-p", "--no-session-persistence"]
+        if inPieces { arguments.append(contentsOf: Self.optionsForPieces) }
+        arguments.append(contentsOf: setup.options)
+        arguments.append(contentsOf: ["--tools", "", "--model", modelAlias])
+        return arguments
     }
 
     /// The call to make after `claude` refused this one with `stderr`. Nil when `stderr` names no option
