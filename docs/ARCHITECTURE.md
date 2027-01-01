@@ -40,7 +40,7 @@ FerroDesigner.app (SwiftUI)            ferro-designer (CLI, stdio MCP)
 - **Three embedded views:**
   - `WKWebView` shows the page of the app that App Designer runs.
   - `WKWebView` shows a 2D asset. It can load nothing from outside the SVG.
-  - `SceneKit` shows a 3D asset.
+  - `SceneKit` shows a 3D asset. `FerroDesignerKit` builds the scene (`ForgeSceneRig`), so that a test can draw it off screen.
 - **Not built:** a renderer for native Ferro UI apps inside the tab, Three.js or WebGPU scenes, and `RealityKit` previews of mesh files.
 
 ## 4. The Core's Contracts

@@ -320,6 +320,18 @@ public enum PageStageScripts {
     })();
     """
 
+    /// Waits until the page has the size of its window and has drawn it, for 2 seconds at most.
+    /// The window changes at once, but WebKit lays the page out a moment later, in another process.
+    static func sized(to size: CGSize) -> String {
+        """
+        const frame = () => new Promise(done => { const late = setTimeout(done, 100); requestAnimationFrame(() => { clearTimeout(late); done(); }); });
+        const end = performance.now() + 2000;
+        while ((innerWidth !== \(Int(size.width)) || innerHeight !== \(Int(size.height))) && performance.now() < end) await frame();
+        await frame(); await frame();
+        return 'ok';
+        """
+    }
+
     static let settle = """
     await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]);
     return 'ok';

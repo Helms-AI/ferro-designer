@@ -5,6 +5,7 @@ All notable changes to `ferro-designer` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `app_interact` waits until the page has its new window size before it moves the pointer. Before, a hover straight after a size change often showed the wrong place.
 - A documentation heading named Search, Results or Content no longer shares its id with a part of the page.
 - `app_capture` takes `sizes`, such as `1440x900` and `390x844`, and puts the same place at each size on one picture.
 - Brand characters. Save a figure's look and pictures once with `brand_character_save`, and name it in `forge_image_generate` to keep it the same in every scene. The chosen logo of its product goes along.
@@ -54,6 +55,9 @@ All notable changes to `ferro-designer` are documented in this file.
 - **Documentation in new sites:** `site_create` adds Markdown pages with navigation, search, copy buttons, and installation commands for each system.
 - **Design trials:** `trial_suggest` offers combinations of layout, medium, motion, type, palette and interaction that were not tried yet. `trial_save` records whether each one was good, neutral or bad. The Knowledge screen shows them.
 - **Move to an item:** `studio_navigate` opens the Brand and Knowledge screens, and one asset, mark or lesson.
+
+### Changed
+- **Shared Ferro top bar:** the window header now matches FerroCapture and the other Ferro apps. It is 50 points high, with the window buttons centered in it, the app icon and wordmark, the tabs in the middle of the window, and a gear for Settings. A narrow window shortens the project and design system names before it drops the wordmark.
 
 ### Fixed
 - The accessibility check no longer asks for a pause button on a picture that comes to rest within five seconds.

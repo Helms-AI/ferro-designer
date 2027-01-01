@@ -18,10 +18,95 @@ struct AssetForgeView: View {
     var body: some View {
         let p = store.activePalette
 
+        VStack(spacing: 0) {
+            stage(palette: p)
+            if store.shownForgeScene != nil {
+                viewportBar(palette: p)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(rgb: p.bgCanvas))
+        .onAppear {
+            if store.currentForgeAsset != nil {
+                Task { await store.refreshAssetForgeRefinements() }
+            }
+        }
+        .onChange(of: store.currentForgeAsset?.id) { _, newID in
+            if newID != nil {
+                Task { await store.refreshAssetForgeRefinements() }
+            }
+        }
+    }
+
+    /// View mode, camera and turntable of the 3D viewport. Docked under it, so it covers none of the asset.
+    private func viewportBar(palette p: ThemePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) {
+                viewModeChoice(palette: p)
+                Spacer(minLength: 12)
+                cameraControls(palette: p)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                viewModeChoice(palette: p)
+                cameraControls(palette: p)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+        }
+    }
+
+    private func viewportBarLabel(_ text: String, palette p: ThemePalette) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Color(rgb: p.textMuted))
+    }
+
+    private func viewModeChoice(palette p: ThemePalette) -> some View {
+        HStack(spacing: 8) {
+            viewportBarLabel("View", palette: p)
+            Picker("View mode", selection: $store.forgeViewport.viewMode) {
+                ForEach(ForgeViewMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 300)
+        }
+    }
+
+    private func cameraControls(palette p: ThemePalette) -> some View {
+        HStack(spacing: 8) {
+            viewportBarLabel("Camera", palette: p)
+            ForEach(ForgeCameraPreset.allCases) { preset in
+                FerroSecondaryButton(title: preset.label, palette: p) {
+                    store.chooseForgeCamera(preset)
+                }
+            }
+            // The label is its own text: a switch that shows its label has none for VoiceOver.
+            Text("Turntable")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .padding(.leading, 10)
+            Toggle("Turntable", isOn: $store.forgeViewport.turntable)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+    }
+
+    private func stage(palette p: ThemePalette) -> some View {
         ZStack {
             // Pure full-bleed interactive viewer
             if let asset = store.currentForgeAsset {
-                if asset.kind == .visual2d, let svg = asset.svgOrHtml {
+                if let spec = store.shownForgeScene {
+                    ForgeSceneViewport(assetID: asset.id, spec: spec, palette: p, viewport: store.forgeViewport)
+                } else if asset.kind == .visual2d, let svg = asset.svgOrHtml {
                     LiveAssetWebView(html: Self.wrapVisualHTML(svg, palette: p))
                 } else if let file = store.forgeImageURL(asset), let picture = NSImage(contentsOf: file) {
                     Image(nsImage: picture)
@@ -29,8 +114,6 @@ struct AssetForgeView: View {
                         .scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityLabel(asset.title)
-                } else if let spec = asset.scene3d {
-                    DynamicSceneKitViewport(assetID: asset.id, spec: spec, palette: p)
                 } else {
                     Color(rgb: p.bgCanvas)
                 }
@@ -40,62 +123,8 @@ struct AssetForgeView: View {
 
             // Minimal top chrome: quiet conditioning caption on left, compact action strip on right
             VStack {
-                HStack(alignment: .center, spacing: 8) {
-                    if let ds = store.activeDesignSystem {
-                        Text("Conditioned on \(ds.name) · \(store.designSystemPreviewLightMode ? "Light" : "Dark")")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color(rgb: p.textSecondary))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(rgb: p.bgCanvas).opacity(0.78))
-                            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
-                    }
-                    Spacer()
-                    if !store.forgeHistory.isEmpty || store.currentForgeAsset != nil {
-                        HStack(spacing: 8) {
-                            if !store.forgeHistory.isEmpty {
-                                forgeBarButton(title: "History (\(store.forgeHistory.count))", palette: p) {
-                                    showHistory.toggle()
-                                }
-                                .popover(isPresented: $showHistory) {
-                                    historyPopover(palette: p)
-                                }
-                            }
-                            if let asset = store.currentForgeAsset {
-                                forgeBarButton(title: "Refine…", palette: p) {
-                                    Task {
-                                        _ = await store.startWizard(
-                                            flow: .refineAssetForge,
-                                            goal: "Refine \(asset.title) to align with \(store.activeDesignSystem?.name ?? "the active system")"
-                                        )
-                                    }
-                                }
-                                forgeBarButton(
-                                    title: "Promote to System",
-                                    palette: p,
-                                    isDisabled: store.activeDesignSystem == nil
-                                ) {
-                                    promoteCurrentAsset()
-                                }
-                                .help(store.activeDesignSystem == nil
-                                      ? "Select or create a design system first."
-                                      : "Save this asset into the active design system's assets/ folder.")
-
-                                forgeBarButton(title: "Export to Repo…", palette: p) {
-                                    showRepoExportPopover.toggle()
-                                }
-                                .popover(isPresented: $showRepoExportPopover) {
-                                    repoExportPopover(palette: p)
-                                }
-
-                                forgeBarButton(title: "Export", palette: p) {
-                                    exportAsset(asset)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(14)
+                actionStrip(palette: p)
+                    .padding(14)
                 Spacer()
             }
 
@@ -191,7 +220,8 @@ struct AssetForgeView: View {
             if store.currentForgeAsset != nil && !store.isForging && !store.assetForgeRefinements.isEmpty && store.forgeError == nil && actionNotice == nil {
                 VStack {
                     Spacer()
-                    HStack(spacing: 8) {
+                    // A narrow stage moves a whole chip to the next row.
+                    WrappingRow(spacing: 8, lineSpacing: 8, alignment: .center) {
                         ForEach(store.assetForgeRefinements.prefix(3)) { chip in
                             forgeBarButton(title: chip.label, palette: p) {
                                 switch chip.actionKind {
@@ -211,23 +241,90 @@ struct AssetForgeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(rgb: p.bgCanvas))
-        .onAppear {
-            if store.currentForgeAsset != nil {
-                Task { await store.refreshAssetForgeRefinements() }
+    }
+
+    /// The caption and the asset's actions over the viewer. They share one row when it fits.
+    /// Otherwise the caption sits above, and the actions take as many rows as they need.
+    private func actionStrip(palette p: ThemePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 8) {
+                conditioningCaption(palette: p)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) { stageActions(palette: p) }
             }
-        }
-        .onChange(of: store.currentForgeAsset?.id) { _, newID in
-            if newID != nil {
-                Task { await store.refreshAssetForgeRefinements() }
+            VStack(alignment: .leading, spacing: 8) {
+                conditioningCaption(palette: p)
+                WrappingRow(spacing: 8, lineSpacing: 8, alignment: .trailing) { stageActions(palette: p) }
             }
         }
     }
 
+    @ViewBuilder
+    private func conditioningCaption(palette p: ThemePalette) -> some View {
+        if let ds = store.activeDesignSystem {
+            Text("Conditioned on \(ds.name) · \(store.designSystemPreviewLightMode ? "Light" : "Dark")")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(rgb: p.textSecondary))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color(rgb: p.bgCanvas).opacity(0.78))
+                .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+        }
+    }
+
+    /// What a person can do with the asset on the stage, and the way to the older assets.
+    @ViewBuilder
+    private func stageActions(palette p: ThemePalette) -> some View {
+        if !store.forgeHistory.isEmpty {
+            forgeBarButton(title: "History (\(store.forgeHistory.count))", palette: p) {
+                showHistory.toggle()
+            }
+            .popover(isPresented: $showHistory) {
+                historyPopover(palette: p)
+            }
+        }
+        if let asset = store.currentForgeAsset {
+            forgeBarButton(title: "Refine…", palette: p) {
+                Task {
+                    _ = await store.startWizard(
+                        flow: .refineAssetForge,
+                        goal: "Refine \(asset.title) to align with \(store.activeDesignSystem?.name ?? "the active system")"
+                    )
+                }
+            }
+            forgeBarButton(
+                title: "Promote to System",
+                palette: p,
+                isDisabled: store.activeDesignSystem == nil
+            ) {
+                promoteCurrentAsset()
+            }
+            .help(store.activeDesignSystem == nil
+                  ? "Select or create a design system first."
+                  : "Save this asset into the active design system's assets/ folder.")
+
+            forgeBarButton(title: "Export to Repo…", palette: p) {
+                showRepoExportPopover.toggle()
+            }
+            .popover(isPresented: $showRepoExportPopover) {
+                repoExportPopover(palette: p)
+            }
+
+            forgeBarButton(title: "Export", palette: p) {
+                exportAsset(asset)
+            }
+        }
+    }
+
+    /// A small button on the stage. Its title stays on one line at its full width.
     private func forgeBarButton(title: String, palette p: ThemePalette, isDisabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(Color(rgb: p.textSecondary).opacity(isDisabled ? 0.45 : 1.0))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -418,144 +515,52 @@ struct LiveAssetWebView: NSViewRepresentable {
     }
 }
 
-private struct DynamicSceneKitViewport: NSViewRepresentable {
+/// Shows a 3D asset. The scene comes from `ForgeSceneRig`; this view adds the drag to orbit
+/// and follows the viewport state.
+private struct ForgeSceneViewport: NSViewRepresentable {
     let assetID: String
     let spec: ForgeSceneSpec
     let palette: ThemePalette
+    let viewport: ForgeViewportState
 
+    @MainActor
     final class Coordinator {
-        var lastAssetID: String?
-        let rootNode = SCNNode()
-        let cameraNode = SCNNode()
+        let rig: ForgeSceneRig
+        var shown: (spec: ForgeSceneSpec, viewMode: ForgeViewMode)?
+        var placed: (assetID: String, cameraChoices: Int)?
+
+        init(ink: ForgeSceneInk) {
+            rig = ForgeSceneRig(ink: ink)
+        }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(ink: ForgeSceneInk(palette: palette)) }
 
     func makeNSView(context: Context) -> SCNView {
         let view = SCNView()
-        let scene = SCNScene()
-        scene.background.contents = NSColor(rgb: palette.bgCanvas)
-
-        let cam = SCNCamera()
-        cam.zNear = 0.05
-        cam.zFar = 200
-        context.coordinator.cameraNode.camera = cam
-        context.coordinator.cameraNode.position = SCNVector3(4.0, 2.6, 4.6)
-        context.coordinator.cameraNode.look(at: SCNVector3(0, 0, 0))
-        scene.rootNode.addChildNode(context.coordinator.cameraNode)
-
-        let keyLight = SCNNode()
-        keyLight.light = SCNLight()
-        keyLight.light?.type = .directional
-        keyLight.light?.intensity = 1350
-        keyLight.light?.castsShadow = true
-        keyLight.eulerAngles = SCNVector3(-0.72, 0.72, 0)
-        scene.rootNode.addChildNode(keyLight)
-
-        let fillLight = SCNNode()
-        fillLight.light = SCNLight()
-        fillLight.light?.type = .directional
-        fillLight.light?.intensity = 520
-        fillLight.eulerAngles = SCNVector3(-0.2, -1.3, 0)
-        scene.rootNode.addChildNode(fillLight)
-
-        let rimLight = SCNNode()
-        rimLight.light = SCNLight()
-        rimLight.light?.type = .directional
-        rimLight.light?.intensity = 650
-        rimLight.light?.color = NSColor(rgb: palette.accent)
-        rimLight.eulerAngles = SCNVector3(0.4, -2.2, 0)
-        scene.rootNode.addChildNode(rimLight)
-
-        let ambient = SCNNode()
-        ambient.light = SCNLight()
-        ambient.light?.type = .ambient
-        ambient.light?.intensity = palette.isDark ? 340 : 760
-        scene.rootNode.addChildNode(ambient)
-
-        scene.rootNode.addChildNode(context.coordinator.rootNode)
-        view.scene = scene
+        view.scene = context.coordinator.rig.scene
         view.allowsCameraControl = true
         view.autoenablesDefaultLighting = false
         view.antialiasingMode = .multisampling4X
-        view.pointOfView = context.coordinator.cameraNode
+        view.pointOfView = context.coordinator.rig.cameraNode
         return view
     }
 
     func updateNSView(_ view: SCNView, context: Context) {
-        view.scene?.background.contents = NSColor(rgb: palette.bgCanvas)
         let coord = context.coordinator
-        guard coord.lastAssetID != assetID else { return }
-        coord.lastAssetID = assetID
+        let rig = coord.rig
+        rig.apply(ink: ForgeSceneInk(palette: palette))
 
-        coord.rootNode.removeAllActions()
-        coord.rootNode.eulerAngles = SCNVector3(0, 0, 0)
-        coord.rootNode.childNodes.forEach { $0.removeFromParentNode() }
-
-        for part in spec.parts {
-            let geom = makeGeometry(for: part)
-            let mat = SCNMaterial()
-            mat.lightingModel = .physicallyBased
-            mat.diffuse.contents = NSColor(rgb: PaletteRGB(hex: part.colorHex))
-            mat.metalness.contents = CGFloat(max(0.0, min(1.0, part.metalness)))
-            mat.roughness.contents = CGFloat(max(0.04, min(1.0, part.roughness)))
-            mat.transparency = CGFloat(max(0.05, min(1.0, part.opacity)))
-            if let emissiveHex = part.emissiveHex, part.emissiveIntensity > 0 {
-                mat.emission.contents = NSColor(rgb: PaletteRGB(hex: emissiveHex))
-                mat.emission.intensity = CGFloat(part.emissiveIntensity)
-            }
-            geom.materials = [mat]
-
-            let node = SCNNode(geometry: geom)
-            node.name = part.name
-            node.position = vec3(part.position, fallback: (0, 0, 0))
-            let rot = vec3(part.rotationDeg, fallback: (0, 0, 0))
-            node.eulerAngles = SCNVector3(
-                rot.x * .pi / 180.0,
-                rot.y * .pi / 180.0,
-                rot.z * .pi / 180.0
-            )
-            coord.rootNode.addChildNode(node)
+        if coord.shown?.spec != spec || coord.shown?.viewMode != viewport.viewMode {
+            rig.show(spec, viewMode: viewport.viewMode)
+            coord.shown = (spec, viewport.viewMode)
         }
-
-        let camPos = vec3(spec.cameraPosition, fallback: (4.0, 2.6, 4.6))
-        coord.cameraNode.position = camPos
-        coord.cameraNode.look(at: SCNVector3(0, 0, 0))
-
-        if spec.autoRotate {
-            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 14.0))
-            coord.rootNode.runAction(spin, forKey: "orbit")
+        if coord.placed?.assetID != assetID || coord.placed?.cameraChoices != viewport.cameraChoices {
+            rig.place(spec.cameraPlacement(viewport.camera))
+            // A drag may have left the view looking through a camera of its own.
+            view.pointOfView = rig.cameraNode
+            coord.placed = (assetID, viewport.cameraChoices)
         }
-    }
-
-    private func makeGeometry(for part: ForgeScenePart) -> SCNGeometry {
-        let w = CGFloat(max(0.02, part.width))
-        let h = CGFloat(max(0.02, part.height))
-        let l = CGFloat(max(0.02, part.length))
-        let r = CGFloat(max(0.02, part.radius))
-        let ch = CGFloat(max(0.0, part.chamfer))
-        switch part.shape {
-        case .box:
-            return SCNBox(width: w, height: h, length: l, chamferRadius: min(ch, min(w, min(h, l)) * 0.45))
-        case .sphere:
-            return SCNSphere(radius: r)
-        case .cylinder:
-            return SCNCylinder(radius: r, height: h)
-        case .cone:
-            return SCNCone(topRadius: 0, bottomRadius: r, height: h)
-        case .torus:
-            return SCNTorus(ringRadius: r, pipeRadius: max(0.02, min(r * 0.25, ch > 0 ? ch : 0.08)))
-        case .pyramid:
-            return SCNPyramid(width: w, height: h, length: l)
-        case .capsule:
-            return SCNCapsule(capRadius: r, height: max(h, r * 2.0))
-        case .plane:
-            return SCNPlane(width: w, height: l)
-        }
-    }
-
-    private func vec3(_ arr: [Double], fallback: (CGFloat, CGFloat, CGFloat)) -> SCNVector3 {
-        guard arr.count >= 3 else { return SCNVector3(fallback.0, fallback.1, fallback.2) }
-        return SCNVector3(CGFloat(arr[0]), CGFloat(arr[1]), CGFloat(arr[2]))
+        rig.setTurntable(viewport.turntable)
     }
 }

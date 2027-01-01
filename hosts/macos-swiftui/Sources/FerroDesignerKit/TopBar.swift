@@ -55,40 +55,74 @@ public enum MiddleTruncation {
 public enum TopBarDensity: CaseIterable, Equatable, Sendable {
     /// Everything.
     case regular
-    /// No brand name, and shorter names.
+    /// Shorter names.
     case compact
     /// The names at their shortest.
     case narrow
-    /// The MCP Stream button and the GitHub menu as icons.
+    /// No brand name beside the icon.
     case tight
+    /// The MCP Stream button and the GitHub menu as icons.
+    case minimal
 
     /// The most characters of a project or design system name that the bar shows.
     public var nameLimit: Int {
         switch self {
         case .regular: return 28
         case .compact: return 18
-        case .narrow, .tight: return 12
+        case .narrow, .tight, .minimal: return 12
         }
     }
 
-    /// Whether the brand shows its name beside its mark. The name is the first thing to go,
-    /// because it is the one thing in the bar that nobody has to read.
+    /// Whether the brand shows its name beside its icon. Every Ferro app carries its wordmark,
+    /// so it stays until the project and design system names are as short as they get.
     public var showsBrandName: Bool {
-        self == .regular
+        switch self {
+        case .regular, .compact, .narrow: return true
+        case .tight, .minimal: return false
+        }
     }
 
     /// Whether the GitHub menu shows the account name beside its icon.
     public var showsAccountName: Bool {
-        self != .tight
+        self != .minimal
     }
 
     /// Whether the MCP Stream button shows its title beside its icon.
     public var showsStreamTitle: Bool {
-        self != .tight
+        self != .minimal
     }
 
     public func name(_ full: String) -> String {
         MiddleTruncation.fit(full, limit: nameLimit)
+    }
+}
+
+/// Where the tabs go in the top bar: the middle of the window, whatever is on either side.
+public struct TopBarGeometry: Equatable, Sendable {
+    public let leading: Double
+    public let center: Double
+    public let trailing: Double
+    /// The least space between the tabs and what is beside them.
+    public let gap: Double
+
+    public init(leading: Double, center: Double, trailing: Double, gap: Double) {
+        self.leading = leading
+        self.center = center
+        self.trailing = trailing
+        self.gap = gap
+    }
+
+    /// The narrowest bar that can center the tabs without covering either side.
+    public var idealWidth: Double {
+        center + 2 * (max(leading, trailing) + gap)
+    }
+
+    /// The left edge of the tabs in a bar this wide. In a bar below `idealWidth` the tabs move
+    /// off center, so they do not cover the wider side.
+    public func centerOrigin(in width: Double) -> Double {
+        let centered = (width - center) / 2
+        let clearOfTrailing = min(centered, width - trailing - gap - center)
+        return max(clearOfTrailing, leading + gap)
     }
 }
 

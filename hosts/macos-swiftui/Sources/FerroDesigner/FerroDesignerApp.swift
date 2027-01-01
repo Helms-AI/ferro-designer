@@ -57,6 +57,10 @@ struct FerroDesignerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = StudioStore()
 
+    init() {
+        BrandAssets.registerFonts()
+    }
+
     var body: some Scene {
         WindowGroup("Ferro Designer") {
             StudioShellView(store: store)

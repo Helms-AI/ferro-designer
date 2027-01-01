@@ -57,7 +57,9 @@ public extension StudioStore {
         let url = try stageURL(page: page)
         let stage = appDesigner.stage
         if stage.reducesMotion != calm { stage.reducesMotion = calm }
+        let resized = stage.size != size
         try await stage.show(url, size: size, reload: reload)
+        if resized { _ = try await stage.evaluate(PageStageScripts.sized(to: size)) }
         _ = try await stage.evaluate(PageStageScripts.settle)
         return stage
     }

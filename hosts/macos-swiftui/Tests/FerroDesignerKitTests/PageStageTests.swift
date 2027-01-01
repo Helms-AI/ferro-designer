@@ -10,6 +10,8 @@ final class FakeStage: PageStaging {
     private(set) var shown: [(url: URL, size: CGSize, reload: Bool)] = []
     private(set) var scripts: [String] = []
     private(set) var points: [(PagePointerAction, CGPoint)] = []
+    /// How many scripts had run when the pointer first moved.
+    private(set) var scriptsBeforePointer: Int?
     private(set) var captures = 0
     private(set) var closed = false
     var reducesMotion = false
@@ -40,7 +42,9 @@ final class FakeStage: PageStaging {
         captures += 1
         return PageStageTests.image(width: 90, height: 60)
     }
-    func point(_ action: PagePointerAction, at point: CGPoint) async throws { points.append((action, point)) }
+    func point(_ action: PagePointerAction, at point: CGPoint) async throws {
+        scriptsBeforePointer = scriptsBeforePointer ?? scripts.count
+        points.append((action, point)) }
     private(set) var drags: [(from: CGPoint, to: CGPoint)] = []
     func drag(from start: CGPoint, to end: CGPoint) async throws { drags.append((start, end)) }
     func close() { closed = true; url = nil }
@@ -186,6 +190,35 @@ final class PageStageTests: XCTestCase {
         let r = await h.call(.appCapture, ["width": 500, "height": 600, "wait": 1])
         XCTAssertFalse(r.isError, r.body.jsonString)
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 1)
+    }
+
+    func testThePointerWaitsForTheNewSize() async throws {
+        _ = await h.call(.appCapture, ["width": 390, "height": 844, "wait": 0])
+        let r = await h.call(.appInteract, ["action": "hover", "x": 300, "y": 200, "width": 1440, "height": 900, "wait": 0])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        let wait = try XCTUnwrap(stage.scripts.firstIndex { $0.contains("innerWidth") && $0.contains("1440") && $0.contains("900") })
+        XCTAssertLessThan(wait, try XCTUnwrap(stage.scriptsBeforePointer))
+    }
+
+    /// A page measures its parts when the pointer moves, so it must have its new size by then.
+    func testThePointerMovesOnlyAfterThePageHasItsNewSize() async throws {
+        _ = NSApplication.shared
+        let server = try CachingPictureServer(html: """
+        <!doctype html><html lang="en"><head><title>Size</title><style>body{margin:0}main{height:3000px}</style></head><body><main>Size</main><script>
+        window.seen = []; addEventListener('pointermove', () => seen.push(innerWidth + ' ' + document.querySelector('main').getBoundingClientRect().width));</script></body></html>
+        """)
+        defer { server.stop() }
+        h.store.liveRepoURL = try await server.start()
+        let real = WebPageStage()
+        defer { real.close() }
+        h.store.appDesigner.stage = real
+        for width in [1440] {
+            _ = await h.call(.appCapture, ["width": 390, "height": 844, "reload": true, "wait": 0])
+            let r = await h.call(.appInteract, ["action": "hover", "x": 300, "y": 200, "width": .int(width), "height": 900, "wait": 0.2])
+            XCTAssertFalse(r.isError, r.body.jsonString)
+            let first = try await real.evaluate("return seen[0] || 'nothing'")
+            XCTAssertEqual(first, "\(width) \(width)")
+        }
     }
 
     /// Frames after a click show its animation, so the first one can't come late.

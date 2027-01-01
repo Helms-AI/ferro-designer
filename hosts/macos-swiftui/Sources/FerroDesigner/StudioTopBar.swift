@@ -1,14 +1,22 @@
 import SwiftUI
 import FerroDesignerKit
 
-/// The window's top bar: the brand, the project and design system menus, the four workspace
+/// The window's top bar: the brand, the project and design system menus, the workspace
 /// tabs, the MCP Stream button, the GitHub menu and Settings.
 ///
+/// It has the frame every Ferro app shares: 50 points high, the window's buttons centered in it,
+/// the icon and wordmark after them, and the tabs in the middle of the window.
+///
 /// The bar draws itself at the first `TopBarDensity` that fits the window. A narrow window
-/// drops the brand name first, then shortens the two names and drops labels, so a tab title
-/// never wraps and nothing is clipped.
+/// shortens the two names first, then drops the wordmark and the labels, so a tab title never
+/// wraps and nothing is clipped.
 struct StudioTopBar: View {
     @Bindable var store: StudioStore
+
+    static let height: CGFloat = 50
+    private static let controlHeight: CGFloat = 28
+    /// The space the window's close, minimize and zoom buttons take.
+    private static let windowButtonsWidth: CGFloat = 80
 
     var body: some View {
         let p = store.activePalette
@@ -17,9 +25,8 @@ struct StudioTopBar: View {
                 bar(density, palette: p)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
+        .frame(height: Self.height)
         .background(Color(rgb: p.bgSurface))
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
@@ -27,21 +34,23 @@ struct StudioTopBar: View {
     }
 
     private func bar(_ density: TopBarDensity, palette p: ThemePalette) -> some View {
-        HStack(spacing: 12) {
-            brand(density, palette: p)
-            projectMenu(density, palette: p)
-            designSystemMenu(density, palette: p)
-            alignmentWarning(palette: p)
+        CenteredTabsLayout(gap: 12) {
+            HStack(spacing: 12) {
+                brand(density, palette: p)
+                projectMenu(density, palette: p)
+                designSystemMenu(density, palette: p)
+                alignmentWarning(palette: p)
+            }
+            .padding(.leading, Self.windowButtonsWidth)
 
-            Spacer(minLength: 8)
             tabs(palette: p)
-            Spacer(minLength: 8)
 
             HStack(spacing: 8) {
-                streamButton(density, palette: p)
                 accountMenu(density, palette: p)
+                streamButton(density, palette: p)
                 settingsMenu(palette: p)
             }
+            .padding(.trailing, 14)
         }
     }
 
@@ -49,15 +58,19 @@ struct StudioTopBar: View {
 
     private func brand(_ density: TopBarDensity, palette p: ThemePalette) -> some View {
         HStack(spacing: 8) {
-            BezierBrandMark(palette: p)
+            if let icon = BrandAssets.appIcon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 22, height: 22)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
             if density.showsBrandName {
-                HStack(spacing: 0) {
-                    Text("FERRO")
-                        .foregroundStyle(Color(rgb: p.textPrimary))
-                    Text("DESIGNER")
-                        .foregroundStyle(Color(rgb: p.accent))
-                }
-                .font(.system(size: 13, weight: .bold))
+                (
+                    Text("FERRO").foregroundStyle(Color(rgb: p.textPrimary))
+                        + Text("DESIGNER").foregroundStyle(Color(rgb: p.accent))
+                )
+                .font(.custom(BrandAssets.wordmarkFont, size: 13.5))
+                .tracking(1.1)
                 .lineLimit(1)
                 .fixedSize()
             }
@@ -179,29 +192,41 @@ struct StudioTopBar: View {
     // MARK: - Workspace Tabs
 
     private func tabs(palette p: ThemePalette) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(StudioScreen.allCases.filter(\.isPrimaryTab)) { tab in
-                Button {
-                    store.navigate(to: tab)
-                } label: {
-                    Text(tab.title)
-                        .font(.system(size: 12.5, weight: store.screen == tab ? .semibold : .medium))
-                        .foregroundStyle(store.screen == tab ? Color(rgb: p.textPrimary) : Color(rgb: p.textSecondary))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .overlay(alignment: .bottom) {
-                            if store.screen == tab {
-                                Rectangle()
-                                    .fill(Color(rgb: p.accent))
-                                    .frame(height: 2)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
+                tabButton(tab, palette: p)
             }
         }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: p.radiusSm).fill(Color(rgb: p.bgCanvas)))
+        .overlay(RoundedRectangle(cornerRadius: p.radiusSm).strokeBorder(Color(rgb: p.borderSubtle), lineWidth: 1))
+    }
+
+    private func tabButton(_ tab: StudioScreen, palette p: ThemePalette) -> some View {
+        let active = store.screen == tab
+        let shape = RoundedRectangle(cornerRadius: max(2, p.radiusSm - 1))
+        return Button {
+            store.navigate(to: tab)
+        } label: {
+            Text(tab.title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Color(rgb: active ? p.textPrimary : p.textSecondary))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 9)
+                .frame(height: 26)
+                .background(active ? Color(rgb: p.bgElevated) : .clear)
+                .overlay(alignment: .bottom) {
+                    if active {
+                        Rectangle()
+                            .fill(Color(rgb: p.accent))
+                            .frame(height: 2)
+                    }
+                }
+                .clipShape(shape)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - MCP Stream
@@ -226,11 +251,11 @@ struct StudioTopBar: View {
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(Color(rgb: tint))
             .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color(rgb: p.bgElevated))
-            .overlay(RoundedRectangle(cornerRadius: p.radiusSm).stroke(Color(rgb: button.isOpen ? p.accent : p.borderSubtle), lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: p.radiusSm))
+            .padding(.horizontal, 10)
+            .frame(height: Self.controlHeight)
+            .background(RoundedRectangle(cornerRadius: p.radiusSm).fill(Color(rgb: p.bgSurface)))
+            .overlay(RoundedRectangle(cornerRadius: p.radiusSm).strokeBorder(Color(rgb: button.isOpen ? p.accent : p.borderSubtle), lineWidth: 1))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -289,18 +314,55 @@ struct StudioTopBar: View {
     }
 
     private func settingsMenu(palette p: ThemePalette) -> some View {
-        Menu {
+        let active = !store.screen.isPrimaryTab
+        return Menu {
             Button("Capability Router") { store.navigate(to: .router) }
             Button("Connectors") { store.navigate(to: .connectors) }
             Button("Storage") { store.navigate(to: .storage) }
             Button("CLI / MCP & Audit") { store.navigate(to: .cliMcp) }
         } label: {
-            Text("Settings")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color(rgb: p.textSecondary))
-                .lineLimit(1)
+            Image(systemName: "gearshape")
+                .font(.system(size: 13))
+                .foregroundStyle(Color(rgb: active ? p.textPrimary : p.textSecondary))
+                .frame(width: Self.controlHeight, height: Self.controlHeight)
+                .background(RoundedRectangle(cornerRadius: p.radiusSm).fill(Color(rgb: active ? p.bgElevated : p.bgSurface)))
+                .overlay(RoundedRectangle(cornerRadius: p.radiusSm).strokeBorder(Color(rgb: active ? p.borderStrong : p.borderSubtle), lineWidth: 1))
+                .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .help("Settings")
+        .accessibilityLabel("Settings")
+    }
+}
+
+/// Three views in a row: one at each end, and the tabs in the middle of the whole width.
+private struct CenteredTabsLayout: Layout {
+    let gap: CGFloat
+
+    private func geometry(_ sizes: [CGSize]) -> TopBarGeometry {
+        TopBarGeometry(leading: sizes[0].width, center: sizes[1].width, trailing: sizes[2].width, gap: gap)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(
+            width: proposal.width ?? geometry(sizes).idealWidth,
+            height: sizes.map(\.height).max() ?? 0
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let origins = [0, geometry(sizes).centerOrigin(in: bounds.width), bounds.width - sizes[2].width]
+        for (index, subview) in subviews.enumerated() {
+            subview.place(
+                at: CGPoint(x: bounds.minX + origins[index], y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(sizes[index])
+            )
+        }
     }
 }

@@ -295,6 +295,8 @@ final class UIToolCoverageTests: XCTestCase {
         "generateForgeAsset()": .tool(.forgeObject3d),
         "cancelForge()": .tool(.forgeCancel),
         "selectForgeHistoryItem()": .tool(.forgeAssetSelect),
+        "forgeViewport =": .tool(.forgeViewportSet),
+        "chooseForgeCamera()": .tool(.forgeViewportSet),
         "refreshAssetForgeRefinements()": .tool(.forgeRefinementsList),
         "promoteCurrentForgeAssetToDesignSystem()": .tool(.forgeAssetAttach),
         "forgeImageURL()": .tool(.forgeAssetGet),

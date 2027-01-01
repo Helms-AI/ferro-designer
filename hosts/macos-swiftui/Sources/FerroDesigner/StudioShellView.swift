@@ -96,6 +96,8 @@ struct StudioShellView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(rgb: p.bgCanvas))
+        .background(TitlebarChromeConfigurator(barHeight: StudioTopBar.height))
+        .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $store.showNewProjectSheet) {
             NewProjectSheet(store: store)
         }

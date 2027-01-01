@@ -10,7 +10,7 @@ Asset Forge shows one generated asset in a full-width viewer. You describe the a
 
    | Kind | What the model returns | How it shows |
    | :--- | :--- | :--- |
-   | `scene3d` | A list of parts. Each part is a basic shape (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) with a colour, metalness, roughness, glow, chamfer and opacity | `SceneKit` draws the parts with physically based materials and four lights. Drag to orbit, scroll to zoom. The scene turns slowly when the model asks for it |
+   | `scene3d` | A list of parts. Each part is a basic shape (`box`, `sphere`, `cylinder`, `cone`, `torus`, `pyramid`, `capsule`, `plane`) with a colour, metalness, roughness, glow, chamfer and opacity | `SceneKit` draws the parts under four lights. Drag to orbit, scroll to zoom. A bar under the viewer sets the view mode, the camera and the turntable |
    | `visual2d` | One SVG | A web view that can load nothing from outside the SVG |
 
 4. **Refine it.** A follow-up prompt, or one of up to three suggestions under the viewer, generates a changed version. Each version is saved as a new asset. Undo takes a generation back.
@@ -27,11 +27,25 @@ When no harness is installed, or the answer is neither a scene nor an SVG, gener
 | **Export to Repo…** | Writes the asset into the assets folder of a linked repository's local checkout. It opens no pull request |
 | **Export** | Saves a file: SVG for a 2D asset, JSON for a 3D scene |
 
+## The bar under a 3D asset
+
+The bar changes how the asset is shown, not the asset. A 2D asset has no bar.
+
+| Control | What it does |
+| :--- | :--- |
+| **View: PBR** | Shows each part with its own colour, metalness, roughness, glow and opacity |
+| **View: Wireframe** | Shows only the edges of each mesh, in one colour |
+| **View: Clay** | Gives every part the same matte colour, so that only the shape shows |
+| **View: Normals** | Colours each surface by the way it faces the camera: right is red, up is green, towards you is blue |
+| **Camera: Iso, Front, Top** | Moves the camera to that side, far enough to show the whole asset. Press one again to bring back a camera you dragged away |
+| **Turntable** | Turns the asset slowly. A new asset starts turning when the model asked for it |
+
+A new asset is shown from the camera the model gave it. The view mode stays as you set it.
+
 ## Not built
 
 - Staged streaming of a 3D object while it is generated.
-- View modes (`PBR`, `Wireframe`, `Clay`, `Normals`) and a `Split 2D/3D` view.
-- Camera presets and a turntable control.
+- A `Split 2D/3D` view.
 - A version filmstrip. History is a list.
 - Parametric sliders for a generated object.
 - Mesh files. A 3D asset is a scene of basic shapes, saved as JSON. The app writes no `.glb` or `.usdz` file and runs no Blender or CadQuery.
@@ -46,6 +60,7 @@ When no harness is installed, or the answer is neither a scene nor an SVG, gener
 | `forge_refinements_list` | Suggests next steps for an asset |
 | `forge_status`, `forge_cancel` | Says whether an asset is being generated; stops the generation |
 | `forge_asset_list`, `forge_asset_get`, `forge_asset_select` | Lists the assets, returns one with its SVG or scene, shows one on the screen |
+| `forge_viewport_set` | Sets the view mode, the camera side and the turntable of the 3D viewport in the running app |
 | `forge_asset_attach` | Adds an asset to a design system's bundle |
 | `forge_asset_export_repo` | Writes an asset into a linked repository's local checkout |
 | `forge_asset_export` | Exports an asset to a file |

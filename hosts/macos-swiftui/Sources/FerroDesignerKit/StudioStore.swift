@@ -165,6 +165,8 @@ public final class StudioStore {
     public var activeForgeModelLabel: String = ""
     public var isForging: Bool = false
     public var forgeError: String? = nil
+    /// View mode, camera and turntable of the 3D viewport.
+    public var forgeViewport = ForgeViewportState()
 
     // Global Workshop-Style Bottom AI Assistant
     public var aiDrawerOpen: Bool = true {
@@ -504,7 +506,7 @@ public final class StudioStore {
         self.designTrials = persistence.loadDesignTrials()
         self.wizardSessions = persistence.loadWizardSessions()
         self.stagedRepoPatches = persistence.loadStagedPatches()
-        self.currentForgeAsset = forgeHistory.first
+        showForgeAssetAsItAsks(forgeHistory.first)
 
         // Settings without a model mean that the Router picks.
         self.selectedModelID = settings.selectedModelID ?? ""
@@ -1617,7 +1619,7 @@ public final class StudioStore {
                     if recordUndoSnapshot {
                         self.recordSnapshot()
                     }
-                    self.currentForgeAsset = generated
+                    self.showForgeAssetAsItAsks(generated)
                     self.forgeHistory.removeAll { $0.id == generated.id }
                     self.forgeHistory.insert(generated, at: 0)
                     do { try self.persistence.saveForgeAsset(generated) } catch {
@@ -1667,6 +1669,27 @@ public final class StudioStore {
         recordSnapshot()
         currentForgeAsset = asset
         forgeError = nil
+    }
+
+    /// Puts an asset on show that the person did not pick from the history: a new one, or the one
+    /// the app opens on. It is seen from its own camera and turns when it asks to. The view mode stays.
+    private func showForgeAssetAsItAsks(_ asset: ForgeAsset?) {
+        currentForgeAsset = asset
+        guard let scene = asset?.scene3d else { return }
+        forgeViewport.camera = nil
+        forgeViewport.turntable = scene.autoRotate
+    }
+
+    /// The 3D scene the viewport shows. `nil` when there is no asset or it is shown as a 2D drawing.
+    public var shownForgeScene: ForgeSceneSpec? {
+        guard let asset = currentForgeAsset, asset.kind != .visual2d || asset.svgOrHtml == nil else { return nil }
+        return asset.scene3d
+    }
+
+    /// Looks at the current 3D asset from a fixed side.
+    public func chooseForgeCamera(_ preset: ForgeCameraPreset) {
+        forgeViewport.camera = preset
+        forgeViewport.cameraChoices += 1
     }
 
     // MARK: - Bottom AI Assistant (All Screens)
@@ -2934,10 +2957,10 @@ public final class StudioStore {
         let diskForgeHistory = persistence.loadForgeHistory()
         if diskForgeHistory != forgeHistory {
             forgeHistory = diskForgeHistory
-            if let current = currentForgeAsset {
-                currentForgeAsset = diskForgeHistory.first(where: { $0.id == current.id }) ?? diskForgeHistory.first
+            if let current = currentForgeAsset, let same = diskForgeHistory.first(where: { $0.id == current.id }) {
+                currentForgeAsset = same
             } else {
-                currentForgeAsset = diskForgeHistory.first
+                showForgeAssetAsItAsks(diskForgeHistory.first)
             }
             didChange = true
         }

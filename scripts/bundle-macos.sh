@@ -34,6 +34,8 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$PKG/.build/release/FerroDesigner" "$CONTENTS/MacOS/FerroDesigner"
 cp "$ROOT/.build/ferro-designer-core" "$CONTENTS/Resources/ferro-designer-core"
 cp "$ROOT/branding/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+# The wordmark's typeface and the icon in the top bar. The app cannot start without them.
+cp -R "$PKG/.build/release/FerroDesigner_FerroDesigner.bundle" "$CONTENTS/Resources/"
 
 cp "$PKG/.build/release/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64"
 cp "$ROOT/.build/ferro-designer-core" "$ROOT/plugin/runtime/ferro-designer-core-macos-arm64"
