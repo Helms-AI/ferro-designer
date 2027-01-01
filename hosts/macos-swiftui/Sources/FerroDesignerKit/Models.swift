@@ -2208,6 +2208,11 @@ public enum AssistantDockEdge: String, CaseIterable, Codable, Equatable, Sendabl
 
 public struct WorkspaceLayoutState: Codable, Equatable, Sendable {
     public static let minCenterWidth: Double = 480
+    /// The smallest window. It holds the page and both side panels at their minimum widths.
+    public static let minWindowWidth: Double = 1080
+    public static let minWindowHeight: Double = 700
+    /// The width of the drag handle beside each open side panel.
+    public static let splitterWidth: Double = 8
     public static let bottomHeightRange: ClosedRange<Double> = 150...560
     public static let sideWidthRange: ClosedRange<Double> = 280...620
     public static let mcpWidthRange: ClosedRange<Double> = 260...560
@@ -2282,6 +2287,34 @@ public struct WorkspaceLayoutState: Codable, Equatable, Sendable {
         copy.designSystemSidebarWidth = Self.clamp(designSystemSidebarWidth, to: Self.dsSidebarWidthRange)
         copy.appDesignerInspectorWidth = Self.clamp(appDesignerInspectorWidth, to: Self.appInspectorWidthRange)
         copy.assetForgeInspectorWidth = Self.clamp(assetForgeInspectorWidth, to: Self.forgeInspectorWidthRange)
+        return copy
+    }
+
+    /// The widths to draw with, for the side panels that are open now.
+    ///
+    /// `clamped` limits each panel as if it were alone. Here the open panels share what the
+    /// window has left beside a page of `minCenterWidth`. When they do not fit, the MCP Stream
+    /// drawer gives up width first and the Assistant second, each down to its minimum.
+    /// A panel that is closed, and an Assistant docked at the bottom, take no width.
+    public func fitted(
+        viewportWidth: Double,
+        viewportHeight: Double,
+        sideAssistantOpen: Bool,
+        mcpStreamOpen: Bool
+    ) -> WorkspaceLayoutState {
+        var copy = clamped(viewportWidth: viewportWidth, viewportHeight: viewportHeight)
+        let assistantShown = sideAssistantOpen && assistantDockEdge != .bottom
+        let openPanels: Double = (assistantShown ? 1 : 0) + (mcpStreamOpen ? 1 : 0)
+        let budget = max(0, viewportWidth - Self.minCenterWidth - openPanels * Self.splitterWidth)
+        var excess = (assistantShown ? copy.assistantSideWidth : 0) + (mcpStreamOpen ? copy.mcpStreamDrawerWidth : 0) - budget
+        if mcpStreamOpen, excess > 0 {
+            let given = min(excess, copy.mcpStreamDrawerWidth - Self.mcpWidthRange.lowerBound)
+            copy.mcpStreamDrawerWidth -= given
+            excess -= given
+        }
+        if assistantShown, excess > 0 {
+            copy.assistantSideWidth -= min(excess, copy.assistantSideWidth - Self.sideWidthRange.lowerBound)
+        }
         return copy
     }
 
