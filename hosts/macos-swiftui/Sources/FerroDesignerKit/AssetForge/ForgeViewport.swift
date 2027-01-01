@@ -37,7 +37,7 @@ public enum ForgeCameraPreset: String, Codable, CaseIterable, Identifiable, Send
 }
 
 /// A point or a direction in the asset's space. The asset's middle is at zero.
-public struct ForgeVector: Equatable, Sendable {
+public struct ForgeVector: Hashable, Sendable {
     public var x: Double
     public var y: Double
     public var z: Double
@@ -110,8 +110,11 @@ struct ForgePartSize: Equatable, Sendable {
         chamfer = max(0, part.chamfer)
     }
 
-    /// The rounding of a box's edges, which stops short of half its thinnest side.
-    var boxChamfer: Double { min(chamfer, min(width, height, length) * 0.45) }
+    /// The most a box's edges can be rounded: short of half its thinnest side.
+    var roundestBoxChamfer: Double { min(width, height, length) * 0.45 }
+
+    /// The rounding of a box's edges, which stops at the most the box allows.
+    var boxChamfer: Double { min(chamfer, roundestBoxChamfer) }
 
     /// Thickness of a torus ring. A torus has no chamfer, so the number sets the ring instead.
     var pipeRadius: Double { max(Self.smallest, min(radius * 0.25, chamfer > 0 ? chamfer : 0.08)) }
@@ -138,10 +141,18 @@ extension ForgeSceneSpec {
     /// How many radii back the camera stands so that the whole asset is in the picture.
     private static let fittingDistance = 2.2
 
-    /// Radius of the ball around the asset's middle that holds every part.
+    /// The stretch along the height as it is drawn: a real number, neither flat nor endless.
+    public var drawnHeightScale: Double {
+        heightScale.isFinite ? min(max(heightScale, 0.1), 10) : 1
+    }
+
+    /// Radius of a ball around the asset's middle that holds every part, also when the asset is stretched.
     public var boundingRadius: Double {
+        let stretch = drawnHeightScale
         let reaches = parts.map { part in
-            (ForgeVector(part.position) ?? .zero).length + ForgePartSize(part).reach(of: part.shape)
+            let place = ForgeVector(part.position) ?? .zero
+            let stretched = ForgeVector(x: place.x, y: place.y * stretch, z: place.z)
+            return stretched.length + ForgePartSize(part).reach(of: part.shape) * max(1, stretch)
         }
         return max(0.5, reaches.max() ?? 0)
     }

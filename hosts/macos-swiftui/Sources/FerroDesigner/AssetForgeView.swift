@@ -22,6 +22,9 @@ struct AssetForgeView: View {
             stage(palette: p)
             if store.shownForgeScene != nil {
                 viewportBar(palette: p)
+                if let generated = store.currentForgeAsset?.scene3d {
+                    tuningBar(generated: generated, palette: p)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -99,6 +102,114 @@ struct AssetForgeView: View {
                 .controlSize(.small)
         }
     }
+
+    /// The four controls of the 3D asset, and the way back to the asset as generated.
+    /// All four in a row where the stage has the width, two to a row in a narrower stage, and one to a row in the narrowest.
+    private func tuningBar(generated: ForgeSceneSpec, palette p: ThemePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            tuningRows(of: 4, generated: generated, palette: p)
+            tuningRows(of: 2, generated: generated, palette: p)
+            tuningRows(of: 1, generated: generated, palette: p)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(rgb: p.bgSurface))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(rgb: p.borderSubtle)).frame(height: 1)
+        }
+    }
+
+    /// The controls, `count` to a row. Reset ends the last row. The rows above it keep its place free,
+    /// so that the controls stand in columns.
+    private func tuningRows(of count: Int, generated: ForgeSceneSpec, palette p: ThemePalette) -> some View {
+        let controls = ForgeTuningControl.allCases
+        let starts = Array(stride(from: 0, to: controls.count, by: count))
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(starts, id: \.self) { start in
+                HStack(alignment: .top, spacing: 18) {
+                    ForEach(controls[start..<min(start + count, controls.count)]) { control in
+                        tuningControl(control, blocked: generated.reasonNotTunable(control), palette: p)
+                    }
+                    // The controls take the width first. What they leave moves Reset to the end of the row.
+                    Spacer(minLength: 0).layoutPriority(-1)
+                    if start == starts.last {
+                        tuningReset(palette: p)
+                    } else {
+                        tuningReset(palette: p).hidden().accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func tuningReset(palette p: ThemePalette) -> some View {
+        FerroSecondaryButton(title: "Reset", palette: p, isDisabled: store.forgeTuning.isNeutral) {
+            store.resetForgeTuning()
+        }
+        .help(store.forgeTuning.isNeutral ? "Every control is as generated." : "Return every control to the asset as generated.")
+    }
+
+    /// One control: its name, its value and a slider. A control with nothing to act on in this asset
+    /// shows the reason where its slider would be.
+    private func tuningControl(_ control: ForgeTuningControl, blocked: String?, palette p: ThemePalette) -> some View {
+        let value = Binding(
+            get: { store.forgeTuning[control] },
+            set: { store.tuneForgeScene(control, to: $0) }
+        )
+        return Group {
+            if let blocked {
+                VStack(alignment: .leading, spacing: 4) {
+                    tuningName(control, value: nil, palette: p)
+                    Text(blocked)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(rgb: p.textMuted))
+                        .lineLimit(1)
+                        .frame(minHeight: Self.tuningSliderHeight, alignment: .leading)
+                }
+                // VoiceOver reads a control with no slider as one line: its name with its reason.
+                .accessibilityElement(children: .combine)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    // The slider says the name and the value itself. VoiceOver must not read them twice.
+                    tuningName(control, value: control.valueLabel(value.wrappedValue), palette: p)
+                        .accessibilityHidden(true)
+                    // The name is its own text above: a slider that shows its label has none for VoiceOver.
+                    Slider(value: value, in: control.range) {
+                        Text(control.label)
+                    } onEditingChanged: { isSliding in
+                        // A drag is written once, at its end. A change without a drag is written by the store.
+                        if isSliding { store.beginForgeTuningSlide() } else { store.saveForgeTuning() }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityValue(control.valueLabel(value.wrappedValue))
+                    .frame(minHeight: Self.tuningSliderHeight)
+                }
+            }
+        }
+        // Wide enough for the longest name with its value, and for the longest reason.
+        .frame(minWidth: 148, idealWidth: 148, maxWidth: 240)
+    }
+
+    /// The name of a control, and its value at the end of the line when it has one.
+    private func tuningName(_ control: ForgeTuningControl, value: String?, palette p: ThemePalette) -> some View {
+        HStack(spacing: 6) {
+            Text(control.label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(rgb: value == nil ? p.textMuted : p.textSecondary))
+            Spacer(minLength: 6)
+            if let value {
+                Text(value)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Color(rgb: p.textMuted))
+            }
+        }
+        .lineLimit(1)
+    }
+
+    /// A reason takes the height of a slider, so that a row of controls keeps one height.
+    private static let tuningSliderHeight: CGFloat = 16
 
     private func stage(palette p: ThemePalette) -> some View {
         ZStack {

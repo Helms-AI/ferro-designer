@@ -122,6 +122,55 @@ final class ForgeSceneRigTests: XCTestCase {
         XCTAssertEqual(rig.pivot.childNodes.map(\.name), ["slab"])
     }
 
+    // MARK: - The stretch along the height
+
+    func testAStretchedSceneStandsTallerAndTheNextSceneDoesNot() {
+        var tall = redSlab
+        tall.heightScale = 1.5
+        let rig = rig(tall, .pbr)
+
+        XCTAssertEqual(Double(rig.pivot.scale.y), 1.5, accuracy: 0.0001)
+        XCTAssertEqual(Double(rig.pivot.scale.x), 1, accuracy: 0.0001)
+        XCTAssertEqual(Double(rig.pivot.scale.z), 1, accuracy: 0.0001)
+
+        rig.show(redSlab, viewMode: .pbr)
+
+        XCTAssertEqual(Double(rig.pivot.scale.y), 1, accuracy: 0.0001, "the stretch belongs to the scene, not to the viewport")
+    }
+
+    func testAStretchThatIsNoNumberDrawsTheSceneAsItsPartsSay() {
+        var broken = redSlab
+        broken.heightScale = .infinity
+
+        XCTAssertEqual(Double(rig(broken, .pbr).pivot.scale.y), 1, accuracy: 0.0001)
+    }
+
+    func testTheTurntableTurnsAStretchedAssetUpright() {
+        var tall = redSlab
+        tall.heightScale = 2
+        let rig = rig(tall, .pbr)
+
+        rig.setTurntable(true)
+        rig.pivot.eulerAngles.y = 1
+
+        XCTAssertEqual(Double(rig.pivot.scale.y), 2, accuracy: 0.0001)
+        XCTAssertEqual(Double(rig.pivot.convertVector(SCNVector3(0, 1, 0), to: nil).x), 0, accuracy: 0.0001)
+        XCTAssertEqual(Double(rig.pivot.convertVector(SCNVector3(0, 1, 0), to: nil).y), 2, accuracy: 0.0001)
+    }
+
+    func testAStretchedPictureIsTallerAndAsWide() throws {
+        var tall = redSlab
+        tall.heightScale = 2
+        let plain = try ScenePicture(of: rig(redSlab, .clay, camera: .front))
+        // The same camera for both pictures, so that only the asset differs.
+        let stretchedRig = rig(tall, .clay)
+        stretchedRig.place(redSlab.cameraPlacement(.front))
+        let stretched = try ScenePicture(of: stretchedRig)
+
+        XCTAssertEqual(Double(stretched.extent.height) / Double(plain.extent.height), 2, accuracy: 0.3)
+        XCTAssertEqual(Double(stretched.extent.width), Double(plain.extent.width), accuracy: 3)
+    }
+
     // MARK: - View modes
 
     func testPBRKeepsEachPartsOwnSurface() throws {
