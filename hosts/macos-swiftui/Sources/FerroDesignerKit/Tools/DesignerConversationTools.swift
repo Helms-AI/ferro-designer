@@ -49,6 +49,7 @@ public enum DesignerConversationTools: StudioToolModule {
     @MainActor
     static func progress(_ context: StudioToolContext) async throws -> StudioToolOutput {
         let args = context.arguments
+        if args["job_id"] != nil { return try DesignerJobTools.progress(context) }
         let projectID = try args.requiredText("project")
         let threadID = try args.requiredText("thread_id")
         let after = try args.int("cursor", in: 0...Int.max) ?? 0
