@@ -127,7 +127,8 @@ enum AssistantHarnessAccess {
                 arguments: ["--permission-mode", "acceptEdits"] + sources + claudeEditBan(context), workingDirectory: context.workingDirectory
             )
         case .readOnly:
-            return AssistantHarnessLaunch(arguments: ["--tools", ""], workingDirectory: nil)
+            // Without the last flag the model sees the person's own MCP servers, calls those, and is refused.
+            return AssistantHarnessLaunch(arguments: ["--tools", "", "--strict-mcp-config"], workingDirectory: nil)
         }
     }
 

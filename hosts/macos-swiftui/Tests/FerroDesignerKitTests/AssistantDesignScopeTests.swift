@@ -152,7 +152,8 @@ final class AssistantDesignScopeTests: XCTestCase {
         XCTAssertEqual(AssistantHarnessAccess.claude(for: context(scope: nil)).arguments, ["--dangerously-skip-permissions"])
         XCTAssertEqual(AssistantHarnessAccess.claude(for: context(scope: nil, access: .workspace)).arguments, ["--permission-mode", "acceptEdits"])
         let readOnly = AssistantHarnessAccess.claude(for: context(scope: scope, access: .readOnly))
-        XCTAssertEqual(readOnly.arguments, ["--tools", ""])
+        // The person's own MCP servers stay out. The model would call those, be refused, and never use the studio's tools.
+        XCTAssertEqual(readOnly.arguments, ["--tools", "", "--strict-mcp-config"])
         XCTAssertNil(readOnly.workingDirectory)
         XCTAssertEqual(AssistantHarnessAccess.codex(for: context(scope: nil)).arguments, ["--dangerously-bypass-approvals-and-sandbox"])
         XCTAssertEqual(AssistantHarnessAccess.codex(for: context(scope: nil, access: .workspace)).arguments, ["-s", "workspace-write"])
