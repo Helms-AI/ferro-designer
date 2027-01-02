@@ -6,9 +6,26 @@ The draft starts with the previewed variant. Each override applies to one varian
 
 Choose **Open theme…** to replace the draft with a local `.ferro-theme.json` file. An imported draft keeps its own bases and aliases. Empty fields inherit from the base. No values from the open document are added. Choose a variant, then a token. The hint shows the allowed format or numeric range.
 
+## What a design system puts into a theme
+
+For each variant, a field takes the first of these that exists:
+
+1. A change in the draft.
+2. A token. The usual name comes first, such as `color.on.accent`. Then come other spellings, such as `color.on-accent`. Last comes a broader name: `color.ink` for the primary text, `color.ink-muted` for the secondary and muted text, and `color.border` for the subtle and strong borders.
+3. A section of the design system: font families, chart colors, the focus ring color, and the Canvas, Surface and Elevated levels.
+4. The base theme.
+
+**Starting values are not exported.** Designer fills the chart colors, the focus ring and the surface levels of every new system. A saved file does not record whether someone chose them. So a section counts as yours only when it differs from the starting value. The eight chart colors count as one palette: change one and all eight are exported. To export a color that equals the starting value, add a token for it, such as `color.focus.ring` or `chart_series_1`.
+
+A section holds one palette and one ring color for all variants. To use another color in one variant, add a token and give it a value there.
+
+**Nothing is left out in silence.** The review and the export result list each color that is not in the theme, with the reason. A color can have no field in a Ferro theme, lose to a token, or have a form the theme cannot hold, such as a see-through color. A token with a usual name and a value the theme cannot hold still stops the export. A token found by another spelling does not.
+
+The contrast audit reads the same color token names.
+
 ## Review and save
 
-**Review file** shows the exact JSON and a specimen for each variant. The shared engine checks all 17 contrast pairs in every variant, including inherited colors. A failure blocks export and submission. High contrast requires AAA. **Save file…** writes the reviewed bytes atomically to a local `.ferro-theme.json` file. Nothing is uploaded.
+**Review file** shows the exact JSON and a specimen for each variant. The shared engine checks all 17 contrast pairs in every variant, including inherited colors. A failure blocks export and submission. The message names both colors, the tokens they come from and the contrast they reach. High contrast requires AAA. **Save file…** writes the reviewed bytes atomically to a local `.ferro-theme.json` file. Nothing is uploaded.
 
 The `@ferro/theme-schema@1` contract allows 262,144 bytes. All 67 fields are editable, including chart colors, terminal colors, component radii and font families. Document references resolve inside each variant. Draft references such as `{accent}` must point to a provided color, integer or font of the same type. An integer alias must also fit the destination range. The file excludes project identity, notes, assets, component definitions, source files, account data and other bundle fields. Review any public text and font names before sharing.
 
@@ -22,7 +39,7 @@ Reopen the sheet and choose **Check status** to request `GET /v1/submissions/{id
 
 ## Export from tools
 
-The existing `export_bundle` tool and `ds-export` command can prepare local JSON. The returned `content` string contains the file. Submission and shared preference writes require a person in the native app.
+The existing `export_bundle` tool and `ds-export` command can prepare local JSON. The returned `content` string contains the file. `not_exported` lists the colors that are not in it, each with `names`, `variants` and a `reason`. Submission and shared preference writes require a person in the native app.
 
 ```sh
 ferro-designer ds-export --system my-system --target ferro-theme --variant all \

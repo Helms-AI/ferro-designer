@@ -1,0 +1,60 @@
+import Foundation
+
+/// Stored values that an exported theme does not hold, and why.
+public struct ThemeOmission: Equatable, Sendable {
+    public enum Reason: Hashable, Sendable {
+        /// The value is the one Designer gives every new system, so nobody chose it.
+        case startingValue
+        case noField
+        /// A token with a higher priority sets the same field to another colour.
+        case replaced(by: String, field: String)
+        case tooManyChartColors
+        case unusable(value: String, hint: String)
+
+        public var text: String {
+            switch self {
+            case .startingValue:
+                "still Designer's starting values, so the theme keeps the colors of its base. Change them in the design system to export them."
+            case .noField:
+                "a Ferro theme has no field for this."
+            case let .replaced(name, field):
+                "\(name) sets \(field) instead."
+            case .tooManyChartColors:
+                "a Ferro theme holds eight chart colors."
+            case let .unusable(value, hint):
+                "the theme cannot hold “\(value)”. \(hint)"
+            }
+        }
+    }
+
+    /// Token names, or the name of a section such as "focus ring color".
+    public let names: [String]
+    public let reason: Reason
+    public let variants: [ThemeVariant]
+
+    public var text: String {
+        "\(names.joined(separator: ", ")) (\(variants.map(\.label).joined(separator: ", "))): \(reason.text)"
+    }
+
+    /// One entry for each reason. Names with the same reason in the same variants stand together.
+    static func merging(_ found: [ThemeVariant: [ThemeMapping.Omission]]) -> [ThemeOmission] {
+        var order: [ThemeMapping.Omission] = []
+        var modes: [ThemeMapping.Omission: [ThemeVariant]] = [:]
+        for mode in ThemeVariant.allCases {
+            for item in found[mode] ?? [] {
+                if modes[item] == nil { order.append(item) }
+                modes[item, default: []].append(mode)
+            }
+        }
+        var result: [ThemeOmission] = []
+        for item in order {
+            let variants = modes[item] ?? []
+            if let index = result.firstIndex(where: { $0.reason == item.reason && $0.variants == variants }) {
+                result[index] = ThemeOmission(names: result[index].names + [item.name], reason: item.reason, variants: variants)
+            } else {
+                result.append(ThemeOmission(names: [item.name], reason: item.reason, variants: variants))
+            }
+        }
+        return result
+    }
+}

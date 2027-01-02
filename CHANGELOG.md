@@ -13,12 +13,18 @@ All notable changes to `ferro-designer` are documented in this file.
 - A site that uses atomic design gets each component in the folder of its tier: an atom in `atoms`, a molecule in `molecules`, and so on. A file the site wrote itself is never replaced. `project_site_components` lists the components a site already has, by tier.
 - The Components tab lists the site's own components that the page on show has, by tier. `Make` saves one as a component of the design system under the site's name and tier. Picking an element that is all of one proposes that name and tier. `app_site_components` gives the assistant the same list.
 - A design system has a storybook: one page that shows every component with markup, by tier of atomic design, with its examples, properties, states and markup. It is made from the components each time, in both appearances. Open it with `Storybook` in the Components tab or in the Design System screen, or call `ds_storybook`. `Write to Repo…` puts it in the repository as `storybook.html`.
+- A theme export says what it leaves out. `ds-export`, `export_bundle` and the review in Designer list each color that is not in the theme, and why.
 
 ### Changed
+- A theme export includes the chart colors, the focus ring color and the surface levels that you set in the design system. Tokens still win over them. Values that Designer filled in for a new system are not exported.
+- A theme export that fails for contrast names both colors, the tokens they come from and the contrast they reach.
 - Ferro Designer builds and releases with `ferro-kit`, like every other Ferro product.
 - `knowledge_search` takes a question in plain words, such as "how do I show an error". Before, a lesson had to contain every word, so most questions found nothing.
 
 ### Fixed
+- A theme export finds tokens with other spellings, such as `color.on-accent` and `color.text-muted`. It also reads `color.ink` and `color.ink-muted` as text colors, and uses `color.border` for the subtle and strong borders when they have no token. Themes you export again can gain these colors.
+- A theme export accepts short hex colors such as `#fff`.
+- The contrast audit reads the same token names as the theme export. Before, it missed `color.accent.fg` and `color.on-accent`.
 - The accessibility check no longer misses a canvas that flashes or blinks between two pictures.
 
 ## [0.5.0] — 2027-01-01

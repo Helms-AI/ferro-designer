@@ -4,48 +4,6 @@ import Foundation
 enum ThemeField: Equatable {
     case color, integer, font
 
-    static let sources: [String: [String]] = [
-        "bg_canvas": ["color.canvas"],
-        "bg_rail": ["color.rail"],
-        "bg_surface": ["color.surface"],
-        "bg_elevated": ["color.elevated"],
-        "border_row": ["color.border", "color.border.row"],
-        "border_subtle": ["color.border.subtle"],
-        "border_strong": ["color.border.strong"],
-        "text_primary": ["color.text.primary"],
-        "text_secondary": ["color.text.secondary"],
-        "text_muted": ["color.text.muted"],
-        "accent": ["color.accent"],
-        "accent_fg": ["color.on.accent", "color.accent.fg"],
-        "accent_soft": ["color.accent.soft"],
-        "success": ["color.success"],
-        "success_soft": ["color.success.soft"],
-        "danger": ["color.danger"],
-        "danger_soft": ["color.danger.soft"],
-        "info": ["color.info"],
-        "info_soft": ["color.info.soft"],
-        "warning": ["color.warning"],
-        "warning_soft": ["color.warning.soft"],
-        "reason": ["color.reason"],
-        "reason_soft": ["color.reason.soft"],
-        "signal": ["color.signal"],
-        "signal_node": ["color.signal.node"],
-        "signal_soft": ["color.signal.soft"],
-        "focus_ring": ["color.focus.ring"],
-        "radius_sm": ["radius.sm"],
-        "space_xs": ["space.xs", "space.1"],
-        "space_sm": ["space.sm", "space.2"],
-        "space_md": ["space.md", "space.3"],
-        "space_lg": ["space.lg", "space.4", "scale.space.4"],
-        "space_xl": ["space.xl", "space.5"],
-        "dur_fast_ms": ["duration.fast", "motion.fast"],
-        "dur_med_ms": ["duration.med", "duration.base", "motion.med"],
-        "dur_slow_ms": ["duration.slow", "motion.slow"],
-        "font_sans": ["font.sans"],
-        "font_display": ["font.display"],
-        "font_mono": ["font.mono"]
-    ]
-
     static func kind(_ key: String) throws -> ThemeField {
         guard let rule = ThemeSchema.fields[key] else { throw ThemeIssue("Unknown theme field.") }
         return rule.kind
@@ -80,40 +38,6 @@ enum ThemeField: Equatable {
 }
 
 extension DesignSystemModel {
-    func portableValues(for mode: ThemeVariant, replacing edits: [String: String]) throws -> [String: ThemeScalar] {
-        let entries = Dictionary(grouping: tokens, by: \.name)
-        let tables = variantValueTables(mode)
-        func raw(_ name: String) -> String? {
-            tables.lazy.compactMap { $0[name]?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first { !$0.isEmpty } ?? entries[name]?.first?.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        var result: [String: ThemeScalar] = [:]
-        for key in PortableTheme.editableKeys where edits[key] == nil {
-            let kind = try ThemeField.kind(key)
-            let dotted = key.replacingOccurrences(of: "_", with: ".")
-            let candidates = (ThemeField.sources[key] ?? []) + [key, dotted, "color." + dotted]
-            guard var source = candidates.first(where: { raw($0) != nil }) else {
-                if kind == .font, let family = fontFamilies[String(key.dropFirst(5))] {
-                    result[key] = try ThemeField.parse(key, family)
-                }
-                continue
-            }
-            var seen = Set<String>()
-            while true {
-                guard seen.count < 64, seen.insert(source).inserted, let value = raw(source),
-                      entries[source].map({ $0.count == 1 && kind.accepts($0[0].dtcgType, for: key) }) ?? true
-                else { throw ThemeIssue("Check the \(mode.label) source for \(key).") }
-                if value.hasPrefix("{"), value.hasSuffix("}") {
-                    source = String(value.dropFirst().dropLast())
-                    continue
-                }
-                result[key] = try ThemeField.parse(key, value)
-                break
-            }
-        }
-        return result
-    }
-
     /// Render a copy using one explicit variant without rewriting the persisted bundle.
     func exportSnapshot(for mode: ThemeVariant) -> DesignSystemModel {
         var copy = self

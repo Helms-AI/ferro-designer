@@ -46,22 +46,47 @@ public struct ThemeDraft: Equatable, Sendable {
     }
 
     public func package(from system: DesignSystemModel) throws -> PortableTheme {
+        try export(from: system).package
+    }
+
+    /// The theme file, and the stored values that are not in it.
+    public func export(from system: DesignSystemModel) throws -> ThemeExport {
         guard !bases.isEmpty else { throw ThemeIssue("Select at least one variant.") }
+        var mappings: [ThemeVariant: ThemeMapping] = [:]
         let variants = try ThemeVariant.allCases.compactMap { mode -> PortableVariant? in
             guard let base = bases[mode] else { return nil }
             guard availableModes(for: system).contains(mode) else { throw ThemeIssue("This system has no \(mode.label) variant.") }
-            var values = isImported ? [:] : try system.portableValues(for: mode, replacing: edits[mode] ?? [:])
-            for (key, raw) in edits[mode] ?? [:] {
+            let changes = edits[mode] ?? [:]
+            let mapping = isImported ? ThemeMapping() : try system.themeMapping(for: mode, replacing: Set(changes.keys))
+            mappings[mode] = mapping
+            var values = mapping.values
+            for (key, raw) in changes {
                 values[key] = try ThemeField.parse(key, raw)
             }
             return PortableVariant(mode: mode, base: base, tokens: values)
         }
-        return try PortableTheme(payload: ThemePayload(schema_version: 1, contract_id: "@ferro/theme-schema@1",
-            id: id, name: name, version: version, variants: variants))
+        let payload = ThemePayload(schema_version: 1, contract_id: "@ferro/theme-schema@1",
+                                   id: id, name: name, version: version, variants: variants)
+        do {
+            return ThemeExport(package: try PortableTheme(payload: payload),
+                               omissions: ThemeOmission.merging(mappings.mapValues(\.omissions)))
+        } catch {
+            // The engine only answers yes or no. Name the colours that are too close, when that is the cause.
+            let failures = variants.flatMap { variant in
+                ThemeContrast.failures(in: variant, origins: mappings[variant.mode]?.origins ?? [:])
+            }
+            throw failures.isEmpty ? error : ThemeIssue(ThemeContrast.message(for: failures))
+        }
     }
 }
 
-enum ThemeScalar: Codable, Equatable, Sendable {
+public struct ThemeExport: Equatable, Sendable {
+    public let package: PortableTheme
+    /// Stored values that are not in the file, with the reason for each.
+    public let omissions: [ThemeOmission]
+}
+
+enum ThemeScalar: Codable, Hashable, Sendable {
     case text(String)
     case integer(Int)
 
