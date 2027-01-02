@@ -213,6 +213,14 @@ final class KnowledgeToolsTests: XCTestCase {
         }
     }
 
+    func testLessonsCoverWorkThatRunsUnattended() async throws {
+        for id in ["automatic-removal-has-a-way-back", "off-means-off", "count-days-not-runs", "sentences-agree"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+        XCTAssertEqual(h.store.findLessons(query: "what should an automatic cleanup show").first?.id, "automatic-removal-has-a-way-back")
+    }
+
     func testAPlainQuestionFindsTheLessonThatSharesMostOfItsWords() async throws {
         for (title, lesson) in [("Zirconium shimmer", "Blend two zirconium ramps in the shader"), ("Zirconium error panels", "Show an error beside its zirconium field")] {
             _ = await h.call(.knowledgeSave, ["title": .string(title), "kind": "good", "surfaces": .strings(["web"]), "lesson": .string(lesson), "why": "Seen"])
