@@ -189,8 +189,9 @@ extension PageStageScripts {
         const start = performance.now(), wait = ms => new Promise(done => setTimeout(done, ms));
         const first = await look(e), flat = !!e.getContext('2d');
         let last = first, pictures = new Set([last]), moved = start, same = 0;
-        for (let turn = 0; (same < 6 || performance.now() - moved < 600) && moved - start < 5000 && performance.now() - start < 10000; turn++) {
-          await wait([73, 139, 101, 181][turn % 4]);
+        for (let turn = 0; (same < (flat ? 12 : 6) || performance.now() - moved < 600) && moved - start < 5000 && performance.now() - start < 10000; turn++) {
+          // Reading a flat canvas is cheap, so look often: slow samples can miss a flash, or meet a blinking picture in the same state each time.
+          await wait((flat ? [23, 31, 19, 27] : [73, 139, 101, 181])[turn % 4]);
           const now = flat ? read(e) : await look(e);
           // A 3D canvas at rest can read back an earlier frame, or an empty one, so there only a new picture is movement.
           // It has drawn by then, so asking for a 2D context makes none.

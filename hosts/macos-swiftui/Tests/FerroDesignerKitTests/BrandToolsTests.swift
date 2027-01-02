@@ -206,6 +206,42 @@ final class KnowledgeToolsTests: XCTestCase {
         XCTAssertNil(h.store.designLessons.first { $0.id == "zirconium-shimmer" })
     }
 
+    func testLessonsCoverReviewAndSearchScreens() throws {
+        for id in ["show-what-leaves", "report-the-real-outcome", "say-why-it-was-found", "nothing-is-an-answer"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+    }
+
+    func testLessonsCoverWorkThatRunsUnattended() async throws {
+        for id in ["automatic-removal-has-a-way-back", "off-means-off", "count-days-not-runs", "sentences-agree"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+        XCTAssertEqual(h.store.findLessons(query: "what should an automatic cleanup show").first?.id, "automatic-removal-has-a-way-back")
+    }
+
+    func testLessonsCoverMapsOfAProject() async throws {
+        for id in ["map-what-people-know", "show-the-gaps", "a-person-outranks-a-machine"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+        XCTAssertEqual(h.store.findLessons(query: "should I draw a 3D graph of connected nodes").first?.id, "map-what-people-know")
+    }
+
+    func testAPlainQuestionFindsTheLessonThatSharesMostOfItsWords() async throws {
+        for (title, lesson) in [("Zirconium shimmer", "Blend two zirconium ramps in the shader"), ("Zirconium error panels", "Show an error beside its zirconium field")] {
+            _ = await h.call(.knowledgeSave, ["title": .string(title), "kind": "good", "surfaces": .strings(["web"]), "lesson": .string(lesson), "why": "Seen"])
+        }
+        func ids(_ query: String) -> [String] { h.store.findLessons(query: query).map(\.id) }
+        XCTAssertEqual(ids("How do I show errors in a zirconium field?").first, "zirconium-error-panels")
+        XCTAssertEqual(Set(ids("zirconium")), ["zirconium-shimmer", "zirconium-error-panels"])
+        XCTAssertEqual(ids("blending zirconium ramp").first, "zirconium-shimmer")
+        XCTAssertEqual(ids("zzyzx"), [])
+        XCTAssertEqual(ids("the"), [], "a word without a subject finds nothing")
+        XCTAssertEqual(ids("").count, h.store.designLessons.count)
+    }
+
     func testAnEditedBuiltInLessonReplacesTheOriginal() async throws {
         let original = try XCTUnwrap(DesignLesson.builtIn.first)
         _ = await h.call(.knowledgeSave, ["id": .string(original.id), "lesson": "Changed"])
