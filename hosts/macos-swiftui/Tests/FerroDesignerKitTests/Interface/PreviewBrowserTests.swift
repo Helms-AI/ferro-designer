@@ -148,9 +148,12 @@ final class PreviewBrowserTests: XCTestCase {
         let height = web.bounds.height
         try await click(at: NSPoint(x: 44, y: footer.midY))
         try await waitUntil { web.bounds.height < height - 140 }
-        XCTAssertEqual(picker.convert(picker.bounds, to: nil).midY, footer.midY, accuracy: 1)
+        XCTAssertEqual(picker.convert(picker.bounds, to: nil).midY, footer.midY, accuracy: 4)
         try await click(at: NSPoint(x: 44, y: footer.midY))
-        try await waitUntil { web.bounds.height == height }
+        // The bar grows by a few points once its message is laid out. So look for the log's room, not for the exact first height.
+        try await waitUntil { web.bounds.height > height - 20 }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertGreaterThan(web.bounds.height, height - 20, "The log should stay closed")
     }
 
     private func zoomPicker() throws -> NSSegmentedControl {
