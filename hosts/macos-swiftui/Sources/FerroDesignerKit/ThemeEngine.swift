@@ -2,7 +2,7 @@ import Foundation
 import JavaScriptCore
 import os
 
-/// ferro-theme v0.5.0 supplies both package validation and the resolved appearance.
+/// ferro-theme v0.7.0 supplies package validation, the resolved appearance and the optional style.
 struct ThemeSnapshot: Decodable, Sendable {
     let schema_version: Int
     let contract_id: String
