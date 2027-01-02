@@ -127,15 +127,18 @@ final class ThemeMappingTests: XCTestCase {
         let found = try omissions(system())
         XCTAssertEqual(found.map(\.reason), [.startingValue])
         XCTAssertEqual(found.first?.variants, [.dark, .light])
-        XCTAssertEqual(found.first?.names, ["focus ring color", "chart colors", "surface level Canvas",
-                                            "surface level Surface", "surface level Elevated"])
+        XCTAssertEqual(found.first?.names, ["focus ring color", "chart colors", "sequential chart colors", "diverging chart colors",
+                                            "surface level Canvas", "surface level Surface", "surface level Elevated",
+                                            "border of surface level Overlay",
+                                            "surface level Overlay", "focus ring width", "focus ring offset", "press scale",
+                                            "disabled opacity", "type style Body", "icon stroke", "icon line cap"])
     }
 
     func testAValueTheThemeCannotHoldIsNamedWithTheReason() throws {
         var ds = system([color("color.focus.ring", "#111213"), color("color.ink", "rgba(1, 2, 3, 0.5)"),
                          color("color.brand", "#123456"), color("color.brand.copy", "#111213")])
         ds.interactionStates.focusRingColor = "#aabbcc"
-        ds.surfaceElevation[3].borderHex = "#010101"
+        ds.surfaceElevation[2].borderHex = "#010101"
         ds.dataViz.categoricalHexes = charts.dropLast() + ["#a8000080", "#a90000"]
         let found = try omissions(ds, [.dark])
         func reason(_ name: String) -> ThemeOmission.Reason? { found.first { $0.names.contains(name) }?.reason }
@@ -144,7 +147,7 @@ final class ThemeMappingTests: XCTestCase {
         XCTAssertEqual(reason("chart color 8"), .unusable(value: "#a8000080", hint: "Enter a six-digit hex color."))
         XCTAssertEqual(reason("chart color 9"), .tooManyChartColors)
         XCTAssertEqual(reason("color.brand"), .noField)
-        XCTAssertEqual(reason("border of surface level Overlay"), .noField)
+        XCTAssertEqual(reason("border of surface level Elevated"), .noField)
         XCTAssertNil(reason("color.brand.copy"), "The theme already holds this colour")
         XCTAssertTrue(found.contains { $0.text == "focus ring color (Dark): color.focus.ring sets focus_ring instead." })
     }
@@ -223,6 +226,9 @@ final class ThemeMappingTests: XCTestCase {
         XCTAssertEqual(light["border_strong"], "#64748b")
         XCTAssertEqual(try exported(ds)["text_muted"], "#a9b4c5")
         let found = try omissions(ds)
-        XCTAssertEqual(found.map(\.names), [["focus ring color", "chart colors"]])
+        XCTAssertEqual(found.map(\.names), [["focus ring color", "chart colors", "sequential chart colors", "diverging chart colors",
+                                            "border of surface level Overlay",
+                                            "surface level Overlay", "focus ring width", "focus ring offset", "press scale",
+                                            "disabled opacity", "type style Body", "icon stroke", "icon line cap"]])
     }
 }

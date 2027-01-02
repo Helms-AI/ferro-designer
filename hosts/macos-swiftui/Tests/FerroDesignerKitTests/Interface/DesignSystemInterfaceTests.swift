@@ -42,9 +42,25 @@ final class DesignSystemInterfaceTests: XCTestCase {
         _ = await sheet.wait { (try? sheet.isEnabled("Review file")) == true }
         try sheet.press("Review file")
         await sheet.expect("@ferro/theme-schema@1")
-        XCTAssertTrue(sheet.controls().contains("Save file…"))
+        await sheet.expect("@ferro/theme-style@1")
+        XCTAssertTrue(sheet.controls().contains("Save both files…"))
         XCTAssertFalse(sheet.controls().contains("Submit for review"))
         XCTAssertEqual(h.store.activeDesignSystem, before)
+        try sheet.press("Close")
+    }
+
+    func testAStyleValueCanBeSetRefusedAndCleared() async throws {
+        try screen.press("Create theme…")
+        let sheet = try await studio.sheet()
+        // The system sets the medium radius through its own token.
+        await sheet.expect("radius_md · 0 to 48 px · From radius.md")
+        XCTAssertFalse(sheet.controls().contains("Clear Large radius"))
+        try sheet.type("60", into: "Large radius")
+        await sheet.expect("The style is left out. The engine says: ")
+        await sheet.expect("radius_lg · 0 to 48 px · Set in this draft")
+        try sheet.press("Clear Large radius")
+        await sheet.expectGone("The style is left out.")
+        XCTAssertFalse(sheet.controls().contains("Clear Large radius"))
         try sheet.press("Close")
     }
 

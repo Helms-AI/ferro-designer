@@ -56,10 +56,47 @@ struct ThemeFieldNames: Equatable, Sendable {
         "font_mono": .init(["font.mono"])
     ]
 
+    /// More names for the fields of a style file. The contrast audit in the core does not read these.
+    static let styleTable: [String: ThemeFieldNames] = [
+        "shadow_color": .init(["color.shadow"]),
+        "shadow_strength": .init(["shadow.strength", "shadow.opacity"]),
+        "overlay_bg": .init(["color.overlay"]),
+        "overlay_border": .init(["color.overlay.border", "color.border.overlay"]),
+        "scrim_color": .init(["color.scrim", "color.backdrop"]),
+        "scrim_opacity_percent": .init(["scrim.opacity", "opacity.scrim"]),
+        "border_width_px": .init(["border.width"]),
+        "focus_ring_width_px": .init(["focus.ring.width"]),
+        "focus_ring_offset_px": .init(["focus.ring.offset"]),
+        "body_size_px": .init(["font.size.body", "body.size"]),
+        "caption_size_px": .init(["font.size.caption", "caption.size"]),
+        "code_size_px": .init(["font.size.code", "code.size"]),
+        "heading_size_px": .init(["font.size.heading", "heading.size"]),
+        "heading_weight": .init(["font.weight.heading"]),
+        "label_weight": .init(["font.weight.label"]),
+        "body_line_height_percent": .init(["line.height.body", "body.line.height"]),
+        "heading_line_height_percent": .init(["line.height.heading", "heading.line.height"]),
+        "heading_tracking": .init(["letter.spacing.heading"]),
+        "icon_stroke_percent": .init(["icon.stroke", "icon.stroke.width"]),
+        "icon_caps": .init(["icon.cap", "icon.line.cap"]),
+        "disabled_opacity_percent": .init(["opacity.disabled", "disabled.opacity"]),
+        "press_scale_percent": .init(["press.scale", "scale.press", "scale.active"]),
+        "motion_easing": .init(["ease.standard", "easing.standard"], standIns: ["ease.default", "easing.default", "ease"]),
+        "hover_bg": .init(["color.hover"]),
+        "pressed_bg": .init(["color.pressed"]),
+        "selected_bg": .init(["color.selected", "color.selection"]),
+        "selected_fg": .init(["color.on.selected"]),
+        "code_keyword": .init(["color.syntax.keyword"]),
+        "code_string": .init(["color.syntax.string"]),
+        "code_comment": .init(["color.syntax.comment"]),
+        "code_type": .init(["color.syntax.type"]),
+        "code_function": .init(["color.syntax.function"]),
+        "code_number": .init(["color.syntax.number"])
+    ]
+
     /// Every field also answers to its own key, with or without "color." in front.
     static func names(for key: String) -> ThemeFieldNames {
         let dotted = key.replacingOccurrences(of: "_", with: ".")
-        let listed = table[key]
+        let listed = table[key] ?? styleTable[key]
         return ThemeFieldNames((listed?.own ?? []) + [key, dotted, "color." + dotted], standIns: listed?.standIns ?? [])
     }
 
@@ -69,7 +106,7 @@ struct ThemeFieldNames: Equatable, Sendable {
     }
 }
 
-/// What a design system says about one variant, in the fields of a Ferro theme.
+/// What a design system says about one variant, in the fields of a Ferro theme and its style.
 ///
 /// It knows nothing about the file it ends up in, so each export target can start from it. A field takes the first
 /// of these that exists: a token, a section such as chart colours, and then nothing, which leaves the base theme.
@@ -107,6 +144,7 @@ private struct ThemeMappingBuilder {
     private let allNames: [String]
     private let spellings: [String: [String]]
     private var mapping = ThemeMapping()
+    private static let keys = PortableTheme.editableKeys + ThemeSchema.styleOrder
 
     init(system: DesignSystemModel, mode: ThemeVariant, edited: Set<String>) {
         self.system = system
@@ -119,12 +157,15 @@ private struct ThemeMappingBuilder {
     }
 
     mutating func build() throws -> ThemeMapping {
-        for key in PortableTheme.editableKeys where !edited.contains(key) {
+        for key in Self.keys where !edited.contains(key) {
             if try !takeToken(for: key) { try takeFont(for: key) }
         }
         takeFocusRing()
         takeChartColors()
         takeSurfaceLevels()
+        takeInteractionStates()
+        takeTypeStyles()
+        takeIconStyle()
         reportUnusedTokens()
         return mapping
     }
@@ -160,6 +201,7 @@ private struct ThemeMappingBuilder {
     }
 
     private static func scalar(_ value: String, for key: String, kind: ThemeField) -> ThemeScalar? {
+        if ThemeSchema.styleFields[key] != nil, kind != .color { return ThemeStyleLiteral.scalar(value, for: key) }
         var literal = value
         if kind == .color, let hex = DesignSystemModel.normalizeHexColor(value) {
             // An eight-digit colour without transparency is the same as its first six digits.
@@ -170,15 +212,15 @@ private struct ThemeMappingBuilder {
 
     private mutating func takeToken(for key: String) throws -> Bool {
         let names = ThemeFieldNames.names(for: key)
-        // A usual name that cannot be read stops the export, as it always did.
-        if let name = names.own.first(where: { raw($0) != nil }) {
+        // A usual name that cannot be read stops the export, as it always did. A style never stops a theme.
+        if ThemeSchema.fields[key] != nil, let name = names.own.first(where: { raw($0) != nil }) {
             do { set(key, try read(name, for: key), from: name) } catch let issue as Unusable {
                 throw ThemeIssue("\(mode.label): \(name) cannot set \(key). The value is “\(issue.value)”. \(issue.hint)")
             }
             return true
         }
         // Other names never stop a system that could be exported without them.
-        for name in otherNames(for: names) where raw(name) != nil {
+        for name in names.own + otherNames(for: names) where raw(name) != nil {
             do {
                 set(key, try read(name, for: key), from: name)
                 return true
@@ -226,8 +268,23 @@ private struct ThemeMappingBuilder {
                 if index < keys.count { takeSection(name, hex, for: keys[index]) } else { omit(name, .tooManyChartColors) }
             }
         }
-        if !Self.same(system.dataViz.sequentialHexes, defaults.sequentialHexes) { omit("sequential chart colors", .noField) }
-        if !Self.same(system.dataViz.divergingHexes, defaults.divergingHexes) { omit("diverging chart colors", .noField) }
+        takeChartRange("sequential", system.dataViz.sequentialHexes, starting: defaults.sequentialHexes)
+        takeChartRange("diverging", system.dataViz.divergingHexes, starting: defaults.divergingHexes)
+    }
+
+    /// A range only makes sense as a whole, so all five colours go or none.
+    private mutating func takeChartRange(_ range: String, _ hexes: [String], starting: [String]) {
+        let name = "\(range) chart colors"
+        let keys = (1...5).map { "chart_\(range)_\($0)" }
+        guard !Self.same(hexes, starting) else {
+            if keys.contains(where: isFree) { omit(name, .startingValue) }
+            return
+        }
+        guard hexes.count == keys.count else { return omit(name, .wrongChartColorCount) }
+        if let bad = hexes.first(where: { Self.scalar($0, for: keys[0], kind: .color) == nil }) {
+            return omit(name, .unusable(value: bad, hint: PortableTheme.hint(for: keys[0])))
+        }
+        for (index, hex) in hexes.enumerated() { takeSection("\(range) chart color \(index + 1)", hex, for: keys[index]) }
     }
 
     /// A surface level follows its token everywhere in Designer, so its own colour counts only without one.
@@ -238,8 +295,14 @@ private struct ThemeMappingBuilder {
             let original = step.startingStep
             let untouched = original.map { Self.same(hex, mode.ownHex(of: $0)) } ?? false
             let name = "surface level \(step.name)"
-            if let original, !Self.same(step.borderHex, original.borderHex) { omit("border of \(name)", .noField) }
-            if let key = step.colorTokenName.flatMap({ fields[$0] }) {
+            let border = "border of \(name)"
+            if step.level == Self.overlayLevel {
+                takeSection(border, step.borderHex, for: "overlay_border",
+                            isStarting: original.map { Self.same(step.borderHex, $0.borderHex) } ?? false)
+            } else if let original, !Self.same(step.borderHex, original.borderHex) {
+                omit(border, .noField)
+            }
+            if let key = step.level == Self.overlayLevel ? "overlay_bg" : step.colorTokenName.flatMap({ fields[$0] }) {
                 guard isFree(key) else { continue }
                 if untouched { omit(name, .startingValue) } else { takeSection(name, hex, for: key) }
             } else if !untouched {
@@ -248,9 +311,68 @@ private struct ThemeMappingBuilder {
         }
     }
 
+    /// Sheets, modals and command palettes are on this level.
+    private static let overlayLevel = 3
+
+    private mutating func takeInteractionStates() {
+        let now = system.interactionStates
+        let start = InteractionStateSpec.defaults
+        func same(_ value: KeyPath<InteractionStateSpec, Double>) -> Bool { now[keyPath: value] == start[keyPath: value] }
+        takeSection("focus ring width", ThemeStyleLiteral.pixels(now.focusRingWidthPx), for: "focus_ring_width_px",
+                    isStarting: same(\.focusRingWidthPx))
+        takeSection("focus ring offset", ThemeStyleLiteral.pixels(now.focusRingOffsetPx), for: "focus_ring_offset_px",
+                    isStarting: same(\.focusRingOffsetPx))
+        takeSection("press scale", ThemeStyleLiteral.percent(now.activeScale), for: "press_scale_percent",
+                    isStarting: same(\.activeScale))
+        takeSection("disabled opacity", ThemeStyleLiteral.percent(now.disabledOpacity), for: "disabled_opacity_percent",
+                    isStarting: same(\.disabledOpacity))
+        if !same(\.hoverOpacity) { omit("hover opacity", .noField) }
+        if now.skeletonShimmerMs != start.skeletonShimmerMs { omit("skeleton timing", .noField) }
+    }
+
+    /// One type style of the system is one choice: its size, weight and line height go together.
+    private mutating func takeTypeStyles() {
+        let starting = DesignSystemModel.blank(id: "", name: "").typeScale
+        let roles: [(names: [String], values: (TypeScaleEntry) -> [(key: String, value: String)])] = [
+            (["body"], { [("body_size_px", "\($0.sizePx)px"), ("body_line_height_percent", "\($0.lineHeightPct)%")] }),
+            (["caption"], { [("caption_size_px", "\($0.sizePx)px")] }),
+            (["code"], { [("code_size_px", "\($0.sizePx)px")] }),
+            (["heading", "heading 1", "h1", "title"], {
+                [("heading_size_px", "\($0.sizePx)px"), ("heading_weight", "\($0.weight)"),
+                 ("heading_line_height_percent", "\($0.lineHeightPct)%")]
+                    + ($0.tracking.isEmpty ? [] : [("heading_tracking", $0.tracking)])
+            }),
+            (["label"], { [("label_weight", "\($0.weight)")] })
+        ]
+        var left = system.typeScale
+        for role in roles {
+            guard let index = role.names.lazy.compactMap({ name in left.firstIndex { $0.role.lowercased() == name } }).first else { continue }
+            let entry = left.remove(at: index)
+            let untouched = starting.contains {
+                $0.role == entry.role && $0.sizePx == entry.sizePx && $0.weight == entry.weight
+                    && $0.lineHeightPct == entry.lineHeightPct && $0.tracking == entry.tracking
+            }
+            for (key, value) in role.values(entry) { takeSection("type style \(entry.role)", value, for: key, isStarting: untouched) }
+        }
+        for entry in left { omit("type style \(entry.role)", .noField) }
+    }
+
+    private mutating func takeIconStyle() {
+        let now = system.iconography
+        let start = IconographySpec.defaults
+        takeSection("icon stroke", ThemeStyleLiteral.pixels(now.strokeWidthPx), for: "icon_stroke_percent",
+                    isStarting: now.strokeWidthPx == start.strokeWidthPx)
+        takeSection("icon line cap", now.lineCap, for: "icon_caps", isStarting: now.lineCap == start.lineCap)
+    }
+
+    /// A value that Designer filled in counts as nobody's choice.
+    private mutating func takeSection(_ name: String, _ text: String, for key: String, isStarting: Bool) {
+        if !isStarting { takeSection(name, text, for: key) } else if isFree(key) { omit(name, .startingValue) }
+    }
+
     private mutating func takeSection(_ name: String, _ hex: String, for key: String) {
-        guard !edited.contains(key) else { return }
-        let value = Self.scalar(hex, for: key, kind: .color)
+        guard !edited.contains(key), let kind = ThemeSchema.rule(key)?.kind else { return }
+        let value = Self.scalar(hex, for: key, kind: kind)
         if let current = mapping.values[key] {
             if value != current { omit(name, .replaced(by: mapping.origins[key] ?? key, field: key)) }
         } else if let value {
@@ -262,18 +384,22 @@ private struct ThemeMappingBuilder {
 
     // MARK: What is left
 
-    /// Names the colour tokens whose colour is nowhere in the theme. Primitive tokens are only there to be referred to.
+    /// Names the colour tokens whose colour is in neither file, and the shadow tokens. Primitive tokens are only there to be referred to.
     private mutating func reportUnusedTokens() {
         let used = Set(mapping.origins.values)
         let reported = Set(mapping.omissions.map(\.name))
         let colors = Set(mapping.values.values)
         // A name can belong to several fields. An edited field comes first, because its tokens need no report.
         var fields: [String: String] = [:]
-        for key in PortableTheme.editableKeys {
+        for key in Self.keys {
             let names = ThemeFieldNames.names(for: key)
             for name in names.own + otherNames(for: names) where fields[name] == nil || edited.contains(key) { fields[name] = key }
         }
         for name in allNames where !used.contains(name) && !reported.contains(name) {
+            if entries[name]?.first?.dtcgType == "shadow" {
+                omit(name, .wholeShadow)
+                continue
+            }
             if let token = entries[name]?.first, token.dtcgType != "color" || token.tier == .primitive { continue }
             guard let value = raw(name), !value.isEmpty, entries[name] != nil || value.hasPrefix("#") else { continue }
             let hex = system.resolvedColorHex(named: name, variant: mode, fallback: "")
