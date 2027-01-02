@@ -24,7 +24,7 @@ jobs:
       plugin-path: plugin
       marketplace: Helms-AI/ferro-marketplace
       pure-ferro-dirs: "src tests"
-      version-file: src/version.ferro
+      version-file: src/build_identity.ferro
       # Pull requests bundle the build that the tests already made. Pushes compile the release build.
       prebuild: >-
         echo "FERRO_DESIGNER_CONFIGURATION=${{ github.event_name == 'pull_request' && 'debug' || 'release' }}" >> "$GITHUB_ENV" &&
