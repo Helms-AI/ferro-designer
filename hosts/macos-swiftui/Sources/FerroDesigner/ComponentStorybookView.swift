@@ -17,10 +17,10 @@ struct ComponentStorybookPane: View {
                 .accessibilityHidden(true)
             LivePreviewWebView(html: book.html, baseURL: site)
         }
-            .background(Color(rgb: palette.bgCanvas))
-            .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
-            .overlay(RoundedRectangle(cornerRadius: palette.radiusSm + 2).stroke(Color(rgb: palette.borderSubtle), lineWidth: 1))
-            .accessibilityLabel("Storybook of \(book.systemName)")
+        .background(Color(rgb: palette.bgCanvas))
+        .clipShape(RoundedRectangle(cornerRadius: palette.radiusSm + 2))
+        .overlay(RoundedRectangle(cornerRadius: palette.radiusSm + 2).stroke(Color(rgb: palette.borderSubtle), lineWidth: 1))
+        .accessibilityLabel("Storybook of \(book.systemName)")
     }
 }
 
