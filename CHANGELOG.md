@@ -6,7 +6,7 @@ All notable changes to `ferro-designer` are documented in this file.
 
 ### Added
 - `site_create` has a third starter, `app`, for one screen of a desktop or mobile app. It has a list, a detail panel, a status line and a narrow layout. Its notes cover window sizes, empty and failed states, and the check in the real window.
-- Twenty-three design lessons for app screens. They cover review and search screens, rules, maps, settings, connections, and work that runs while nobody watches.
+- Twenty-eight design lessons for app screens. They cover review and search screens, rules, maps, settings, connections, permissions to delete, and work that runs while nobody watches.
 - `ferro-kit build --name "Designer Scan"` makes a preview of Ferro Designer that runs beside the normal app. It has its own name, marked icon, data folder and keychain entry.
 - The icon in the top bar shows the exact version in its tooltip.
 - App Designer makes a component from an element of the running page. Pick the element with Inspect and give it a name in the Components tab, or call `app_component_from_element`. The component keeps the site's markup and styles, takes each colour from a token, and takes the element's place in After. The repository does not change.

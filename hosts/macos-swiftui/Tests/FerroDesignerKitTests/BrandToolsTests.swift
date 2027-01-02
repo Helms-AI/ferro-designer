@@ -239,6 +239,16 @@ final class KnowledgeToolsTests: XCTestCase {
         XCTAssertEqual(h.store.findLessons(query: "what should a connect button tell people about their files").first?.id, "list-what-connecting-changes")
     }
 
+    func testLessonsCoverPermissionsToDelete() async throws {
+        for id in ["permission-beside-its-consequences", "allowed-but-not-running", "a-check-must-be-able-to-fail",
+                   "measure-again-when-data-is-ready", "prove-the-sandbox-first"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+        XCTAssertEqual(h.store.findLessons(query: "where do I ask for permission to delete").first?.id, "permission-beside-its-consequences")
+        XCTAssertEqual(h.store.findLessons(query: "how do I test an app that deletes files").first?.id, "prove-the-sandbox-first")
+    }
+
     func testLessonsCoverMapsOfAProject() async throws {
         for id in ["map-what-people-know", "show-the-gaps", "a-person-outranks-a-machine"] {
             let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
