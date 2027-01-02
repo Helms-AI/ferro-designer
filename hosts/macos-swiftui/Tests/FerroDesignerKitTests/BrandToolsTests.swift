@@ -249,6 +249,16 @@ final class KnowledgeToolsTests: XCTestCase {
         XCTAssertEqual(h.store.findLessons(query: "how do I test an app that deletes files").first?.id, "prove-the-sandbox-first")
     }
 
+    func testLessonsCoverActionsOnAChangingList() async throws {
+        for id in ["act-only-on-a-choice", "a-mode-keeps-its-promise", "nothing-precious-preselected", "a-cut-list-says-so",
+                   "show-only-what-was-measured", "a-rehearsal-is-not-a-result"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+        XCTAssertEqual(h.store.findLessons(query: "a button acts on the selected row of a live list").first?.id, "act-only-on-a-choice")
+        XCTAssertEqual(h.store.findLessons(query: "which items may be ticked before someone looks").first?.id, "nothing-precious-preselected")
+    }
+
     func testLessonsCoverMapsOfAProject() async throws {
         for id in ["map-what-people-know", "show-the-gaps", "a-person-outranks-a-machine"] {
             let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
