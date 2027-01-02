@@ -92,4 +92,31 @@ final class ForgeSceneSnapshotterTests: XCTestCase {
         XCTAssertFalse(isRed(blank))
         XCTAssertTrue(isRed(again))
     }
+
+    /// A busy machine can hand back the backdrop alone, before the graphics device is ready for the asset.
+    func testAnEmptyPictureIsDrawnAgain() throws {
+        let camera = try snapshotter()
+        let size = CGSize(width: 72, height: 46)
+        let drawn = try XCTUnwrap(camera.picture(of: redSlab, size: size, scale: 2))
+        let empty = try XCTUnwrap(camera.drawing(of: ForgeSceneSpec(parts: []), size: size, scale: 2))
+        var answers = [empty, empty, drawn]
+
+        let picture = ForgeSceneSnapshotter.firstWithAnAsset(pause: 0) { answers.removeFirst() }
+
+        XCTAssertTrue(picture === drawn)
+        XCTAssertTrue(answers.isEmpty)
+    }
+
+    func testAPictureThatStaysEmptyIsNotHandedOut() throws {
+        let camera = try snapshotter()
+        let empty = try XCTUnwrap(camera.drawing(of: ForgeSceneSpec(parts: []), size: CGSize(width: 72, height: 46), scale: 2))
+        var tries = 0
+
+        XCTAssertNil(ForgeSceneSnapshotter.firstWithAnAsset(pause: 0) { tries += 1; return empty })
+        XCTAssertEqual(tries, ForgeSceneSnapshotter.mostTries)
+    }
+
+    func testASceneWithoutPartsHasItsEmptyPicture() throws {
+        XCTAssertNotNil(try snapshotter().picture(of: ForgeSceneSpec(parts: []), size: CGSize(width: 72, height: 46), scale: 2))
+    }
 }
