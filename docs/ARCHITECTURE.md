@@ -84,7 +84,7 @@ ferro-designer/
 │   ├── windows-winui3/            # a window shell; not an app
 │   └── linux-gtk4-wayland/        # a window shell; not an app
 ├── plugin/                        # the plugin for AI coding tools
-├── scripts/bundle-macos.sh        # builds dist/FerroDesigner.app
+├── ferro.product.json             # what ferro-kit builds, tests and releases
 ├── docs/                          # these documents
 ├── branding/                      # app icon, wordmarks, icon concepts
 └── mockups/                       # early concept pictures and a browser prototype

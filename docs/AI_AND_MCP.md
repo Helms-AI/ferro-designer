@@ -8,9 +8,9 @@
 - `.codex-plugin/plugin.json`
 - `.antigravity-plugin/plugin.json`
 - `.cursor-plugin/plugin.json` (with `mcp.json`)
-- `plugin.json` with `vendor.json`
+- `plugin.json`
 
-The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a launcher script. `scripts/bundle-macos.sh` builds the two programs it starts, for macOS on Apple Silicon. The launcher and `mcp.windows.json` also name Linux and Windows programs; those are **not built**.
+The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a launcher script. `ferro-kit build` makes the two programs it starts, for macOS on Apple Silicon. The launcher and `mcp.windows.json` also name Linux and Windows programs; those are **not built**.
 
 ### What the command line says about itself
 
