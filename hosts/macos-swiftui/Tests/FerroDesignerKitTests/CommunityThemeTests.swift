@@ -42,6 +42,9 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertTrue(result.body.jsonString.contains("#1d4ed8"))
         XCTAssertTrue(result.body.jsonString.contains("@ferro/theme-schema@1"))
         XCTAssertFalse(result.body.jsonString.contains(ds.id))
+        let left = try XCTUnwrap(result.body["not_exported"]?.arrayValue)
+        XCTAssertTrue(left.contains { $0["names"]?.arrayValue?.contains(.string("chart colors")) == true })
+        XCTAssertTrue(left.allSatisfy { $0["reason"]?.textValue?.isEmpty == false && $0["variants"] == .array([.string("light")]) })
     }
 
     func testRequestedVariantAlsoReachesOrdinaryExports() async throws {

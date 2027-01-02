@@ -30,7 +30,7 @@ Use the `ferro-designer` MCP server, or the matching CLI verbs, to do anything t
 5. Use `designer_handoff` to draft a diff, then verify it against the current source and evidence. The tool leaves the checkout untouched. Feedback, a kept direction and a clean verification grant no permission to apply a patch.
 
 ## Export a portable theme
-Use `export_bundle` with a saved `system`, `target=ferro-theme`, `variant`, `theme_id`, `theme_name` and `version`. Choose one available variant or `all`. Review the JSON in `content`. Only the person in Designer can submit a theme for review or change shared appearance preferences.
+Use `export_bundle` with a saved `system`, `target=ferro-theme`, `variant`, `theme_id`, `theme_name` and `version`. Choose one available variant or `all`. Review the JSON in `content`, and tell the person what `not_exported` lists. Only the person in Designer can submit a theme for review or change shared appearance preferences.
 
 ## Build a website from repositories
 1. Link each repository with `repo_clone`, then call `repo_brief`. Write copy only from its statements, and keep the source of each claim.

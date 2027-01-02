@@ -9,6 +9,7 @@ struct ThemeStudioSheet: View {
         let review: ThemeReview?
         let license: ThemeLicense?
         let title: String
+        let omissions: [ThemeOmission]
     }
 
     private struct LastReview: Codable {
@@ -78,13 +79,15 @@ struct ThemeStudioSheet: View {
     }
 
     private func prepare() throws -> Snapshot {
-        let package = try draft.package(from: system)
+        let export = try draft.export(from: system)
+        let package = export.package
         var review: ThemeReview?
         if submitting {
             guard let registry, let license else { throw ThemeFormError.license }
             review = try registry.review(package, description: summary, license: license)
         }
-        return Snapshot(package: package, review: review, license: license, title: "\(draft.name) \(draft.version)")
+        return Snapshot(package: package, review: review, license: license, title: "\(draft.name) \(draft.version)",
+                        omissions: export.omissions)
     }
 
     private enum ThemeFormError: LocalizedError {
@@ -229,6 +232,7 @@ struct ThemeStudioSheet: View {
                     ForEach(frozen.package.palettes) { preview in
                         ThemeSpecimen(palette: preview)
                     }
+                    if !frozen.omissions.isEmpty { leftOut(frozen.omissions) }
                     Text(verbatim: frozen.review?.json ?? frozen.package.json)
                         .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -255,6 +259,16 @@ struct ThemeStudioSheet: View {
                 } else {
                     FerroPrimaryButton(title: "Save file…", palette: palette) { save(frozen.package) }
                 }
+            }
+        }
+    }
+
+    private func leftOut(_ omissions: [ThemeOmission]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Not in this theme").font(.headline)
+            ForEach(omissions, id: \.text) { item in
+                Text(verbatim: item.text).font(.callout).foregroundStyle(Color(rgb: palette.textSecondary))
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
