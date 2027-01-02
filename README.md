@@ -2,7 +2,7 @@
 
 Ferro Designer is a macOS app that keeps a design system, syncs it to GitHub repositories by pull request, runs a linked app to show the design on it, and generates 2D and 3D assets. It works with the AI command line tools already on your Mac and needs no API key of its own. It is built on **Ferro** and **Ferro UI**, without Electron.
 
-Version 0.5.0 brings the preview browser into App Designer. Share a design brief with your agent, compare directions, export a portable theme and save 3D models as USDZ or GLB. See the [release downloads](https://github.com/Helms-AI/ferro-designer/releases/tag/v0.5.0) and [known limits](#not-built).
+Version 0.6.0 brings the preview browser into App Designer. Share a design brief with your agent, compare directions, export a portable theme and save 3D models as USDZ or GLB. See the [release downloads](https://github.com/Helms-AI/ferro-designer/releases/tag/v0.6.0) and [known limits](#not-built).
 
 ## What the app does
 

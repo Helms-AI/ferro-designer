@@ -4,6 +4,8 @@ All notable changes to `ferro-designer` are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
 ### Added
 - `site_create` has a third starter, `app`, for one screen of a desktop or mobile app. It has a list, a detail panel, a status line and a narrow layout. Its notes cover window sizes, empty and failed states, and the check in the real window.
 - Thirty-four design lessons for app screens. They cover review and search screens, rules, maps, settings, connections, permissions to delete, actions on live lists, and work that runs while nobody watches.
