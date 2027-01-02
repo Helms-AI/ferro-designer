@@ -43,6 +43,12 @@ Use `export_bundle` with a saved `system`, `target=ferro-theme`, `variant`, `the
 8. Look at the real Ferro Designer window too, with Ferro Desktop (`desktop_screenshot` with the app and window ID) when it is installed. `app_capture` shows the page off screen, and the person sees the window.
 9. Save what you learned with `knowledge_save`.
 
+## Design an app screen
+1. Call `knowledge_search` with `surface` set to `desktop` or `mobile`. Write down the one question that the screen answers.
+2. Call `site_create` with `starter=app`, and read its `SITE.md`. Design the screen there with sample data, then check it with `app_capture` and `app_accessibility` at the window sizes of the product.
+3. Design the empty, busy and failed states too.
+4. Build it in the product's own code. Then look at the real window with sample data, never with a person's own.
+
 ## Make pictures and marks
 - For a 3D asset, use `forge_asset_export` with `format=usdz` or `format=glb` for a mesh, or `format=json` for the scene. Meshes include the finished geometry and adjusted materials. They omit textures, the camera, lighting and turntable animation.
 - `forge_image_models` lists the picture models on this computer. `forge_image_generate` makes a picture, and `forge_asset_refine` changes one while it keeps the camera and light. Open each result before you use it. To put versions of one scene in layers, export each with the same `crop`. To give the lamps of a scene any colour on a page, export the lit version with `unlit` set to the version with its lights off, and use the result as a CSS mask. `forge_asset_compare` says where two versions differ, in percent, so you can put a button, a label or a mask on that part.
