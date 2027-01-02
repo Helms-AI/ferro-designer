@@ -28,7 +28,8 @@ jobs:
       # Pull requests bundle the build that the tests already made. Pushes compile the release build.
       prebuild: >-
         echo "FERRO_DESIGNER_CONFIGURATION=${{ github.event_name == 'pull_request' && 'debug' || 'release' }}" >> "$GITHUB_ENV" &&
-        swift test --package-path hosts/macos-swiftui
+        mkdir -p .build && "$FERRO_BIN" test tools/dev && "$FERRO_BIN" build tools/dev -o .build/ferro-designer-dev &&
+        .build/ferro-designer-dev test macos
     secrets: inherit
   backmerge:
     needs: [ferro]

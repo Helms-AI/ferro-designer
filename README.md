@@ -89,6 +89,8 @@ node .rules/sync.mjs --check
 ferro check --json --target macos-arm64 .
 ferro test .
 swift test --package-path hosts/macos-swiftui
+# The same tests in three groups at once, as CI runs them
+mkdir -p .build && ferro build tools/dev -o .build/ferro-designer-dev && .build/ferro-designer-dev test macos
 python3 -m unittest hosts/linux-gtk4-wayland/test_linux_host.py
 ```
 

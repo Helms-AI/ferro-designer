@@ -1,0 +1,125 @@
+// Divides the test classes into groups that take about the same time.
+namespace dev;
+
+pub struct TestClass {
+    name: str,
+    tests: u64,
+    cost: u64,
+}
+
+// Measured seconds on a hosted Mac, for the classes that are slow for their size.
+// A class that is not here costs its number of tests, so a new class always runs without an entry.
+priv fn slow_classes() -> Vec<str> {
+    "DesignerReviewTests=47,PageStageTests=45,DesignerProductTests=19,AssetForgeInterfaceTests=18,RepairedToolsTests=11,RunProcessTests=9,ForgeDraftInterfaceTests=9,StudioToolsTests=8,DesignerEvidenceViewTests=8,ShellInterfaceTests=8,AppRunPipelineTests=6,SyncPullRequestTests=4,DesignSystemInterfaceTests=4".split(",")
+}
+
+priv fn number(s: str) -> u64 {
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() { n = n * 10u64 + (s.byte(i) - 48u8).to_u64(); i = i + 1u64 }
+    n
+}
+
+// Cost in hundredths of a second. A usual test takes about 0.07 s.
+pub fn class_cost(name: str, tests: u64) -> u64 {
+    let slow: Vec<str> = slow_classes()
+    let short: str = after(name, ".")
+    let i: u64 = 0u64
+    while i < slow.len() {
+        if before(slow[i], "=") == short { return number(after(slow[i], "=")) * 100u64 }
+        i = i + 1u64
+    }
+    tests * 7u64
+}
+
+// Reads "Target.Class/testName" lines. The list keeps the tests of one class together.
+pub fn classes_in(list: str) -> Vec<TestClass> {
+    let out: Vec<TestClass> = Vec.new()
+    let lines: Vec<str> = list.split("\n")
+    let name: str = ""
+    let tests: u64 = 0u64
+    let i: u64 = 0u64
+    while i < lines.len() {
+        if has(lines[i], "/") {
+            let next: str = before(lines[i], "/")
+            if next != name {
+                if tests > 0u64 { out.push(TestClass { name: name.clone(), tests: tests, cost: class_cost(name, tests) }) }
+                name = next
+                tests = 0u64
+            }
+            tests = tests + 1u64
+        }
+        i = i + 1u64
+    }
+    if tests > 0u64 { out.push(TestClass { name: name.clone(), tests: tests, cost: class_cost(name, tests) }) }
+    out
+}
+
+pub fn test_count(classes: Vec<TestClass>) -> u64 {
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < classes.len() { n = n + classes[i].tests; i = i + 1u64 }
+    n
+}
+
+// The group of each class: the most expensive class goes first, each to the group with the least work.
+pub fn group_of_each(classes: Vec<TestClass>, groups: u64) -> Vec<u64> {
+    let chosen: Vec<u64> = Vec.new()
+    let load: Vec<u64> = Vec.new()
+    let i: u64 = 0u64
+    while i < classes.len() { chosen.push(groups); i = i + 1u64 }
+    i = 0u64
+    while i < groups { load.push(0u64); i = i + 1u64 }
+    let placed: u64 = 0u64
+    while placed < classes.len() {
+        let best: u64 = classes.len()
+        i = 0u64
+        while i < classes.len() {
+            if chosen[i] == groups && (best == classes.len() || classes[i].cost > classes[best].cost) { best = i }
+            i = i + 1u64
+        }
+        let least: u64 = 0u64
+        i = 1u64
+        while i < groups {
+            if load[i] < load[least] { least = i }
+            i = i + 1u64
+        }
+        chosen[best] = least
+        load[least] = load[least] + classes[best].cost
+        placed = placed + 1u64
+    }
+    chosen
+}
+
+// The tests that one xctest log says it ran. Its last summary line covers the whole run.
+pub fn executed_in(log: str) -> u64 {
+    let lines: Vec<str> = log.split("\n")
+    let found: u64 = 0u64
+    let i: u64 = 0u64
+    while i < lines.len() {
+        if has(lines[i], "Executed ") && has(lines[i], " test") { found = number(before(after(lines[i], "Executed "), " ")) }
+        i = i + 1u64
+    }
+    found
+}
+
+test "every_class_gets_exactly_one_group_and_the_work_is_balanced" {
+    let classes: Vec<TestClass> = classes_in("K.DesignerReviewTests/testA\nK.PageStageTests/testA\nK.New/testA\nK.New/testB\nC.Other/testA\nnoise\n")
+    assert classes.len() == 4u64 && test_count(classes) == 5u64
+    assert classes[2].name == "K.New" && classes[2].tests == 2u64
+    let g: Vec<u64> = group_of_each(classes, 2u64)
+    assert g.len() == 4u64
+    assert g[0] != g[1]
+    assert g[2] == g[1] && g[3] == g[1]
+}
+
+test "a_class_without_a_measured_time_costs_its_number_of_tests" {
+    assert class_cost("K.Unknown", 10u64) == 70u64
+    assert class_cost("K.PageStageTests", 1u64) == 4500u64
+}
+
+test "the_last_summary_line_is_the_total" {
+    assert executed_in("\t Executed 3 tests, with 0 failures\n\t Executed 12 tests, with 1 failure\n") == 12u64
+    assert executed_in("\t Executed 1 test, with 0 failures") == 1u64
+    assert executed_in("crashed before the summary") == 0u64
+}
