@@ -27,6 +27,8 @@ All notable changes to `ferro-designer` are documented in this file.
 - `knowledge_search` takes a question in plain words, such as "how do I show an error". Before, a lesson had to contain every word, so most questions found nothing.
 
 ### Fixed
+- Asset Forge no longer keeps an empty picture of a pass. On a busy Mac the first picture of a new asset could
+  come back blank and stay that way. Now it is drawn again until the asset shows.
 - `designer_consult` and `assistant_ask` read the project, the design system and the lessons again. Claude used to call the MCP servers of the person instead of the studio's tools, was refused, and answered without them.
 - Small red words and links are readable in the dark Ferro theme. They are now coral `#ff978b`. Icons, fills and borders stay red, and the other built-in themes look the same.
 - A theme export finds tokens with other spellings, such as `color.on-accent` and `color.text-muted`. It also reads `color.ink` and `color.ink-muted` as text colors, and uses `color.border` for the subtle and strong borders when they have no token. Themes you export again can gain these colors.
