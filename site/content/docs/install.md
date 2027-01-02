@@ -21,7 +21,7 @@ To build locally, install [Ferro 0.5.2](https://github.com/Helms-AI/ferro/releas
 ```sh
 mkdir ferro-src && cd ferro-src
 git clone --depth 1 -b v0.5.0 https://github.com/Helms-AI/ferro-designer.git
-git clone --depth 1 -b v0.7.3 https://github.com/Helms-AI/ferro-ui.git
+git clone --depth 1 -b v0.9.0 https://github.com/Helms-AI/ferro-ui.git
 git clone --depth 1 -b v0.3.0 https://github.com/Helms-AI/ferro-web.git
 FERRO_BIN="$(command -v ferro)" CODESIGN_IDENTITY=- sh ferro-designer/scripts/bundle-macos.sh
 open ferro-designer/dist/FerroDesigner.app

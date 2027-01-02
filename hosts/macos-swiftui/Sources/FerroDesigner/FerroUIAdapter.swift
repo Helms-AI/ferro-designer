@@ -20,7 +20,8 @@ extension ThemePalette {
             warning: warning.ferroRgb,
             danger: danger.ferroRgb,
             radiusSm: Double(radiusSm),
-            isDark: isDark
+            isDark: isDark,
+            accentText: accentText.ferroRgb
         )
     }
 }

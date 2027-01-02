@@ -18,6 +18,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - A design system fills the style from its tokens, overlay level, interaction states, type styles, icons, and sequential and diverging chart colors. `ds-export` and `export_bundle` return it as `style_filename` and `style_content`. When the theme engine refuses a style, `style_refused` says why and the theme is still exported.
 
 ### Changed
+- Designer uses ferro-ui 0.9.0, ferro-theme 0.6.1 for its Ferro code, and ferro-charts 0.5.2. The prompt and search boxes show a thin gray outline while you type in them.
 - Designer uses the ferro-theme 0.7.0 engine. Exported themes keep the same bytes.
 - The theme sheet can be larger, and its fields follow the palette of the editor.
 - A theme export includes the chart colors, the focus ring color and the surface levels that you set in the design system. Tokens still win over them. Values that Designer filled in for a new system are not exported.
@@ -26,6 +27,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - `knowledge_search` takes a question in plain words, such as "how do I show an error". Before, a lesson had to contain every word, so most questions found nothing.
 
 ### Fixed
+- Small red words and links are readable in the dark Ferro theme. They are now coral `#ff978b`. Icons, fills and borders stay red, and the other built-in themes look the same.
 - A theme export finds tokens with other spellings, such as `color.on-accent` and `color.text-muted`. It also reads `color.ink` and `color.ink-muted` as text colors, and uses `color.border` for the subtle and strong borders when they have no token. Themes you export again can gain these colors.
 - A theme export accepts short hex colors such as `#fff`.
 - The contrast audit reads the same token names as the theme export. Before, it missed `color.accent.fg` and `color.on-accent`.

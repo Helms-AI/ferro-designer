@@ -34,7 +34,7 @@
     "plugin/plugin.json",
     "tests/designer_bootstrap_tests.ferro"
   ],
-  "siblings": ["Helms-AI/ferro-ui@v0.8.0", "Helms-AI/ferro-web@v0.3.0"],
+  "siblings": ["Helms-AI/ferro-ui@v0.9.0", "Helms-AI/ferro-web@v0.3.0"],
   "tests": [
     ["ferro", "test", "."],
     ["ferro", "test", ".dev"],

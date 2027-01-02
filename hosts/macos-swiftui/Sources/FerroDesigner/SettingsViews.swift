@@ -1103,7 +1103,7 @@ struct CliMcpAuditView: View {
                         HStack(spacing: 10) {
                             Text(ev.category)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color(rgb: p.accent))
+                                .foregroundStyle(Color(rgb: p.accentText))
                             Text(ev.detail)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(Color(rgb: p.textSecondary))

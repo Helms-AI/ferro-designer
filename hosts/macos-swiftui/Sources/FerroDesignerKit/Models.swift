@@ -124,6 +124,8 @@ public struct ThemePalette: Equatable, Sendable, Identifiable {
     public let textMuted: PaletteRGB
     public let accent: PaletteRGB
     public let accentFg: PaletteRGB
+    /// Color for small words and links in the accent color. Use `accent` for icons, fills, borders and focus rings.
+    public let accentText: PaletteRGB
     public let success: PaletteRGB
     public let warning: PaletteRGB
     public let danger: PaletteRGB
@@ -146,7 +148,8 @@ public struct ThemePalette: Equatable, Sendable, Identifiable {
         success: PaletteRGB,
         warning: PaletteRGB,
         danger: PaletteRGB,
-        radiusSm: CGFloat
+        radiusSm: CGFloat,
+        accentText: PaletteRGB? = nil
     ) {
         self.id = id
         self.name = name
@@ -161,6 +164,10 @@ public struct ThemePalette: Equatable, Sendable, Identifiable {
         self.textMuted = textMuted
         self.accent = accent
         self.accentFg = accentFg
+        self.accentText = accentText ?? Self.readableAccentText(
+            accent: accent, accentFg: accentFg, text: textPrimary,
+            canvas: bgCanvas, surface: bgSurface, elevated: bgElevated, isDark: isDark
+        )
         self.success = success
         self.warning = warning
         self.danger = danger
@@ -194,7 +201,8 @@ public struct ThemePalette: Equatable, Sendable, Identifiable {
                 textSecondary: PaletteRGB(hex: "#a1adbf"), textMuted: PaletteRGB(hex: "#7c879b"),
                 accent: PaletteRGB(hex: "#dc2626"), accentFg: PaletteRGB(hex: "#ffffff"),
                 success: PaletteRGB(hex: "#34d399"), warning: PaletteRGB(hex: "#fbbf24"),
-                danger: PaletteRGB(hex: "#f87171"), radiusSm: 4
+                danger: PaletteRGB(hex: "#f87171"), radiusSm: 4,
+                accentText: PaletteRGB(hex: "#ff978b")
             )
         case .ferroLight:
             return ThemePalette(

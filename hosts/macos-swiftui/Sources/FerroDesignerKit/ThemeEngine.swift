@@ -14,6 +14,7 @@ struct ThemeSnapshot: Decodable, Sendable {
     let revision: Int
     let content_revision: UInt64
     let tokens: [String: ThemeScalar]
+    let accent_text: String?
 }
 
 /// The style as the engine resolves it. A style that cannot be used leaves the theme's own look in `tokens`.
