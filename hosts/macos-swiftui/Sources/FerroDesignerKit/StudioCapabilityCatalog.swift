@@ -345,7 +345,7 @@ public enum StudioCapabilityCatalog {
             "system": prop("Design system slug ID"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .exportBundle, cliVerb: "ds-export", category: "export", summary: "Compile a design system to ferro-theme (private portable JSON), ferro-ui, dtcg-json, dtcg-2025, web-css, llms-txt, design-agent-md, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog", mutatesDisk: false, inputProperties: [
+        StudioCapabilityDescriptor(id: .exportBundle, cliVerb: "ds-export", category: "export", summary: "Compile a design system to ferro-theme (private portable JSON, with an optional style file in style_content), ferro-ui, dtcg-json, dtcg-2025, web-css, llms-txt, design-agent-md, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog", mutatesDisk: false, inputProperties: [
             "system": prop("Design system slug ID"),
             "target": prop("Export format target"),
             "variant": prop("dark, light, high-contrast, or all for ferro-theme"),

@@ -47,6 +47,36 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertTrue(left.allSatisfy { $0["reason"]?.textValue?.isEmpty == false && $0["variants"] == .array([.string("light")]) })
     }
 
+    func testAPortableExportAddsTheStyleOnlyWhenTheSystemSetsOne() async throws {
+        let h = try ToolHarness()
+        defer { h.cleanUp() }
+        var ds = DesignSystemModel.ferroCoreDefault()
+        let args: [String: ToolValue] = [
+            "system": .string(ds.id), "target": .string("ferro-theme"), "variant": .string("all"),
+            "theme_id": .string("midnight"), "theme_name": .string("Midnight"), "version": .string("1.2.0")
+        ]
+        _ = try h.store.persistence.saveDesignSystem(ds)
+        let styled = await h.call(.exportBundle, args).body
+        XCTAssertEqual(styled["style_filename"]?.textValue, "midnight.ferro-style.json")
+        let content = try XCTUnwrap(styled["style_content"]?.textValue)
+        XCTAssertTrue(content.contains("@ferro/theme-style@1") && content.contains("1.2.0"), content)
+        XCTAssertNil(styled["style_refused"])
+        ds.tokens.append(DesignToken(tier: .semantic, name: "color.link", dtcgType: "color", value: "#0b0d12"))
+        _ = try h.store.persistence.saveDesignSystem(ds)
+        let refused = await h.call(.exportBundle, args)
+        XCTAssertFalse(refused.isError, "The theme is still exported")
+        XCTAssertEqual(refused.body["content"], styled["content"])
+        XCTAssertNil(refused.body["style_content"])
+        XCTAssertTrue(refused.body["style_refused"]?.textValue?.contains("link") == true)
+        ds.tokens.removeAll { $0.tier != .semantic }
+        ds.tokens.removeAll { $0.name == "color.link" }
+        ds.typeScale = []
+        _ = try h.store.persistence.saveDesignSystem(ds)
+        let plain = await h.call(.exportBundle, args).body
+        XCTAssertNotNil(plain["content"])
+        for key in ["style_filename", "style_content", "style_refused"] { XCTAssertNil(plain[key], key) }
+    }
+
     func testRequestedVariantAlsoReachesOrdinaryExports() async throws {
         let h = try ToolHarness()
         defer { h.cleanUp() }

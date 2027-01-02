@@ -14,7 +14,7 @@ A project ties one design system to your repositories. Each row says what would 
 
 Foundations, behavior, patterns and inventory are in the list on the left. Components are drawn with your own tokens, and you can use them.
 
-In **Overview → Themes**, choose **Create theme…** to select variants and adjust a draft. **Review file** shows the exact JSON. **Save file…** writes a local `.ferro-theme.json` file and leaves the design system unchanged.
+In **Overview → Themes**, choose **Create theme…** to select variants and adjust a draft. **Style** adds optional depth, such as corners, type sizes and code colors, in a second file. **Review file** shows the exact JSON. Saving writes the theme, and its style beside it when there is one, and leaves the design system unchanged.
 
 To change Designer’s own colors, open the design system menu and choose **Editor appearance**. Follow the shared Ferro selection or choose a local palette. Only **Use … across Ferro apps** writes your choice to the shared preferences.
 

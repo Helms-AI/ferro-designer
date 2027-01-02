@@ -34,6 +34,7 @@ let package = Package(
             resources: [
                 .embedInCode("Engine/theme.wasm"),
                 .embedInCode("Engine/theme-v1.schema.json"),
+                .embedInCode("Engine/theme-style-v1.schema.json"),
             ]
         ),
         .executableTarget(
