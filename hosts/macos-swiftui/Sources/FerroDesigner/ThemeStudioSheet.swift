@@ -69,6 +69,8 @@ struct ThemeStudioSheet: View {
         .foregroundStyle(Color(rgb: palette.textPrimary))
         .background(Color(rgb: palette.bgCanvas))
         .tint(Color(rgb: palette.accent))
+        // Fields and menus follow the palette, not the appearance of the Mac.
+        .environment(\.colorScheme, palette.isDark ? .dark : .light)
         .interactiveDismissDisabled(busy)
         .onAppear {
             if let registry, let data = try? Data(contentsOf: history),
@@ -174,7 +176,7 @@ struct ThemeStudioSheet: View {
             if let base = draft.bases[mode] {
                 Picker("Base", selection: Binding(get: { base }, set: { draft.bases[mode] = $0 })) {
                     ForEach(mode.themeBases) { id in Text(ThemePalette.resolve(id).name).tag(id) }
-                }.frame(width: 230)
+                }.frame(width: 230, alignment: .trailing)
             }
         }
     }
@@ -192,13 +194,13 @@ struct ThemeStudioSheet: View {
                     Picker("Variant", selection: $editMode) {
                         ForEach(draft.availableModes(for: system).filter { draft.bases[$0] != nil }) { mode in Text(mode.label).tag(mode) }
                     }.labelsHidden()
-                }.frame(width: 138)
+                }.frame(width: 138, alignment: .leading)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Token").font(.callout)
                     Picker("Token", selection: $field) {
                         ForEach(PortableTheme.editableKeys, id: \.self) { key in Text(key).tag(key) }
                     }.labelsHidden()
-                }.frame(width: 198)
+                }.frame(width: 198, alignment: .leading)
                 entry("Value", "Inherit", binding)
             }
             Text("\(PortableTheme.hint(for: field)) Use {token} for an alias. Clear to inherit.")
@@ -290,11 +292,17 @@ struct ThemeStudioSheet: View {
     }
 
     private func leftOut(_ omissions: [ThemeOmission]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        // Nobody chose the starting values, so they come last.
+        let chosen = omissions.filter { $0.reason != .startingValue } + omissions.filter { $0.reason == .startingValue }
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Not in this theme").font(.headline)
-            ForEach(omissions, id: \.text) { item in
-                Text(verbatim: item.text).font(.callout).foregroundStyle(Color(rgb: palette.textSecondary))
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            ForEach(chosen, id: \.text) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.names.joined(separator: ", ")).font(.callout)
+                    Text(verbatim: "\(item.variants.map(\.label).joined(separator: ", ")): \(item.reason.text)")
+                        .font(.caption).foregroundStyle(Color(rgb: palette.textSecondary))
+                }
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

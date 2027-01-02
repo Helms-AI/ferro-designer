@@ -15,7 +15,12 @@ All notable changes to `ferro-designer` are documented in this file.
 - A design system has a storybook: one page that shows every component with markup, by tier of atomic design, with its examples, properties, states and markup. It is made from the components each time, in both appearances. Open it with `Storybook` in the Components tab or in the Design System screen, or call `ds_storybook`. `Write to Repo…` puts it in the repository as `storybook.html`.
 - A theme export says what it leaves out. `ds-export`, `export_bundle` and the review in Designer list each color that is not in the theme, and why.
 
+- A theme can have a style file with 62 more values, such as shadows, larger corners, type sizes, motion and code colors. The theme sheet shows, sets and clears each value for each variant. Opening and saving a theme includes the style file beside it.
+- A design system fills the style from its tokens, overlay level, interaction states, type styles, icons, and sequential and diverging chart colors. `ds-export` and `export_bundle` return it as `style_filename` and `style_content`. When the theme engine refuses a style, `style_refused` says why and the theme is still exported.
+
 ### Changed
+- Designer uses the ferro-theme 0.7.0 engine. Exported themes keep the same bytes.
+- The theme sheet can be larger, and its fields follow the palette of the editor.
 - A theme export includes the chart colors, the focus ring color and the surface levels that you set in the design system. Tokens still win over them. Values that Designer filled in for a new system are not exported.
 - A theme export that fails for contrast names both colors, the tokens they come from and the contrast they reach.
 - Ferro Designer builds and releases with `ferro-kit`, like every other Ferro product.
