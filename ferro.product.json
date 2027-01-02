@@ -37,6 +37,9 @@
   "siblings": ["Helms-AI/ferro-ui@v0.7.3", "Helms-AI/ferro-web@v0.3.0"],
   "tests": [
     ["ferro", "test", "."],
-    ["swift", "test", "--package-path", "hosts/macos-swiftui"]
+    ["ferro", "test", ".dev"],
+    ["mkdir", "-p", ".build"],
+    ["ferro", "build", ".dev", "-o", ".build/ferro-designer-dev"],
+    [".build/ferro-designer-dev", "test", "macos"]
   ]
 }
