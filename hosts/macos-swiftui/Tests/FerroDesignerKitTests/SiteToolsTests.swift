@@ -127,6 +127,39 @@ final class SiteToolsTests: XCTestCase {
         XCTAssertEqual(try h.store.persistence.loadProjects().first?.repos.last?.fullName, "local/anvil-co")
     }
 
+    /// An app screen is a window to work in, so it starts without the parts of a marketing page.
+    func testAnAppScreenStartsAsAWindowNotAPage() async throws {
+        let r = await h.call(.siteCreate, ["name": "Anvil & Co", "starter": "app"])
+        XCTAssertFalse(r.isError, r.body.jsonString)
+        XCTAssertEqual(r.body["starter"], "app")
+        let folder = URL(fileURLWithPath: try XCTUnwrap(r.body["folder"]?.textValue))
+        func text(_ path: String) throws -> String { try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8) }
+        func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(path).path) }
+
+        for path in ["src/motion.ts", "src/stage.ts", "src/install.ts", "docs-pages.ts", "content/docs/nav.json"] { XCTAssertFalse(exists(path), path) }
+        let page = try text("index.html")
+        for part in ["<h1", "aria-label=\"Items\"", "aria-label=\"Details\"", "role=\"status\""] { XCTAssertTrue(page.contains(part), part) }
+        XCTAssertFalse(page.contains("href=\"docs/\""), "links to documentation that does not exist")
+        let main = try text("src/main.ts")
+        XCTAssertFalse(main.contains("startMotion") || main.contains("startInstall"), main)
+        XCTAssertFalse(try text("vite.config.ts").contains("docs-pages"))
+        XCTAssertFalse(try text("tsconfig.json").contains("docs-pages"))
+        XCTAssertTrue(try text("src/app.css").contains("@media (max-width:"), "the two panes need a narrow layout")
+        XCTAssertTrue(try text("src/tokens.css").contains("--color-accent:"))
+
+        let notes = try text("SITE.md")
+        for needed in ["one question", "empty", "1180", "real window"] { XCTAssertTrue(notes.contains(needed), needed) }
+        XCTAssertFalse(notes.contains("installation line"), "asks an app screen for website content")
+        XCTAssertEqual(h.store.runPlan(for: try XCTUnwrap(h.store.projects[0].repos.last))?.kind, .webDevServer)
+    }
+
+    func testAnUnknownStarterNamesTheRealOnes() async throws {
+        let r = await h.call(.siteCreate, ["name": "Anvil", "starter": "poster"])
+        XCTAssertTrue(r.isError)
+        let message = try XCTUnwrap(r.body["error"]?.textValue)
+        for kind in SiteStarterKind.allCases { XCTAssertTrue(message.contains(kind.rawValue), message) }
+    }
+
     private func mark(_ name: String, _ role: BrandMarkRole, _ ground: BrandGround, product: String? = nil, status: BrandMarkStatus = .chosen) -> BrandMark {
         BrandMark(id: name, title: name, role: role, ground: ground, status: status, rationale: "", svg: "<svg id=\"\(name)\"/>", product: product)
     }

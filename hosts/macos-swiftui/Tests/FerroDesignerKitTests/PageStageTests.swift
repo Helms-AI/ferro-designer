@@ -738,6 +738,8 @@ final class PageStageTests: XCTestCase {
         }
         let moving = try await audit(page("setInterval(() => { pen.fillStyle = n++ % 2 ? '#000' : '#f00'; pen.fillRect(0, 0, 100, 100) }, 130)"))
         XCTAssertTrue(rules(moving, "check_by_eye").contains("moving picture"), moving.jsonString)
+        let flashing = try await audit(page("const paint = c => { pen.fillStyle = c; pen.fillRect(0, 0, 100, 100) }; paint('#000'); setInterval(() => { paint('#f00'); setTimeout(() => paint('#000'), 50) }, 400)"))
+        XCTAssertTrue(rules(flashing, "check_by_eye").contains("moving picture"), "a short flash moves too: " + flashing.jsonString)
         let still = try await audit(page("pen.fillRect(0, 0, 100, 100)"))
         XCTAssertFalse(rules(still, "check_by_eye").contains("moving picture"), still.jsonString)
     }

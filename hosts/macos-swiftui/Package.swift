@@ -34,6 +34,7 @@ let package = Package(
             resources: [
                 .embedInCode("Engine/theme.wasm"),
                 .embedInCode("Engine/theme-v1.schema.json"),
+                .embedInCode("Engine/theme-style-v1.schema.json"),
             ]
         ),
         .executableTarget(
@@ -50,6 +51,7 @@ let package = Package(
                 .product(name: "FerroWebConnectorsUI", package: "swift"),
                 .product(name: "FerroUIKit", package: "swift-ferro-ui"),
                 .product(name: "FerroUIAssistant", package: "swift-ferro-ui"),
+                .product(name: "FerroUIWindow", package: "swift-ferro-ui"),
             ],
             resources: [
                 .process("Resources"),

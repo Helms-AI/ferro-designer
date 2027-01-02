@@ -36,49 +36,110 @@ priv fn document_color(entries: Vec<DesignToken>, raw: str) -> Option<Rgb> {
     Option<Rgb>.None
 }
 
+// Upper case reads as lower case, and "-" and "_" read as ".".
+priv fn plain_byte(c: u8) -> u8 {
+    if c == 45u8 || c == 95u8 { 46u8 } else if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+// True for "color.on-accent", "color.on_accent" and "color.on.accent".
+priv fn is_same_name(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if plain_byte(a.byte(i)) != plain_byte(b.byte(i)) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn is_palette_colour(entry: DesignToken) -> bool {
+    entry.dtcg_type == "color" && token_tier_name(entry.tier) == "semantic"
+}
+
+// The colour of the first listed name that the document has. A name counts as written before its other spellings.
+@noinline
+priv fn named_colour(entries: Vec<DesignToken>, names: Vec<str>) -> Option<Rgb> {
+    let pass: u64 = 0u64
+    while pass < 2u64 {
+        let i: u64 = 0u64
+        while i < names.len() {
+            let name: str = names[i]
+            let j: u64 = 0u64
+            while j < entries.len() {
+                let entry: DesignToken = entries[j]
+                if is_palette_colour(entry) && (entry.name == name || pass == 1u64 && is_same_name(entry.name, name)) {
+                    match document_color(entries, entry.value) {
+                        .Some(c) => { return Option<Rgb>.Some(c) },
+                        .None => {},
+                    }
+                }
+                j = j + 1u64
+            }
+            i = i + 1u64
+        }
+        pass = pass + 1u64
+    }
+    Option<Rgb>.None
+}
+
+// `own` means exactly this field. `stand_in` is a broader name that fills it only when no own name is there.
+@noinline
+priv fn take(mut slot: Rgb, entries: Vec<DesignToken>, own: Vec<str>, stand_in: str) {
+    match named_colour(entries, own) {
+        .Some(c) => {
+            slot.r = c.r
+            slot.g = c.g
+            slot.b = c.b
+        },
+        .None => {
+            if stand_in.len() > 0u64 { take(mut slot, entries, [stand_in], "") }
+        },
+    }
+}
+
+// The names are the ones in ThemeMapping.swift, which writes the portable theme. ThemeMappingTests compares the two.
 @noinline
 pub fn resolve_bundle_palette(b: DesignSystemBundle) -> BundlePalette {
     let p: ThemeTokens = resolve_palette(b.default_theme)
+    let t: Vec<DesignToken> = b.tokens
     let valid: bool = true
     let i: u64 = 0u64
-    while i < b.tokens.len() {
-        let entry: DesignToken = b.tokens[i]
-        if entry.dtcg_type == "color" && token_tier_name(entry.tier) == "semantic" {
-            let key: str = entry.name
-            match document_color(b.tokens, entry.value) {
-                .Some(c) => {
-                    if key == "color.canvas" || key == "bg_canvas" { p.bg_canvas = c }
-                    else if key == "color.rail" || key == "bg_rail" { p.bg_rail = c }
-                    else if key == "color.surface" || key == "bg_surface" { p.bg_surface = c }
-                    else if key == "color.elevated" || key == "bg_elevated" { p.bg_elevated = c }
-                    else if key == "color.border" || key == "border_row" { p.border_row = c }
-                    else if key == "color.border.subtle" || key == "border_subtle" { p.border_subtle = c }
-                    else if key == "color.border.strong" || key == "border_strong" { p.border_strong = c }
-                    else if key == "color.text.primary" || key == "text_primary" { p.text_primary = c }
-                    else if key == "color.text.secondary" || key == "text_secondary" { p.text_secondary = c }
-                    else if key == "color.text.muted" || key == "text_muted" { p.text_muted = c }
-                    else if key == "color.accent" || key == "accent" { p.accent = c }
-                    else if key == "color.on.accent" || key == "accent_fg" { p.accent_fg = c }
-                    else if key == "color.accent.soft" || key == "accent_soft" { p.accent_soft = c }
-                    else if key == "color.success" || key == "success" { p.success = c }
-                    else if key == "color.success.soft" || key == "success_soft" { p.success_soft = c }
-                    else if key == "color.danger" || key == "danger" { p.danger = c }
-                    else if key == "color.danger.soft" || key == "danger_soft" { p.danger_soft = c }
-                    else if key == "color.info" || key == "info" { p.info = c }
-                    else if key == "color.info.soft" || key == "info_soft" { p.info_soft = c }
-                    else if key == "color.warning" || key == "warning" { p.warning = c }
-                    else if key == "color.warning.soft" || key == "warning_soft" { p.warning_soft = c }
-                    else if key == "color.reason" || key == "reason" { p.reason = c }
-                    else if key == "color.reason.soft" || key == "reason_soft" { p.reason_soft = c }
-                    else if key == "color.signal" || key == "signal" { p.signal = c }
-                    else if key == "color.signal.node" || key == "signal_node" { p.signal_node = c }
-                    else if key == "color.signal.soft" || key == "signal_soft" { p.signal_soft = c }
-                    else if key == "color.focus.ring" || key == "focus_ring" { p.focus_ring = c }
-                },
+    while i < t.len() {
+        let entry: DesignToken = t[i]
+        if is_palette_colour(entry) {
+            match document_color(t, entry.value) {
+                .Some(_) => {},
                 .None => { valid = false },
             }
         }
         i = i + 1u64
     }
+    take(mut p.bg_canvas, t, ["color.canvas", "bg_canvas"], "")
+    take(mut p.bg_rail, t, ["color.rail", "bg_rail"], "")
+    take(mut p.bg_surface, t, ["color.surface", "bg_surface"], "")
+    take(mut p.bg_elevated, t, ["color.elevated", "bg_elevated"], "")
+    take(mut p.border_row, t, ["color.border", "color.border.row", "border_row"], "")
+    take(mut p.border_subtle, t, ["color.border.subtle", "border_subtle"], "color.border")
+    take(mut p.border_strong, t, ["color.border.strong", "border_strong"], "color.border")
+    take(mut p.text_primary, t, ["color.text.primary", "text_primary"], "color.ink")
+    take(mut p.text_secondary, t, ["color.text.secondary", "text_secondary"], "color.ink.muted")
+    take(mut p.text_muted, t, ["color.text.muted", "text_muted"], "color.ink.muted")
+    take(mut p.accent, t, ["color.accent", "accent"], "")
+    take(mut p.accent_fg, t, ["color.on.accent", "color.accent.fg", "accent_fg"], "")
+    take(mut p.accent_soft, t, ["color.accent.soft", "accent_soft"], "")
+    take(mut p.success, t, ["color.success", "success"], "")
+    take(mut p.success_soft, t, ["color.success.soft", "success_soft"], "")
+    take(mut p.danger, t, ["color.danger", "danger"], "")
+    take(mut p.danger_soft, t, ["color.danger.soft", "danger_soft"], "")
+    take(mut p.info, t, ["color.info", "info"], "")
+    take(mut p.info_soft, t, ["color.info.soft", "info_soft"], "")
+    take(mut p.warning, t, ["color.warning", "warning"], "")
+    take(mut p.warning_soft, t, ["color.warning.soft", "warning_soft"], "")
+    take(mut p.reason, t, ["color.reason", "reason"], "")
+    take(mut p.reason_soft, t, ["color.reason.soft", "reason_soft"], "")
+    take(mut p.signal, t, ["color.signal", "signal"], "")
+    take(mut p.signal_node, t, ["color.signal.node", "signal_node"], "")
+    take(mut p.signal_soft, t, ["color.signal.soft", "signal_soft"], "")
+    take(mut p.focus_ring, t, ["color.focus.ring", "focus_ring"], "")
     BundlePalette { palette: p, valid: valid }
 }

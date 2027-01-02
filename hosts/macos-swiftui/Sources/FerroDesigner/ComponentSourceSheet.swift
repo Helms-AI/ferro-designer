@@ -64,6 +64,13 @@ struct ComponentSourceSheet: View {
                 }
                 .frame(height: 360)
 
+                if let tierNote = plan.tierNote {
+                    Text(tierNote)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(rgb: p.textSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 Text(pullRequestNote(plan))
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color(rgb: p.textMuted))

@@ -1272,6 +1272,9 @@ struct DesignSystemStudioView: View {
             matches($0.name, $0.group, $0.summary, $0.ferroUIControlId, $0.tierLabel)
         }
         let grouped = groupComponents(filtered)
+        // The storybook is written from the components each time they change. Only its own view builds it.
+        let storybook = componentsViewMode == 2
+            ? ComponentStorybook(designSystem: ds, lightMode: store.designSystemPreviewLightMode) : nil
 
         return VStack(alignment: .leading, spacing: 20) {
             // View mode switcher + live action dispatch telemetry bar
@@ -1279,16 +1282,17 @@ struct DesignSystemStudioView: View {
                 Picker("View Mode", selection: $componentsViewMode) {
                     Text("Specimens").tag(0)
                     Text("State Matrix").tag(1)
+                    Text("Storybook").tag(2)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 196)
+                .frame(width: 294)
 
                 HStack(spacing: 8) {
                     Circle()
                         .fill(t.signalNode)
                         .frame(width: 7, height: 7)
-                    Text(componentsViewMode == 1 ? "6 states · 4 control families" : lastDispatchLog)
+                    Text(storybook?.summary ?? (componentsViewMode == 1 ? "6 states · 4 control families" : lastDispatchLog))
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(Color(rgb: p.textPrimary))
                         .lineLimit(1)
@@ -1305,7 +1309,11 @@ struct DesignSystemStudioView: View {
                 .overlay(RoundedRectangle(cornerRadius: p.radiusSm + 2).stroke(Color(rgb: p.borderSubtle), lineWidth: 1))
             }
 
-            if componentsViewMode == 1 {
+            if let storybook {
+                // The page scrolls inside its own frame, so the section keeps a steady height.
+                ComponentStorybookPane(book: storybook, palette: p, site: store.storybookSite(for: ds))
+                    .frame(height: 720)
+            } else if componentsViewMode == 1 {
                 ComponentStateMatrixView(tokens: t, palette: p, spec: ds.interactionStates)
             } else {
 

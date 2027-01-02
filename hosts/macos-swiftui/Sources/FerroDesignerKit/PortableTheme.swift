@@ -30,7 +30,7 @@ public struct ThemeDraft: Equatable, Sendable {
     public init() {}
 
     /// Imported overrides are self-contained. Never fill absent fields from an open project.
-    public init(importing package: PortableTheme) {
+    public init(importing package: PortableTheme, style: PortableStyle? = nil) {
         isImported = true
         id = package.payload.id
         name = package.payload.name
@@ -39,6 +39,9 @@ public struct ThemeDraft: Equatable, Sendable {
             bases[variant.mode] = variant.base
             edits[variant.mode] = variant.tokens.mapValues(\.string)
         }
+        for variant in style?.payload.variants ?? [] {
+            edits[variant.mode, default: [:]].merge(variant.tokens.mapValues(\.string)) { _, new in new }
+        }
     }
 
     public func availableModes(for system: DesignSystemModel) -> [ThemeVariant] {
@@ -46,22 +49,70 @@ public struct ThemeDraft: Equatable, Sendable {
     }
 
     public func package(from system: DesignSystemModel) throws -> PortableTheme {
+        try export(from: system).package
+    }
+
+    /// The theme file, its style file when there is one, and the stored values that are in neither.
+    public func export(from system: DesignSystemModel) throws -> ThemeExport {
         guard !bases.isEmpty else { throw ThemeIssue("Select at least one variant.") }
+        var mappings: [ThemeVariant: ThemeMapping] = [:]
+        var styles: [PortableStyleVariant] = []
         let variants = try ThemeVariant.allCases.compactMap { mode -> PortableVariant? in
             guard let base = bases[mode] else { return nil }
             guard availableModes(for: system).contains(mode) else { throw ThemeIssue("This system has no \(mode.label) variant.") }
-            var values = isImported ? [:] : try system.portableValues(for: mode, replacing: edits[mode] ?? [:])
-            for (key, raw) in edits[mode] ?? [:] {
+            let changes = edits[mode] ?? [:]
+            let mapping = isImported ? ThemeMapping() : try system.themeMapping(for: mode, replacing: Set(changes.keys))
+            mappings[mode] = mapping
+            var values = mapping.values.filter { ThemeSchema.fields[$0.key] != nil }
+            for (key, raw) in changes where ThemeSchema.styleFields[key] == nil {
                 values[key] = try ThemeField.parse(key, raw)
             }
+            let style = Self.styleTokens(mapping, changes)
+            if !style.isEmpty { styles.append(PortableStyleVariant(mode: mode, tokens: style)) }
             return PortableVariant(mode: mode, base: base, tokens: values)
         }
-        return try PortableTheme(payload: ThemePayload(schema_version: 1, contract_id: "@ferro/theme-schema@1",
-            id: id, name: name, version: version, variants: variants))
+        let payload = ThemePayload(schema_version: 1, contract_id: "@ferro/theme-schema@1",
+                                   id: id, name: name, version: version, variants: variants)
+        let package: PortableTheme
+        do {
+            package = try PortableTheme(payload: payload)
+        } catch {
+            // The engine only answers yes or no. Name the colours that are too close, when that is the cause.
+            let failures = variants.flatMap { variant in
+                ThemeContrast.failures(in: variant, origins: mappings[variant.mode]?.origins ?? [:])
+            }
+            throw failures.isEmpty ? error : ThemeIssue(ThemeContrast.message(for: failures))
+        }
+        var omissions = mappings.mapValues(\.omissions)
+        var style: PortableStyle?
+        var refusal: String?
+        if !styles.isEmpty {
+            do { style = try PortableStyle(variants: styles, for: package) } catch {
+                let reason = error.localizedDescription
+                refusal = reason
+                for variant in styles {
+                    let origins = variant.tokens.keys.sorted().compactMap { mappings[variant.mode]?.origins[$0] }
+                    for name in origins {
+                        let item = ThemeMapping.Omission(name: name, reason: .styleRefused(reason))
+                        if omissions[variant.mode]?.contains(item) == false { omissions[variant.mode]?.append(item) }
+                    }
+                }
+            }
+        }
+        return ThemeExport(package: package, style: style, styleRefusal: refusal, omissions: ThemeOmission.merging(omissions))
+    }
+
+    /// The system's style values with the draft's own on top. The engine judges the draft's values, so they stay as typed.
+    private static func styleTokens(_ mapping: ThemeMapping, _ edits: [String: String]) -> [String: ThemeScalar] {
+        var tokens = mapping.values.filter { ThemeSchema.styleFields[$0.key] != nil }
+        for (key, raw) in edits where ThemeSchema.styleFields[key] != nil {
+            tokens[key] = (try? ThemeField.parse(key, raw)) ?? Int(raw).map(ThemeScalar.integer) ?? .text(raw)
+        }
+        return tokens
     }
 }
 
-enum ThemeScalar: Codable, Equatable, Sendable {
+enum ThemeScalar: Codable, Hashable, Sendable {
     case text(String)
     case integer(Int)
 
@@ -95,6 +146,7 @@ struct PortableVariant: Codable, Equatable, Sendable {
     func resolved() throws -> [String: ThemeScalar] {
         var result: [String: ThemeScalar] = [:]
         for (key, raw) in tokens {
+            guard ThemeSchema.fields[key] != nil else { throw ThemeIssue("Unknown theme field.") }
             let field = try ThemeField.kind(key)
             var value = raw
             var seen = Set([key])
@@ -123,8 +175,9 @@ struct ThemePayload: Codable, Equatable, Sendable {
 
 public struct PortableTheme: Equatable, Sendable {
     public static let byteLimit = 262_144
+    static let suffix = ".ferro-theme.json"
     public static let editableKeys: [String] = ThemeSchema.fields.keys.sorted()
-    public static func hint(for key: String) -> String { ThemeSchema.fields[key]?.hint ?? "" }
+    public static func hint(for key: String) -> String { ThemeSchema.rule(key)?.hint ?? "" }
     let payload: ThemePayload
     public let data: Data
     public var filename: String { "\(payload.id).ferro-theme.json" }
@@ -171,7 +224,7 @@ public struct PortableTheme: Equatable, Sendable {
     }
 
     public func write(to destination: URL) throws {
-        guard destination.isFileURL, destination.lastPathComponent.hasSuffix(".ferro-theme.json") else {
+        guard destination.isFileURL, destination.lastPathComponent.hasSuffix(Self.suffix) else {
             throw ThemeIssue("Choose a local file ending in .ferro-theme.json.")
         }
         try data.write(to: destination, options: .atomic)

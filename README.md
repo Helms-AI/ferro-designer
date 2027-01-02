@@ -2,7 +2,7 @@
 
 Ferro Designer is a macOS app that keeps a design system, syncs it to GitHub repositories by pull request, runs a linked app to show the design on it, and generates 2D and 3D assets. It works with the AI command line tools already on your Mac and needs no API key of its own. It is built on **Ferro** and **Ferro UI**, without Electron.
 
-Version 0.5.0 brings the preview browser into App Designer. Share a design brief with your agent, compare directions, export a portable theme and save 3D models as USDZ or GLB. See the [release downloads](https://github.com/Helms-AI/ferro-designer/releases/tag/v0.5.0) and [known limits](#not-built).
+Version 0.6.0 brings the preview browser into App Designer. Share a design brief with your agent, compare directions, export a portable theme and save 3D models as USDZ or GLB. See the [release downloads](https://github.com/Helms-AI/ferro-designer/releases/tag/v0.6.0) and [known limits](#not-built).
 
 ## What the app does
 
@@ -39,14 +39,17 @@ You need:
 
 - macOS 14 or later on Apple Silicon, with Xcode's Swift toolchain.
 - The `ferro` compiler on your `PATH`, or its path in `FERRO_BIN`.
-- Checkouts of `ferro-ui` and `ferro-web` beside this repository, at the tags that `.github/workflows/ferro.yml` names. Or give their Swift package folders in `FERRO_UI_SWIFT_PATH` (`ferro-ui/hosts/swift-ferro-ui`) and `FERRO_WEB_SWIFT_PATH` (`ferro-web/hosts/swift`).
+- Checkouts of `ferro-ui` and `ferro-web` beside this repository, at the tags that `siblings` names in `ferro.product.json`. Or give their Swift package folders in `FERRO_UI_SWIFT_PATH` (`ferro-ui/hosts/swift-ferro-ui`) and `FERRO_WEB_SWIFT_PATH` (`ferro-web/hosts/swift`).
+- [ferro-kit](https://github.com/Helms-AI/ferro-kit), which builds, tests and packages the app and the plugin.
 
 ```sh
-CODESIGN_IDENTITY=- sh scripts/bundle-macos.sh
-open dist/FerroDesigner.app
+ferro-kit build
+open dist/ferro-designer/FerroDesigner.app
 ```
 
-`CODESIGN_IDENTITY=-` signs the app for this Mac only. Without it, the script signs with the first Developer ID or Apple Development identity in your keychain.
+The build is signed for this Mac only. Releases are signed in CI.
+
+To run a second copy beside the normal app, give it a name: `ferro-kit build --name "Designer Scan"`. It has its own data folder and keychain entry.
 
 ### Try it without your saved sign-ins
 
@@ -62,7 +65,7 @@ Three variables keep a run away from your real data:
 FERRO_DESIGNER_SECRETS=memory \
 FERRO_WEB_CONNECTORS_DIR=/tmp/ferro-designer-try/connectors \
 FERRO_DESIGNER_DATA_DIR=/tmp/ferro-designer-try/data \
-dist/FerroDesigner.app/Contents/MacOS/FerroDesigner
+dist/ferro-designer/FerroDesigner.app/Contents/MacOS/FerroDesigner
 ```
 
 `FERRO_DESIGNER_BACKGROUND=1` opens the app behind your other windows. Use it for a copy that only an agent works with.
@@ -89,6 +92,8 @@ node .rules/sync.mjs --check
 ferro check --json --target macos-arm64 .
 ferro test .
 swift test --package-path hosts/macos-swiftui
+# The same tests in three groups at once, as CI runs them
+mkdir -p .build && ferro build .dev -o .build/ferro-designer-dev && .build/ferro-designer-dev test macos
 python3 -m unittest hosts/linux-gtk4-wayland/test_linux_host.py
 ```
 

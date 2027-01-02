@@ -111,6 +111,29 @@ public enum ProjectTools: StudioToolModule {
             }
             return output
         },
+        tool(.projectSiteComponents, "project", "site-components",
+             "List the components a cloned repository already has, by tier of atomic design: atoms, molecules, organisms, templates and pages. "
+                + "Says when the site does not use atomic design. Writes nothing",
+             inputs: ["project": ToolInput.project, "repo": ToolInput.repo], required: ["repo"]) { ctx in
+            let repo = try ctx.linkedRepo()
+            guard let layout = try ctx.store.siteLayout(for: repo.fullName, projectID: ctx.project().id) else {
+                return [
+                    "repo": .string(repo.fullName), "atomic_design": false, "tiers": .array([]),
+                    "note": .string(
+                        "\(repo.fullName) has no two folders named atoms, molecules or organisms, so it does not use atomic design. "
+                            + "Its components go in one folder.")
+                ]
+            }
+            let tiers = ComponentTier.allCases.map { tier -> ToolValue in
+                [
+                    "tier": .string(tier.rawValue), "folder": .string(layout.folder(for: tier)), "has_folder": .bool(layout.folders[tier] != nil),
+                    "components": .array(layout.components(in: tier).map {
+                        ["name": .string($0.name), "path": .string($0.path), "from_design_system": .bool($0.isFromDesignSystem)]
+                    })
+                ]
+            }
+            return ["repo": .string(repo.fullName), "atomic_design": true, "parent": .string(layout.parent), "tiers": .array(tiers)]
+        },
         tool(.projectSyncComponents, "project", "sync-components",
              "Commit the design system's components to a branch of a cloned repository, as code in its own stack, and open a GitHub pull request. "
                 + "Also writes DESIGN_PLACEMENTS.md, which says where each placed component goes. Does not change a page",
@@ -407,13 +430,22 @@ public enum ProjectTools: StudioToolModule {
     }
 
     private static func componentSource(_ plan: ComponentSourcePlan) -> StudioToolOutput {
-        [
+        var output: StudioToolOutput = [
             "repo": .string(plan.repoFullName), "design_system": .string(plan.systemName),
             "stack": .string(plan.target.dialect.label), "folder": .string(plan.target.folder),
             "components": .strings(plan.components), "summary": .string(plan.summary),
             "files": .array(plan.files.map { ["path": .string($0.path), "change": .string($0.change.rawValue)] }),
+            "notes": .strings(plan.notes),
             "pull_request": ["branch": .string(plan.branch), "title": .string(plan.title)]
         ]
+        // Only a site with tier folders has this. Each component goes in the folder of its tier.
+        if let layout = plan.target.layout {
+            output.fields["atomic_design"] = [
+                "parent": .string(layout.parent),
+                "folders": .object(Dictionary(uniqueKeysWithValues: ComponentTier.allCases.map { ($0.rawValue, ToolValue.string(layout.folder(for: $0))) }))
+            ]
+        }
+        return output
     }
 
     @MainActor

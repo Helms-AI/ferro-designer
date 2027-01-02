@@ -8,9 +8,9 @@
 - `.codex-plugin/plugin.json`
 - `.antigravity-plugin/plugin.json`
 - `.cursor-plugin/plugin.json` (with `mcp.json`)
-- `plugin.json` with `vendor.json`
+- `plugin.json`
 
-The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a launcher script. `scripts/bundle-macos.sh` builds the two programs it starts, for macOS on Apple Silicon. The launcher and `mcp.windows.json` also name Linux and Windows programs; those are **not built**.
+The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a launcher script. `ferro-kit build` makes the two programs it starts, for macOS on Apple Silicon. The launcher and `mcp.windows.json` also name Linux and Windows programs; those are **not built**.
 
 ### What the command line says about itself
 
@@ -32,9 +32,9 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **Export** | `export_bundle`, `widget_catalog_export` |
 | **Models and routing** | `router_get`, `model_select`, `router_set_override`, `router_set_mode` |
 | **Audits** | `gate_audit_wcag`, `audit_repo`, `mcp_events` |
-| **Projects and GitHub** | `project_list`, `project_link_repos`, `project_create`, `project_select`, `project_bind_design_system`, `project_delete`, `project_audit`, `project_heal_drift`, `project_sync_design`, `project_component_source`, `project_sync_components`, `ds_adopt_from_repo`, `github_auth_status`, `github_account_switch`, `github_repos_list`, `github_repo_create` |
+| **Projects and GitHub** | `project_list`, `project_link_repos`, `project_create`, `project_select`, `project_bind_design_system`, `project_delete`, `project_audit`, `project_heal_drift`, `project_sync_design`, `project_component_source`, `project_sync_components`, `project_site_components`, `ds_adopt_from_repo`, `github_auth_status`, `github_account_switch`, `github_repos_list`, `github_repo_create` |
 | **Linked repositories** | `repo_design_context`, `component_parity`, `repo_stage_patch`, `repo_heal_drift`, `repo_patch_list`, `repo_patch_dismiss`, `repo_patch_apply`, `repo_patch_open_pr`, `repo_status`, `repo_diff_preview`, `repo_clone`, `repo_update`, `repo_redetect_stack`, `repo_unlink`, `repo_recommendations_list`, `repo_recommendation_dismiss`, `component_scaffold`, `pattern_write`, `repo_brief`, `site_create` |
-| **Design System** | `ds_assets`, `ds_update_token`, `ds_create`, `ds_select`, `ds_get`, `ds_upsert_component`, `ds_list`, `ds_files_list`, `ds_principles_update`, `ds_token_delete`, `ds_tonal_ramp_apply`, `ds_theme_twins_derive`, `ds_contrast_audit`, `ds_contrast_autofix`, `ds_type_style_upsert`, `ds_type_style_delete`, `ds_density_set`, `ds_layout_grid_set`, `ds_z_layers_set`, `ds_interaction_states_set`, `ds_guardrails_set`, `ds_motion_set`, `ds_microcopy_rules_set`, `ds_iconography_set`, `ds_dataviz_set`, `ds_dataviz_regenerate`, `ds_component_delete`, `pattern_list`, `ds_asset_add`, `ds_reference_attach`, `ds_reference_remove`, `ds_import_sources`, `ds_import`, `ds_directions_explore`, `ds_directions_apply`, `design_md_library`, `design_md_plan`, `design_md_apply`, `ds_upstream_check`, `ds_upstream_apply`, `ds_visual_regression` |
+| **Design System** | `ds_assets`, `ds_update_token`, `ds_create`, `ds_select`, `ds_get`, `ds_upsert_component`, `ds_storybook`, `ds_list`, `ds_files_list`, `ds_principles_update`, `ds_token_delete`, `ds_tonal_ramp_apply`, `ds_theme_twins_derive`, `ds_contrast_audit`, `ds_contrast_autofix`, `ds_type_style_upsert`, `ds_type_style_delete`, `ds_density_set`, `ds_layout_grid_set`, `ds_z_layers_set`, `ds_interaction_states_set`, `ds_guardrails_set`, `ds_motion_set`, `ds_microcopy_rules_set`, `ds_iconography_set`, `ds_dataviz_set`, `ds_dataviz_regenerate`, `ds_component_delete`, `pattern_list`, `ds_asset_add`, `ds_reference_attach`, `ds_reference_remove`, `ds_import_sources`, `ds_import`, `ds_directions_explore`, `ds_directions_apply`, `design_md_library`, `design_md_plan`, `design_md_apply`, `ds_upstream_check`, `ds_upstream_apply`, `ds_visual_regression` |
 | **Studio navigation and undo** | `studio_set_palette`, `layout_panel_set`, `studio_state_get`, `studio_navigate`, `studio_undo`, `studio_redo` |
 | **Design checks** | `design_critique_diff`, `design_guardrails`, `design_suggest_copy`, `design_scaffold_pattern`, `design_extract_repo`, `design_extract_reference_dna` |
 | **Shared conversations** | `designer_brief`, `designer_consult`, `designer_converse`, `designer_progress` |
@@ -47,7 +47,7 @@ The MCP settings beside them start `runtime/ferro-designer mcp`. That file is a 
 | **Design knowledge** | `knowledge_search`, `knowledge_save`, `knowledge_delete`, `trial_suggest`, `trial_save`, `trial_list`, `trial_delete` |
 | **Direction boards** | `designer_explore`, `designer_board` |
 | **Wizard** | `wizard_start`, `wizard_get`, `wizard_step`, `wizard_control_set`, `wizard_back`, `wizard_apply` |
-| **App Designer** | `designer_review`, `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
+| **App Designer** | `designer_review`, `app_source_select`, `app_preview_start`, `app_preview_stop`, `app_preview_status`, `app_run_setting_set`, `app_viewport_set`, `app_preview_options_set`, `app_snapshot`, `app_dom_probe`, `app_critique_run`, `app_critique_fix`, `app_inspect_element`, `app_css_override`, `app_inspector_set`, `app_design_preview_set`, `app_component_place`, `app_component_remove`, `app_component_placements`, `app_component_from_element`, `app_site_components`, `app_capture`, `app_interact`, `app_diagnostics`, `app_accessibility` |
 | **Storage** | `storage_list_providers`, `storage_configure`, `storage_sync`, `storage_dlq_retry` |
 
 ### Track a mark and its variants
@@ -127,7 +127,7 @@ Asked to design or improve the page, the assistant follows one order of work:
 
 1. **Look:** a picture of the page (`app_snapshot`), its elements and their selectors (`app_dom_probe`), and the design system's tokens and components (`ds_get`).
 2. **Say** what the page lacks, in at most three changes, before it builds.
-3. **Build:** reuse a component of the design system, or add one with `ds_upsert_component`. Styles use the system's tokens, never a raw colour.
+3. **Build:** reuse a component of the design system, or add one with `ds_upsert_component`. Styles use the system's tokens, never a raw colour. To turn a part of the page itself into a component, it calls `app_component_from_element` and tells you what the result leaves out.
 4. **Place** each one with `app_component_place`, then check the placements and fix one whose anchor finds nothing.
 5. **Look again** and correct what looks wrong.
 6. **Report** what it added and where. It offers the pull request (`project_sync_components`) and does not open it unasked.

@@ -14,16 +14,7 @@ extension PortableTheme {
     }
 
     public init(file: URL) throws {
-        guard file.isFileURL, file.lastPathComponent.hasSuffix(".ferro-theme.json") else {
-            throw ThemeIssue("Choose a local .ferro-theme.json file.")
-        }
-        let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
-            throw ThemeIssue("Choose a regular file.")
-        }
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        try self.init(reading: handle.read(upToCount: Self.byteLimit + 1) ?? Data())
+        try self.init(reading: Self.bytes(of: file, suffix: Self.suffix))
     }
 
     /// Preview each variant through the same engine as an installed theme.

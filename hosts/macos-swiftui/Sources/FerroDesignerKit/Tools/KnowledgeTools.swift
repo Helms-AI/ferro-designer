@@ -11,7 +11,7 @@ public enum KnowledgeTools: StudioToolModule {
         id: .knowledgeSearch, cliVerb: "knowledge", cliSubverb: "search", category: "knowledge",
         summary: "Find design lessons: techniques with code, what works and what to avoid. Read it before designing", mutatesDisk: false,
         inputProperties: [
-            "query": ToolInput.text("Words that must all occur (default: everything)"), "kind": ToolInput.text("Only \(kinds)"),
+            "query": ToolInput.text("A question or some words. Lessons with most of them come first (default: everything)"), "kind": ToolInput.text("Only \(kinds)"),
             "surface": ToolInput.text("Only one of \(surfaces)"), "limit": ToolInput.integer("Most lessons to return, 1 to 100 (default 20)")
         ]
     )) { context in

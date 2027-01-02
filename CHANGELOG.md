@@ -4,6 +4,35 @@ All notable changes to `ferro-designer` are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
+### Added
+- `site_create` has a third starter, `app`, for one screen of a desktop or mobile app. It has a list, a detail panel, a status line and a narrow layout. Its notes cover window sizes, empty and failed states, and the check in the real window.
+- Thirty-four design lessons for app screens. They cover review and search screens, rules, maps, settings, connections, permissions to delete, actions on live lists, and work that runs while nobody watches.
+- `ferro-kit build --name "Designer Scan"` makes a preview of Ferro Designer that runs beside the normal app. It has its own name, marked icon, data folder and keychain entry.
+- The icon in the top bar shows the exact version in its tooltip.
+- App Designer makes a component from an element of the running page. Pick the element with Inspect and give it a name in the Components tab, or call `app_component_from_element`. The component keeps the site's markup and styles, takes each colour from a token, and takes the element's place in After. The repository does not change.
+- A site that uses atomic design gets each component in the folder of its tier: an atom in `atoms`, a molecule in `molecules`, and so on. A file the site wrote itself is never replaced. `project_site_components` lists the components a site already has, by tier.
+- The Components tab lists the site's own components that the page on show has, by tier. `Make` saves one as a component of the design system under the site's name and tier. Picking an element that is all of one proposes that name and tier. `app_site_components` gives the assistant the same list.
+- A design system has a storybook: one page that shows every component with markup, by tier of atomic design, with its examples, properties, states and markup. It is made from the components each time, in both appearances. Open it with `Storybook` in the Components tab or in the Design System screen, or call `ds_storybook`. `Write to Repo…` puts it in the repository as `storybook.html`.
+- A theme export says what it leaves out. `ds-export`, `export_bundle` and the review in Designer list each color that is not in the theme, and why.
+- A theme can have a style file with 62 more values, such as shadows, larger corners, type sizes, motion and code colors. The theme sheet shows, sets and clears each value for each variant. Opening and saving a theme includes the style file beside it.
+- A design system fills the style from its tokens, overlay level, interaction states, type styles, icons, and sequential and diverging chart colors. `ds-export` and `export_bundle` return it as `style_filename` and `style_content`. When the theme engine refuses a style, `style_refused` says why and the theme is still exported.
+
+### Changed
+- Designer uses the ferro-theme 0.7.0 engine. Exported themes keep the same bytes.
+- The theme sheet can be larger, and its fields follow the palette of the editor.
+- A theme export includes the chart colors, the focus ring color and the surface levels that you set in the design system. Tokens still win over them. Values that Designer filled in for a new system are not exported.
+- A theme export that fails for contrast names both colors, the tokens they come from and the contrast they reach.
+- Ferro Designer builds and releases with `ferro-kit`, like every other Ferro product.
+- `knowledge_search` takes a question in plain words, such as "how do I show an error". Before, a lesson had to contain every word, so most questions found nothing.
+
+### Fixed
+- A theme export finds tokens with other spellings, such as `color.on-accent` and `color.text-muted`. It also reads `color.ink` and `color.ink-muted` as text colors, and uses `color.border` for the subtle and strong borders when they have no token. Themes you export again can gain these colors.
+- A theme export accepts short hex colors such as `#fff`.
+- The contrast audit reads the same token names as the theme export. Before, it missed `color.accent.fg` and `color.on-accent`.
+- The accessibility check no longer misses a canvas that flashes or blinks between two pictures.
+
 ## [0.5.0] — 2027-01-01
 
 ### Added

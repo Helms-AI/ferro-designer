@@ -23,6 +23,16 @@ public extension SurfaceElevationStep {
         default: nil
         }
     }
+
+    /// The level as Designer gives it to a new system. Nil for a level the author added.
+    internal var startingStep: SurfaceElevationStep? { Self.defaults.first { $0.level == level } }
+}
+
+extension ThemeVariant {
+    /// The colour stored on a level itself. A level stores a light and a dark one only.
+    func ownHex(of step: SurfaceElevationStep) -> String {
+        self == .light ? step.lightHex : step.darkHex
+    }
 }
 
 public extension DesignSystemModel {
@@ -48,7 +58,7 @@ public extension DesignSystemModel {
                     )
                 }
             }
-            let own = variant == .light ? step.lightHex : step.darkHex
+            let own = variant.ownHex(of: step)
             return SurfaceStepColor(step: step, value: own, token: nil, drawableHex: Self.normalizeHexColor(own))
         }
     }

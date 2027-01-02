@@ -66,8 +66,10 @@ public extension StudioStore {
                 page: reply.page)
             // A pick names an element of the page that was on show. On another page its path
             // could find a different element, so the pick does not carry over.
+            // The same holds for where the page showed the site's components.
             if let last = appDesigner.previewReport?.page, let now = reply.page, last != now {
                 inspectedElement = nil
+                appDesigner.siteComponents = nil
             }
             appDesigner.previewReport = report
             appDesigner.previewError = nil

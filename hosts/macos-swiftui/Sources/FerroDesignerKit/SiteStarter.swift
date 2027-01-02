@@ -5,6 +5,8 @@ public enum SiteStarterKind: String, CaseIterable, Sendable {
     case story
     /// The same, with a WebGPU scene behind the page.
     case scene
+    /// One screen of an app: a window with a list, a detail panel and a status line.
+    case app
 }
 
 /// The files of a new website: working parts and the brand's values, with no finished look.
@@ -32,16 +34,35 @@ public struct SiteStarter: Sendable {
     }
 
     public var files: [String: String] {
+        var files = shared
+        files.merge(kind == .app ? appFiles : siteFiles) { _, own in own }
+        for ground in [BrandGround.light, .dark] { files["public/brand/symbol-\(ground.rawValue).svg"] = markFile(.symbol, on: ground) }
+        return files
+    }
+
+    private var shared: [String: String] {
+        [
+            "package.json": manifest, "src/tokens.css": tokens, "src/base.css": Self.base,
+            "src/fonts.ts": fonts.map { "import '\($0.file)';\n" }.joined(), "public/favicon.svg": favicon
+        ]
+    }
+
+    private var appFiles: [String: String] {
+        [
+            "index.html": appPage, "SITE.md": appNotes, "src/main.ts": Self.appMain, "src/app.css": Self.appStyle, "vite.config.ts": Self.appBundler,
+            "tsconfig.json": Self.compiler.replacingOccurrences(of: "\"docs-pages.ts\", ", with: ""), ".gitignore": "node_modules\ndist\n.DS_Store\n"
+        ]
+    }
+
+    private var siteFiles: [String: String] {
         var files = [
-            "package.json": manifest, "tsconfig.json": Self.compiler, ".gitignore": "node_modules\ndist\n.DS_Store\n# Written from content/docs\n/docs\n/public/docs\n",
+            "tsconfig.json": Self.compiler, ".gitignore": "node_modules\ndist\n.DS_Store\n# Written from content/docs\n/docs\n/public/docs\n",
             "index.html": page, "SITE.md": notes, "src/main.ts": main,
-            "src/tokens.css": tokens, "src/base.css": Self.base, "src/motion.ts": Self.motion,
-            "src/fonts.ts": fonts.map { "import '\($0.file)';\n" }.joined(), "public/favicon.svg": favicon,
+            "src/motion.ts": Self.motion,
             "content/docs/nav.json": "[\n  { \"title\": \"Start\", \"pages\": [\"install\"] }\n]\n",
             "content/docs/install.md": "# Install\n\nHow to get \(title) and check that it works.\n\n## Before you start\n\nSay what the reader needs. Give each system its own one-line command, and run every command before you publish it.\n"
         ]
         files.merge(Self.docsFiles) { own, _ in own }
-        for ground in [BrandGround.light, .dark] { files["public/brand/symbol-\(ground.rawValue).svg"] = markFile(.symbol, on: ground) }
         if kind == .scene { files["src/stage.ts"] = Self.stage }
         return files
     }
@@ -57,7 +78,7 @@ public struct SiteStarter: Sendable {
           "version": "0.1.0",
           "type": "module",
           "scripts": { "dev": "vite", "build": "tsc && vite build", "preview": "vite preview" },
-          "devDependencies": { \(packages)\(types)"@types/node": "^26.6.12", "marked": "^18.4.5", "typescript": "^7.1.0", "vite": "^8.4.0" }\(scene)
+          "devDependencies": { \(packages)\(types)"@types/node": "^26.6.12", \(kind == .app ? "" : "\"marked\": \"^18.4.5\", ")"typescript": "^7.1.0", "vite": "^8.4.0" }\(scene)
         }
 
         """
@@ -80,7 +101,7 @@ public struct SiteStarter: Sendable {
         return brand.mark(role, on: ground, product: product)?.svg.map { $0 + "\n" }
     }
 
-    private var logoNote: String {
+    var logoNote: String {
         markFile(.appIcon, on: .any) == nil
             ? "`public/favicon.svg`: a plain stand-in, because the brand has no logo for \(title). Draw one with `brand_mark_save`, then replace this file."
             : "`public/favicon.svg` and `public/brand/`: the brand's own logo, for light and dark backgrounds."

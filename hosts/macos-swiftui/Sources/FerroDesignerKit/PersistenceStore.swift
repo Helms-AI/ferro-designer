@@ -310,12 +310,8 @@ public final class DiskPersistenceStore: PersistenceStoring, Sendable {
     public init(rootURL: URL? = nil) {
         if let rootURL {
             self.rootURL = rootURL
-        } else if let envDir = ProcessInfo.processInfo.environment["FERRO_DESIGNER_DATA_DIR"], !envDir.isEmpty {
-            self.rootURL = URL(fileURLWithPath: envDir, isDirectory: true)
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
-            self.rootURL = appSupport.appendingPathComponent("FerroDesigner", isDirectory: true)
+            self.rootURL = DesignerDataFolder.url()
         }
     }
 

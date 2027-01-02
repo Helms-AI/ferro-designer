@@ -23,7 +23,9 @@ final class ReleasedThemeTests: XCTestCase {
     func testPinnedAssetsAndEveryFieldInDocumentAndImportedDraft() throws {
         let schema = Data(PackageResources.theme_v1_schema_json)
         XCTAssertEqual(digest(schema), "f846d79eeba9e37124af8ec8f45de8b8ba967b0afd0c002a85983edbeefd653c")
-        XCTAssertEqual(digest(Data(PackageResources.theme_wasm)), "6b20b335369b7f7365f55ced8547ac6a2da7933b0e8b02bdc334ad6b16fe5fac")
+        XCTAssertEqual(digest(Data(PackageResources.theme_wasm)), "77dbd98bf2179e1d0a27f26eb0ed656ecca63c0dbfd046d21b3eaccc4ba4fe87")
+        XCTAssertEqual(digest(Data(PackageResources.theme_style_v1_schema_json)),
+                       "070e7a50f30aff0b57b7080d4965de940f5aef1d202a8da4eeb0352753ef93fa")
         let root = try JSONDecoder().decode(ToolValue.self, from: schema)
         guard case let .object(fields) = root["$defs"]?["tokens"]?["properties"] else { return XCTFail("Missing schema") }
         XCTAssertEqual(PortableTheme.editableKeys, fields.keys.sorted())

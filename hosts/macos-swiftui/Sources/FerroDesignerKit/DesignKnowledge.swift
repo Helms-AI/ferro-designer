@@ -27,16 +27,49 @@ public struct DesignLesson: Codable, Equatable, Identifiable, Sendable {
     public var how: String
     public var evidence: [String]
 
-    /// 0 when a word of `words` is missing. Title words count most.
-    func score(_ words: [String]) -> Int {
-        let head = title.lowercased(), body = [lesson, why, how].joined(separator: " ").lowercased()
-        var total = 1
-        for word in words {
-            let points = (head.contains(word) ? 5 : 0) + (body.contains(word) ? 2 : 0)
-            if points == 0 { return 0 }
-            total += points
+    /// How many of the question's words this lesson has, and how prominent they are. Title words count most.
+    func match(_ question: LessonQuestion) -> (words: Int, score: Int) {
+        let head = LessonQuestion.words(title), body = LessonQuestion.words([lesson, why, how].joined(separator: " "))
+        var found = (words: 0, score: 0)
+        for word in question.subject {
+            let points = (head.contains { word.matches($0) } ? 5 : 0) + (body.contains { word.matches($0) } ? 2 : 0)
+            if points > 0 { found = (found.words + 1, found.score + points) }
         }
-        return total
+        return found
+    }
+}
+
+/// A question in plain words, reduced to the words that say what it is about.
+struct LessonQuestion {
+    struct Word: Hashable {
+        let stem: String
+
+        /// "errors" finds "error", and "blending" finds "blend". Short words must be the same.
+        func matches(_ other: String) -> Bool { other == stem || (stem.count > 3 && other.hasPrefix(stem)) }
+
+        init(_ word: String) {
+            let ending = ["ing", "ed", "es", "s"].first { word.hasSuffix($0) && word.count - $0.count > 3 && !word.hasSuffix("ss") }
+            stem = String(word.dropLast(ending?.count ?? 0))
+        }
+    }
+
+    private static let fillers: Set<String> = Set("""
+    a about all also am an and any are as at be been but by can could did do does for from get had has have how i if in into is it its
+    just like make may me might my need not of on or our out please shall should so some than that the their them then there these they
+    this those to too up us use very want was we were what when where which while who why will with would you your
+    """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    let isEmpty: Bool
+    let subject: Set<Word>
+
+    init(_ text: String) {
+        let words = Self.words(text)
+        isEmpty = words.isEmpty
+        subject = Set(words.subtracting(Self.fillers).map(Word.init))
+    }
+
+    static func words(_ text: String) -> Set<String> {
+        Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
     }
 }
 
@@ -48,16 +81,17 @@ extension StudioStore {
     }
 
     public func findLessons(query: String, kind: DesignLessonKind? = nil, surface: DesignSurface? = nil) -> [DesignLesson] {
-        let words = query.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        var found: [(lesson: DesignLesson, score: Int)] = []
-        for lesson in designLessons {
-            if let kind, lesson.kind != kind { continue }
-            if let surface, !lesson.surfaces.contains(surface) { continue }
-            let score = lesson.score(words)
-            if score > 0 { found.append((lesson, score)) }
+        let question = LessonQuestion(query)
+        let allowed = designLessons.filter { lesson in
+            (kind == nil || lesson.kind == kind) && (surface.map(lesson.surfaces.contains) ?? true)
         }
-        // `sorted` keeps the order of equal scores.
-        return found.sorted { $0.score > $1.score }.map(\.lesson)
+        if question.isEmpty { return allowed }
+        let found = allowed.map { (lesson: $0, match: $0.match(question)) }
+        // A lesson with half the words of the best one, or fewer, is about something else.
+        let most = found.map(\.match.words).max() ?? 0
+        return found.filter { $0.match.words * 2 > most }
+            .sorted { ($0.match.words, $0.match.score) > ($1.match.words, $1.match.score) }
+            .map(\.lesson)
     }
 
     func saveLessons(_ change: (inout [DesignLesson]) -> Void) throws {

@@ -214,9 +214,16 @@ public enum StudioCommandExecutor {
                     draft.bases[mode] = base
                 }
                 do {
-                    let package = try draft.package(from: ds)
-                    return encode(["schema_version": 1, "ok": true, "target": target,
-                                   "filename": package.filename, "content": package.json])
+                    let export = try draft.export(from: ds)
+                    let left = export.omissions.map { item -> [String: Any] in
+                        ["names": item.names, "variants": item.variants.map(\.rawValue), "reason": item.reason.text]
+                    }
+                    var result: [String: Any] = ["schema_version": 1, "ok": true, "target": target, "not_exported": left,
+                                                 "filename": export.package.filename, "content": export.package.json]
+                    result["style_filename"] = export.style?.filename
+                    result["style_content"] = export.style?.json
+                    result["style_refused"] = export.styleRefusal
+                    return encode(result)
                 } catch { return fail(error.localizedDescription) }
             }
             if requested != nil && mode == nil { return fail("Unknown variant.") }

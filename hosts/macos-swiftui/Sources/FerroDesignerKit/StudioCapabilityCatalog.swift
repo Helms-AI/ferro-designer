@@ -29,6 +29,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case studioSetPalette = "studio_set_palette"
     case dsUpdateToken = "ds_update_token"
     case dsUpsertComponent = "ds_upsert_component"
+    case dsStorybook = "ds_storybook"
     case repoStagePatch = "repo_stage_patch"
     case projectLinkRepos = "project_link_repos"
 
@@ -84,6 +85,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case projectSyncDesign = "project_sync_design"
     case projectComponentSource = "project_component_source"
     case projectSyncComponents = "project_sync_components"
+    case projectSiteComponents = "project_site_components"
     case repoStatus = "repo_status"
     case repoDiffPreview = "repo_diff_preview"
     case repoClone = "repo_clone"
@@ -158,6 +160,8 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case appComponentPlace = "app_component_place"
     case appComponentRemove = "app_component_remove"
     case appComponentPlacements = "app_component_placements"
+    case appComponentFromElement = "app_component_from_element"
+    case appSiteComponents = "app_site_components"
     case designerReview = "designer_review"
     case appCapture = "app_capture"
     case appInteract = "app_interact"
@@ -341,7 +345,7 @@ public enum StudioCapabilityCatalog {
             "system": prop("Design system slug ID"),
             "data_dir": prop("Optional Ferro Designer data directory")
         ]),
-        StudioCapabilityDescriptor(id: .exportBundle, cliVerb: "ds-export", category: "export", summary: "Compile a design system to ferro-theme (private portable JSON), ferro-ui, dtcg-json, dtcg-2025, web-css, llms-txt, design-agent-md, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog", mutatesDisk: false, inputProperties: [
+        StudioCapabilityDescriptor(id: .exportBundle, cliVerb: "ds-export", category: "export", summary: "Compile a design system to ferro-theme (private portable JSON, with an optional style file in style_content), ferro-ui, dtcg-json, dtcg-2025, web-css, llms-txt, design-agent-md, tailwind-v4, react-ts, swiftui, three-3d, html-pdf, or widget-catalog", mutatesDisk: false, inputProperties: [
             "system": prop("Design system slug ID"),
             "target": prop("Export format target"),
             "variant": prop("dark, light, high-contrast, or all for ferro-theme"),

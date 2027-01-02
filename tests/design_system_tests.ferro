@@ -237,3 +237,40 @@ test "ds_09_named_variant_changes_exported_provider_and_dtcg" {
         .Err(msg) => { assert msg.contains("invalid") },
     }
 }
+
+priv fn respelled_bundle(name: str, value: str) -> DesignSystemBundle {
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    b.tokens.push(DesignToken { tier: TokenTier.Semantic, name: name, dtcg_type: "color", value: value })
+    b
+}
+
+test "ds_10_audit_reads_every_spelling_the_theme_export_reads" {
+    // A label in the accent's own colour fails only when the audit sees it.
+    let accent: str = "{color.accent}"
+    assert !WcagContrastGate.new().evaluate_bundle(respelled_bundle("color.on.accent", accent)).ok
+    assert !WcagContrastGate.new().evaluate_bundle(respelled_bundle("color.accent.fg", accent)).ok
+    assert !WcagContrastGate.new().evaluate_bundle(respelled_bundle("color.on-accent", accent)).ok
+    assert !WcagContrastGate.new().evaluate_bundle(respelled_bundle("accent_fg", accent)).ok
+    assert !WcagContrastGate.new().evaluate_bundle(respelled_bundle("color.ink-muted", "{color.canvas}")).ok
+}
+
+test "ds_11_audit_prefers_the_usual_name_over_a_stand_in" {
+    // The default bundle has color.text.primary, so color.ink does not replace it, wherever it stands in the list.
+    assert WcagContrastGate.new().evaluate_bundle(respelled_bundle("color.ink", "{color.canvas}")).ok
+    let b: DesignSystemBundle = respelled_bundle("color.on-accent", "{color.accent}")
+    b.tokens.push(DesignToken { tier: TokenTier.Semantic, name: "color.on.accent", dtcg_type: "color", value: "#ffffff" })
+    assert WcagContrastGate.new().evaluate_bundle(b).ok
+    match palette_for_border("color.border") {
+        .Some(p) => { assert rgb_to_hex(p.border_subtle) == "#445566"; assert rgb_to_hex(p.border_strong) == "#445566" },
+        .None => { assert false },
+    }
+}
+
+priv fn palette_for_border(name: str) -> Option<ThemeTokens> {
+    let b: DesignSystemBundle = DesignSystemBundle.ferro_core_default()
+    let only: Vec<DesignToken> = Vec.new()
+    only.push(DesignToken { tier: TokenTier.Semantic, name: name, dtcg_type: "color", value: "#445566" })
+    b.tokens = only
+    let r: BundlePalette = resolve_bundle_palette(b)
+    if r.valid { Option<ThemeTokens>.Some(r.palette) } else { Option<ThemeTokens>.None }
+}
