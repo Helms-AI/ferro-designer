@@ -49,7 +49,7 @@ final class DesignSourcesTests: XCTestCase {
         let workspace = AssistantHarnessAccess.claude(for: context(sources: sources, access: .workspace))
         XCTAssertEqual(workspace.arguments, ["--permission-mode", "acceptEdits", "--allowedTools", "mcp__Mobbin", "mcp__getdesign"])
         XCTAssertEqual(AssistantHarnessAccess.claude(for: context(sources: sources)).arguments, ["--dangerously-skip-permissions"])
-        XCTAssertEqual(AssistantHarnessAccess.claude(for: context(sources: sources, access: .readOnly)).arguments, ["--tools", ""])
+        XCTAssertEqual(AssistantHarnessAccess.claude(for: context(sources: sources, access: .readOnly)).arguments, ["--tools", "", "--strict-mcp-config"])
         XCTAssertEqual(AssistantHarnessAccess.claude(for: context(sources: [], access: .workspace)).arguments, ["--permission-mode", "acceptEdits"])
     }
 
