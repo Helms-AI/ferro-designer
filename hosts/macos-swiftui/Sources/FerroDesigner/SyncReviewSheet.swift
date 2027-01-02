@@ -189,7 +189,7 @@ struct SyncReviewSheet: View {
                 Button("Select All") { selected = Set(repos.map(\.id)) }
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.accent))
+                    .foregroundStyle(Color(rgb: p.accentText))
                 Text("·")
                     .font(.system(size: 11))
                     .foregroundStyle(Color(rgb: p.textMuted))

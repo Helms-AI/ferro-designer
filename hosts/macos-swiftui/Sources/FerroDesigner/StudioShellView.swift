@@ -735,7 +735,7 @@ private struct LinkGitHubRepoSheet: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.accent))
+                    .foregroundStyle(Color(rgb: p.accentText))
                 }
                 Spacer()
                 FerroSecondaryButton(title: "Cancel", palette: p) { dismiss() }

@@ -549,7 +549,7 @@ struct AssistantDockView: View {
                                     store.jumpToMcpTarget(jump)
                                 }
                                 .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(rgb: p.accent))
+                                .foregroundStyle(Color(rgb: p.accentText))
                                 .buttonStyle(.plain)
                             }
                         }
@@ -656,7 +656,7 @@ struct AssistantDockView: View {
             } label: {
                 Text("Staged (\(store.stagedRepoPatches.count))")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Color(rgb: p.accent))
+                    .foregroundStyle(Color(rgb: p.accentText))
             }
             .buttonStyle(.plain)
             .help("Inspect staged repository patches")

@@ -141,7 +141,7 @@ struct ProjectsView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color(rgb: p.accent))
+                                .foregroundStyle(Color(rgb: p.accentText))
                                 .disabled(store.isScanningAdherence)
                                 .padding(.trailing, 8)
 
@@ -440,7 +440,7 @@ struct ProjectsView: View {
         let isDetected = !repo.platformTarget.isEmpty && repo.platformTarget != "undetected" && !repo.syncPath.isEmpty
         let statusTone: Color = {
             if repo.syncStatus == "In Sync" { return Color(rgb: p.success) }
-            if repo.syncStatus.hasPrefix("PR #") { return Color(rgb: p.accent) }
+            if repo.syncStatus.hasPrefix("PR #") { return Color(rgb: p.accentText) }
             if repo.syncStatus.lowercased().contains("blocked") || repo.syncStatus.lowercased().contains("invalid") {
                 return Color(rgb: p.danger)
             }
