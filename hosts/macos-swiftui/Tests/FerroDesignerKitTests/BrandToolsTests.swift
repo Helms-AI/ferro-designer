@@ -230,6 +230,15 @@ final class KnowledgeToolsTests: XCTestCase {
         XCTAssertEqual(h.store.findLessons(query: "the placeholder in a text field is too dim").first?.id, "draw-your-own-placeholder")
     }
 
+    func testLessonsCoverSettingsAndConnections() async throws {
+        for id in ["remove-a-setting-without-effect", "list-what-connecting-changes", "measure-at-real-size"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+        XCTAssertEqual(h.store.findLessons(query: "a setting that has no effect").first?.id, "remove-a-setting-without-effect")
+        XCTAssertEqual(h.store.findLessons(query: "what should a connect button tell people about their files").first?.id, "list-what-connecting-changes")
+    }
+
     func testLessonsCoverMapsOfAProject() async throws {
         for id in ["map-what-people-know", "show-the-gaps", "a-person-outranks-a-machine"] {
             let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
