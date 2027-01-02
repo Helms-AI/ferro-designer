@@ -1,4 +1,5 @@
 // ferro-designer-dev: developer tasks for the Ferro Designer repository. Run it from the repository's root.
+// The folder starts with a dot because `ferro test .` compiles every other folder as one program, with one `main`.
 namespace dev;
 
 priv fn usage() -> str {
@@ -7,7 +8,7 @@ priv fn usage() -> str {
 Usage: ferro-designer-dev test macos [--groups N]
 
   Builds the macOS tests, then runs them in N groups at the same time (1 to 8, default 3).
-  Each group is its own process with its own folder for temporary files.
+  Each group is its own process with its own folder for temporary files. Secrets stay in memory.
   It fails if any test fails, or if fewer tests ran than exist.
 "
 }
@@ -57,7 +58,7 @@ priv fn test_macos(groups: u64) -> bool {
             let names: str = names_in(classes, chosen, g, target)
             if names.len() > 0u64 {
                 let log: str = "${work}/group-${g}-${b}"
-                jobs.push("(mkdir -p ${q(log)}.tmp && TMPDIR=${q(log)}.tmp/ xcrun xctest -XCTest ${q(names)} ${q("${host}/.build/debug/${bundles[b]}")} > ${q(log)}.log 2>&1; echo $? > ${q(log)}.exit) &\n")
+                jobs.push("(mkdir -p ${q(log)}.tmp && TMPDIR=${q(log)}.tmp/ FERRO_DESIGNER_SECRETS=memory xcrun xctest -XCTest ${q(names)} ${q("${host}/.build/debug/${bundles[b]}")} > ${q(log)}.log 2>&1; echo $? > ${q(log)}.exit) &\n")
                 logs.push(log)
             }
             b = b + 1u64

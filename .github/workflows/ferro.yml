@@ -28,7 +28,7 @@ jobs:
       # Pull requests bundle the build that the tests already made. Pushes compile the release build.
       prebuild: >-
         echo "FERRO_DESIGNER_CONFIGURATION=${{ github.event_name == 'pull_request' && 'debug' || 'release' }}" >> "$GITHUB_ENV" &&
-        mkdir -p .build && "$FERRO_BIN" test tools/dev && "$FERRO_BIN" build tools/dev -o .build/ferro-designer-dev &&
+        mkdir -p .build && "$FERRO_BIN" test .dev && "$FERRO_BIN" build .dev -o .build/ferro-designer-dev &&
         .build/ferro-designer-dev test macos
     secrets: inherit
   backmerge:
