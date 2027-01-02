@@ -1,0 +1,50 @@
+// String helpers that Ferro's str type does not provide.
+namespace dev;
+
+pub fn find(s: str, needle: str) -> u64 {
+    let i: u64 = 0u64
+    while i + needle.len() <= s.len() {
+        let j: u64 = 0u64
+        while j < needle.len() && s.byte(i + j) == needle.byte(j) { j = j + 1u64 }
+        if j == needle.len() { return i }
+        i = i + 1u64
+    }
+    s.len()
+}
+
+pub fn has(s: str, needle: str) -> bool { find(s, needle) < s.len() }
+
+priv fn slice(s: str, lo: u64, hi: u64) -> str {
+    let out: str = ""
+    let i: u64 = lo
+    while i < hi { out.push_byte(s.byte(i)); i = i + 1u64 }
+    out
+}
+
+// The text before the first `mark`, or all of it when there is none.
+pub fn before(s: str, mark: str) -> str { slice(s, 0u64, find(s, mark)) }
+
+// The text after the first `mark`, or nothing when there is none.
+pub fn after(s: str, mark: str) -> str {
+    let i: u64 = find(s, mark)
+    if i == s.len() { return "" }
+    slice(s, i + mark.len(), s.len())
+}
+
+// Quotes a value for sh.
+pub fn q(s: str) -> str {
+    let out: str = "'"
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == 39u8 { out.push("'\\''") } else { out.push_byte(s.byte(i)) }
+        i = i + 1u64
+    }
+    out.push("'")
+    out
+}
+
+test "text_is_cut_at_the_first_mark" {
+    assert before("a/b/c", "/") == "a" && after("a/b/c", "/") == "b/c"
+    assert before("abc", "/") == "abc" && after("abc", "/") == ""
+    assert q("it's") == "'it'\\''s'"
+}

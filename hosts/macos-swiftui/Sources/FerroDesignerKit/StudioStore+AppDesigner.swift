@@ -41,6 +41,9 @@ public final class AppDesignerState {
     public var previewReport: DesignPreviewReport?
     /// Why the chosen side could not be shown.
     public var previewError: String?
+    /// The site's own components and where the page on show has each, as last read. Nil before
+    /// the page is read, on another page, and for a site without tier folders.
+    public var siteComponents: SitePageComponents?
     @ObservationIgnored public weak var surface: (any AppPreviewSurface)?
     /// The off-screen page that tools look at and use.
     @ObservationIgnored public var stage: any PageStaging = WebPageStage()
@@ -141,6 +144,7 @@ public extension StudioStore {
             selected = linked
         }
         inspectedElement = nil
+        appDesigner.siteComponents = nil
         appDesigner.critiqueError = nil
         stopAppPreview()
         selectedPreviewRepoFullName = selected?.fullName

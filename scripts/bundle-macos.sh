@@ -15,6 +15,12 @@ else
   exit 1
 fi
 PKG="$ROOT/hosts/macos-swiftui"
+# Pull request checks set "debug" to reuse the test build. Everything else ships "release".
+CONFIGURATION="${FERRO_DESIGNER_CONFIGURATION:-release}"
+case "$CONFIGURATION" in
+  release|debug) ;;
+  *) echo "error: FERRO_DESIGNER_CONFIGURATION must be release or debug" >&2; exit 1 ;;
+esac
 APP="$ROOT/dist/FerroDesigner.app"
 CONTENTS="$APP/Contents"
 VER="$(tr -d '[:space:]' < "$ROOT/VERSION")"
@@ -24,20 +30,20 @@ mkdir -p "$ROOT/.build" "$ROOT/target/release" "$ROOT/dist" "$ROOT/plugin/runtim
 "$FERRO_COMPILER" build --target macos-arm64 "$ROOT" -o "$ROOT/.build/ferro-designer-core"
 cp "$ROOT/.build/ferro-designer-core" "$ROOT/target/release/ferro-designer-core"
 
-echo "==> [2/4] Building native SwiftUI 6 app + AI-native CLI/MCP (release)..."
-swift build -c release --package-path "$PKG"
+echo "==> [2/4] Building native SwiftUI 6 app + AI-native CLI/MCP ($CONFIGURATION)..."
+swift build -c "$CONFIGURATION" --package-path "$PKG"
 
 echo "==> [3/4] Assembling dist/FerroDesigner.app (v${VER})..."
 rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 
-cp "$PKG/.build/release/FerroDesigner" "$CONTENTS/MacOS/FerroDesigner"
+cp "$PKG/.build/$CONFIGURATION/FerroDesigner" "$CONTENTS/MacOS/FerroDesigner"
 cp "$ROOT/.build/ferro-designer-core" "$CONTENTS/Resources/ferro-designer-core"
 cp "$ROOT/branding/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 # The wordmark's typeface and the icon in the top bar. The app cannot start without them.
-cp -R "$PKG/.build/release/FerroDesigner_FerroDesigner.bundle" "$CONTENTS/Resources/"
+cp -R "$PKG/.build/$CONFIGURATION/FerroDesigner_FerroDesigner.bundle" "$CONTENTS/Resources/"
 
-cp "$PKG/.build/release/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64"
+cp "$PKG/.build/$CONFIGURATION/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64"
 cp "$ROOT/.build/ferro-designer-core" "$ROOT/plugin/runtime/ferro-designer-core-macos-arm64"
 chmod +x "$ROOT/plugin/runtime/ferro-designer" "$ROOT/plugin/runtime/ferro-designer-macos-arm64" "$ROOT/plugin/runtime/ferro-designer-core-macos-arm64" "$CONTENTS/MacOS/FerroDesigner" "$CONTENTS/Resources/ferro-designer-core"
 

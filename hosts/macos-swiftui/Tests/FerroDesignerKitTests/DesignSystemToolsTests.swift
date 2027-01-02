@@ -75,9 +75,9 @@ final class DesignSystemToolsTests: XCTestCase {
             .dsIconographySet, .dsDatavizSet, .dsDatavizRegenerate, .dsComponentDelete, .componentScaffold, .patternList,
             .patternWrite, .dsAssetAdd, .dsReferenceAttach, .dsReferenceRemove, .dsDirectionsExplore, .dsDirectionsApply,
             .dsUpstreamCheck, .dsUpstreamApply, .releasePreview, .releaseHistory, .dsVisualRegression,
-            .designMdLibrary, .designMdPlan, .designMdApply
+            .designMdLibrary, .designMdPlan, .designMdApply, .dsStorybook
         ]
-        XCTAssertEqual(expected.count, 39)
+        XCTAssertEqual(expected.count, 40)
         XCTAssertEqual(Set(DesignSystemTools.tools.map(\.descriptor.id)), Set(expected))
         let commands = StudioCapabilityCatalog.allDescriptors.map { "\($0.cliVerb) \($0.cliSubverb ?? "")" }
         XCTAssertEqual(commands.count, Set(commands).count)

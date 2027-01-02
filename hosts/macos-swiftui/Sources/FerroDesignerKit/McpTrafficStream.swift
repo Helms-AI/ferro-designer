@@ -436,14 +436,8 @@ public final class McpTrafficStore: @unchecked Sendable {
         self.maxEntries = max(20, maxEntries)
         if let fileURL {
             self.fileURL = fileURL
-        } else if let envDir = ProcessInfo.processInfo.environment["FERRO_DESIGNER_DATA_DIR"], !envDir.isEmpty {
-            self.fileURL = URL(fileURLWithPath: envDir, isDirectory: true).appendingPathComponent("mcp-events.jsonl")
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-            self.fileURL = appSupport
-                .appendingPathComponent("FerroDesigner", isDirectory: true)
-                .appendingPathComponent("mcp-events.jsonl")
+            self.fileURL = DesignerDataFolder.url().appendingPathComponent("mcp-events.jsonl")
         }
     }
 

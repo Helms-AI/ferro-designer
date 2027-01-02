@@ -279,6 +279,79 @@ public enum AppDesignerTools: StudioToolModule {
                 return ["name": .string(spec.name), "tier": .string(spec.tierLabel), "properties": .strings(definition.properties.map(\.name))]
             }
             return ["page": .text(report?.page), "placements": .array(placements), "components": .array(components)]
+        },
+        tool(.appComponentFromElement, "component-from-element", "Make a component of the project's design system from an element of the running page: its HTML, and the site's CSS for it with every colour taken from a token. The After side then shows the component in the element's place. The repository does not change", changes: true, inputs: [
+            "name": ToolInput.text("Name for the new component, such as PricingCard"),
+            "anchor": ToolInput.text("CSS selector of the element; the first match is used. Default: the element the person picked with Inspect"),
+            "tier": ToolInput.text("atom, molecule, organism, template or page. Default: chosen from the kind of element"),
+            "replace": ToolInput.flag("False to leave the element on the page and only save the component. Default true")
+        ], required: ["name"]) { ctx in
+            let store = ctx.store
+            guard let anchor = ctx.arguments.text("anchor") ?? store.pickedElementAnchor else {
+                throw StudioToolError.failed("Pass anchor, or let the person pick an element with Inspect first.")
+            }
+            let result = try await store.makeComponent(
+                fromElement: anchor, named: ctx.arguments.requiredText("name"),
+                tier: try ctx.arguments.choice("tier", ComponentTier.self),
+                replacingElement: try ctx.arguments.bool("replace") ?? true)
+            let spec = result.component
+            return [
+                "component": .string(spec.name),
+                "root_class": .string(spec.rootClass),
+                "tier": .string(spec.tierLabel),
+                "elements": .int(result.elementCount),
+                "properties": .strings(spec.definition?.properties.map(\.name) ?? []),
+                "states": .strings(spec.states),
+                // What the component leaves out or approximates. Tell the person.
+                "notes": .strings(result.notes),
+                "placement": try result.placement.map { try ToolValue(encoding: $0.placement) } ?? .null,
+                "placed": result.placement.map { .bool($0.shown.isPlaced) } ?? .null,
+                "note": .text(result.placement?.shown.note(on: .after)),
+                "design_preview": designPreview(store)
+            ]
+        },
+        tool(.appSiteComponents, "site-components", "List the site's own components by tier of atomic design, and where the page on show has each. Reads the repository and the page, and changes nothing") { ctx in
+            let store = ctx.store
+            let repository = store.appPreviewRepo?.fullName ?? ""
+            guard let site = try await store.siteComponentsOnPage() else {
+                return [
+                    "repo": .string(repository), "atomic_design": false, "tiers": .array([]),
+                    "note": .string(
+                        "\(repository) has no two folders named atoms, molecules or organisms, so it does not use atomic design. "
+                            + "Pick an element with Inspect to make a component from it.")
+                ]
+            }
+            store.appDesigner.siteComponents = site
+            let made = Set((store.projectDesignSystem?.components ?? []).map { $0.name.lowercased() })
+            let tiers = ComponentTier.allCases.map { tier -> ToolValue in
+                [
+                    "tier": .string(tier.rawValue), "folder": .string(site.layout.folder(for: tier)),
+                    "components": .array(site.components(in: tier).map { entry -> ToolValue in
+                        var row: [String: ToolValue] = [
+                            "name": .string(entry.component.name), "path": .string(entry.component.path),
+                            // How many times this page shows it. 0 when it does not.
+                            "on_page": .int(entry.sighting?.count ?? 0),
+                            "in_design_system": .bool(made.contains(entry.component.name.lowercased()))
+                        ]
+                        if let sighting = entry.sighting {
+                            row["anchor"] = .string(sighting.anchor)
+                            row["elements"] = .int(sighting.elements)
+                            row["found_by"] = .string(sighting.evidence.rawValue)
+                            row["replaced"] = .bool(sighting.isReplaced)
+                        }
+                        return .object(row)
+                    })
+                ]
+            }
+            var note = "To make one a component of the design system, call app_component_from_element with its name, its tier and its anchor. "
+                + "One with more than 1 in elements draws several elements side by side, so no one anchor is all of it."
+            if site.framework == nil {
+                note += " This page does not say which component drew an element, so each was found by an id, a class or data-component."
+            }
+            return [
+                "repo": .string(repository), "page": .text(site.page), "framework": .text(site.framework), "atomic_design": true,
+                "tiers": .array(tiers), "note": .string(note)
+            ]
         }
     ]
 
