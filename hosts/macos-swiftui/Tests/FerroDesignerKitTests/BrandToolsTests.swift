@@ -221,6 +221,15 @@ final class KnowledgeToolsTests: XCTestCase {
         XCTAssertEqual(h.store.findLessons(query: "what should an automatic cleanup show").first?.id, "automatic-removal-has-a-way-back")
     }
 
+    func testLessonsCoverScreensForRules() async throws {
+        for id in ["a-rule-on-screen-must-act", "rules-read-as-sentences", "an-edit-keeps-what-it-hides", "draw-your-own-placeholder"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+        XCTAssertEqual(h.store.findLessons(query: "how do I show privacy rules in plain words").first?.id, "rules-read-as-sentences")
+        XCTAssertEqual(h.store.findLessons(query: "the placeholder in a text field is too dim").first?.id, "draw-your-own-placeholder")
+    }
+
     func testLessonsCoverMapsOfAProject() async throws {
         for id in ["map-what-people-know", "show-the-gaps", "a-person-outranks-a-machine"] {
             let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
