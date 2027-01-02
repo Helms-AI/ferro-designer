@@ -14,7 +14,7 @@
 > - **Primary App Icon:** **Concept A — Bezier** -> promoted to `branding/ferro-designer-icon-1024.png`, `branding/ferro-designer-icon-512.png`, and `branding/AppIcon.icns`.
 > - **Tray Icons:** `branding/tray-idle.svg` (monochrome template) and `branding/tray-active.svg` (with live `#dc2626` Bézier curve & anchor node).
 >
-> **What the app uses:** `scripts/bundle-macos.sh` puts `branding/AppIcon.icns` into the app. The tray icons and the wordmarks are drawn, and the app does not use them: it has no menu bar icon.
+> **What the app uses:** `ferro-kit build` puts `branding/AppIcon.icns` into the app. The tray icons and the wordmarks are drawn, and the app does not use them: it has no menu bar icon.
 
 | Concept | File | Motif | Best Strength |
 | :--- | :--- | :--- | :--- |

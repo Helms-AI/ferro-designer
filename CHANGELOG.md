@@ -15,6 +15,7 @@ All notable changes to `ferro-designer` are documented in this file.
 - A design system has a storybook: one page that shows every component with markup, by tier of atomic design, with its examples, properties, states and markup. It is made from the components each time, in both appearances. Open it with `Storybook` in the Components tab or in the Design System screen, or call `ds_storybook`. `Write to Repo…` puts it in the repository as `storybook.html`.
 
 ### Changed
+- Ferro Designer builds and releases with `ferro-kit`, like every other Ferro product.
 - `knowledge_search` takes a question in plain words, such as "how do I show an error". Before, a lesson had to contain every word, so most questions found nothing.
 
 ### Fixed
