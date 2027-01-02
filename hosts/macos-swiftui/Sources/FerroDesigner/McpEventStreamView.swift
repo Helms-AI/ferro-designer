@@ -248,7 +248,7 @@ private struct McpTrafficClusterRow: View {
                         onJump(jump)
                     }
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color(rgb: p.accent))
+                    .foregroundStyle(Color(rgb: p.accentText))
                     .buttonStyle(.plain)
                 }
 

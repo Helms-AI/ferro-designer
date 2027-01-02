@@ -240,7 +240,7 @@ struct DesignSystemStudioView: View {
                                                         if count > 0 {
                                                             Text("\(count)")
                                                                 .font(.system(size: 10.5, design: .monospaced))
-                                                                .foregroundStyle(Color(rgb: p.accent))
+                                                                .foregroundStyle(Color(rgb: p.accentText))
                                                         }
                                                     }
                                                 }
@@ -1788,7 +1788,8 @@ struct DesignSystemStudioView: View {
             success: hex(["color.success", "success"], defOk),
             warning: hex(["color.warning", "warning"], defWarn),
             danger: hex(["color.danger", "rose", "danger"], defDanger),
-            radiusSm: t.prefersSquareGeometry ? 0 : min(6, t.radiusControl)
+            radiusSm: t.prefersSquareGeometry ? 0 : min(6, t.radiusControl),
+            accentText: t.accentTextRGB
         )
     }
 
@@ -3444,7 +3445,7 @@ private struct CutReleaseSheet: View {
                 if let preview {
                     Text("v\(preview.previousVersion) → v\(preview.version)")
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(rgb: p.accent))
+                        .foregroundStyle(Color(rgb: p.accentText))
                 }
                 Spacer()
             }

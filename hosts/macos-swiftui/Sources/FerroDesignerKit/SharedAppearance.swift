@@ -42,7 +42,8 @@ extension ThemeSnapshot {
             borderSubtle: color("border_subtle"), borderStrong: color("border_strong"),
             textPrimary: color("text_primary"), textSecondary: color("text_secondary"), textMuted: color("text_muted"),
             accent: color("accent"), accentFg: color("accent_fg"), success: color("success"),
-            warning: color("warning"), danger: color("danger"), radiusSm: CGFloat(radius)
+            warning: color("warning"), danger: color("danger"), radiusSm: CGFloat(radius),
+            accentText: accent_text.map(PaletteRGB.init(hex:))
         )
     }
 }

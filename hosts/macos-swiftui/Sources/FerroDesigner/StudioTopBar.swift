@@ -255,14 +255,15 @@ struct StudioTopBar: View {
     /// The one control in the bar that opens and closes the MCP Stream drawer.
     private func streamButton(_ density: TopBarDensity, palette p: ThemePalette) -> some View {
         let button = store.mcpStreamButton
-        let tint = button.isOpen ? p.accent : p.textSecondary
+        let iconColor = button.isOpen ? p.accent : p.textSecondary
+        let titleColor = button.isOpen ? p.accentText : p.textSecondary
         return Button {
             store.toggleMcpStreamDrawer()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "waveform.path.ecg")
                     .font(.system(size: 11))
-                    .foregroundStyle(Color(rgb: button.writesPaused ? p.warning : tint))
+                    .foregroundStyle(Color(rgb: button.writesPaused ? p.warning : iconColor))
                 if density.showsStreamTitle {
                     Text(button.title)
                 } else if let unread = button.unreadLabel {
@@ -270,7 +271,7 @@ struct StudioTopBar: View {
                 }
             }
             .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(Color(rgb: tint))
+            .foregroundStyle(Color(rgb: titleColor))
             .lineLimit(1)
             .padding(.horizontal, 10)
             .frame(height: Self.controlHeight)

@@ -175,7 +175,7 @@ struct AssetForgeView: View {
         let isChosen = onShow == pass
         let version = Text(pass.version)
             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-            .foregroundStyle(Color(rgb: isChosen ? p.accent : p.textMuted))
+            .foregroundStyle(Color(rgb: isChosen ? p.accentText : p.textMuted))
         return Button {
             store.forgeViewport.pass = pass
         } label: {
@@ -499,7 +499,7 @@ struct AssetForgeView: View {
                             store.cancelForge()
                         }
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color(rgb: p.accent))
+                        .foregroundStyle(Color(rgb: p.accentText))
                         .buttonStyle(.plain)
                     }
                 }

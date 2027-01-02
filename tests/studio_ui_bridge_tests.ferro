@@ -1,4 +1,4 @@
-// Ferro Designer — Shared Atomic UI v0.5.1 + Theme v0.3.0 + Charts v0.5.0 Integration Tests.
+// Ferro Designer — Shared Atomic UI v0.9.0 + Theme v0.6.1 + Charts v0.5.2 Integration Tests.
 namespace designer.tests;
 
 test "designer_assistant_dock_renders_shared_ui_v051_and_autonomy_tokens" {
@@ -19,13 +19,18 @@ test "designer_assistant_dock_renders_shared_ui_v051_and_autonomy_tokens" {
     assert dark_html != light_html
 }
 
-test "designer_splitter_handle_reads_theme_v030_splitter_tokens" {
+test "designer_splitter_handle_takes_its_colors_from_the_theme_stylesheet" {
     let dark: str = render_designer_splitter_html("fd_split_ds", SplitterOrientation.Vertical, 228u32, 180u32, 360u32, 228u32, "layout.ds_sidebar", "ferro")
     let light: str = render_designer_splitter_html("fd_split_ds", SplitterOrientation.Vertical, 228u32, 180u32, 360u32, 228u32, "layout.ds_sidebar", "ferro-light")
 
     assert dark.contains("role=\"separator\"")
-    assert dark.contains("--ui-splitter-hairline:")
-    assert dark.contains("--ui-splitter-active:")
+    // The handle writes no color of its own. The stylesheet gives it the border color of the theme.
+    assert !dark.contains("--ui-splitter-")
+    assert !dark.contains("#")
+    let dark_css: str = emit_theme_css_vars(resolve_theme_by_id("ferro"))
+    let light_css: str = emit_theme_css_vars(resolve_theme_by_id("ferro-light"))
+    assert dark_css.contains("--ui-border-subtle: #272e3f")
+    assert light_css.contains("--ui-border-subtle: #e2e8f0")
     assert dark.contains("data-persist-key=\"layout.ds_sidebar\"")
     assert dark != light
 }
