@@ -455,7 +455,7 @@ pub fn default_data_dir() -> str {
     if env_dir.len() > 0u64 { return env_dir }
     let home: str = std.sys.Env.var("HOME")
     if home.len() > 0u64 {
-        return "${home}/Library/Application Support/FerroDesigner"
+        return "${home}/Library/Application Support/${build_data_folder()}"
     }
     "."
 }

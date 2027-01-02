@@ -62,7 +62,7 @@ struct StudioTopBar: View {
 
     private func brand(_ density: TopBarDensity, palette p: ThemePalette) -> some View {
         HStack(spacing: 8) {
-            if let icon = BrandAssets.appIcon {
+            if let icon = BuildIdentity.isPreview ? NSApplication.shared.applicationIconImage : BrandAssets.appIcon {
                 Image(nsImage: icon)
                     .resizable()
                     .frame(width: 22, height: 22)
@@ -80,7 +80,8 @@ struct StudioTopBar: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Ferro Designer")
+        .accessibilityLabel(BuildIdentity.name)
+        .help("\(BuildIdentity.name) \(BuildIdentity.version)")
     }
 
     // MARK: - Project And Design System
