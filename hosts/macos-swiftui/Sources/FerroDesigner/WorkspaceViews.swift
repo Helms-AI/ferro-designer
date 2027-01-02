@@ -2266,9 +2266,13 @@ struct LocalPreviewWebView: NSViewRepresentable {
 
 struct LivePreviewWebView: NSViewRepresentable {
     let html: String
+    /// Where the page's relative addresses start, such as a picture's path in a running site.
+    /// The page still runs no script.
+    var baseURL: URL? = nil
 
     final class Coordinator {
         var lastHTML: String = ""
+        var lastBaseURL: URL?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -2283,8 +2287,9 @@ struct LivePreviewWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
-        guard context.coordinator.lastHTML != html else { return }
+        guard context.coordinator.lastHTML != html || context.coordinator.lastBaseURL != baseURL else { return }
         context.coordinator.lastHTML = html
-        web.loadHTMLString(html, baseURL: nil)
+        context.coordinator.lastBaseURL = baseURL
+        web.loadHTMLString(html, baseURL: baseURL)
     }
 }

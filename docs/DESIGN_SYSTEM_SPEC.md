@@ -170,6 +170,8 @@ The definition belongs to no application stack. An application's own code, in wh
 
 `ds_upsert_component` (CLI: `ferro-designer ds upsert-component`) saves a definition with `markup`, `styles` and `properties`. An edit that names one part keeps the others. The tier is `atom`, `molecule`, `organism`, `template` or `page`.
 
+`app_component_from_element` (CLI: `ferro-designer app component-from-element`) writes a definition from an element of a running page: its HTML, and the site's rules for it with every colour taken from a token. See Making a component from an element in `PROJECTS_AND_GITHUB.md`.
+
 ### Rules a definition must meet
 
 The tool refuses a definition that breaks a rule, lists every fault, and saves nothing.

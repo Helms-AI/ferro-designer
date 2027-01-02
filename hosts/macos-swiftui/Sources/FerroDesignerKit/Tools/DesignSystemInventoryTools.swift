@@ -7,6 +7,25 @@ extension DesignSystemTools {
     private static let assetExtensions = ["svg", "png", "webp", "gif", "jpg", "jpeg"]
 
     static let inventoryTools: [StudioTool] = [
+        StudioTool(descriptor(
+            .dsStorybook, "storybook",
+            "Build the storybook of a design system: one HTML page, with its styles inside and no script, that shows every component that has markup, by tier of atomic design. Writes nothing",
+            writes: false,
+            inputs: [
+                "light": ToolInput.flag("True to open the page in its light appearance. The page has both and a switch. Default false"),
+                "html": ToolInput.flag("False to get only the chapters and leave the page out. Default true")
+            ])) { context in
+            let system = try context.designSystem()
+            let book = ComponentStorybook(designSystem: system, lightMode: try context.arguments.bool("light") ?? false)
+            var output: StudioToolOutput = [
+                "design_system": .string(system.name), "components": .int(book.storyCount), "summary": .string(book.summary),
+                "chapters": .array(book.chapters.map { ["title": .string($0.title), "components": .strings($0.stories.map(\.name))] }),
+                // The name a repository has for the page. project_sync_components writes it there.
+                "file_name": .string(ComponentStorybook.fileName)
+            ]
+            if try context.arguments.bool("html") ?? true { output.fields["html"] = .string(book.html) }
+            return output
+        },
         StudioTool(descriptor(.dsComponentDelete, "delete-component", "Delete a component contract", inputs: [
             "component": ToolInput.text("Exact component name")
         ], required: ["component"], confirm: true)) { context in

@@ -31,46 +31,90 @@ public enum ComponentSource {
     /// The file of the folder that holds every component's styles.
     public static let stylesheetName = "components.css"
 
+    /// The words that start every file the app writes. A file without them is the site's own.
+    static let originMark = "Written by Ferro Designer"
+
     /// Each file's path in the repository and its content, for every component that has markup.
-    /// Empty when no component has.
-    public static func files(for system: DesignSystemModel, dialect: ComponentSourceDialect, folder: String) -> [String: String] {
+    /// Empty when no component has. `folder` holds the styles and the list of all components.
+    /// With a `layout`, each component's own file goes in the folder of its tier.
+    public static func files(
+        for system: DesignSystemModel, dialect: ComponentSourceDialect, folder: String, layout: AtomicLayout? = nil
+    ) -> [String: String] {
         let components = system.components.filter { $0.definition != nil }
         guard !components.isEmpty else { return [:] }
-        let origin = "Written by Ferro Designer from the \(commentText(system.name)) design system."
+        let origin = "\(originMark) from the \(commentText(system.name)) design system."
         let one = "\(origin) Change the component there, not here."
         let all = "\(origin) Change the components there, not here."
-        func path(_ file: String) -> String { folder.isEmpty ? file : "\(folder)/\(file)" }
+        func path(_ file: String, in folder: String) -> String { folder.isEmpty ? file : "\(folder)/\(file)" }
 
         var written = system
         written.components = components
-        var files = [path(stylesheetName): "/* \(all) */\n" + ComponentRendering.stylesheet(for: written)]
+        let stylesheet = path(stylesheetName, in: folder)
+        var files = [
+            stylesheet: "/* \(all) */\n" + ComponentRendering.stylesheet(for: written),
+            // One page that shows every written component, by tier. It opens from the folder as it is.
+            path(ComponentStorybook.fileName, in: folder): ComponentStorybook(designSystem: written).html
+        ]
 
-        let names = codeNames(for: components)
         let typed = dialect == .reactTypeScript
         var index = ["// \(all)"]
-        for (spec, name) in zip(components, names) {
+        for (spec, home) in zip(components, homes(for: components, folder: folder, layout: layout)) {
             guard let definition = spec.definition else { continue }
+            let name = home.name
             if dialect == .html {
-                files[path("\(ComponentNaming.kebabCase(name)).html")] = htmlFile(of: spec, definition: definition, header: one)
+                files[path("\(ComponentNaming.kebabCase(name)).html", in: home.folder)] = htmlFile(of: spec, definition: definition, header: one)
                 continue
             }
-            files[path("\(name).\(typed ? "tsx" : "jsx")")] = reactComponent(named: name, definition: definition, header: one, typed: typed)
-            index.append("export { \(name) } from \"./\(name)\";")
-            if typed, !definition.properties.isEmpty { index.append("export type { \(name)Props } from \"./\(name)\";") }
+            files[path("\(name).\(typed ? "tsx" : "jsx")", in: home.folder)] = reactComponent(
+                named: name, definition: definition, header: one, typed: typed, stylesheet: importPath(from: home.folder, to: stylesheet))
+            let module = importPath(from: folder, to: path(name, in: home.folder))
+            index.append("export { \(name) } from \"\(module)\";")
+            if typed, !definition.properties.isEmpty { index.append("export type { \(name)Props } from \"\(module)\";") }
         }
-        if dialect != .html { files[path(typed ? "index.ts" : "index.js")] = index.joined(separator: "\n") + "\n" }
+        if dialect != .html { files[path(typed ? "index.ts" : "index.js", in: folder)] = index.joined(separator: "\n") + "\n" }
         return files
+    }
+
+    /// Where one component's own file goes.
+    struct Home: Equatable {
+        /// The name code has for the component.
+        let name: String
+        let folder: String
+        /// Why it is not in the folder of its tier, when the site has tier folders. Nil when it is.
+        let reason: String?
+    }
+
+    /// The folder of each component that has markup, in their order. Without a `layout` that is
+    /// `folder` for all of them. With one it is the folder of the component's tier, unless the
+    /// site has a file of its own with that name there: that file must stay.
+    static func homes(for components: [ComponentSpec], folder: String, layout: AtomicLayout?) -> [Home] {
+        zip(components, codeNames(for: components)).map { spec, name in
+            guard let layout else { return Home(name: name, folder: folder, reason: nil) }
+            let shared = folder.isEmpty ? "the repository's root" : folder
+            guard let tier = spec.tier else {
+                return Home(name: name, folder: folder, reason: "\(name) goes in \(shared), because its tier, \(spec.tierLabel), is not a tier of atomic design.")
+            }
+            if let own = layout.sitesOwn(name, in: tier) {
+                return Home(name: name, folder: folder, reason: "\(name) goes in \(shared), because \(own.path) is the site's own file.")
+            }
+            return Home(name: name, folder: layout.folder(for: tier), reason: nil)
+        }
+    }
+
+    /// The way from one folder of the repository to a file in another, as an import writes it.
+    static func importPath(from folder: String, to file: String) -> String {
+        let from = folder.split(separator: "/"), to = file.split(separator: "/")
+        var shared = 0
+        while shared < from.count, shared < to.count - 1, from[shared] == to[shared] { shared += 1 }
+        let up = Array(repeating: "..", count: from.count - shared)
+        return (up.isEmpty ? "./" : "") + (up + to[shared...].map(String.init)).joined(separator: "/")
     }
 
     /// A name for each component that code can use. No two components get the same one.
     static func codeNames(for components: [ComponentSpec]) -> [String] {
         var taken = Set<String>()
         return components.map { spec in
-            var base = spec.name
-            if base.wholeMatch(of: /[A-Z][A-Za-z0-9]*/) == nil {
-                base = ComponentNaming.kebabCase(base).split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
-            }
-            if base.first?.isLetter != true { base = "Component" + base }
+            let base = ComponentNaming.codeName(spec.name)
             var name = base
             var number = 2
             while !taken.insert(name).inserted {
@@ -101,9 +145,11 @@ public enum ComponentSource {
         return "<!-- \(header)\n     \(commentText(spec.name)). \(about) -->\n\(markup)\n"
     }
 
-    private static func reactComponent(named name: String, definition: ComponentDefinition, header: String, typed: Bool) -> String {
+    private static func reactComponent(
+        named name: String, definition: ComponentDefinition, header: String, typed: Bool, stylesheet: String
+    ) -> String {
         let properties = definition.properties
-        var lines = ["// \(header)", "import \"./\(stylesheetName)\";", ""]
+        var lines = ["// \(header)", "import \"\(stylesheet)\";", ""]
         var parameter = ""
         if !properties.isEmpty {
             if typed {

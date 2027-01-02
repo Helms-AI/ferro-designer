@@ -265,6 +265,9 @@ public enum LiveInspectBridge {
         "window.__ferroInspectActive = \(enabled ? "true" : "false"); if (!window.__ferroInspectActive) window.__ferroInspectClear?.();"
     }
 
+    /// Takes the outline off the picked element. Inspect stays as it is.
+    public static let clearSelectionScript = #"window.__ferroInspectClear?.(); "cleared";"#
+
     /// Sets a CSS custom property on `:root` and returns the value the page now holds.
     public static func cssOverrideScript(varName: String, value: String) -> String {
         let name = jsString(sanitizeCSSIdentifier(varName))

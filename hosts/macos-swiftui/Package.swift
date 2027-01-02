@@ -50,6 +50,7 @@ let package = Package(
                 .product(name: "FerroWebConnectorsUI", package: "swift"),
                 .product(name: "FerroUIKit", package: "swift-ferro-ui"),
                 .product(name: "FerroUIAssistant", package: "swift-ferro-ui"),
+                .product(name: "FerroUIWindow", package: "swift-ferro-ui"),
             ],
             resources: [
                 .process("Resources"),

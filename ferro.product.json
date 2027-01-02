@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "profile": "plugin",
+  "name": "Ferro Designer",
+  "slug": "ferro-designer",
+  "bundle_id": "ai.helms.ferrodesigner",
+  "data_folder": "FerroDesigner",
+  "plugin": "plugin",
+  "app": {
+    "executable": "FerroDesigner",
+    "file_name": "FerroDesigner",
+    "package": "hosts/macos-swiftui",
+    "icon": "branding/AppIcon.icns",
+    "minimum_macos": "14.0",
+    "resources": ["FerroDesigner_FerroDesigner.bundle"]
+  },
+  "programs": [
+    { "name": "ferro-designer-core", "kind": "ferro", "source": ".", "in_app": true, "in_plugin": true },
+    { "name": "ferro-designer", "kind": "swift", "package": "hosts/macos-swiftui", "in_plugin": true }
+  ],
+  "identity_files": [
+    { "path": "src/build_identity.ferro", "language": "ferro", "namespace": "designer" },
+    { "path": "hosts/macos-swiftui/Sources/FerroDesignerKit/BuildIdentity.swift", "language": "swift" }
+  ],
+  "version_files": [
+    "README.md",
+    "package.ferro",
+    "hosts/linux-gtk4-wayland/meson.build",
+    "hosts/windows-winui3/FerroDesigner.csproj",
+    "plugin/.antigravity-plugin/plugin.json",
+    "plugin/.claude-plugin/plugin.json",
+    "plugin/.codex-plugin/plugin.json",
+    "plugin/.cursor-plugin/plugin.json",
+    "plugin/plugin.json",
+    "tests/designer_bootstrap_tests.ferro"
+  ],
+  "siblings": ["Helms-AI/ferro-ui@v0.7.3", "Helms-AI/ferro-web@v0.3.0"],
+  "tests": [
+    ["ferro", "test", "."],
+    ["ferro", "test", ".dev"],
+    ["mkdir", "-p", ".build"],
+    ["ferro", "build", ".dev", "-o", ".build/ferro-designer-dev"],
+    [".build/ferro-designer-dev", "test", "macos"]
+  ]
+}

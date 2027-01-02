@@ -7,6 +7,12 @@ All notable changes to `ferro-designer` are documented in this file.
 ### Added
 - `site_create` has a third starter, `app`, for one screen of a desktop or mobile app. It has a list, a detail panel, a status line and a narrow layout. Its notes cover window sizes, empty and failed states, and the check in the real window.
 - Five design lessons for app screens.
+- `ferro-kit build --name "Designer Scan"` makes a preview of Ferro Designer that runs beside the normal app. It has its own name, marked icon, data folder and keychain entry.
+- The icon in the top bar shows the exact version in its tooltip.
+- App Designer makes a component from an element of the running page. Pick the element with Inspect and give it a name in the Components tab, or call `app_component_from_element`. The component keeps the site's markup and styles, takes each colour from a token, and takes the element's place in After. The repository does not change.
+- A site that uses atomic design gets each component in the folder of its tier: an atom in `atoms`, a molecule in `molecules`, and so on. A file the site wrote itself is never replaced. `project_site_components` lists the components a site already has, by tier.
+- The Components tab lists the site's own components that the page on show has, by tier. `Make` saves one as a component of the design system under the site's name and tier. Picking an element that is all of one proposes that name and tier. `app_site_components` gives the assistant the same list.
+- A design system has a storybook: one page that shows every component with markup, by tier of atomic design, with its examples, properties, states and markup. It is made from the components each time, in both appearances. Open it with `Storybook` in the Components tab or in the Design System screen, or call `ds_storybook`. `Write to Repo…` puts it in the repository as `storybook.html`.
 
 ## [0.5.0] — 2027-01-01
 

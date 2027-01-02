@@ -112,7 +112,7 @@ public final class InMemorySecretStore: SecretStoring, @unchecked Sendable {
 public struct KeychainSecretStore: SecretStoring, Sendable {
     public let service: String
 
-    public init(service: String = "ai.helms.ferrodesigner") {
+    public init(service: String = BuildIdentity.bundleID) {
         self.service = service
     }
 
@@ -177,14 +177,8 @@ public final class AuditLogger: @unchecked Sendable {
     public init(fileURL: URL? = nil) {
         if let fileURL {
             self.fileURL = fileURL
-        } else if let envDir = ProcessInfo.processInfo.environment["FERRO_DESIGNER_DATA_DIR"], !envDir.isEmpty {
-            self.fileURL = URL(fileURLWithPath: envDir, isDirectory: true).appendingPathComponent("audit.jsonl")
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-            self.fileURL = appSupport
-                .appendingPathComponent("FerroDesigner", isDirectory: true)
-                .appendingPathComponent("audit.jsonl")
+            self.fileURL = DesignerDataFolder.url().appendingPathComponent("audit.jsonl")
         }
     }
 
