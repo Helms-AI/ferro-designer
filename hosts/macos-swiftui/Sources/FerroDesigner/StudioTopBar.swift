@@ -1,5 +1,6 @@
 import SwiftUI
 import FerroDesignerKit
+import FerroUIWindow
 
 /// The window's top bar: the brand, the project and design system menus, the workspace
 /// tabs, the MCP Stream button, the GitHub menu and Settings.
@@ -14,10 +15,10 @@ struct StudioTopBar: View {
     @Bindable var store: StudioStore
     @State private var appearanceError = false
 
-    static let height: CGFloat = 50
+    static let height: CGFloat = FerroTitlebarMetrics.barHeight
     private static let controlHeight: CGFloat = 28
     /// The space the window's close, minimize and zoom buttons take.
-    private static let windowButtonsWidth: CGFloat = 80
+    private static let windowButtonsWidth: CGFloat = FerroTitlebarMetrics.contentInset
 
     var body: some View {
         let p = store.activePalette
