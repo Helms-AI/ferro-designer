@@ -29,6 +29,7 @@ public enum StudioCapabilityID: String, CaseIterable, Codable, Equatable, Sendab
     case studioSetPalette = "studio_set_palette"
     case dsUpdateToken = "ds_update_token"
     case dsUpsertComponent = "ds_upsert_component"
+    case dsStorybook = "ds_storybook"
     case repoStagePatch = "repo_stage_patch"
     case projectLinkRepos = "project_link_repos"
 

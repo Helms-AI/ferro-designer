@@ -148,10 +148,11 @@ final class ComponentSourcePlanTests: XCTestCase {
         XCTAssertEqual(plan.target, ComponentSourceTarget(dialect: .reactTypeScript, folder: folder))
         XCTAssertEqual(plan.components, ["PricingCard", "NoticeBanner"])
         XCTAssertEqual(plan.files.map(\.path), [
-            "DESIGN_PLACEMENTS.md", "\(folder)/NoticeBanner.tsx", "\(folder)/PricingCard.tsx", "\(folder)/components.css", "\(folder)/index.ts"
+            "DESIGN_PLACEMENTS.md", "\(folder)/NoticeBanner.tsx", "\(folder)/PricingCard.tsx", "\(folder)/components.css", "\(folder)/index.ts",
+            "\(folder)/storybook.html"
         ])
         XCTAssertEqual(Set(plan.files.map(\.change)), [.added])
-        XCTAssertEqual(plan.summary, "5 new files")
+        XCTAssertEqual(plan.summary, "6 new files")
         XCTAssertTrue(plan.files[2].diff.contains("+export function PricingCard("), plan.files[2].diff)
         XCTAssertTrue(plan.branch.hasPrefix("design-components/ferro-core-"), plan.branch)
         XCTAssertEqual(plan.title, "feat(design): add 2 components from Ferro Core")
@@ -220,7 +221,9 @@ final class ComponentSourcePlanTests: XCTestCase {
         XCTAssertEqual(pr.number, 7)
         XCTAssertEqual(try git.run("branch", "--show-current"), plan.branch)
         let written = try git.run("diff", "--name-only", "origin/main", "origin/\(plan.branch)").split(separator: "\n").map(String.init)
-        XCTAssertEqual(written, ["\(folder)/NoticeBanner.tsx", "\(folder)/PricingCard.tsx", "\(folder)/components.css", "\(folder)/index.ts"])
+        XCTAssertEqual(written, [
+            "\(folder)/NoticeBanner.tsx", "\(folder)/PricingCard.tsx", "\(folder)/components.css", "\(folder)/index.ts", "\(folder)/storybook.html"
+        ])
         XCTAssertEqual(try git.run("log", "-1", "--format=%s", "origin/\(plan.branch)"), "feat(design): add 2 components from Ferro Core")
         XCTAssertTrue(try h.store.componentSourcePlan(for: "acme/web").pending.isEmpty)
     }
@@ -253,7 +256,7 @@ final class ComponentSourcePlanTests: XCTestCase {
         XCTAssertFalse(res.isError, "\(res.body)")
         XCTAssertEqual(res.body["stack"], "React with TypeScript")
         XCTAssertEqual(res.body["folder"], .string(folder))
-        XCTAssertEqual(res.body["summary"], "5 new files")
+        XCTAssertEqual(res.body["summary"], "6 new files")
         let second = res.body["files"]?.arrayValue?[1]
         XCTAssertEqual(second?["path"], .string("\(folder)/NoticeBanner.tsx"))
         XCTAssertEqual(second?["change"], "added")
@@ -274,7 +277,7 @@ final class ComponentSourcePlanTests: XCTestCase {
         res = await h.call(.projectSyncComponents, ["repo": "acme/web"], confirmed: true)
         XCTAssertFalse(res.isError, "\(res.body)")
         XCTAssertEqual(res.body["pr_url"], "https://example.test/44")
-        XCTAssertEqual(github.changeSets.map(\.files.count), [5])
+        XCTAssertEqual(github.changeSets.map(\.files.count), [6])
         XCTAssertEqual(github.changeSets.first?.title, "feat(design): add 2 components from Ferro Core")
     }
 }

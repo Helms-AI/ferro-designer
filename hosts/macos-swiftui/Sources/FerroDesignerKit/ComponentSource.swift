@@ -50,7 +50,11 @@ public enum ComponentSource {
         var written = system
         written.components = components
         let stylesheet = path(stylesheetName, in: folder)
-        var files = [stylesheet: "/* \(all) */\n" + ComponentRendering.stylesheet(for: written)]
+        var files = [
+            stylesheet: "/* \(all) */\n" + ComponentRendering.stylesheet(for: written),
+            // One page that shows every written component, by tier. It opens from the folder as it is.
+            path(ComponentStorybook.fileName, in: folder): ComponentStorybook(designSystem: written).html
+        ]
 
         let typed = dialect == .reactTypeScript
         var index = ["// \(all)"]
