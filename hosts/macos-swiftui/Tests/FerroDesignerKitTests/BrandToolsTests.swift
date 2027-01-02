@@ -221,6 +221,14 @@ final class KnowledgeToolsTests: XCTestCase {
         XCTAssertEqual(h.store.findLessons(query: "what should an automatic cleanup show").first?.id, "automatic-removal-has-a-way-back")
     }
 
+    func testLessonsCoverMapsOfAProject() async throws {
+        for id in ["map-what-people-know", "show-the-gaps", "a-person-outranks-a-machine"] {
+            let lesson = try XCTUnwrap(DesignLesson.builtIn.first { $0.id == id }, id)
+            XCTAssertTrue(lesson.surfaces.contains(.desktop), id)
+        }
+        XCTAssertEqual(h.store.findLessons(query: "should I draw a 3D graph of connected nodes").first?.id, "map-what-people-know")
+    }
+
     func testAPlainQuestionFindsTheLessonThatSharesMostOfItsWords() async throws {
         for (title, lesson) in [("Zirconium shimmer", "Blend two zirconium ramps in the shader"), ("Zirconium error panels", "Show an error beside its zirconium field")] {
             _ = await h.call(.knowledgeSave, ["title": .string(title), "kind": "good", "surfaces": .strings(["web"]), "lesson": .string(lesson), "why": "Seen"])

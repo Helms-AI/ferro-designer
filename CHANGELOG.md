@@ -6,10 +6,13 @@ All notable changes to `ferro-designer` are documented in this file.
 
 ### Added
 - `site_create` has a third starter, `app`, for one screen of a desktop or mobile app. It has a list, a detail panel, a status line and a narrow layout. Its notes cover window sizes, empty and failed states, and the check in the real window.
-- Thirteen design lessons for app screens. Eight are about review and search screens, and about work that runs while nobody watches.
+- Sixteen design lessons for app screens. They cover review and search screens, maps, and work that runs while nobody watches.
 
 ### Changed
 - `knowledge_search` takes a question in plain words, such as "how do I show an error". Before, a lesson had to contain every word, so most questions found nothing.
+
+### Fixed
+- The accessibility check no longer misses a canvas that flashes or blinks between two pictures.
 
 ## [0.5.0] — 2027-01-01
 
