@@ -1,0 +1,99 @@
+// ferro-designer-dev: developer tasks for the Ferro Designer repository. Run it from the repository's root.
+// The folder starts with a dot because `ferro test .` compiles every other folder as one program, with one `main`.
+namespace dev;
+
+priv fn usage() -> str {
+    "ferro-designer-dev - developer tasks for the Ferro Designer repository
+
+Usage: ferro-designer-dev test macos [--groups N]
+
+  Builds the macOS tests, then runs them in N groups at the same time (1 to 8, default 3).
+  Each group is its own process with its own folder for temporary files. Secrets stay in memory.
+  It fails if any test fails, or if fewer tests ran than exist.
+"
+}
+
+priv fn say(s: str) {
+    std.sys.Stdio.write_err(s)
+    std.sys.Stdio.write_err("\n")
+}
+
+priv fn sh(cmd: str) -> bool { std.sys.Process.exec_sh("{ ${cmd}\n} 1>&2") == 0i32 }
+
+priv fn output(cmd: str) -> str { std.sys.Process.capture_sh(cmd) }
+
+priv fn names_in(classes: Vec<TestClass>, chosen: Vec<u64>, group: u64, target: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < classes.len() {
+        if chosen[i] == group && (target == "" || before(classes[i].name, ".") == target) {
+            if out.len() > 0u64 { out.push(",") }
+            out.push(classes[i].name)
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn test_macos(groups: u64) -> bool {
+    let host: str = "hosts/macos-swiftui"
+    if !sh("swift build --build-tests --package-path ${host}") { return false }
+    let classes: Vec<TestClass> = classes_in(output("swift test list --skip-build --package-path ${host} 2>/dev/null"))
+    let expected: u64 = test_count(classes)
+    if expected == 0u64 { say("ERROR: swift test list found no tests"); return false }
+    // Older Swift builds one bundle for all test targets. Newer Swift builds one for each.
+    let bundles: Vec<str> = before(output("cd ${host}/.build/debug && ls -d *.xctest | paste -sd, -"), "\n").split(",")
+    let chosen: Vec<u64> = group_of_each(classes, groups)
+    let work: str = before(output("mktemp -d \"\${TMPDIR:-/tmp}/ferro-designer-dev.XXXXXX\""), "\n")
+    if work.len() == 0u64 { say("ERROR: no folder for temporary files"); return false }
+    say("Running ${expected} tests in ${groups} groups. Logs: ${work}")
+
+    let jobs: str = ""
+    let logs: Vec<str> = Vec.new()
+    let g: u64 = 0u64
+    while g < groups {
+        let b: u64 = 0u64
+        while b < bundles.len() {
+            let target: str = if bundles.len() == 1u64 { "" } else { before(bundles[b], ".xctest") }
+            let names: str = names_in(classes, chosen, g, target)
+            if names.len() > 0u64 {
+                let log: str = "${work}/group-${g}-${b}"
+                jobs.push("(mkdir -p ${q(log)}.tmp && TMPDIR=${q(log)}.tmp/ FERRO_DESIGNER_SECRETS=memory xcrun xctest -XCTest ${q(names)} ${q("${host}/.build/debug/${bundles[b]}")} > ${q(log)}.log 2>&1; echo $? > ${q(log)}.exit) &\n")
+                logs.push(log)
+            }
+            b = b + 1u64
+        }
+        g = g + 1u64
+    }
+    let _ = sh("${jobs}wait")
+
+    let ok: bool = true
+    let ran: u64 = 0u64
+    let i: u64 = 0u64
+    while i < logs.len() {
+        let _ = sh("cat ${q(logs[i])}.log")
+        if before(std.sys.Fs.read_str("${logs[i]}.exit"), "\n") != "0" {
+            say("ERROR: a group failed: ${logs[i]}.log")
+            ok = false
+        }
+        ran = ran + executed_in(std.sys.Fs.read_str("${logs[i]}.log"))
+        i = i + 1u64
+    }
+    if !ok { let _ = sh("grep -hE \"error: -\\[|' failed \\(\" ${q(work)}/*.log") }
+    if ran != expected { say("ERROR: ${ran} tests ran, but there are ${expected}"); ok = false }
+    if ok { say("All ${ran} tests passed in ${groups} groups") }
+    ok
+}
+
+pub fn main() -> u8 {
+    let n: u64 = std.sys.Env.raw_argc()
+    let words: Vec<str> = Vec.new()
+    let i: u64 = 1u64
+    while i < n { words.push(std.sys.Env.raw_arg(i)); i = i + 1u64 }
+    let groups: str = if words.len() == 4u64 && words[2] == "--groups" { words[3] } else { "3" }
+    let known: bool = (words.len() == 2u64 || words.len() == 4u64) && words[0] == "test" && words[1] == "macos"
+    let options: bool = words.len() == 2u64 || (words.len() == 4u64 && words[2] == "--groups")
+    let counted: bool = groups.len() == 1u64 && groups.byte(0u64) >= 49u8 && groups.byte(0u64) <= 56u8
+    if !known || !options || !counted { std.sys.Stdio.write_err(usage()); return 2u8 }
+    if test_macos((groups.byte(0u64) - 48u8).to_u64()) { 0u8 } else { 1u8 }
+}
